@@ -10,7 +10,7 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.2.1bf">
+  <link rel="stylesheet" href="styles.css?v=1.2.2-dns">
 </head>
 <body class="bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -512,6 +512,58 @@
             </table>
           </div>
         </div>
+
+        <div class="mt-6 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          <div class="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-white">OTA Booking Management</h3>
+              <p class="text-[11px] text-slate-400">Manual booking records from external platforms. No OTA connection is used.</p>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="loadOtaBookings()" class="btn-secondary text-xs">Refresh OTA</button>
+              <button onclick="loadOtaReport()" class="btn-secondary text-xs">OTA Report</button>
+            </div>
+          </div>
+          <div class="p-4 border-b border-slate-800 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 items-end">
+            <div><label class="input-label">Source</label><select id="ota-filter-source" class="input-field"><option value="">All OTA</option><option value="makemytrip">MakeMyTrip</option><option value="goibibo">Goibibo</option><option value="booking_com">Booking.com</option><option value="agoda">Agoda</option><option value="expedia">Expedia</option><option value="other_ota">Other OTA</option><option value="direct">Direct Booking</option></select></div>
+            <div><label class="input-label">Check-in from</label><input type="date" id="ota-filter-from" class="input-field"></div>
+            <div><label class="input-label">Check-in to</label><input type="date" id="ota-filter-to" class="input-field"></div>
+            <div><label class="input-label">Booked from</label><input type="date" id="ota-filter-booked-from" class="input-field"></div>
+            <div><label class="input-label">Booked to</label><input type="date" id="ota-filter-booked-to" class="input-field"></div>
+            <div><label class="input-label">Payment status</label><select id="ota-filter-payment" class="input-field"><option value="">Any</option><option value="paid_to_ota">Paid to OTA</option><option value="pay_at_hotel">Pay at Hotel</option><option value="partially_paid">Partially Paid</option><option value="payment_pending">Payment Pending</option></select></div>
+            <div><label class="input-label">Settlement</label><select id="ota-filter-settlement" class="input-field"><option value="">Any</option><option value="not_settled">Not Settled</option><option value="partially_settled">Partially Settled</option><option value="fully_settled">Fully Settled</option></select></div>
+            <div><label class="input-label">Reservation</label><select id="ota-filter-status" class="input-field"><option value="">Any</option><option value="confirmed">Confirmed</option><option value="checked_in">Checked In</option><option value="checked_out">Checked Out</option><option value="cancelled">Cancelled</option><option value="no_show">No Show</option></select></div>
+            <div><label class="input-label">Guest name</label><input type="text" id="ota-filter-guest" class="input-field"></div>
+            <div><label class="input-label">OTA reference</label><input type="text" id="ota-filter-reference" class="input-field" placeholder="MMT123456789"></div>
+            <div class="md:col-span-2"><button onclick="loadOtaBookings()" class="btn-primary text-xs w-full">Apply filters</button></div>
+          </div>
+          <div id="ota-summary" class="p-4 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2 border-b border-slate-800 text-xs"></div>
+          <div id="ota-report-block" class="hidden p-4 border-b border-slate-800 text-xs"></div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs text-slate-300">
+              <thead class="bg-slate-800/60 text-slate-400 uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th class="px-3 py-2">Booking</th>
+                  <th class="px-3 py-2">OTA Source</th>
+                  <th class="px-3 py-2">OTA Reference</th>
+                  <th class="px-3 py-2">Guest</th>
+                  <th class="px-3 py-2">Check-in</th>
+                  <th class="px-3 py-2">Check-out</th>
+                  <th class="px-3 py-2">Room Type</th>
+                  <th class="px-3 py-2">Amount</th>
+                  <th class="px-3 py-2">Payment</th>
+                  <th class="px-3 py-2">Commission</th>
+                  <th class="px-3 py-2">Settlement</th>
+                  <th class="px-3 py-2">Status</th>
+                  <th class="px-3 py-2">Action</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-ota-bookings" class="divide-y divide-slate-800">
+                <tr><td colspan="13" class="text-center py-6 text-slate-500">Open this tab to load OTA bookings.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- ========================================================= -->
@@ -524,23 +576,23 @@
             <p class="text-xs text-slate-400">Keep commercial availability separate from cleaning and maintenance readiness</p>
           </div>
           <div class="flex gap-2">
-            <button onclick="openRoomManager()" class="btn-primary">
+            <button onclick="openRoomManager()" data-perm="manage_rooms" class="btn-primary">
               🛠️ Manage Rooms &amp; Types
             </button>
-            <button onclick="openNewMaintenanceModal()" class="btn-secondary">
-              🔧 Report Maintenance
+            <button onclick="openNewMaintenanceModal()" data-perm="raise_maintenance" class="btn-secondary">
+              🔧 Raise Maintenance Ticket
             </button>
           </div>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5">
+          <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5" data-perm="housekeeping_board">
             <h3 class="font-bold text-white text-base mb-3">Daily Housekeeping Cleaning Board</h3>
             <div id="housekeeping-tasks-list" class="space-y-3">
               <!-- Dynamically populated tasks -->
             </div>
           </div>
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+          <div id="maint-tickets-card" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 lg:col-span-1">
             <h3 class="font-bold text-white text-base mb-3">Active Maintenance Tickets</h3>
             <div id="maintenance-tickets-list" class="space-y-3">
               <!-- Dynamically populated tickets -->
@@ -652,6 +704,13 @@
 
         <div id="roomqr-warning" class="hidden bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-xs mb-4"></div>
         <div class="text-[11px] text-slate-400 mb-4">Guest portal base: <span id="roomqr-base-url" class="font-mono text-indigo-300">Loading…</span> · Guest phones must be on the same private network as this server. Guest URLs never use localhost.</div>
+        <div class="flex flex-wrap items-center gap-2 mb-4">
+          <label for="roomqr-address" class="text-[11px] font-bold text-slate-300">Guest phones are on</label>
+          <select id="roomqr-address" onchange="setRoomQrAddress(this.value)" class="input-field text-xs max-w-xs">
+            <option value="">Detected network</option>
+          </select>
+          <span class="text-[10px] text-slate-500">Pick the network the phone's Wi-Fi belongs to, then print. A QR for the other network cannot open.</span>
+        </div>
 
         <div id="roomqr-summary" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4"></div>
 
@@ -708,11 +767,11 @@
             <p class="text-xs text-slate-400">Independent restaurant billing, 5% GST, KOT generator & "Post to Room" support</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="openRestaurantTableManager()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold">🪑 Tables</button>
-            <button onclick="openMenuManager()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">📋 Manage Menu</button>
-            <button onclick="setPosSubTab('pos')" id="pos-btn-pos" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold">POS Order</button>
+            <button onclick="openRestaurantTableManager()" data-perm="manage_tables" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold">🪑 Tables</button>
+            <button onclick="openMenuManager()" data-perm="manage_menu" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">📋 Manage Menu</button>
+            <button onclick="setPosSubTab('pos')" id="pos-btn-pos" data-perm="pos_order" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold">POS Order</button>
             <button onclick="setPosSubTab('kds')" id="pos-btn-kds" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Kitchen KDS Board</button>
-            <button onclick="setPosSubTab('bookings')" id="pos-btn-bookings" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">📅 Advance Bookings</button>
+            <button onclick="setPosSubTab('bookings')" id="pos-btn-bookings" data-perm="table_bookings" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">📅 Advance Bookings</button>
           </div>
         </div>
 
@@ -1236,6 +1295,22 @@
             </table>
           </div>
         </div>
+
+        <!-- OTA booking reporting -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 mt-6">
+          <div class="flex flex-wrap items-end justify-between gap-3 mb-4">
+            <div>
+              <h3 class="font-bold text-white text-sm">OTA Booking Report</h3>
+              <p class="text-[11px] text-slate-400">Gross booking value, OTA-collected money, hotel collections, commission and settlements by platform.</p>
+            </div>
+            <div class="flex flex-wrap items-end gap-2">
+              <div><label class="input-label">From</label><input type="date" id="ota-report-from" class="input-field"></div>
+              <div><label class="input-label">To</label><input type="date" id="ota-report-to" class="input-field"></div>
+              <button type="button" onclick="loadOtaReportPanel()" class="btn-secondary text-xs">Load OTA report</button>
+            </div>
+          </div>
+          <div id="ota-report-panel" class="text-xs text-slate-500">Select a date range and load the OTA report.</div>
+        </div>
       </section>
 
       <!-- ========================================================= -->
@@ -1373,19 +1448,219 @@
             </div>
 
             <form id="form-lan-config" onsubmit="handleSaveLanConfig(event)" class="space-y-4">
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                <div class="sm:col-span-2 p-3 bg-slate-800/50 border border-slate-700 rounded-xl flex items-start space-x-2">
-                  <input type="checkbox" id="lan-enabled" class="rounded bg-slate-800 border-slate-700 mt-0.5">
-                  <label for="lan-enabled" class="text-xs text-slate-300">
-                    <strong class="text-white">Enable access on this local network</strong><br>
-                    Keep this off unless you intend to let other devices connect. Never forward this port from your router.
-                  </label>
+              <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl flex items-start space-x-2">
+                <input type="checkbox" id="lan-enabled" class="rounded bg-slate-800 border-slate-700 mt-0.5">
+                <label for="lan-enabled" class="text-xs text-slate-300">
+                  <strong class="text-white">Enable access on this local network</strong><br>
+                  Staff devices use the staff hostname; guests use the guest hostname. Never forward either port from your router.
+                </label>
+              </div>
+
+              <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+                <div class="flex flex-wrap items-end gap-2">
+                  <div class="flex-1 min-w-[220px]">
+                    <label class="input-label">Network for staff &amp; guest QR (Wi-Fi or Ethernet)</label>
+                    <select id="lan-interface" class="input-field text-xs"></select>
+                  </div>
+                  <button type="button" onclick="applyLanInterface()" class="btn-secondary text-[11px]">✅ Use this network &amp; update QR</button>
                 </div>
-                <div>
-                  <label class="input-label">Local port (default 5000)</label>
-                  <input type="number" id="lan-port" min="1024" max="65535" class="input-field">
+                <div class="text-[10px] text-slate-500">Sets the staff URL, guest URL, DNS records and new room QR codes to the selected adapter. Detected automatically at startup.</div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div><label class="input-label">Staff hostname</label><input type="text" id="lan-staff-hostname" class="input-field font-mono text-xs" placeholder="pms.hotel.nexuzy"></div>
+                <div><label class="input-label">Staff port</label><input type="number" id="lan-port" min="1024" max="65535" class="input-field"></div>
+                <div><label class="input-label">Local DNS zone</label><input type="text" id="lan-local-domain" class="input-field font-mono text-xs" placeholder="hotel.nexuzy"></div>
+                <div><label class="input-label">Guest hostname</label><input type="text" id="lan-guest-hostname" class="input-field font-mono text-xs" placeholder="guest.hotel.nexuzy"></div>
+                <div><label class="input-label">Guest portal port</label><input type="number" id="lan-guest-port" min="1024" max="65535" class="input-field"></div>
+                <div><label class="input-label">Local DNS server IP</label><input type="text" id="lan-dns-ip" class="input-field font-mono text-xs" placeholder="192.168.50.10"></div>
+              </div>
+
+              <div class="p-3 bg-sky-500/10 border border-sky-500/30 rounded-xl text-[11px] text-sky-200">
+                Use the <strong>IP address URL</strong> below on phones and tablets. The hotel.nexuzy names only resolve on devices that use this computer as their DNS server, so a phone on the normal router DNS shows “site can’t be reached” for them.
+                <span id="lan-hostname-note" class="block text-slate-400 mt-1"></span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-1">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">Staff connection</div>
+                  <div id="lan-staff-url" class="text-xs font-mono text-emerald-300 break-all">http://pms.hotel.nexuzy:5056</div>
+                  <div class="flex gap-2 pt-1">
+                    <button type="button" onclick="copyStaffUrl()" class="btn-secondary text-[11px]">📋 Copy staff URL</button>
+                    <button type="button" onclick="openNetworkQr('staff')" class="btn-secondary text-[11px]">🔳 QR</button>
+                  </div>
+                </div>
+                <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-1">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400">Guest connection</div>
+                  <div id="lan-guest-url" class="text-xs font-mono text-amber-300 break-all">http://guest.hotel.nexuzy:3030</div>
+                  <div class="flex gap-2 pt-1">
+                    <button type="button" onclick="copyGuestUrl()" class="btn-secondary text-[11px]">📋 Copy guest URL</button>
+                    <button type="button" onclick="openNetworkQr('guest')" class="btn-secondary text-[11px]">🔳 QR</button>
+                  </div>
                 </div>
               </div>
+
+              <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="text-xs font-bold text-white">Windows Firewall</div>
+                  <button type="button" onclick="repairLanFirewall()" class="btn-secondary text-[11px]">🛡 Allow this app through (Administrator)</button>
+                </div>
+                <div id="lan-firewall-status" class="text-[11px] text-slate-400">Checking Windows Firewall…</div>
+              </div>
+
+              <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="text-xs font-bold text-white">Local DNS status</div>
+                  <button type="button" onclick="loadLanDnsStatus()" class="btn-secondary text-[11px]">🔄 Check DNS</button>
+                </div>
+                <div id="lan-dns-status" class="text-[11px] text-slate-400">Checking hostnames...</div>
+              </div>
+
+              <!-- Built-in DNS server (no external Technitium installation) -->
+              <div class="p-4 bg-slate-900 border border-indigo-500/30 rounded-xl space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center space-x-2">
+                    <span class="text-lg">🌐</span>
+                    <div>
+                      <h4 class="text-sm font-bold text-white">Built-in DNS Server</h4>
+                      <p class="text-[11px] text-slate-400">Authoritative local zones, forwarding, filtering and cache — runs inside Nexuzy PMS.</p>
+                    </div>
+                  </div>
+                  <span id="dns-server-badge" class="px-2 py-0.5 rounded text-[10px] font-bold border border-slate-700 bg-slate-800 text-slate-300">Checking...</span>
+                </div>
+
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" onclick="dnsAction('start')" class="btn-secondary text-[11px]">▶ Start DNS</button>
+                  <button type="button" onclick="retryDnsPort()" class="btn-secondary text-[11px]" title="Find the program holding the DNS port, then start DNS if it is free">🔎 Find port 53 owner &amp; retry</button>
+                  <button type="button" onclick="dnsAction('stop')" class="btn-secondary text-[11px]">⏹ Stop DNS</button>
+                  <button type="button" onclick="dnsAction('restart')" class="btn-secondary text-[11px]">🔄 Restart DNS</button>
+                  <button type="button" onclick="runDnsDiagnostics()" class="btn-secondary text-[11px]">🔍 DNS diagnostics</button>
+                  <button type="button" onclick="clearDnsCache()" class="btn-secondary text-[11px]">🧹 Clear cache</button>
+                  <button type="button" onclick="validateDnsConfig()" class="btn-secondary text-[11px]">✅ Validate config</button>
+                </div>
+                <div id="dns-server-line" class="text-[11px] text-slate-400">Loading DNS status...</div>
+                <div id="dns-metrics" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]"></div>
+                <div id="dns-diagnostics" class="space-y-1 text-[11px]"></div>
+
+                <details class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+                  <summary class="cursor-pointer text-xs font-bold text-white">Upstream DNS, cache and logging</summary>
+                  <form id="form-dns-upstream" onsubmit="handleSaveDnsUpstream(event)" class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div><label class="input-label">Listen address</label><input type="text" id="dns-bind-address" class="input-field font-mono text-xs" placeholder="0.0.0.0"></div>
+                    <div><label class="input-label">DNS port</label><input type="number" id="dns-port" min="1" max="65535" class="input-field text-xs" placeholder="53"></div>
+                    <div class="sm:col-span-2 flex flex-wrap items-center gap-3 p-2 bg-slate-900/60 border border-slate-700 rounded-lg">
+                      <label class="flex items-center gap-2 text-[11px] text-slate-300">
+                        <input type="checkbox" id="dns-auto-port" class="rounded bg-slate-800 border-slate-700">
+                        If port 53 is busy, use the next free port automatically
+                      </label>
+                      <div class="flex items-center gap-2">
+                        <span class="text-[10px] text-slate-500">Ports to try</span>
+                        <input type="text" id="dns-port-candidates" class="input-field font-mono text-xs w-56" placeholder="54, 52, 51, 5053">
+                      </div>
+                    </div>
+                    <div><label class="input-label">Primary upstream servers (comma separated)</label><input type="text" id="dns-forwarders" class="input-field font-mono text-xs" placeholder="1.1.1.1, 8.8.8.8"></div>
+                    <div><label class="input-label">Fallback upstream servers</label><input type="text" id="dns-fallback-forwarders" class="input-field font-mono text-xs" placeholder="9.9.9.9"></div>
+                    <div><label class="input-label">Upstream protocol</label>
+                      <select id="dns-upstream-protocol" class="input-field text-xs">
+                        <option value="udp">UDP (port 53)</option>
+                        <option value="tcp">TCP (port 53)</option>
+                        <option value="doh">DNS-over-HTTPS</option>
+                        <option value="dot">DNS-over-TLS</option>
+                      </select>
+                    </div>
+                    <div><label class="input-label">Upstream port</label><input type="number" id="dns-upstream-port" min="1" max="65535" class="input-field text-xs" placeholder="53"></div>
+                    <div><label class="input-label">DoH URL (https)</label><input type="text" id="dns-doh-url" class="input-field font-mono text-xs" placeholder="https://cloudflare-dns.com/dns-query"></div>
+                    <div class="grid grid-cols-2 gap-2"><div><label class="input-label">DoT host</label><input type="text" id="dns-dot-host" class="input-field font-mono text-xs" placeholder="1.1.1.1"></div><div><label class="input-label">DoT port</label><input type="number" id="dns-dot-port" class="input-field text-xs"></div></div>
+                    <div class="grid grid-cols-2 gap-2"><div><label class="input-label">Timeout (ms)</label><input type="number" id="dns-timeout" min="300" max="10000" class="input-field text-xs"></div><div><label class="input-label">Retries</label><input type="number" id="dns-retries" min="0" max="5" class="input-field text-xs"></div></div>
+                    <div class="grid grid-cols-2 gap-2"><div><label class="input-label">Cache entries</label><input type="number" id="dns-cache-max" min="100" max="100000" class="input-field text-xs"></div><div><label class="input-label">Log retention (days)</label><input type="number" id="dns-log-retention" min="1" max="365" class="input-field text-xs"></div></div>
+                    <div class="sm:col-span-2 flex flex-wrap gap-4 text-[11px] text-slate-300">
+                      <label class="flex items-center gap-1.5"><input type="checkbox" id="dns-cache-enabled" class="rounded bg-slate-800 border-slate-700"> Cache answers</label>
+                      <label class="flex items-center gap-1.5"><input type="checkbox" id="dns-filtering-enabled" class="rounded bg-slate-800 border-slate-700"> DNS filtering</label>
+                      <label class="flex items-center gap-1.5"><input type="checkbox" id="dns-log-queries" class="rounded bg-slate-800 border-slate-700"> Log queries</label>
+                      <label class="flex items-center gap-1.5"><input type="checkbox" id="dns-enabled" class="rounded bg-slate-800 border-slate-700"> Start with PMS</label>
+                    </div>
+                    <div class="sm:col-span-2"><button type="submit" class="btn-primary text-xs">Save DNS configuration</button></div>
+                  </form>
+                </details>
+
+                <details class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+                  <summary class="cursor-pointer text-xs font-bold text-white">Local zones and records</summary>
+                  <div class="mt-3 grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <select id="dns-zone-select" class="input-field text-xs" onchange="loadDnsRecords()"></select>
+                    <input type="text" id="dns-new-zone" class="input-field font-mono text-xs" placeholder="New zone (hotel.nexuzy)">
+                    <input type="number" id="dns-new-zone-ttl" class="input-field text-xs" placeholder="TTL 300" value="300">
+                    <button type="button" onclick="createDnsZone()" class="btn-secondary text-xs">Add zone</button>
+                    <button type="button" onclick="deleteDnsZone()" class="btn-secondary text-xs">Delete selected zone</button>
+                  </div>
+                  <form id="form-dns-record" onsubmit="handleDnsRecordSave(event)" class="mt-3 grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
+                    <input type="hidden" id="dns-record-id">
+                    <div class="sm:col-span-2"><label class="input-label">Name</label><input type="text" id="dns-record-name" class="input-field font-mono text-xs" placeholder="pms" required></div>
+                    <div><label class="input-label">Type</label><select id="dns-record-type" class="input-field text-xs" onchange="updateDnsRecordFields()">
+                      <option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option><option>NS</option><option>PTR</option><option>SRV</option><option>SOA</option>
+                    </select></div>
+                    <div class="sm:col-span-2"><label class="input-label">Content</label><input type="text" id="dns-record-content" class="input-field font-mono text-xs" placeholder="192.168.50.10" required></div>
+                    <div><label class="input-label">TTL</label><input type="number" id="dns-record-ttl" class="input-field text-xs" placeholder="300"></div>
+                    <div><label class="input-label">Priority</label><input type="number" id="dns-record-priority" class="input-field text-xs" placeholder="10"></div>
+                    <div><label class="input-label">Weight</label><input type="number" id="dns-record-weight" class="input-field text-xs" placeholder="0"></div>
+                    <div><label class="input-label">Port (SRV)</label><input type="number" id="dns-record-port" class="input-field text-xs" placeholder="5056"></div>
+                    <div class="sm:col-span-2 flex gap-2"><button type="submit" class="btn-primary text-xs">Save record</button><button type="button" onclick="resetDnsRecordForm()" class="btn-secondary text-xs">Clear</button></div>
+                  </form>
+                  <div class="mt-3 overflow-x-auto"><table class="w-full text-[11px]"><thead><tr class="text-slate-400 text-left"><th class="p-1">Name</th><th>Type</th><th>Content</th><th>TTL</th><th>Prio</th><th></th></tr></thead><tbody id="dns-records-body"></tbody></table></div>
+                  <button type="button" onclick="applyDnsDefaults()" class="btn-secondary text-[11px] mt-2">Point pms/guest hostnames at this server's LAN IP</button>
+                </details>
+
+                <details class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+                  <summary class="cursor-pointer text-xs font-bold text-white">Filtering: blocklists, allowlists and sources</summary>
+                  <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="input-label">Add blocked domains (one per line, # comments)</label>
+                      <textarea id="dns-block-text" rows="3" class="input-field font-mono text-xs" placeholder="ads.example.com&#10;*.tracking.example"></textarea>
+                      <button type="button" onclick="addDnsFilterText('block')" class="btn-secondary text-[11px] mt-1">Block these domains</button>
+                    </div>
+                    <div>
+                      <label class="input-label">Allowlist (always allowed, overrides blocks)</label>
+                      <textarea id="dns-allow-text" rows="3" class="input-field font-mono text-xs" placeholder="hotel-payment.example"></textarea>
+                      <button type="button" onclick="addDnsFilterText('allow')" class="btn-secondary text-[11px] mt-1">Allow these domains</button>
+                    </div>
+                  </div>
+                  <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input type="text" id="dns-source-name" class="input-field text-xs" placeholder="Malware list name">
+                    <input type="text" id="dns-source-url" class="input-field font-mono text-xs" placeholder="https://example.org/hosts.txt">
+                    <button type="button" onclick="addDnsSource()" class="btn-secondary text-xs">Add blocklist source</button>
+                  </div>
+                  <div id="dns-sources-list" class="mt-2 space-y-1 text-[11px]"></div>
+                  <div id="dns-filters-list" class="mt-3 max-h-48 overflow-y-auto space-y-1 text-[11px]"></div>
+                </details>
+
+                <details class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+                  <summary class="cursor-pointer text-xs font-bold text-white">Query log and statistics</summary>
+                  <div id="dns-top-domains" class="mt-2 text-[11px] text-slate-300"></div>
+                  <div class="flex gap-2 mt-2"><button type="button" onclick="loadDnsLogs()" class="btn-secondary text-[11px]">Refresh log</button><button type="button" onclick="clearDnsLogs()" class="btn-secondary text-[11px]">Clear log</button></div>
+                  <div class="mt-2 max-h-64 overflow-y-auto"><table class="w-full text-[11px]"><thead><tr class="text-slate-400 text-left"><th class="p-1">Time</th><th>Client</th><th>Domain</th><th>Type</th><th>Action</th><th>ms</th></tr></thead><tbody id="dns-logs-body"></tbody></table></div>
+                </details>
+
+                <details class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+                  <summary class="cursor-pointer text-xs font-bold text-white">Backup, export and import</summary>
+                  <div class="mt-3 flex flex-wrap gap-2">
+                    <button type="button" onclick="exportDnsConfig()" class="btn-secondary text-[11px]">⬇ Export DNS configuration</button>
+                    <button type="button" onclick="importDnsConfig()" class="btn-primary text-[11px]">⬆ Import backup</button>
+                    <input type="file" id="dns-import-file" accept="application/json,.json" class="hidden" onchange="importDnsConfig(this)">
+                  </div>
+                  <p class="text-[10px] text-slate-500 mt-1">JSON backup includes zones, records, allow/block lists, blocklist sources and the DNS configuration. Importing merges without deleting existing records.</p>
+                </details>
+              </div>
+
+              <details class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl text-[11px] text-slate-300">
+                <summary class="cursor-pointer font-bold text-white">Router &amp; DNS setup guide</summary>
+                <div class="mt-2 space-y-1.5">
+                  <p>1. Give this Windows computer a static LAN IP or a DHCP reservation (for example 192.168.50.10).</p>
+                  <p>2. The built-in DNS server creates zone <code class="text-amber-300">hotel.nexuzy</code> with A records <code class="text-amber-300">pms.hotel.nexuzy</code> and <code class="text-amber-300">guest.hotel.nexuzy</code>. No separate Technitium installation is needed.</p>
+                  <p>3. Start the DNS server above and make sure it is listening on port 53 (UDP and TCP). If port 53 is used by another program, stop that program or change the port and point clients to it.</p>
+                  <p>4. In the main router's DHCP settings, set DNS server to this computer. Remove public DNS entries for local names.</p>
+                  <p>5. Any second router must run in Access Point / bridge mode with DHCP and NAT disabled, so every device shares one subnet.</p>
+                  <p>6. Allow UDP/TCP 53 and the staff/guest ports in Windows Firewall. On Android, turn Private DNS off so it uses this local resolver.</p>
+                  <p>Do not expose DNS administration or the PMS ports to the internet, and do not create a separate hostname for KDS or housekeeping.</p>
+                </div>
+              </details>
 
               <div id="lan-warnings" class="text-[11px] text-amber-300 space-y-1"></div>
               <div class="flex flex-wrap items-center gap-2">
@@ -1403,6 +1678,7 @@
                   <select id="lan-url" class="input-field font-mono text-xs flex-1"></select>
                   <button type="button" onclick="copyLanUrl()" class="btn-secondary text-xs whitespace-nowrap">📋 Copy URL</button>
                   <button type="button" onclick="showLanQr()" class="btn-secondary text-xs whitespace-nowrap">🔳 Show QR</button>
+                  <button type="button" onclick="showAllNetworkQr()" class="btn-secondary text-xs whitespace-nowrap">🔳 QR for every network</button>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div><div class="text-slate-500">Host name</div><div id="lan-hostname" class="text-white font-semibold">—</div></div>
@@ -1412,8 +1688,10 @@
                 </div>
                 <div id="lan-qr-container" class="hidden pt-2 border-t border-slate-700 text-center">
                   <img id="lan-qr-img" alt="LAN access QR code" class="mx-auto rounded-lg bg-white p-2" width="220" height="220">
+                  <div id="lan-qr-url" class="text-[10px] font-mono text-slate-400 mt-1 break-all"></div>
                   <p class="text-[10px] text-slate-400 mt-2">Scan on a phone connected to the same private Wi-Fi.</p>
                 </div>
+                <div id="lan-qr-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2"></div>
                 <p class="text-[11px] text-slate-500">
                   Remote devices cannot connect while the host is shut down, asleep, disconnected or the server is stopped.
                   Guest Wi-Fi isolation, VLANs or different subnets can also block access. Manual IP:port access always works.
@@ -1425,6 +1703,30 @@
                 <button type="button" onclick="loadSettingsData()" class="btn-secondary text-xs">Refresh</button>
               </div>
             </form>
+
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400">LAN devices</h4>
+                <span class="text-[10px] text-slate-500">Registered devices and live staff connections</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 mb-2">
+                <input type="text" id="lan-device-name" class="input-field text-xs" placeholder="Device name (e.g. Reception PC)">
+                <input type="text" id="lan-device-ip" class="input-field text-xs font-mono" placeholder="IP (optional)">
+                <select id="lan-device-type" class="input-field text-xs">
+                  <option value="staff">Staff</option>
+                  <option value="kds">Kitchen KDS</option>
+                  <option value="reception">Reception</option>
+                  <option value="service">Room service</option>
+                  <option value="housekeeping">Housekeeping</option>
+                  <option value="manager">Manager</option>
+                  <option value="guest">Guest</option>
+                </select>
+                <button type="button" onclick="registerLanDevice()" class="btn-secondary text-xs">Register device</button>
+              </div>
+              <div id="lan-devices-list" class="space-y-2 text-xs">
+                <div class="text-slate-500">Loading devices...</div>
+              </div>
+            </div>
 
             <div>
               <div class="flex items-center justify-between mb-2">
@@ -1613,17 +1915,38 @@
               </div>
               <div class="p-3 bg-slate-800/40 border border-slate-700 rounded-xl space-y-3">
                 <label class="flex items-center gap-2 text-xs font-bold text-white"><input type="checkbox" id="tax-local-enabled" class="accent-indigo-500"> Enable local tax</label>
-                <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  <div><label class="input-label">Tax name</label><input type="text" id="tax-local-name" class="input-field" placeholder="Local Tax"></div>
-                  <div><label class="input-label">Amount / guest / night</label><input type="number" id="tax-local-amount" min="0" step="0.01" class="input-field"></div>
-                  <div><label class="input-label">Eligible guests (0 = all)</label><input type="number" id="tax-local-max-guests" min="0" step="1" class="input-field"></div>
-                  <div><label class="input-label">Rounding</label><label class="flex items-center gap-2 mt-3 text-xs text-slate-300"><input type="checkbox" id="tax-rounding-enabled" class="accent-indigo-500"> Round final payable</label></div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div><label class="input-label">Tax name</label><input type="text" id="tax-local-name" class="input-field" placeholder="Tourism Tax / Municipal Tax"></div>
+                  <div>
+                    <label class="input-label">Calculation type</label>
+                    <select id="tax-local-calculation-type" class="input-field" onchange="updateLocalTaxPreview()">
+                      <option value="fixed_per_room_per_day">Fixed amount per day (per room)</option>
+                      <option value="fixed_per_person_per_stay">Fixed amount per person (per stay)</option>
+                      <option value="per_person_per_night">Amount per person per night</option>
+                      <option value="fixed_per_room_per_night">Fixed amount per room per night</option>
+                      <option value="percent_of_room_tariff">Percentage of room tariff</option>
+                      <option value="fixed_per_booking">Fixed amount per booking</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="input-label" id="tax-local-amount-label">Tax amount (₹)</label>
+                    <input type="number" id="tax-local-amount" min="0" step="0.01" class="input-field" oninput="updateLocalTaxPreview()">
+                  </div>
+                  <div>
+                    <label class="input-label">Eligible guests (0 = all guests)</label>
+                    <input type="number" id="tax-local-max-guests" min="0" max="50" step="1" class="input-field" oninput="updateLocalTaxPreview()">
+                    <p class="text-[10px] text-slate-500 mt-1">Applies per room and never exceeds actual occupancy. Ignored for room-only calculations.</p>
+                  </div>
+                  <div class="md:col-span-2">
+                    <label class="input-label">Rounding</label>
+                    <select id="tax-local-rounding-mode" class="input-field" onchange="updateLocalTaxPreview()">
+                      <option value="round_final">Round final payable</option>
+                      <option value="round_individual">Round individual tax amount</option>
+                      <option value="none">No rounding</option>
+                    </select>
+                  </div>
                 </div>
-                <div class="grid grid-cols-2 gap-3">
-                  <div><label class="input-label">Local tax from (optional)</label><input type="date" id="tax-local-start" class="input-field"></div>
-                  <div><label class="input-label">Local tax until (optional)</label><input type="date" id="tax-local-end" class="input-field"></div>
-                </div>
-                <p class="text-[10px] text-slate-500">Charged once per eligible guest-night with an idempotent ledger reference. “Eligible guests” caps how many guests are charged per night (0 = every guest).</p>
+                <p class="text-[10px] text-slate-500">Local tax is separate from GST and never applies to restaurant or room-service orders. Posted once per chargeable night (or once per booking for per-stay/per-booking types) with an idempotent ledger reference.</p>
                 <p id="tax-local-preview" class="text-[11px] font-semibold text-teal-300"></p>
               </div>
               <div>
@@ -1756,6 +2079,59 @@
       </div>
       <form id="form-reservation" onsubmit="handleReservationSubmit(event)" class="space-y-3">
         <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="input-label">Booking Source</label>
+            <select id="res-booking-source" class="input-field" onchange="onBookingSourceChange()">
+              <option value="direct">Direct Booking</option>
+              <option value="makemytrip">MakeMyTrip</option>
+              <option value="goibibo">Goibibo</option>
+              <option value="booking_com">Booking.com</option>
+              <option value="agoda">Agoda</option>
+              <option value="expedia">Expedia</option>
+              <option value="other_ota">Other OTA</option>
+            </select>
+          </div>
+          <div><label class="input-label">Number of Rooms *</label><input type="number" id="res-room-count" value="1" min="1" max="50" class="input-field"></div>
+        </div>
+
+        <div id="res-ota-panel" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
+          <div class="text-[11px] font-black uppercase tracking-wider text-amber-300">OTA booking</div>
+          <div id="res-ota-platform-wrap" class="hidden">
+            <label class="input-label">OTA Platform Name *</label>
+            <input type="text" id="res-ota-platform-name" maxlength="120" class="input-field" placeholder="e.g. Yatra">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="input-label">OTA Booking Reference *</label><input type="text" id="res-ota-reference" maxlength="120" class="input-field" placeholder="MMT123456789"></div>
+            <div>
+              <label class="input-label">Payment</label>
+              <select id="res-ota-payment-status" class="input-field" onchange="onOtaPaymentStatusChange()">
+                <option value="paid_to_ota">Guest paid the OTA in full</option>
+                <option value="pay_at_hotel">Guest pays at the hotel</option>
+                <option value="partially_paid">Partially paid</option>
+                <option value="payment_pending">Payment pending</option>
+              </select>
+            </div>
+            <div id="res-ota-paid-wrap" class="hidden"><label class="input-label">Guest paid to OTA (₹)</label><input type="number" id="res-ota-paid-amount" min="0" step="0.01" value="0" class="input-field"></div>
+          </div>
+          <p id="res-ota-prepay-note" class="hidden text-[10px] leading-snug text-emerald-300">Guest has already paid this booking to the OTA. The hotel collects no money and no advance is required; the OTA settles the net amount later.</p>
+          <details id="res-ota-advanced" class="rounded-lg border border-slate-700 bg-slate-900/40 p-2">
+            <summary class="cursor-pointer text-[11px] font-bold text-slate-300">Advanced (optional): commission, OTA status, hotel receipt</summary>
+            <div class="mt-2 grid grid-cols-2 gap-2">
+              <div><label class="input-label">OTA Booking Status</label><select id="res-ota-booking-status" class="input-field"><option value="confirmed">Confirmed</option><option value="pending">Pending</option><option value="modified">Modified</option><option value="cancelled">Cancelled</option></select></div>
+              <div><label class="input-label">OTA Booking Date</label><input type="date" id="res-ota-booking-date" class="input-field"></div>
+              <div><label class="input-label">Received by Hotel (₹)</label><input type="number" id="res-hotel-received" min="0" step="0.01" value="0" class="input-field"></div>
+              <div><label class="input-label">Commission Type</label><select id="res-ota-commission-type" class="input-field"><option value="percentage">Percentage</option><option value="fixed">Fixed Amount</option></select></div>
+              <div><label class="input-label">Commission Rate / Amount</label><input type="number" id="res-ota-commission-rate" min="0" step="0.01" value="0" class="input-field"></div>
+              <div><label class="input-label">Hotel Collection Status</label><select id="res-hotel-collection-status" class="input-field"><option value="not_received">Not Received</option><option value="partially_received">Partially Received</option><option value="fully_received">Fully Received</option></select></div>
+              <div><label class="input-label">Payment Reference</label><input type="text" id="res-payment-reference" maxlength="120" class="input-field"></div>
+              <div><label class="input-label">Payment Date</label><input type="date" id="res-payment-date" class="input-field"></div>
+              <div><label class="input-label">Payment Method</label><select id="res-payment-method" class="input-field"><option value="">-</option><option value="cash">Cash</option><option value="card">Card</option><option value="upi">UPI</option><option value="bank_transfer">Bank Transfer</option></select></div>
+              <div class="col-span-2"><label class="input-label">OTA Booking Notes</label><textarea id="res-ota-notes" rows="2" maxlength="2000" class="input-field"></textarea></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
           <div><label class="input-label">Adults</label><input type="number" id="res-adults" value="1" min="1" class="input-field"></div>
           <div><label class="input-label">Children</label><input type="number" id="res-children" value="0" min="0" class="input-field"></div>
         </div>
@@ -1768,6 +2144,9 @@
             <label class="input-label">Guest Phone *</label>
             <input type="text" id="res-phone" required class="input-field">
           </div>
+          <div><label class="input-label">Email</label><input type="email" id="res-email" class="input-field"></div>
+          <div><label class="input-label">Country</label><input type="text" id="res-country" class="input-field" placeholder="India"></div>
+          <div class="col-span-2"><label class="input-label">Guest Address</label><input type="text" id="res-address" class="input-field"></div>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -1803,19 +2182,204 @@
             <label class="flex items-center gap-2"><input type="checkbox" id="res-auto-assign" class="accent-indigo-500"> Auto-assign best room</label>
           </div>
         </details>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div>
             <label class="input-label">Rate / Night (₹) *</label>
             <input type="number" id="res-rate" required class="input-field">
+          </div>
+          <div>
+            <label class="input-label">Additional Charges (₹)</label>
+            <input type="number" id="res-additional-charges" value="0" min="0" step="0.01" class="input-field">
+          </div>
+          <div>
+            <label class="input-label">Discount (₹)</label>
+            <input type="number" id="res-discount" value="0" min="0" step="0.01" class="input-field">
           </div>
           <div>
             <label class="input-label">Advance Deposit (₹)</label>
             <input type="number" id="res-deposit" value="0" class="input-field">
           </div>
         </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div><label class="input-label">Special Guest Instructions</label><textarea id="res-special-requests" rows="2" maxlength="1000" class="input-field" placeholder="Requests for the guest's stay"></textarea></div>
+          <div><label class="input-label">Internal Staff Notes</label><textarea id="res-internal-notes" rows="2" maxlength="2000" class="input-field" placeholder="Never shown to the guest"></textarea></div>
+        </div>
         <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
           <button type="button" onclick="closeModal('modal-reservation')" class="btn-secondary">Cancel</button>
           <button type="submit" class="btn-primary">Save Reservation</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: RAISE MAINTENANCE TICKET -->
+  <div id="modal-maintenance" class="modal-backdrop hidden">
+    <div class="modal-box max-w-lg">
+      <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
+        <div>
+          <h3 class="font-bold text-white text-base">🔧 Raise Maintenance Ticket</h3>
+          <p class="text-xs text-slate-400">Report a fault. A blocking issue takes the room out of sale until it is resolved.</p>
+        </div>
+        <button onclick="closeModal('modal-maintenance')" class="text-slate-500 hover:text-white">&times;</button>
+      </div>
+      <form id="form-maintenance" onsubmit="handleMaintenanceSubmit(event)" class="space-y-3">
+        <div>
+          <label class="input-label">Room</label>
+          <select id="maint-room" class="input-field"></select>
+        </div>
+        <div>
+          <label class="input-label">Issue title *</label>
+          <input type="text" id="maint-title" required maxlength="120" class="input-field" placeholder="e.g. Air conditioner not cooling">
+        </div>
+        <div>
+          <label class="input-label">Description</label>
+          <textarea id="maint-description" rows="3" maxlength="1000" class="input-field" placeholder="What is wrong, and anything the technician should know"></textarea>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="input-label">Category</label>
+            <select id="maint-category" class="input-field">
+              <option value="general">General</option>
+              <option value="electrical">Electrical</option>
+              <option value="plumbing">Plumbing</option>
+              <option value="hvac">HVAC / AC</option>
+              <option value="furniture">Furniture</option>
+              <option value="appliance">Appliance</option>
+            </select>
+          </div>
+          <div>
+            <label class="input-label">Priority</label>
+            <select id="maint-priority" class="input-field">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </div>
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-300">
+          <input type="checkbox" id="maint-blocks-room" class="accent-indigo-500" checked>
+          Take the room out of sale while this is open
+        </label>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+          <button type="button" onclick="closeModal('modal-maintenance')" class="btn-secondary">Cancel</button>
+          <button type="submit" class="btn-primary">Raise Ticket</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT OTA BOOKING -->
+  <div id="modal-ota-edit" class="modal-backdrop hidden">
+    <div class="modal-box max-w-2xl">
+      <div class="flex justify-between items-start mb-4 pb-2 border-b border-slate-800">
+        <div>
+          <h3 class="font-bold text-white text-base">✏️ Edit OTA Booking</h3>
+          <p class="text-xs text-slate-400 mt-1" id="ota-edit-booking"></p>
+        </div>
+        <button onclick="closeModal('modal-ota-edit')" class="text-slate-500 hover:text-white">&times;</button>
+      </div>
+      <form id="form-ota-edit" onsubmit="handleOtaEditSubmit(event)" class="space-y-3">
+        <input type="hidden" id="ota-edit-reservation-id">
+        <div id="ota-edit-error" class="hidden rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"></div>
+        <div class="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
+          <div class="text-[11px] font-black uppercase tracking-wider text-amber-300">OTA booking</div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="input-label">OTA Booking Reference *</label>
+              <input type="text" id="ota-edit-reference" maxlength="120" required class="input-field" placeholder="MMT123456789">
+            </div>
+            <div>
+              <label class="input-label">OTA Booking Status</label>
+              <select id="ota-edit-booking-status" class="input-field">
+                <option value="confirmed">Confirmed</option>
+                <option value="pending">Pending</option>
+                <option value="modified">Modified</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+            <div>
+              <label class="input-label">OTA Booking Date</label>
+              <input type="date" id="ota-edit-booking-date" class="input-field">
+            </div>
+            <div>
+              <label class="input-label">OTA Payment Status</label>
+              <select id="ota-edit-payment-status" class="input-field">
+                <option value="payment_pending">Payment Pending</option>
+                <option value="paid_to_ota">Paid to OTA</option>
+                <option value="pay_at_hotel">Pay at Hotel</option>
+                <option value="partially_paid">Partially Paid</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-700 bg-slate-800/40 p-3 space-y-2">
+          <div class="text-[11px] font-black uppercase tracking-wider text-slate-300">Payments &amp; commission</div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="input-label">Guest Paid to OTA (₹)</label>
+              <input type="number" id="ota-edit-paid-amount" min="0" step="0.01" value="0" class="input-field">
+            </div>
+            <div>
+              <label class="input-label">Received by Hotel (₹)</label>
+              <input type="number" id="ota-edit-hotel-received" min="0" step="0.01" value="0" class="input-field">
+            </div>
+            <div>
+              <label class="input-label">Commission Type</label>
+              <select id="ota-edit-commission-type" class="input-field" onchange="updateOtaEditPreview()">
+                <option value="percentage">Percentage</option>
+                <option value="fixed">Fixed Amount</option>
+              </select>
+            </div>
+            <div>
+              <label class="input-label" id="ota-edit-commission-label">Commission Rate (%)</label>
+              <input type="number" id="ota-edit-commission-rate" min="0" step="0.01" value="0" class="input-field" oninput="updateOtaEditPreview()">
+            </div>
+            <div>
+              <label class="input-label">Hotel Collection Status</label>
+              <select id="ota-edit-collection-status" class="input-field">
+                <option value="not_received">Not Received</option>
+                <option value="partially_received">Partially Received</option>
+                <option value="fully_received">Fully Received</option>
+              </select>
+            </div>
+            <div>
+              <label class="input-label">Payment Method</label>
+              <select id="ota-edit-payment-method" class="input-field">
+                <option value="">-</option>
+                <option value="cash">Cash</option>
+                <option value="card">Card</option>
+                <option value="upi">UPI</option>
+                <option value="bank_transfer">Bank Transfer</option>
+              </select>
+            </div>
+            <div>
+              <label class="input-label">Payment Reference</label>
+              <input type="text" id="ota-edit-payment-reference" maxlength="120" class="input-field">
+            </div>
+            <div>
+              <label class="input-label">Payment Date</label>
+              <input type="date" id="ota-edit-payment-date" class="input-field">
+            </div>
+          </div>
+          <div id="ota-edit-preview" class="text-[11px] text-slate-400"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="input-label">OTA Booking Notes</label>
+            <textarea id="ota-edit-notes" rows="2" maxlength="2000" class="input-field"></textarea>
+          </div>
+          <div>
+            <label class="input-label">Internal Notes</label>
+            <textarea id="ota-edit-internal-notes" rows="2" maxlength="2000" class="input-field"></textarea>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+          <button type="button" onclick="closeModal('modal-ota-edit')" class="btn-secondary">Cancel</button>
+          <button type="submit" id="ota-edit-save" class="btn-primary">Save OTA Changes</button>
         </div>
       </form>
     </div>
@@ -2296,8 +2860,9 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.2.1bl"></script>
-  <script src="p0-ui.js?v=1.2.1bi"></script>
+  <script src="app.js?v=1.2.2-dns"></script>
+  <script src="connection-monitor.js?v=1.2.2-dns"></script>
+  <script src="p0-ui.js?v=1.2.2-qr"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
@@ -2418,9 +2983,9 @@
     </div>
   </div>
 
-  <script src="admin-ui.js?v=1.2.1bk"></script>
-  <script src="roomqr-ui.js?v=1.2.1b"></script>
-  <script src="inventory-ui.js?v=1.2.1b"></script>
-  <script src="allocation-ui.js?v=1.2.1b"></script>
+  <script src="admin-ui.js?v=1.2.2-dns"></script>
+  <script src="roomqr-ui.js?v=1.2.2-dns"></script>
+  <script src="inventory-ui.js?v=1.2.2-dns"></script>
+  <script src="allocation-ui.js?v=1.2.2-dns"></script>
 </body>
 </html>

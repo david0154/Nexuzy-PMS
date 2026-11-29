@@ -1,7 +1,16 @@
 // Nexuzy PMS — Room QR management, printable posters and tax/guest settings.
 // Loaded after app.js.
 
-let roomQrState = { rooms: [], selected: new Set(), data: null, posterRoom: null };
+let roomQrState = { rooms: [], selected: new Set(), data: null, posterRoom: null, address: '' };
+
+function qrAddressQuery(prefix = '?') {
+  return roomQrState.address ? `${prefix}address=${encodeURIComponent(roomQrState.address)}` : '';
+}
+
+function setRoomQrAddress(value) {
+  roomQrState.address = String(value || '');
+  loadRoomQrManagement();
+}
 
 function qrMoney(value) {
   return `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -74,18 +83,43 @@ async function suggestGuestLanUrl() {
 function updateLocalTaxPreview() {
   const preview = document.getElementById('tax-local-preview');
   if (!preview) return;
-  const amount = Number((document.getElementById('tax-local-amount') || {}).value || 0);
+  const amountEl = document.getElementById('tax-local-amount');
+  const amount = Number((amountEl || {}).value || 0);
   const cap = Number((document.getElementById('tax-local-max-guests') || {}).value || 0);
-  const guests = cap > 0 ? cap : 3;
+  const type = (document.getElementById('tax-local-calculation-type') || {}).value || 'per_person_per_night';
+  const labelEl = document.getElementById('tax-local-amount-label');
+  if (labelEl) labelEl.textContent = type === 'percent_of_room_tariff' ? 'Tax percentage (%)' : 'Tax amount (₹)';
+  if (amountEl) amountEl.max = type === 'percent_of_room_tariff' ? 100 : 100000;
+
+  // Example: 2 rooms, 4 guests staying (2 eligible per room), 3 nights and a
+  // taxable room tariff of ₹10,000.
+  const rooms = 2;
+  const actualGuests = 4;
+  const nights = 3;
+  const eligible = cap > 0 ? Math.min(actualGuests, cap * rooms) : actualGuests;
+  const tariff = 10000;
+  let total = 0;
+  if (type === 'fixed_per_room_per_day' || type === 'fixed_per_room_per_night') total = amount * rooms * nights;
+  else if (type === 'fixed_per_person_per_stay') total = amount * eligible;
+  else if (type === 'per_person_per_night') total = amount * eligible * nights;
+  else if (type === 'percent_of_room_tariff') total = (tariff * amount) / 100;
+  else total = amount;
+
+  const rounding = (document.getElementById('tax-local-rounding-mode') || {}).value;
+  const rounded = rounding === 'round_individual' ? Math.round(total) : Math.round(total * 100) / 100;
   preview.textContent = amount > 0
-    ? `Example: ₹${amount} × ${guests} guest${guests === 1 ? '' : 's'} × 3 nights = ₹${(amount * guests * 3).toLocaleString('en-IN')}`
-    : 'Enter an amount per guest per night to see the calculation.';
+    ? `Example (2 rooms, ${eligible} eligible guest(s), 3 nights, ₹${tariff.toLocaleString('en-IN')} tariff): ₹${rounded.toLocaleString('en-IN')}`
+    : 'Enter a tax amount to see the calculation.';
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   ['tax-local-amount', 'tax-local-max-guests'].forEach(id => {
     const field = document.getElementById(id);
     if (field) field.addEventListener('input', updateLocalTaxPreview);
+  });
+  ['tax-local-calculation-type', 'tax-local-rounding-mode'].forEach(id => {
+    const field = document.getElementById(id);
+    if (field) field.addEventListener('change', updateLocalTaxPreview);
   });
   updateLocalTaxPreview();
 });
@@ -95,7 +129,7 @@ async function loadRoomQrManagement() {
   if (!tbody) return;
   tbody.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-center text-slate-500 text-xs">Loading room QR codes…</td></tr>';
   try {
-    const data = await api('/room-qr');
+    const data = await api(`/room-qr${qrAddressQuery()}`);
     roomQrState.data = data;
     roomQrState.rooms = data.rooms || [];
     roomQrState.selected = new Set();
@@ -124,6 +158,14 @@ async function loadRoomQrManagement() {
     }
     const baseLabel = document.getElementById('roomqr-base-url');
     if (baseLabel) baseLabel.textContent = data.portal_base_url || 'Not configured';
+
+    const addressSelect = document.getElementById('roomqr-address');
+    if (addressSelect) {
+      const choices = data.addresses || [];
+      addressSelect.innerHTML = '<option value="">Detected network</option>' + choices.map(item =>
+        `<option value="${qrEscape(item.address)}" ${item.address === (roomQrState.address || data.primary_address) ? 'selected' : ''}>${qrEscape(item.guest_url)} (${qrEscape(item.interface || 'LAN')}${item.has_gateway === false ? ' · no gateway' : ''})</option>`
+      ).join('');
+    }
 
     const floorSelect = document.getElementById('roomqr-floor-filter');
     const buildingSelect = document.getElementById('roomqr-building-filter');
@@ -261,7 +303,7 @@ async function regenerateRoomQr(roomId, roomNumber) {
 
 async function downloadRoomQr(roomId, format) {
   try {
-    const response = await qrAuthFetch(`/room-qr/${roomId}/poster?format=${format}`);
+    const response = await qrAuthFetch(`/room-qr/${roomId}/poster?format=${format}${qrAddressQuery('&')}`);
     const blob = await response.blob();
     const room = roomQrState.rooms.find(r => r.room_id === roomId);
     const name = `room-${room ? room.room_number : roomId}-qr.${format === 'png' ? 'png' : 'pdf'}`;
@@ -275,7 +317,7 @@ async function downloadSelectedRoomQr() {
   try {
     const response = await qrAuthFetch('/room-qr/posters/pdf', {
       method: 'POST',
-      body: JSON.stringify({ room_ids: ids })
+      body: JSON.stringify({ room_ids: ids, address: roomQrState.address || null })
     });
     const blob = await response.blob();
     saveBlob(blob, 'nexuzy-room-qr-posters.pdf');
@@ -288,7 +330,7 @@ async function printSelectedRoomQr() {
   try {
     const response = await qrAuthFetch('/room-qr/posters/pdf', {
       method: 'POST',
-      body: JSON.stringify({ room_ids: ids })
+      body: JSON.stringify({ room_ids: ids, address: roomQrState.address || null })
     });
     openBlobForPrint(await response.blob());
   } catch (err) { alert(err.message); }
@@ -302,7 +344,7 @@ async function previewRoomQr(roomId) {
     const img = document.getElementById('qr-poster-img');
     const link = document.getElementById('qr-portal-link');
     const meta = document.getElementById('qr-poster-meta');
-    const response = await qrAuthFetch(`/room-qr/${roomId}/poster?format=png`);
+    const response = await qrAuthFetch(`/room-qr/${roomId}/poster?format=png${qrAddressQuery('&')}`);
     const blob = await response.blob();
     if (img) img.src = URL.createObjectURL(blob);
     if (link) {
@@ -358,9 +400,10 @@ function populateTaxSettings(property) {
   setValue('tax-local-name', p.local_tax_name || 'Local Tax');
   setValue('tax-local-amount', p.local_tax_amount ?? 0);
   setValue('tax-local-max-guests', p.local_tax_max_guests ?? 0);
-  setValue('tax-local-start', p.local_tax_start_date || '');
-  setValue('tax-local-end', p.local_tax_end_date || '');
-  setChecked('tax-rounding-enabled', p.rounding_enabled);
+  setValue('tax-local-calculation-type', p.local_tax_calculation_type || 'per_person_per_night');
+  setValue('tax-local-rounding-mode', p.local_tax_rounding_mode
+    || (Number(p.rounding_enabled) === 1 ? 'round_final' : 'none'));
+  updateLocalTaxPreview();
   setChecked('guest-room-qr-enabled', p.room_qr_enabled);
   setChecked('guest-portal-enabled', p.guest_portal_enabled);
   setChecked('guest-order-enabled', p.guest_order_enabled);
@@ -441,9 +484,8 @@ async function handleSaveTaxConfig(event) {
     local_tax_name: value('tax-local-name'),
     local_tax_amount: Number(value('tax-local-amount') || 0),
     local_tax_max_guests: Number(value('tax-local-max-guests') || 0),
-    local_tax_start_date: value('tax-local-start') || null,
-    local_tax_end_date: value('tax-local-end') || null,
-    rounding_enabled: checked('tax-rounding-enabled'),
+    local_tax_calculation_type: value('tax-local-calculation-type'),
+    local_tax_rounding_mode: value('tax-local-rounding-mode'),
     room_qr_enabled: checked('guest-room-qr-enabled'),
     guest_portal_enabled: checked('guest-portal-enabled'),
     guest_order_enabled: checked('guest-order-enabled'),

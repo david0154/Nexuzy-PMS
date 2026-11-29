@@ -6,18 +6,62 @@
 // rebind the listener without restarting the process.
 
 const os = require('os');
+const fs = require('fs');
+const path = require('path');
 const http = require('http');
 const dgram = require('dgram');
 const { execFile } = require('child_process');
 const db = require('../../config/database');
 
-const DEFAULT_PORT = Number(process.env.PORT) || 5000;
+const DEFAULT_PORT = Number(process.env.PORT) || 5056;
 const DEFAULT_CONFIG = {
   enabled: false,
   port: DEFAULT_PORT,
+  staff_port: DEFAULT_PORT,
+  guest_port: 3030,
+  staff_hostname: 'pms.hotel.nexuzy',
+  guest_hostname: 'guest.hotel.nexuzy',
+  local_domain: 'hotel.nexuzy',
+  server_ip: '',
+  dns_server_ip: '',
+  // The adapter (Wi-Fi or Ethernet) the hotel chose for staff and guest URLs.
+  // An empty value means "pick the best private adapter automatically".
+  preferred_interface: '',
+  automatic_health_check: true,
+  monitoring_interval_seconds: 30,
   https_enabled: false,
   allow_http_demo: true
 };
+
+let guestRuntime = { running: false, port: null, error: null };
+
+function setGuestRuntime(info) {
+  guestRuntime = { running: false, port: null, error: null, ...info };
+}
+
+function normalizeHostname(value, fallback) {
+  const text = String(value || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  return text || fallback;
+}
+
+// Stored configs from earlier releases only have `port`. Normalize them once so
+// every caller sees the same staff/guest hostnames and ports.
+function normalizeConfig(config) {
+  const raw = config || {};
+  const next = { ...DEFAULT_CONFIG, ...raw };
+  // An old saved config has only `port`; an explicit staff_port always wins.
+  const staffSource = raw.staff_port !== undefined ? raw.staff_port : (raw.port !== undefined ? raw.port : DEFAULT_PORT);
+  const staffPort = Number(staffSource) || DEFAULT_PORT;
+  next.staff_port = staffPort;
+  next.port = staffPort;
+  next.guest_port = Number(next.guest_port) || 3030;
+  next.staff_hostname = normalizeHostname(next.staff_hostname, DEFAULT_CONFIG.staff_hostname);
+  next.guest_hostname = normalizeHostname(next.guest_hostname, DEFAULT_CONFIG.guest_hostname);
+  next.local_domain = normalizeHostname(next.local_domain, DEFAULT_CONFIG.local_domain);
+  next.preferred_interface = String(next.preferred_interface || '').trim();
+  next.monitoring_interval_seconds = Math.min(600, Math.max(5, Number(next.monitoring_interval_seconds) || 30));
+  return next;
+}
 
 let server = null;
 let currentPort = null;
@@ -44,6 +88,9 @@ function isPrivateIp(ip) {
   if (/^192\.168\./.test(value)) return true;
   if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(value)) return true;
   if (/^169\.254\./.test(value)) return true; // link-local
+  // Carrier-grade NAT (100.64.0.0/10). Some ISP routers and phone hotspots
+  // hand out these addresses on the LAN; they are not public internet.
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(value)) return true;
   if (/^f[cd][0-9a-f]{2}:/i.test(value)) return true; // unique local IPv6
   if (/^fe80:/i.test(value)) return true; // IPv6 link-local
   return false;
@@ -78,7 +125,9 @@ function lanAddresses() {
 // Finds the address Windows/Linux would use for the default route. This avoids
 // advertising an unrelated Ethernet adapter when the staff devices are on Wi-Fi.
 function primaryLanAddress() {
-  if (cachedPrimaryAddress && Date.now() - cachedPrimaryAt < 30000) return Promise.resolve(cachedPrimaryAddress);
+  // Re-detect often so switching routers or adapters does not keep advertising
+  // an address that no longer belongs to this computer.
+  if (cachedPrimaryAddress && Date.now() - cachedPrimaryAt < 8000) return Promise.resolve(cachedPrimaryAddress);
   return new Promise((resolve) => {
     const socket = dgram.createSocket('udp4');
     let settled = false;
@@ -98,6 +147,35 @@ function primaryLanAddress() {
   });
 }
 
+// Which adapters own a default route. An "Unidentified network", a spare switch
+// port or a leftover static address has an IP but no gateway: phones attached to
+// it can never reach this computer, so it must not win over the live LAN.
+let cachedGateways = null;
+let cachedGatewaysAt = 0;
+
+function defaultGatewayAliases() {
+  if (cachedGateways !== null && Date.now() - cachedGatewaysAt < 15000) return Promise.resolve(cachedGateways);
+  return new Promise((resolve) => {
+    const finish = (aliases) => {
+      cachedGateways = aliases;
+      cachedGatewaysAt = Date.now();
+      resolve(aliases);
+    };
+    if (process.platform !== 'win32') return finish(null);
+    execFile(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command',
+        "Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | ForEach-Object { $_.InterfaceAlias }"],
+      { timeout: 4000, windowsHide: true },
+      (err, stdout) => {
+        if (err) return finish(null);
+        const aliases = String(stdout || '').split(/\r?\n/).map(line => line.trim().toLowerCase()).filter(Boolean);
+        finish(aliases.length ? new Set(aliases) : null);
+      }
+    );
+  });
+}
+
 async function getConfig(force = false) {
   const now = Date.now();
   if (!force && cachedConfig && now - cacheAt < 3000) return cachedConfig;
@@ -108,13 +186,13 @@ async function getConfig(force = false) {
   } catch (err) {
     // Settings table unavailable during very early startup: fall back to defaults.
   }
-  cachedConfig = config;
+  cachedConfig = normalizeConfig(config);
   cacheAt = now;
-  return config;
+  return cachedConfig;
 }
 
 async function saveConfig(updates) {
-  const config = { ...(await getConfig(true)), ...updates };
+  const config = normalizeConfig({ ...(await getConfig(true)), ...updates });
   await db.run(
     `INSERT OR REPLACE INTO system_settings (setting_key, setting_value, updated_at)
      VALUES ('lan_config', ?, CURRENT_TIMESTAMP)`,
@@ -125,11 +203,12 @@ async function saveConfig(updates) {
   return config;
 }
 
-function listen(app, port) {
+function bindServer(app, port, host) {
   return new Promise((resolve, reject) => {
     const candidate = http.createServer(app);
     const onError = (err) => {
       candidate.removeListener('listening', onListening);
+      try { candidate.close(); } catch (closeErr) { /* never started */ }
       reject(err);
     };
     const onListening = () => {
@@ -138,8 +217,20 @@ function listen(app, port) {
     };
     candidate.once('error', onError);
     candidate.once('listening', onListening);
-    candidate.listen(port, '0.0.0.0');
+    if (host) candidate.listen(port, host);
+    else candidate.listen(port);
   });
+}
+
+// Bind dual-stack where the operating system supports it so an IPv6-only router
+// still reaches the app. Fall back to IPv4 when IPv6 is unavailable.
+async function listen(app, port) {
+  try {
+    return await bindServer(app, port, '::');
+  } catch (err) {
+    if (!['EAFNOSUPPORT', 'EADDRNOTAVAIL', 'ERR_INVALID_ARG_VALUE', 'EINVAL'].includes(err.code)) throw err;
+    return bindServer(app, port, '0.0.0.0');
+  }
 }
 
 function closeServer(target) {
@@ -156,7 +247,7 @@ function closeServer(target) {
 
 async function start(app, portOverride) {
   const config = await getConfig(true);
-  const port = Number(portOverride || config.port || DEFAULT_PORT);
+  const port = Number(portOverride || config.staff_port || config.port || DEFAULT_PORT);
   server = await listen(app, port);
   currentPort = port;
   return { port, addresses: lanAddresses() };
@@ -199,15 +290,50 @@ async function status() {
   const config = await getConfig();
   const hostname = os.hostname();
   const addresses = lanAddresses();
-  const port = currentPort || config.port || DEFAULT_PORT;
+  const port = currentPort || config.staff_port || config.port || DEFAULT_PORT;
+  // The guest portal is a separate listener. Advertising its address with the
+  // staff port sends guests to a port that serves no room page at all.
+  const guestPort = (guestRuntime.running && Number(guestRuntime.port)) || Number(config.guest_port) || 3030;
   const routeAddress = await primaryLanAddress();
-  const routed = addresses.find(a => a.address === routeAddress && a.score >= 0);
-  const primary = routed || addresses.find(a => a.score >= 0) || addresses[0] || null;
+  const gateways = await defaultGatewayAliases();
+  // An adapter can hold a private address and still be unreachable: Windows
+  // calls it "Unidentified network" when it has no gateway/DHCP, and a spare
+  // Ethernet port or a stale static address does the same. Mark each adapter so
+  // a dead network never becomes the staff URL or the printed room QR.
+  for (const item of addresses) {
+    item.has_gateway = gateways ? gateways.has(String(item.interface || '').toLowerCase()) : true;
+  }
+  const routed = addresses.find(a => a.address === routeAddress && a.score >= 0 && a.has_gateway);
+  // Prefer the address the administrator already pointed the router/DNS at, so
+  // hostnames, QR codes and the LAN URL all describe one and the same network.
+  // A laptop with Wi-Fi and a USB tether otherwise advertises the wrong subnet.
+  const configuredAddresses = [config.server_ip, config.dns_server_ip]
+    .map(value => String(value || '').trim())
+    .filter(Boolean);
+  const configuredPrimary = addresses.find(a => configuredAddresses.includes(a.address) && a.has_gateway);
+  // An explicitly chosen Wi-Fi/Ethernet adapter wins when it is a live network;
+  // a saved choice on a network with no gateway is ignored and reported, so the
+  // hotel is never stuck on a dead adapter after a cable or router change.
+  const preferredAdapter = addresses.find(a => config.preferred_interface && a.interface === config.preferred_interface);
+  const usablePreferred = preferredAdapter && preferredAdapter.has_gateway ? preferredAdapter : null;
+  const primary = usablePreferred
+    || routed
+    || addresses.find(a => a.has_gateway && a.score >= 0)
+    || configuredPrimary
+    || preferredAdapter
+    || addresses[0]
+    || null;
+  const subnets = [...new Set(addresses.map(a => a.address.split('.').slice(0, 3).join('.')))];
   const url = primary ? `http://${primary.address}:${port}` : `http://localhost:${port}`;
   const lanUrls = addresses.map(a => ({
     interface: a.interface,
     address: a.address,
     url: `http://${a.address}:${port}`
+  }));
+  const guestLanUrls = addresses.map(a => ({
+    interface: a.interface,
+    address: a.address,
+    url: `http://${a.address}:${guestPort}`
   }));
 
   let activeSessions = 0;
@@ -219,13 +345,48 @@ async function status() {
   return {
     enabled: Boolean(config.enabled),
     port,
-    bind_address: '0.0.0.0',
-    configured_port: config.port,
+    staff_port: port,
+    guest_port: config.guest_port,
+    staff_hostname: config.staff_hostname,
+    guest_hostname: config.guest_hostname,
+    local_domain: config.local_domain,
+    // Report an address this computer owns even when the saved one is stale
+    // (a changed DHCP lease must not leave a dead URL in the panel).
+    server_ip: primary ? primary.address : '',
+    dns_server_ip: addresses.some(a => a.address === config.dns_server_ip)
+      ? config.dns_server_ip
+      : (primary ? primary.address : ''),
+    configured_server_ip: config.server_ip || '',
+    preferred_interface: config.preferred_interface || '',
+    staff_url: `http://${config.staff_hostname}:${port}`,
+    staff_lan_url: primary ? `http://${primary.address}:${port}` : null,
+    guest_url: guestRuntime.running ? `http://${config.guest_hostname}:${guestPort}` : null,
+    guest_ip_url: primary ? `http://${primary.address}:${guestPort}` : null,
+    guest_port_live: guestPort,
+    guest_running: Boolean(guestRuntime.running),
+    guest_service: guestRuntime,
+    automatic_health_check: Boolean(config.automatic_health_check),
+    monitoring_interval_seconds: config.monitoring_interval_seconds,
+    bind_address: '0.0.0.0 / ::',
+    configured_port: config.staff_port,
     host_name: hostname,
+    primary_address: primary ? primary.address : null,
+    subnets,
     addresses,
     lan_urls: lanUrls,
     lan_url: url,
-    guest_lan_url: primary ? `http://${primary.address}:${port}` : null,
+    guest_lan_url: primary ? `http://${primary.address}:${guestPort}` : null,
+    guest_lan_urls: guestLanUrls,
+    // One row per adapter: a hotel computer on two private networks must offer
+    // a QR/URL for the network each phone is actually connected to.
+    connect_urls: addresses.map(a => ({
+      interface: a.interface,
+      address: a.address,
+      has_gateway: a.has_gateway !== false,
+      staff_url: `http://${a.address}:${port}`,
+      guest_url: `http://${a.address}:${guestPort}`
+    })),
+    hostname_note: 'The hotel.nexuzy names resolve only on devices that use this computer as their DNS server. Phones on the normal router DNS must use the IP URL above.',
     local_url: `http://localhost:${port}`,
     security_mode: config.https_enabled ? 'https_requested' : 'http_demo',
     https_enabled: Boolean(config.https_enabled),
@@ -237,6 +398,12 @@ async function status() {
         : []),
       ...(config.enabled
         ? ['Do not forward this port from your router. Nexuzy PMS must stay on the private network.']
+        : []),
+      ...(preferredAdapter && !preferredAdapter.has_gateway
+        ? [`${preferredAdapter.interface} (${preferredAdapter.address}) has no gateway, so it looks like an isolated or unidentified network. Staff and guest QR codes use ${primary ? `${primary.interface} (${primary.address})` : 'the detected network'} instead.`]
+        : []),
+      ...(subnets.length > 1
+        ? [`This computer is on ${subnets.length} private networks (${subnets.join(', ')}). Phones must be on the same network as ${primary ? primary.address : 'the advertised address'}; the staff/guest QR panels let you pick either one.`]
         : [])
     ],
     notes: [
@@ -261,25 +428,107 @@ function httpProbe(url, timeoutMs = 1800) {
   });
 }
 
-function firewallStatus() {
-  if (process.platform !== 'win32') {
-    return Promise.resolve({ supported: false, present: null, note: 'Windows firewall check applies only to Windows hosts.' });
-  }
+function normalizeProgram(value) {
+  return String(value || '').trim().replace(/\//g, '\\').toLowerCase();
+}
+
+// Every enabled inbound allow rule: which program it opens and which ports. A
+// rule that points at a different node.exe (for example the system Node.js
+// install) does NOT open the bundled runtime this app runs, which is the most
+// common reason phones cannot connect while the same URL works locally.
+function inboundAllowRules(execPath) {
+  if (process.platform !== 'win32') return Promise.resolve(null);
+  const quote = value => `'${String(value).replace(/'/g, "''")}'`;
+  const command = [
+    `$p = ${quote(execPath)};`,
+    '$rules = @();',
+    '$rules += Get-NetFirewallApplicationFilter -Program $p -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue;',
+    "$rules += Get-NetFirewallRule -DisplayName 'Nexuzy PMS LAN*' -ErrorAction SilentlyContinue;",
+    '$rules | Sort-Object InstanceID -Unique | ForEach-Object {',
+    '  if ($_.Direction -ne "Inbound" -or $_.Enabled -ne "True" -or $_.Action -ne "Allow") { return }',
+    '  $app = ($_ | Get-NetFirewallApplicationFilter).Program;',
+    '  $port = ($_ | Get-NetFirewallPortFilter).LocalPort;',
+    "  $_.DisplayName + '|' + $app + '|' + $_.Profile + '|' + $port }",
+  ].join(' ');
   return new Promise((resolve) => {
-    execFile(
-      'netsh',
-      ['advfirewall', 'firewall', 'show', 'rule', 'name=Nexuzy PMS LAN (Node.js)'],
-      { timeout: 5000, windowsHide: true },
-      (err, stdout) => {
-        const output = String(stdout || '');
-        if (err) {
-          resolve({ supported: true, present: false, note: 'No firewall rule found. Run enable-lan-firewall.bat as administrator.' });
-          return;
-        }
-        const enabled = /Enabled:\s*Yes/i.test(output) || /已启用:\s*是/i.test(output);
-        resolve({ supported: true, present: true, enabled, note: enabled ? 'Windows Firewall allows the Node.js process; the PMS still rejects public IP clients.' : 'Firewall rule exists but is disabled.' });
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { timeout: 9000, windowsHide: true }, (err, stdout) => {
+      if (err) return resolve(null);
+      const rules = String(stdout || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map((line) => {
+        const [displayName, program, profile, port] = line.split('|');
+        return { displayName, program: program || '', profile: profile || '', port: port || '' };
+      });
+      resolve(rules);
+    });
+  });
+}
+
+async function firewallStatus(ports = []) {
+  if (process.platform !== 'win32') {
+    return { supported: false, present: null, covers_app: null, note: 'Windows firewall check applies only to Windows hosts.' };
+  }
+  const rules = await inboundAllowRules(process.execPath);
+  if (!rules) {
+    return {
+      supported: true,
+      present: null,
+      covers_app: null,
+      enabled: null,
+      needs_repair: null,
+      exec_path: process.execPath,
+      note: 'Windows Firewall rules could not be read. Run enable-lan-firewall.bat as Administrator once.'
+    };
+  }
+  const execPath = normalizeProgram(process.execPath);
+  const wantedPorts = [...new Set(ports.map(Number).filter(p => Number.isInteger(p) && p > 0))];
+  const apps = rules.map(rule => normalizeProgram(rule.program)).filter(Boolean);
+  const programRule = rules.find(rule => normalizeProgram(rule.program) === execPath);
+  const anyProgramRule = rules.find((rule) => {
+    const program = normalizeProgram(rule.program);
+    if (program !== '*' && program !== 'any') return false;
+    if (!wantedPorts.length) return true;
+    const covered = String(rule.port || '').split(',').map(value => value.trim());
+    return covered.includes('Any') || wantedPorts.every(port => covered.includes(String(port)));
+  });
+  const covering = programRule || anyProgramRule || null;
+  return {
+    supported: true,
+    present: Boolean(programRule) || apps.some(Boolean),
+    enabled: Boolean(covering),
+    covers_app: Boolean(covering),
+    exec_path: process.execPath,
+    rule_name: covering ? covering.displayName : null,
+    programs: [...new Set(apps)].slice(0, 20),
+    needs_repair: !covering,
+    note: covering
+      ? `Windows Firewall already allows ${covering.displayName === 'Nexuzy PMS LAN (Node.js)' ? 'the running node.exe' : covering.displayName} inbound; the PMS still rejects public IP clients.`
+      : 'Windows Firewall has no inbound rule for the node.exe this PMS is running. Phones are blocked even on the right Wi-Fi; run the one-click repair (Administrator prompt) or enable-lan-firewall.bat.'
+  };
+}
+
+// Runs the bundled firewall script with a normal UAC prompt. The script rebuilds
+// the rule against the node.exe that is actually serving this PMS.
+function repairFirewall() {
+  if (process.platform !== 'win32') {
+    return Promise.reject(new Error('Windows firewall repair applies only to Windows hosts.'));
+  }
+  const script = path.join(__dirname, '..', '..', '..', 'scripts', 'enable-lan-firewall.ps1');
+  if (!fs.existsSync(script)) {
+    return Promise.reject(new Error('The firewall script was not found. Reinstall Nexuzy PMS or run enable-lan-firewall.bat as Administrator.'));
+  }
+  const quote = value => `'${String(value).replace(/'/g, "''")}'`;
+  const command = `Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',${quote(script)}`;
+  return new Promise((resolve, reject) => {
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { timeout: 20000, windowsHide: true }, (err) => {
+      if (err) {
+        reject(new Error(`Windows did not start the firewall repair. Approve the Administrator prompt and try again. (${err.message})`));
+        return;
       }
-    );
+      resolve({
+        started: true,
+        script,
+        message: 'Approve the Windows Administrator prompt that just opened. The rule is rebuilt for the node.exe this PMS runs; reload Settings afterwards.'
+      });
+    });
   });
 }
 
@@ -302,7 +551,21 @@ async function diagnostics() {
   const current = await status();
   const localProbe = await httpProbe(`${current.local_url}/api/health`);
   const lanProbe = current.addresses.length ? await httpProbe(`${current.lan_url}/api/health`) : { ok: false, error: 'NO_PRIVATE_ADDRESS' };
-  const firewall = await firewallStatus();
+  const guestProbe = current.guest_service && current.guest_service.running
+    ? await httpProbe(`http://127.0.0.1:${current.guest_service.port}/`)
+    : { ok: false, error: 'GUEST_SERVICE_NOT_RUNNING' };
+  const dns = require('dns').promises;
+  let staffHost = { ok: false, addresses: [], error: null };
+  let guestHost = { ok: false, addresses: [], error: null };
+  try {
+    staffHost.addresses = await dns.resolve4(current.staff_hostname);
+    staffHost.ok = staffHost.addresses.length > 0;
+  } catch (err) { staffHost.error = err.code || err.message; }
+  try {
+    guestHost.addresses = await dns.resolve4(current.guest_hostname);
+    guestHost.ok = guestHost.addresses.length > 0;
+  } catch (err) { guestHost.error = err.code || err.message; }
+  const firewall = await firewallStatus([current.staff_port, current.guest_port_live]);
   const profiles = await networkProfiles();
 
   return {
@@ -310,7 +573,8 @@ async function diagnostics() {
     firewall,
     network_profiles: profiles,
     firewall_script: process.platform === 'win32' ? 'enable-lan-firewall.bat' : null,
-    probes: { local: localProbe, lan_url: lanProbe },
+    hostnames: { staff: staffHost, guest: guestHost },
+    probes: { local: localProbe, lan_url: lanProbe, guest: guestProbe },
     checks: [
       {
         key: 'enabled',
@@ -335,6 +599,24 @@ async function diagnostics() {
         ok: lanProbe.ok && lanProbe.status !== 403,
         label: 'The LAN URL reaches the PMS server',
         detail: lanProbe.ok ? `HTTP ${lanProbe.status}` : `Failed: ${lanProbe.error || 'unknown error'} (enable LAN sharing first)`
+      },
+      {
+        key: 'guest_port',
+        ok: guestProbe.ok,
+        label: 'The guest portal is responding',
+        detail: guestProbe.ok ? `HTTP ${guestProbe.status} on port ${current.guest_service.port}` : `Failed: ${guestProbe.error || 'unknown error'}`
+      },
+      {
+        key: 'staff_hostname',
+        ok: staffHost.ok,
+        label: `${current.staff_hostname} resolves`,
+        detail: staffHost.ok ? staffHost.addresses.join(', ') : `DNS did not resolve it (${staffHost.error}). Configure local DNS or use the LAN IP URL.`
+      },
+      {
+        key: 'guest_hostname',
+        ok: guestHost.ok,
+        label: `${current.guest_hostname} resolves`,
+        detail: guestHost.ok ? guestHost.addresses.join(', ') : `DNS did not resolve it (${guestHost.error}). Configure local DNS or use the LAN IP URL.`
       },
       {
         key: 'firewall',
@@ -362,9 +644,15 @@ function lanGuard(req, res, next) {
   // The guest room portal is intentionally reachable from a guest phone on
   // the private network even when staff LAN sign-in is switched off. The QR
   // identifies one room and the portal still enforces an active stay.
-  if (String(req.path || '').startsWith('/guest-room') || String(req.path || '').startsWith('/api/v1/guest-room')) {
-    return next();
-  }
+  const guestPath = String(req.path || '');
+  const guestOnly =
+    guestPath === '/guest-room.html' ||
+    guestPath.startsWith('/room/') ||
+    guestPath.startsWith('/api/v1/guest-room') ||
+    guestPath === '/logo.png' ||
+    guestPath === '/favicon.ico' ||
+    guestPath.startsWith('/uploads/');
+  if (guestOnly) return next();
 
   getConfig()
     .then(config => {
@@ -381,6 +669,8 @@ function lanGuard(req, res, next) {
 
 module.exports = {
   DEFAULT_PORT,
+  setGuestRuntime,
+  normalizeConfig,
   isLoopback,
   isPrivateIp,
   lanAddresses,
@@ -391,6 +681,8 @@ module.exports = {
   restartOnPort,
   status,
   diagnostics,
+  firewallStatus,
+  repairFirewall,
   lanGuard,
   closeServer,
   stop

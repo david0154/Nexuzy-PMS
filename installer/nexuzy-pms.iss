@@ -24,7 +24,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 LicenseFile={{LICENSE}}
 OutputDir={{OUTPUT_DIR}}
-OutputBaseFilename=Nexuzy-PMS-Setup-{#MyAppVersion}
+OutputBaseFilename=Nexuzy-PMS-Setup-{#MyAppVersion}{{SETUP_SUFFIX}}
 SetupIconFile={{ICON}}
 UninstallDisplayIcon={app}\nexuzy.ico
 ; lzma2/max decompresses in far less memory than ultra64, so setup also
@@ -54,23 +54,59 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
+Name: "autostart"; Description: "Start Nexuzy PMS (and its built-in DNS server) when Windows starts"; GroupDescription: "Startup:"; Flags: checkedonce
 
 [Files]
 ; data\, uploads, backups and .env are never part of the payload, so upgrades
 ; leave the hotel's database and uploaded logos untouched.
 Source: "{{PAYLOAD}}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; Remove the previous version's program files before copying the new ones. Inno
+; only overwrites files that exist in both versions, so without this an upgrade
+; leaves renamed or deleted source files behind (the "old code still on disk"
+; report). Hotel data, uploads, backups and .env live outside these folders.
+Type: filesandordirs; Name: "{app}\server"
+Type: filesandordirs; Name: "{app}\public"
+Type: filesandordirs; Name: "{app}\docs"
+Type: filesandordirs; Name: "{app}\scripts"
+Type: filesandordirs; Name: "{app}\node"
+Type: filesandordirs; Name: "{app}\node_modules"
+Type: files; Name: "{app}\package.json"
+Type: files; Name: "{app}\package-lock.json"
+Type: files; Name: "{app}\Nexuzy PMS.vbs"
+Type: files; Name: "{app}\start.bat"
+Type: files; Name: "{app}\enable-lan-firewall.bat"
+
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; WorkingDir: "{app}"; IconFilename: "{app}\nexuzy.ico"; Comment: "Hotel, restaurant and property management"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; WorkingDir: "{app}"; IconFilename: "{app}\nexuzy.ico"; Tasks: desktopicon
+Name: "{userstartup}\{#MyAppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; WorkingDir: "{app}"; IconFilename: "{app}\nexuzy.ico"; Tasks: autostart
 
 [Run]
 Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#MyAppExeName}"""; WorkingDir: "{app}"; Description: "Launch {#MyAppName}"; Flags: postinstall nowait skipifsilent
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\enable-lan-firewall.ps1"""; StatusMsg: "Configuring Windows Firewall for Nexuzy PMS (DNS port 53)..."; Flags: runhidden waituntilterminated
+
+[UninstallRun]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Nexuzy PMS DNS (UDP 53)"""; Flags: runhidden; RunOnceId: "DnsUdpRule"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Nexuzy PMS DNS (TCP 53)"""; Flags: runhidden; RunOnceId: "DnsTcpRule"
 
 [UninstallDelete]
+; Everything the app writes outside the database. The hotel database itself is
+; removed only when the user confirms it below.
 Type: files; Name: "{app}\data\runtime.json"
 Type: files; Name: "{app}\data\launch-hidden.vbs"
+Type: files; Name: "{app}\.env"
+Type: filesandordirs; Name: "{app}\logs"
+Type: filesandordirs; Name: "{app}\tmp"
+Type: filesandordirs; Name: "{app}\update"
+Type: filesandordirs; Name: "{app}\test"
+Type: filesandordirs; Name: "{app}\installer"
+Type: files; Name: "{app}\theme-light-dashboard.png"
+Type: files; Name: "{app}\theme-light-restaurant.png"
+Type: dirifempty; Name: "{app}\data"
+Type: dirifempty; Name: "{app}"
 
 [Code]
 function GetRunningPid(): Integer;
@@ -155,6 +191,13 @@ begin
   end;
 end;
 
+procedure RemoveHotelData();
+begin
+  DelTree(ExpandConstant('{app}\data'), True, True, True);
+  DelTree(ExpandConstant('{app}\backups'), True, True, True);
+  DelTree(ExpandConstant('{app}\public\uploads'), True, True, True);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Answer: Integer;
@@ -164,12 +207,21 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     StopRunningServer();
-    // Program files are always removed. Hotel data is deliberately kept by
-    // default so a reinstall/upgrade never destroys bookings or invoices.
-    Answer := MsgBox('Also delete the hotel database, uploaded logos and backups?' + #13#10 +
-                     'Choose No to keep the data for a future reinstall.',
-                     mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
-    if Answer = IDYES then
-      DelTree(ExpandConstant('{app}\data'), True, True, True);
+    // In-app uninstall passes /DELETEDATA=1 only after the user explicitly
+    // confirmed, so a silent uninstall never destroys bookings by surprise.
+    if ExpandConstant('{param:DELETEDATA|0}') = '1' then
+    begin
+      RemoveHotelData();
+    end
+    else
+    begin
+      // Hotel data is deliberately kept by default so a reinstall/upgrade never
+      // destroys bookings or invoices. Program files are always removed.
+      Answer := MsgBox('Also delete the hotel database, uploaded logos and backups?' + #13#10 +
+                       'Choose No to keep the data for a future reinstall.',
+                       mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
+      if Answer = IDYES then
+        RemoveHotelData();
+    end;
   end;
 end;

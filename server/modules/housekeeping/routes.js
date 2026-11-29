@@ -2,11 +2,15 @@ const express = require('express');
 const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const db = require('../../config/database');
-const { authenticateToken } = require('../../middleware/auth');
+const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 
+// Housekeeping work is owned by the front office and housekeeping team.
+// Kitchen, waiter, store and maintenance logins cannot read or change it.
+const HK_ROLES = ['admin', 'general_manager', 'front_desk', 'housekeeping'];
+
 // GET /api/v1/housekeeping/tasks
-router.get('/tasks', authenticateToken, async (req, res) => {
+router.get('/tasks', authenticateToken, requireRoles(...HK_ROLES), async (req, res) => {
   try {
     const tasks = await db.all(
       `SELECT ht.*, r.room_number, r.floor, r.building, rt.name as room_type_name,
@@ -27,7 +31,7 @@ router.get('/tasks', authenticateToken, async (req, res) => {
 });
 
 // POST /api/v1/housekeeping/tasks
-router.post('/tasks', authenticateToken, async (req, res) => {
+router.post('/tasks', authenticateToken, requireRoles(...HK_ROLES), async (req, res) => {
   try {
     const { room_id, task_type = 'daily_cleaning', priority = 'normal', assigned_to, notes } = req.body;
     const room = await db.get('SELECT id FROM rooms WHERE id = ? AND property_id = ?', [room_id, req.user.property_id]);
@@ -49,7 +53,7 @@ router.post('/tasks', authenticateToken, async (req, res) => {
 });
 
 // PATCH /api/v1/housekeeping/tasks/:id
-router.patch('/tasks/:id', authenticateToken, async (req, res) => {
+router.patch('/tasks/:id', authenticateToken, requireRoles(...HK_ROLES), async (req, res) => {
   try {
     const { id } = req.params;
     const { status, notes, assigned_to } = req.body;
@@ -99,7 +103,7 @@ router.patch('/tasks/:id', authenticateToken, async (req, res) => {
 });
 
 // GET /api/v1/housekeeping/board — live room-cleaning board for this property
-router.get('/board', authenticateToken, async (req, res) => {
+router.get('/board', authenticateToken, requireRoles(...HK_ROLES), async (req, res) => {
   try {
     const rooms = await db.all(
       `SELECT r.id, r.room_number, r.floor, r.building, r.operational_status,

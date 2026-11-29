@@ -23,6 +23,7 @@ const setupRoutes = require('./modules/setup/routes');
 const backupRoutes = require('./modules/backup/routes');
 const settingsRoutes = require('./modules/settings/routes');
 const networkRoutes = require('./modules/network/routes');
+const dnsRoutes = require('./modules/dns/routes');
 const systemRoutes = require('./modules/system/routes');
 const expenseRoutes = require('./modules/expenses/routes');
 const purchasingRoutes = require('./modules/purchasing/routes');
@@ -92,6 +93,7 @@ app.use('/api/v1/setup', setupRoutes);
 app.use('/api/v1/backup', backupRoutes);
 app.use('/api/v1/settings', settingsRoutes);
 app.use('/api/v1/network', networkRoutes);
+app.use('/api/v1/dns', dnsRoutes);
 app.use('/api/v1/system', systemRoutes);
 app.use('/api/v1/expenses', expenseRoutes);
 app.use('/api/v1/purchasing', purchasingRoutes);
@@ -107,6 +109,10 @@ const dataPath = process.env.DB_PATH
   : path.join(__dirname, '..', 'data');
 app.use('/uploads', express.static(path.join(dataPath, 'uploads'), { index: false, dotfiles: 'deny', maxAge: '1h' }));
 
+// A printed room poster must always open the guest portal, even when the
+// isolated guest listener (port 3030) could not start on this computer.
+app.get('/room/:roomNumber', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'guest-room.html')));
+
 // Serve static frontend in production / build
 const staticPath = path.join(__dirname, '..', 'public');
 app.use(express.static(staticPath, {
@@ -117,6 +123,17 @@ app.use(express.static(staticPath, {
     else res.setHeader('Cache-Control', 'public, max-age=3600');
   }
 }));
+
+// Stable staff entry URLs. Every department uses the same staff hostname; these
+// paths only open the right screen.
+const STAFF_ENTRY = {
+  '/kitchen': '/index.html?tab=restaurant&sub=kds',
+  '/reception': '/index.html?tab=dashboard',
+  '/service': '/index.html?tab=roomqr'
+};
+for (const [entry, target] of Object.entries(STAFF_ENTRY)) {
+  app.get(entry, (req, res) => res.redirect(target));
+}
 
 // Fallback to index.html for SPA client navigation
 app.use((req, res, next) => {

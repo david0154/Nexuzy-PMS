@@ -4,6 +4,325 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.2.2] — 2026-11-27
+
+### Added — Automatic DNS port fallback and Wi-Fi/Ethernet selection
+
+- The built-in DNS server always tries port 53 first, then the next free port
+  from `54, 52, 51, 5053, 5354, 5355, 5356` (default). A second PMS copy or
+  another DNS service no longer stops it; the panel shows which port is serving
+  and that port 53 is busy. `auto_port` and `port_candidates` are editable in the
+  DNS panel, and `/dns/retry` starts on an alternate port in one click.
+- New **Network for staff & guest QR** selector in Local Network: choose Wi-Fi or
+  Ethernet, press **Use this network & update QR**, and the staff URL, guest URL,
+  DNS A records and new room QR codes all move to that adapter. The choice is
+  saved as `preferred_interface`; an adapter without a private address, or an IP
+  this computer does not own, is rejected.
+- At startup the saved server/DNS address is synchronized with the live adapter,
+  so a changed DHCP lease or an unplugged cable cannot leave a dead URL, DNS
+  record or QR code behind.
+
+### Fixed — QR codes follow the live network, not a dead adapter
+
+- An adapter with a private address but **no default gateway** (Windows
+  "Unidentified network", a spare switch port or a leftover static address) is
+  no longer advertised. Staff URLs, guest URLs, DNS records and room QR codes
+  use the adapter that actually carries the hotel LAN, and the panel explains
+  why. Selecting such an adapter is rejected with a clear message instead of
+  printing QR codes no phone can open.
+- A saved Wi-Fi/Ethernet choice that lost its gateway is cleared at startup, so
+  the hotel is never stuck on a dead network after moving the computer.
+- **QR for every network** in Local Network draws a staff and a guest QR for
+  every detected adapter, labelled with the interface, address and whether it
+  has a gateway — wired and Wi-Fi phones each scan their own card.
+- Room QR's network selector marks adapters that have no gateway.
+- The Windows Firewall check now matches the rule against the **running**
+  `node.exe` (not the system Node.js install) and offers a one-click elevated
+  repair. The bundled script rewrites the rule for the app's own runtime and
+  adds the matching UDP rule, which fixes phones blocked by a stale rule.
+
+### Fixed — LAN and room QR on hotels with two networks or a changed port
+
+- Room QR codes encode the network chosen for the guest phones. A computer on
+  two private networks (for example `192.168.1.x` and `192.168.0.x`) lists one
+  staff and one guest URL per adapter, and `/api/v1/room-qr` accepts `?address=`.
+- The LAN Manager QR buttons follow the address selected in the network list.
+- `/api/v1/network/status` returns `connect_urls` and a `hostname_note`: the
+  `hotel.nexuzy` names resolve only on devices that use this computer as DNS.
+- A stale saved port is repaired and the live guest port is always used.
+
+### Fixed — Uninstall leaves no program files behind
+
+- The installer removes the previous version's `server`, `public`, `docs`,
+  `scripts`, `node` and `node_modules` before copying, so an upgrade cannot leave
+  renamed or deleted source files on disk.
+- Uninstall deletes `.env`, runtime files, logs, temporary and update folders,
+  and the empty app folder. The in-app uninstall asks separately whether to
+  delete the database/uploads/backups (`/DELETEDATA=1` only when confirmed).
+
+### Added — One-click DNS port owner detection
+
+- **🔎 Find port 53 owner & retry** in the Built-in DNS panel: re-checks the DNS
+  port, starts the server immediately when it is free, and otherwise reports the
+  exact program, PID and executable path holding it, with copy-ready `netstat`,
+  `tasklist` and `taskkill` commands.
+- The DNS panel now shows the owning process line whenever the port is busy, and
+  names a second Nexuzy installation specifically instead of blaming a generic
+  "other program".
+- New read-only `GET /api/v1/dns/port` and one-click `POST /api/v1/dns/retry`
+  endpoints (admin/general manager, audited). Nothing is ever killed
+  automatically.
+- `docs/DNS_SERVER.md` documents manual detection and the common owners
+  (second Nexuzy copy, Internet Connection Sharing, VPN, other DNS server) and
+  explains why moving to port 5353 does not help clients.
+
+### Improved — Network reliability, database speed, simpler OTA booking
+
+- **Guest portal port is saved when it moves.** If the configured port is busy,
+  the guest listener falls back to the next free port; that real port is now
+  saved. Settings, the LAN Manager, DNS guidance and QR codes stop disagreeing
+  (for example port 3030 configured but 3031 actually serving).
+- **One network is chosen for every advertised URL.** The address already used
+  for DNS/router settings is preferred over the default-route adapter, so a
+  laptop on two Wi-Fi networks no longer prints `192.168.0.x` links while DNS
+  answers on `192.168.1.x`. Multiple private networks produce a warning that
+  names each subnet.
+- **DNS port conflict now names the program.** When port 53 is taken, the
+  diagnostics and panel report the holding process and PID, distinguish a second
+  Nexuzy/Node instance from another DNS service, and explain what to do.
+- **Saved guest portal address repairs itself when Settings is opened**, not only
+  at startup, so the form never shows a dead staff-port URL.
+- **Faster database**: 32 MB page cache, memory temp store, 256 MB mmap,
+  `synchronous=NORMAL` under WAL and a 10-second busy timeout, so LAN clients
+  queue instead of failing and list screens read from memory.
+- **Simpler OTA booking**: the form now asks for the OTA reference and one
+  payment choice (guest paid the OTA / pays at the hotel / partial / pending).
+  Commission, OTA status, hotel receipt and notes moved into an optional
+  *Advanced* section. Choosing **guest paid the OTA in full** records the
+  booking as prepaid, fills the amount automatically, skips the advance policy
+  and collects no money at the hotel; **pay at the hotel** keeps the normal
+  advance and payment flow.
+- Added `scripts/smoke-fresh-setup.js`: a clean database completes first-time
+  setup, signs in and loads settings, rooms, network status and room QR.
+
+### Fixed — Room QR and staff QR links
+
+- **Room QR codes pointed at the staff port.** The detected guest address was
+  built with the staff port, so Settings saved `http://<ip>:<staff port>` and
+  posters opened `…/room/102?t=…` on a port that serves no room page. The guest
+  address now always uses the live guest-portal port, a saved address with the
+  wrong port is corrected before the QR is built, and startup repairs the saved
+  value automatically.
+- **QR codes now encode the private LAN address by default** (for example
+  `http://192.168.0.106:3030/room/102?t=…` and `http://192.168.0.106:5056`), so
+  they work on any router and on devices that use the router's DNS. The
+  `pms.hotel.nexuzy` / `guest.hotel.nexuzy` URLs remain available as alternates
+  and are used only when no private address can be detected.
+- **Staff QR did not work when scanned.** It encoded `pms.hotel.nexuzy`, which a
+  phone using the router's DNS cannot resolve. It now encodes the reachable LAN
+  address and shows the exact encoded URL under the QR image in the LAN Manager.
+- **Room links work even if the guest listener is down.** `/room/<number>` is
+  also served by the staff application, so a printed poster opens the guest
+  portal instead of the staff sign-in screen.
+- LAN Manager and the QR API now report the guest listener state, the live guest
+  port and a warning when LAN sharing is off or the guest portal is not running.
+
+### Added — Built-in DNS server and management dashboard
+
+- Nexuzy PMS now runs its **own DNS server** on UDP and TCP port 53. Technitium
+  or any other DNS application is no longer required. The server starts with the
+  PMS, detects port-53 conflicts, refuses non-private clients and never stops the
+  PMS or guest portal when DNS is unavailable.
+- Authoritative local zones with **A, AAAA, CNAME, MX, TXT, NS, PTR, SRV and SOA**
+  records, zone/record TTLs, default zone `hotel.nexuzy` with
+  `pms.hotel.nexuzy` and `guest.hotel.nexuzy` A records, and a
+  “point hostnames at this LAN IP” action.
+- Forwarder mode with multiple primary/fallback upstreams over UDP, TCP,
+  DNS-over-HTTPS or DNS-over-TLS, timeout/retry handling, a TTL cache with hit
+  counters and cache clearing, and local zones that are never forwarded.
+- Filtering with custom block/allow rules, wildcard entries, bulk paste,
+  allowlist-overrides-block, administrator-updated external blocklist sources,
+  blocked-query statistics and query audit logs.
+- LAN Manager DNS dashboard: running state, listener, LAN IP, interface list,
+  query rate, totals, cache usage, blocked/failed counts, upstream status, zone
+  and record editors, filters, sources, logs, validation, diagnostics and
+  JSON backup/export/import.
+- DNS API under `/api/v1/dns` (admin and general manager) with server-side
+  validation and audit logging; new `dns_zones`, `dns_records`, `dns_filters`,
+  `dns_blocklist_sources` and `dns_query_logs` tables with additive migrations.
+- Windows firewall helper now also opens UDP/TCP 53. No Windows DNS client setting
+  is changed automatically.
+- New automated suite `test/dns-server-tests.js` covers UDP/TCP, every record
+  type, local NXDOMAIN without forwarding, forwarding, cache, filtering, logs,
+  export/import, port-conflict recovery and PMS operation with DNS stopped.
+
+### Added — Universal hotel LAN Manager, staff/guest hostnames and guest portal
+
+- Two canonical hostnames: **pms.hotel.nexuzy** for every staff screen (reception,
+  KDS, room service, housekeeping, managers) on port **5056**, and
+  **guest.hotel.nexuzy** for every room QR and the guest portal on port **3030**.
+  Both are configurable in Settings → Local Network; no department or room gets
+  its own hostname. Existing installs keep working through the LAN IP URL.
+- The guest portal is now a **separate listener** with a whitelist app: it serves
+  only the guest page, logo/uploads and guest APIs. Staff pages, staff APIs and
+  admin screens return 404 on the guest port.
+- **Nexuzy LAN Manager** in Settings: staff/guest hostnames, staff and guest
+  ports, local DNS zone, DNS server IP, copyable staff/guest URLs with QR codes,
+  live DNS resolution status, and a Technitium DNS plus router/access-point setup
+  guide.
+- **LAN devices**: devices are recorded when a staff member signs in from the
+  network (never authorized by MAC address), and administrators can register,
+  rename, revoke or disable a device. Revoking also ends its active sessions, and
+  connection history is available per device.
+- **Local DNS diagnostics** (`/api/v1/network/dns`): resolves both hostnames
+  through the configured resolver, reports staff/guest port availability, and
+  gives exact Technitium zone/A-record, DHCP DNS and Android Private DNS
+  guidance. It reports hostname resolution as unavailable rather than pretending
+  it works.
+- **Stable room QR URLs**: posters use the detected private IP with the guest
+  port by default (works on any router), and
+  `http://guest.hotel.nexuzy:3030/room/<room>?t=<token>` is available when
+  devices use the built-in DNS server. Old `?qr=` links keep working, and a
+  poster link cannot open a different room.
+- **Connection monitor**: staff screens keep their current view when Wi-Fi drops,
+  show a clear reconnect banner and retry automatically without redirecting or
+  exposing a token in the URL.
+- Direct bookings hide and disable the OTA details block entirely; OTA fields
+  appear only after an OTA source is selected.
+
+### Changed — OTA bookings are edited in a real form
+
+- **Reservations → OTA Booking Management → Edit OTA** now opens a single
+  Nexuzy-style dialog instead of a chain of browser prompts. The dialog edits the
+  OTA reference, booking status, booking date, payment status, amount paid by the
+  guest to the OTA, amount received by the hotel, commission type and value,
+  hotel collection status, payment method/reference/date, OTA notes and internal
+  notes in one place.
+- The dialog validates locally before saving: required reference, allowed status
+  values, non-negative amounts, commission percentage within 100%, fixed
+  commission not above the booking total, and a valid payment date. Server
+  validation errors (duplicate OTA reference, closed booking) appear inside the
+  dialog instead of an alert chain.
+- A live line shows booking total, recalculated commission and the expected hotel
+  settlement while typing, and the saved reservation is reloaded in the OTA list.
+- Fixed a commission-type bug: percentage and fixed commission are stored in
+  different columns, so the shared input previously left a stale value and a
+  fixed commission could compute as zero. New reservations and edits now send
+  the matching pair and reset the other column.
+
+### Fixed — LAN and Room QR reachability on any router
+
+- LAN mode now also accepts carrier-grade NAT addresses (100.64.0.0/10), which
+  some ISP routers and phone hotspots hand out on the local network.
+- The listener binds dual-stack where the operating system supports it, with an
+  IPv4 fallback, so an IPv6-only router still reaches the PMS.
+- The primary address is re-detected every few seconds, so switching Wi-Fi or
+  plugging in Ethernet stops the app advertising an address the computer no
+  longer has.
+- Room QR posters and the guest portal keep using the detected private LAN
+  address on any router as long as the phone is on the same network; public
+  addresses remain blocked. Do not port-forward the router.
+
+### Added — role-based access for every staff login
+
+- Each role now opens only the screens it works in. Kitchen lands on the KDS;
+  waiter and captain land on the restaurant; housekeeping and maintenance land
+  on Rooms & HK; the storekeeper lands on Inventory. Dashboard, Night Audit,
+  Instant Walk-In, New Reservation and New Group are no longer offered to those
+  roles, and the server enforces the same limits on dashboard, reservation,
+  group, folio, housekeeping, inventory, room-status, stays and night-audit APIs.
+- Kitchen no longer sees Tables, Manage Menu, Advance Bookings or POS Order. The
+  restaurant sub-tabs hide what a role cannot use and fall back to the KDS.
+- Housekeeping sees the cleaning board and raises faults, but cannot resolve
+  maintenance tickets. Maintenance raises, tracks and resolves its own tickets.
+- Store/Inventory keeps its stock, movement and purchasing screens and no longer
+  reads the restaurant KDS or guest data.
+
+### Added — maintenance ticket workflow
+
+- **Rooms & HK → Raise Maintenance Ticket** opens a working form (room, issue
+  title, description, category, priority and whether the room is taken out of
+  sale). Previously the button called a function that did not exist.
+- Maintenance tickets can be moved between Open, In Progress, Waiting Parts and
+  Completed, with optional resolution notes stored on the ticket.
+- A blocking ticket marks the room out of order; completing it returns the room
+  to sale with maintenance status OK.
+- The ticket list shows category, priority, room and assignee.
+
+### Changed — KDS handoff and waiter alert
+
+- The kitchen marks a KOT Ready, and the waiter or captain marks it Served. The
+  kitchen can no longer mark food served.
+- Waiters and captains get the audible chime and an on-screen **Order ready to
+  serve** banner when the kitchen readies a ticket, with a shortcut to the ready
+  orders. Kitchen keeps the new-order chime.
+- Polling only runs for roles that use the KDS, and the waiter flow no longer
+  raises the new-order alarm.
+
+### Added — local tax calculation upgrade
+
+- Property Local Tax now supports six calculation types: fixed amount per day
+  (per room), fixed amount per person per stay, amount per person per night,
+  fixed amount per room per night, percentage of room tariff and fixed amount
+  per booking.
+- Three rounding methods: round final payable, round individual tax amount and
+  no rounding. Rounding remains a single idempotent ledger line, never repeated.
+- Eligible Guests (0 = all guests) is applied per room and capped at the actual
+  occupancy; per-stay and per-booking types post once per reservation and are
+  not reversed on an early check-out.
+- Reservations store a local tax estimate and a financial snapshot for the
+  quotation; the authoritative charge is still posted to the folio.
+- The optional Local Tax start/end dates and their date-activation logic are
+  removed. The columns are dropped by the migration where SQLite supports it
+  and are never read again.
+- Local tax remains separate from GST and is never applied to restaurant or
+  room-service orders.
+
+### Added — OTA booking management
+
+- New **Booking Source** on Reservations → New Reservation with Direct Booking,
+  MakeMyTrip, Goibibo, Booking.com, Agoda, Expedia and Other OTA.
+- OTA reference, booking status, booking date, OTA payment status (Paid to OTA,
+  Pay at Hotel, Partially Paid, Payment Pending), commission (percentage or
+  fixed), hotel collection status and internal/OTA notes.
+- Duplicate prevention on property + source + reference, ignoring case and
+  surrounding whitespace, with Other OTA also keyed by platform name. Cancelled
+  bookings keep their reference and can never be silently overwritten.
+- A separate `ota_settlements` ledger records OTA remittances. OTA prepayments
+  are never recorded as cash received at reception and never create a guest
+  payment row.
+- **OTA Booking Management** panel under Reservations with source tabs,
+  filters (source, check-in, check-out, booking date, payment, settlement,
+  reservation status, guest name, OTA reference), summary figures and a
+  Record Settlement action.
+- **OTA Booking Report** in the Reports module and `/api/v1/reports/ota` with
+  gross booking value, OTA-collected, hotel-collected, commission, expected,
+  actual and outstanding settlement, cancellations, modifications, prepaid vs
+  pay-at-hotel counts and CSV export.
+
+### Fixed — guest QR instructions in the kitchen
+
+- Order-level guest instructions from the Room QR Guest Portal are stored in
+  `restaurant_orders.guest_instructions`, snapshotted on every KOT round in
+  `kitchen_tickets.guest_instructions`, and returned by the KDS API.
+- Item-level notes stay in `order_items.notes` and are never overwritten by the
+  order instructions.
+- The KDS ticket shows each item's note under the item and a highlighted
+  **GUEST INSTRUCTIONS** block. Empty instructions create no section and all
+  guest text is HTML-escaped.
+- The guest portal now has a separate order-instructions box and a per-item
+  note box. Over-long or malformed notes are rejected with a clear message
+  instead of being silently truncated.
+
+### Database
+
+- Additive SQLite migrations add the OTA fields, `ota_settlements`,
+  `restaurant_orders.guest_instructions`, `kitchen_tickets.guest_instructions`,
+  `local_tax_calculation_type` and `local_tax_rounding_mode`, plus indexes and
+  a partial unique index for OTA references. Existing rows are untouched.
+- New suite `test/feature-tests.js` covers KDS instructions, OTA references,
+  settlement separation, reports and all six local tax types.
+
 ## [1.2.1] — 2026-11-25
 
 ### Added

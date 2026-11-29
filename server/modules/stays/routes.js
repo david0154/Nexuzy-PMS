@@ -30,6 +30,9 @@ const {
 const APPROVER_ROLES = ['admin', 'general_manager'];
 // Only reception-side roles may create or change a stay.
 const STAY_WRITE_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
+// Room-service captains and waiters need the in-house list; kitchen, store and
+// maintenance logins do not see guest names.
+const STAY_READ_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier', 'captain', 'waiter', 'housekeeping'];
 
 function snapshotMatchesPreview(snapshot, preview) {
   try {
@@ -42,7 +45,7 @@ function snapshotMatchesPreview(snapshot, preview) {
 }
 
 // GET /api/v1/stays/in-house
-router.get('/in-house', authenticateToken, async (req, res) => {
+router.get('/in-house', authenticateToken, requireRoles(...STAY_READ_ROLES), async (req, res) => {
   try {
     const stays = await db.all(
       `SELECT s.*, 
@@ -67,7 +70,7 @@ router.get('/in-house', authenticateToken, async (req, res) => {
 });
 
 // GET /api/v1/stays/arrivals
-router.get('/arrivals', authenticateToken, async (req, res) => {
+router.get('/arrivals', authenticateToken, requireRoles(...STAY_READ_ROLES), async (req, res) => {
   try {
     const today = new Date().toISOString().slice(0, 10);
     // Individual reservations arriving today
@@ -110,7 +113,7 @@ router.get('/arrivals', authenticateToken, async (req, res) => {
 });
 
 // GET /api/v1/stays/departures
-router.get('/departures', authenticateToken, async (req, res) => {
+router.get('/departures', authenticateToken, requireRoles(...STAY_READ_ROLES), async (req, res) => {
   try {
     const today = new Date().toISOString().slice(0, 10);
     const departures = await db.all(

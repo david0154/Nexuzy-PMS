@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
+const network = require('../network/service');
 const {
   newQrToken,
   guestBaseUrl,
@@ -19,6 +20,37 @@ const MANAGE_ROLES = ['admin', 'general_manager'];
 
 async function loadProperty(propertyId) {
   return db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+}
+
+// The address the QR should encode: an explicit choice (the hotel computer may
+// be on two private networks), otherwise the address the admin is already
+// using to reach this PMS. Both are private LAN addresses, never localhost.
+function requestAddress(req) {
+  if (!req) return null;
+  const explicit = String((req.query && req.query.address) || (req.body && req.body.address) || '').trim();
+  const candidates = [explicit, String(req.hostname || '').trim()];
+  for (const value of candidates) {
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value) && network.isPrivateIp(value) && !network.isLoopback(value)) return value;
+  }
+  return null;
+}
+
+async function portalAddresses() {
+  try {
+    const status = await network.status();
+    return {
+      addresses: (status.addresses || []).map(item => ({
+        interface: item.interface,
+        address: item.address,
+        has_gateway: item.has_gateway !== false,
+        guest_url: `http://${item.address}:${status.guest_port_live}`,
+        staff_url: `http://${item.address}:${status.port}`
+      })),
+      primary_address: status.primary_address || null
+    };
+  } catch (err) {
+    return { addresses: [], primary_address: null };
+  }
 }
 
 async function roomsWithQr(propertyId, roomIds = null) {
@@ -45,7 +77,7 @@ async function decorate(property, rooms, baseUrl = null) {
   return rooms.map(room => ({
     ...room,
     qr_status: room.qr_token ? (room.is_active ? 'active' : 'disabled') : 'not_generated',
-    portal_url: room.qr_token && base ? guestUrl(base, room.qr_token) : null,
+    portal_url: room.qr_token && base ? guestUrl(base, room.qr_token, room.room_number) : null,
     portal_base_url: base
   }));
 }
@@ -56,14 +88,18 @@ router.get('/', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res)
     const property = await loadProperty(req.user.property_id);
     if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
     const rooms = await roomsWithQr(req.user.property_id);
-    const portal = await guestPortalInfo(property);
+    const portal = await guestPortalInfo(property, { address: requestAddress(req) });
     const decorated = await decorate(property, rooms, portal.base_url);
+    const networkInfo = await portalAddresses();
     res.json({
       success: true,
       room_qr_enabled: Number(property.room_qr_enabled) === 1,
       portal_base_url: portal.base_url,
+      portal_address: portal.address || networkInfo.primary_address,
       configured_portal_base_url: portal.configured,
       portal_warning: portal.warning,
+      addresses: networkInfo.addresses,
+      primary_address: networkInfo.primary_address,
       rooms: decorated.map(({ qr_token, ...rest }) => rest),
       summary: {
         total: decorated.length,
@@ -84,7 +120,7 @@ router.get('/:roomId', authenticateToken, requireRoles(...VIEW_ROLES), async (re
     const property = await loadProperty(req.user.property_id);
     const [room] = await roomsWithQr(req.user.property_id, [req.params.roomId]);
     if (!room) return res.status(404).json({ success: false, error: 'Room not found' });
-    const [decorated] = await decorate(property, [room]);
+    const [decorated] = await decorate(property, [room], await guestBaseUrl(property, { address: requestAddress(req) }));
     const { qr_token, ...safe } = decorated;
     res.json({ success: true, qr: safe });
   } catch (err) {
@@ -99,7 +135,7 @@ async function generateForRooms(req, res, roomIds) {
     return res.status(409).json({ success: false, error: 'Room QR is disabled for this property. Enable it in Settings first.' });
   }
 
-  const base = await guestBaseUrl(property);
+  const base = await guestBaseUrl(property, { address: requestAddress(req) });
   if (!base) {
     return res.status(409).json({
       success: false,
@@ -122,7 +158,7 @@ async function generateForRooms(req, res, roomIds) {
          VALUES (?, ?, ?, ?, 1, ?)`,
         [id, req.user.property_id, room.room_id, token, req.user.id]
       );
-      created.push({ room_id: room.room_id, room_number: room.room_number, portal_url: guestUrl(base, token) });
+      created.push({ room_id: room.room_id, room_number: room.room_number, portal_url: guestUrl(base, token, room.room_number) });
     }
   });
 
@@ -212,7 +248,7 @@ router.post('/:roomId/regenerate', authenticateToken, requireRoles(...MANAGE_ROL
     );
     if (!qr) return res.status(404).json({ success: false, error: 'Generate a QR for this room first' });
 
-    const base = await guestBaseUrl(property);
+    const base = await guestBaseUrl(property, { address: requestAddress(req) });
     if (!base) return res.status(409).json({ success: false, error: 'No LAN guest address is configured' });
 
     const token = newQrToken();
@@ -243,7 +279,7 @@ router.post('/:roomId/regenerate', authenticateToken, requireRoles(...MANAGE_ROL
     res.json({
       success: true,
       message: `QR regenerated for Room ${qr.room_number}. Replace the printed poster.`,
-      portal_url: guestUrl(base, token),
+      portal_url: guestUrl(base, token, qr.room_number),
       is_active: 1
     });
   } catch (err) {
@@ -265,15 +301,15 @@ router.get('/:roomId/poster', authenticateToken, requireRoles(...VIEW_ROLES), as
 
     const format = String(req.query.format || 'pdf').toLowerCase();
     if (format === 'png') {
-      const base = await guestBaseUrl(property);
+      const base = await guestBaseUrl(property, { address: requestAddress(req) });
       if (!base) return res.status(409).json({ success: false, error: 'No LAN guest address is configured' });
-      const buffer = await qrPngBuffer(guestUrl(base, room.qr_token), 1400);
+      const buffer = await qrPngBuffer(guestUrl(base, room.qr_token, room.room_number), 1400);
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Content-Disposition', `attachment; filename="room-${room.room_number}-qr.png"`);
       return res.send(buffer);
     }
 
-    const base = await guestBaseUrl(property);
+    const base = await guestBaseUrl(property, { address: requestAddress(req) });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="room-${room.room_number}-qr-poster.pdf"`);
     await streamPosterPdf(res, property, [{ ...room, portal_base_url: base }]);
@@ -290,7 +326,7 @@ router.post('/posters/pdf', authenticateToken, requireRoles(...VIEW_ROLES), asyn
     const rooms = await posterRows(req.user.property_id, requested && requested.length ? requested : null);
     if (!rooms.length) return res.status(404).json({ success: false, error: 'No generated room QR codes to print' });
 
-    const base = await guestBaseUrl(property);
+    const base = await guestBaseUrl(property, { address: requestAddress(req) });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline; filename="nexuzy-room-qr-posters.pdf"');
     await streamPosterPdf(res, property, rooms.map(room => ({ ...room, portal_base_url: base })));

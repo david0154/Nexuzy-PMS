@@ -26,7 +26,7 @@ function sendError(res, err) {
 }
 
 // GET /api/v1/inventory/items
-router.get('/items', authenticateToken, async (req, res) => {
+router.get('/items', authenticateToken, requireRoles(...INVENTORY_ROLES), async (req, res) => {
   try {
     const where = ['property_id = ?'];
     const params = [req.user.property_id];
@@ -51,7 +51,7 @@ router.get('/items', authenticateToken, async (req, res) => {
 });
 
 // GET /api/v1/inventory/items/:id/movements
-router.get('/items/:id/movements', authenticateToken, async (req, res) => {
+router.get('/items/:id/movements', authenticateToken, requireRoles(...INVENTORY_ROLES), async (req, res) => {
   try {
     const item = await db.get(
       'SELECT * FROM stock_items WHERE id = ? AND property_id = ?',
@@ -75,7 +75,7 @@ router.get('/items/:id/movements', authenticateToken, async (req, res) => {
 });
 
 // GET /api/v1/inventory/movements
-router.get('/movements', authenticateToken, async (req, res) => {
+router.get('/movements', authenticateToken, requireRoles(...INVENTORY_ROLES), async (req, res) => {
   try {
     const where = ['m.property_id = ?'];
     const params = [req.user.property_id];

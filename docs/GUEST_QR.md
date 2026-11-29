@@ -5,7 +5,9 @@ room token; it is not a guest identity and it does not change between guests.
 Scanning it opens the mobile guest portal on the hotel LAN.
 
 ```
-Room poster QR  ->  /guest-room.html?qr=<room token>
+Room poster QR  ->  /room/<room number>?t=<room token>   (LAN IP, port 3030)
+Hostname URL    ->  /room/<room number>?t=<room token>   (guest hostname, when devices use the built-in DNS)
+Older posters   ->  /guest-room.html?qr=<room token>      (still accepted)
                          |
                          v
                POST /api/v1/guest-room/resolve
@@ -31,12 +33,18 @@ the room's QR secret and is never placed in guest session storage.
 
 ## Setup
 
-1. Start the PMS on the hotel server and note the LAN address, for example
-   `http://192.168.1.10:5000`.
-2. Open **Settings → Tax Configuration & Guest Portal**.
-3. Set **Guest portal LAN address** to that address, and fill in the Wi-Fi
-   network name, Wi-Fi password, optional instructions, reception and emergency
-   contacts.
+No manual address entry is required. On every start the PMS detects this
+computer's private LAN address and the live guest-portal port, and repairs the
+saved **Guest portal LAN address** when it is empty, points at another machine,
+uses the staff port or uses an old guest port.
+
+1. Start the PMS on the hotel server. The startup log prints both the staff and
+   guest addresses that work on **any** router, for example
+   `http://192.168.1.10:5056` and `http://192.168.1.10:3030`.
+2. Open **Settings → Tax Configuration & Guest Portal**. The detected address is
+   filled in automatically; **Use this computer's detected Wi-Fi address**
+   refreshes it after a router change. Fill in the Wi-Fi network name, Wi-Fi
+   password, optional instructions, reception and emergency contacts.
 4. Enable room QR, guest portal and the services the hotel wants to offer.
 5. Open **Room QR**, click **Generate All**, then **Print Posters** or
    **Download PDF**. Each A4 poster contains the hotel name, room number, QR,
@@ -45,8 +53,10 @@ the room's QR secret and is never placed in guest session storage.
 `localhost`, `127.0.0.1` and `0.0.0.0` are rejected for guest URLs. A saved
 address that is not an address of this computer is also ignored in favour of
 the detected Wi-Fi/Ethernet address, so an old IP cannot be printed into new
-posters. Use **Use this computer's detected Wi-Fi address** in Settings to fill
-the current one. Guests scan
+posters. A saved address that uses the **staff port** (or any port other than
+the running guest port) is corrected to the guest port before a QR is generated,
+so a poster can never point at a port that serves no room page. Use **Use this
+computer's detected Wi-Fi address** in Settings to fill the current one. Guests scan
 from their own phones, so a loopback URL can never work. Localhost is permitted
 only in automated tests (`NODE_ENV=test`) or with the explicit
 `NEXUZY_ALLOW_LOOPBACK_GUEST_URL` override.
@@ -58,13 +68,20 @@ After scanning, the guest sees the room number and can:
 - browse the live restaurant menu (with database-priced add-ons);
 - place a room-service order, which creates KOTs for the kitchen/bar and posts
   exactly once to the room folio;
+- add optional **order instructions** for the whole order and a separate note
+  for any individual item. Both reach the KDS: the item note appears under its
+  dish and the order instructions appear in a highlighted block on every KOT
+  round. Either can be left empty; over-long notes are reported, never silently
+  truncated;
 - follow order and KOT status;
 - view the room bill (welcome amenities are never shown as charges);
 - request housekeeping, maintenance, amenities, room service or help.
 
-The portal is served only on the hotel LAN. Do not expose it directly to the
-public internet; use a VPN or an authenticated reverse proxy if remote access is
-ever required.
+Room links (`/room/<number>?t=<token>`) are also served on the staff port, so a
+printed poster still opens the portal if the isolated guest listener could not
+start. The guest portal is reachable only from the hotel LAN. Do not expose it
+directly to the public internet; use a VPN or an authenticated reverse proxy if
+remote access is ever required.
 
 ## Financial rules enforced on the server
 
@@ -77,11 +94,13 @@ ever required.
   the existing order and does not create a second order, KOT or folio charge.
 - Checkout uses `POST /api/v1/stays/:id/checkout-payment` with only a payment
   method. The server computes local tax, rounding and the amount collected.
-- Local tax is charged once per eligible guest-night using deterministic
-  ledger keys (`local-tax:<stayId>:<date>`), including at check-in, extension
-  and checkout catch-up.
-- Optional rounding is to the nearest whole rupee and is posted as its own
-  `rounding` ledger entry.
+- Local tax is charged once per chargeable period using deterministic ledger
+  keys, including at check-in, extension and checkout catch-up. Per-night types
+  key on `local-tax:<stayId>:<date>`; per-stay and per-booking types key on
+  `local-tax:<stayId>:stay`. Only the nights actually stayed are charged.
+- Rounding follows the property's rounding method. "Round final payable" posts
+  one `rounding` ledger entry; "round individual tax amount" rounds each local
+  tax line; "no rounding" keeps monetary precision.
 - Checkout issues the final invoice and receipt, closes the stay and folio,
   creates the housekeeping task and revokes the guest session.
 
@@ -126,3 +145,24 @@ for their own `property_id`.
   revocation;
 - the permanent QR working for the next guest without exposing the previous
   guest's bill.
+
+## Why a phone shows "site can't be reached"
+
+The QR must contain an address the phone can route to. Two things break that:
+
+1. **A hostname.** `guest.hotel.nexuzy` only resolves on devices that use this
+   computer as their DNS server. A phone on the normal router DNS cannot resolve
+   it, so the QR always uses the private IP address instead. If the hotel router
+   hands out this computer as DHCP DNS, the hostname also works — but the IP is
+   the safe default.
+2. **A different subnet.** A computer can be on `192.168.1.x` and `192.168.0.x`
+   at the same time. A QR for `192.168.1.8` cannot open from a phone on
+   `192.168.0.x`. Open **Room QR**, choose the network the guest phones use under
+   **Guest phones are on**, then print. `/api/v1/room-qr?address=<ip>` and the
+   poster endpoints accept the same choice.
+
+A changed staff/guest port also invalidates old printed posters: the QR is built
+from the live guest port at the time of printing. Reprint after changing ports.
+
+Devices on mobile data, another building's Wi-Fi or a different VLAN cannot reach
+a LAN-only server. That is by design: never forward these ports from the router.

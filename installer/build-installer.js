@@ -238,12 +238,16 @@ async function main() {
   });
 
   const iscc = findInnoCompiler();
+  const setupSuffix = String(process.env.NEXUZY_SETUP_SUFFIX || '').trim();
   const template = fs.readFileSync(path.join(INSTALLER_DIR, 'nexuzy-pms.iss'), 'utf8');
   const generated = template
     .replaceAll('{{APP_VERSION}}', pkg.version)
     .replaceAll('{{VERSION4}}', version4(pkg.version))
     .replaceAll('{{PAYLOAD}}', PAYLOAD_DIR)
     .replaceAll('{{OUTPUT_DIR}}', DIST_DIR)
+    // Allows a second build when the canonical EXE is open (for example the
+    // setup wizard is still running). Normal releases leave this empty.
+    .replaceAll('{{SETUP_SUFFIX}}', setupSuffix)
     .replaceAll('{{ICON}}', payloadPath('nexuzy.ico'))
     .replaceAll('{{LICENSE}}', path.join(ROOT, 'LICENSE'));
   const scriptPath = path.join(BUILD_DIR, 'nexuzy-pms.iss');
@@ -253,7 +257,7 @@ async function main() {
   log('compiling installer with Inno Setup');
   run(iscc, [scriptPath, '/Qp']);
 
-  const setupPath = path.join(DIST_DIR, `Nexuzy-PMS-Setup-${pkg.version}.exe`);
+  const setupPath = path.join(DIST_DIR, `Nexuzy-PMS-Setup-${pkg.version}${setupSuffix}.exe`);
   if (!fs.existsSync(setupPath)) throw new Error(`Installer was not created at ${setupPath}`);
   const stats = fs.statSync(setupPath);
   if (stats.size < 1024 * 1024) throw new Error(`Installer is unexpectedly small (${stats.size} bytes)`);

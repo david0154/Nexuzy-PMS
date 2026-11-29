@@ -2,11 +2,21 @@ const express = require('express');
 const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const db = require('../../config/database');
-const { authenticateToken } = require('../../middleware/auth');
+const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 
+// Reception, housekeeping and maintenance staff raise faults; managers and
+// maintenance staff resolve them. Kitchen, waiter and store roles do not own
+// this screen.
+const VIEW_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier', 'housekeeping', 'maintenance', 'reception'];
+const RAISE_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier', 'housekeeping', 'maintenance', 'reception'];
+const RESOLVE_ROLES = ['admin', 'general_manager', 'front_desk', 'maintenance'];
+const STATUSES = ['open', 'in_progress', 'waiting_parts', 'completed'];
+const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+const CATEGORIES = ['electrical', 'plumbing', 'hvac', 'furniture', 'appliance', 'general'];
+
 // GET /api/v1/maintenance/tickets
-router.get('/tickets', authenticateToken, async (req, res) => {
+router.get('/tickets', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res) => {
   try {
     const tickets = await db.all(
       `SELECT mt.*, r.room_number, r.floor, r.building,
@@ -25,10 +35,14 @@ router.get('/tickets', authenticateToken, async (req, res) => {
 });
 
 // POST /api/v1/maintenance/tickets
-router.post('/tickets', authenticateToken, async (req, res) => {
+router.post('/tickets', authenticateToken, requireRoles(...RAISE_ROLES), async (req, res) => {
   try {
-    const { room_id, title, description, category, priority = 'medium', blocks_room = 0, assigned_to } = req.body;
+    const { room_id, description, blocks_room = 0, assigned_to } = req.body;
+    const title = String(req.body.title || '').trim();
+    const category = CATEGORIES.includes(String(req.body.category)) ? String(req.body.category) : 'general';
+    const priority = PRIORITIES.includes(String(req.body.priority)) ? String(req.body.priority) : 'medium';
     if (!title) return res.status(400).json({ success: false, error: 'Ticket title is required' });
+    if (title.length > 120) return res.status(400).json({ success: false, error: 'Ticket title must be 120 characters or fewer' });
 
     if (room_id) {
       const room = await db.get('SELECT id FROM rooms WHERE id = ? AND property_id = ?', [room_id, req.user.property_id]);
@@ -67,10 +81,13 @@ router.post('/tickets', authenticateToken, async (req, res) => {
 });
 
 // PATCH /api/v1/maintenance/tickets/:id
-router.patch('/tickets/:id', authenticateToken, async (req, res) => {
+router.patch('/tickets/:id', authenticateToken, requireRoles(...RESOLVE_ROLES), async (req, res) => {
   try {
     const { id } = req.params;
     const { status, resolution_notes } = req.body;
+    if (!STATUSES.includes(String(status))) {
+      return res.status(400).json({ success: false, error: 'Invalid maintenance status' });
+    }
 
     const ticket = await db.get(
       'SELECT * FROM maintenance_tickets WHERE id = ? AND property_id = ?',
@@ -81,16 +98,29 @@ router.patch('/tickets/:id', authenticateToken, async (req, res) => {
     await db.transaction(async () => {
       await db.run(
         `UPDATE maintenance_tickets 
-         SET status = ?, 
+         SET status = ?,
+             description = COALESCE(description, description),
              resolved_at = CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE resolved_at END
          WHERE id = ? AND property_id = ?`,
         [status, status, id, req.user.property_id]
       );
+      if (resolution_notes) {
+        await db.run(
+          "UPDATE maintenance_tickets SET description = COALESCE(description, '') || CASE WHEN COALESCE(description, '') = '' THEN '' ELSE char(10) END || ? WHERE id = ?",
+          [`Resolution: ${resolution_notes}`, id]
+        );
+      }
 
-      // If ticket resolved and room was blocked, restore room to available & clean/dirty
-      if (ticket.room_id && status === 'completed') {
+      // A completed blocking ticket returns the room to sale. Housekeeping
+      // still has to clean it, so the commercial status becomes available.
+      if (ticket.room_id && status === 'completed' && Number(ticket.blocks_room) === 1) {
         await db.run(
           "UPDATE rooms SET operational_status = 'available', maintenance_status = 'ok' WHERE id = ? AND property_id = ?",
+          [ticket.room_id, req.user.property_id]
+        );
+      } else if (status !== 'completed' && ticket.room_id && Number(ticket.blocks_room) === 1) {
+        await db.run(
+          "UPDATE rooms SET maintenance_status = 'under_repair', operational_status = CASE WHEN operational_status = 'occupied' THEN operational_status ELSE 'out_of_order' END WHERE id = ? AND property_id = ?",
           [ticket.room_id, req.user.property_id]
         );
       }

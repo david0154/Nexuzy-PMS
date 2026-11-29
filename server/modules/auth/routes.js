@@ -44,6 +44,39 @@ router.post('/login', async (req, res) => {
       [sid, user.property_id, user.id, user.username, userAgent.slice(0, 120), ip, userAgent]
     );
 
+    // Remember a device that actually signed in from the LAN. MAC addresses are
+    // never used for authorization; this is an operations view for LAN Manager.
+    const cleanIp = String(ip).replace(/^::ffff:/, '').split(',')[0].trim();
+    if (cleanIp && !cleanIp.startsWith('127.') && cleanIp !== '::1') {
+      try {
+        const deviceType = user.role === 'kitchen' ? 'kds'
+          : user.role === 'waiter' ? 'service'
+            : user.role === 'housekeeping' ? 'housekeeping'
+              : user.role === 'front_desk' ? 'reception'
+                : ['admin', 'general_manager'].includes(user.role) ? 'manager' : 'staff';
+        const existing = await db.get(
+          'SELECT id FROM lan_devices WHERE property_id = ? AND ip_address = ?',
+          [user.property_id, cleanIp]
+        );
+        if (existing) {
+          await db.run(
+            `UPDATE lan_devices SET assigned_role = ?, device_type = ?, authorization_status = CASE WHEN authorization_status = 'revoked' OR authorization_status = 'disabled' THEN authorization_status ELSE 'authorized' END,
+             last_seen = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+            [user.role, deviceType, existing.id]
+          );
+        } else {
+          await db.run(
+            `INSERT INTO lan_devices
+             (id, property_id, device_name, device_type, ip_address, assigned_role, authorization_status, last_seen)
+             VALUES (?, ?, ?, ?, ?, ?, 'authorized', CURRENT_TIMESTAMP)`,
+            [uuidv4(), user.property_id, userAgent.slice(0, 80) || `Staff device ${cleanIp}`, deviceType, cleanIp, user.role]
+          );
+        }
+      } catch (deviceErr) {
+        // Device inventory must never block a valid staff login.
+      }
+    }
+
     const payload = {
       id: user.id,
       username: user.username,

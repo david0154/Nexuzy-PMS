@@ -270,8 +270,9 @@
       <h3>Your order</h3>
       <p class="muted">Charged to your room bill. No payment is needed now.</p>
       <div id="cart-lines"></div>
-      <label for="cart-note" style="display:block;margin-top:12px">Special instructions (optional)</label>
-      <textarea id="cart-note" rows="2" maxlength="250" placeholder="Less spicy, no onion…"></textarea>
+      <label for="cart-note" style="display:block;margin-top:12px">Order instructions (optional)</label>
+      <textarea id="cart-note" rows="2" maxlength="500" placeholder="e.g. Please deliver quickly. Do not knock loudly."></textarea>
+      <div class="muted" style="font-size:11px;margin-top:4px">Use the note box next to an item for requests about that dish only, like “less spicy” or “no onion”.</div>
       <div id="cart-summary" style="margin-top:12px"></div>
       <button class="btn" id="place-order" style="margin-top:12px">Send order to kitchen</button>
       <button class="btn ghost" id="cart-close" style="margin-top:8px">Keep browsing</button>
@@ -395,7 +396,9 @@
 
     async function resolveQr() {
       const params = new URLSearchParams(window.location.search);
-      const qrToken = (params.get('qr') || '').trim();
+      // Canonical poster links use /room/<number>?t=<token>; older printed
+      // posters use ?qr=<token>. Both are accepted.
+      const qrToken = (params.get('t') || params.get('qr') || '').trim();
       if (!qrToken) {
         $('loading').classList.add('hidden');
         showError('Please scan the QR code printed in your room, or ask reception for help.', true);
@@ -411,6 +414,12 @@
           if (!response.ok) throw new Error(body.error || 'Unable to start your guest session.');
           return body;
         });
+        // The token is authoritative, but a URL for another room must not open
+        // this room's portal even when someone copies a poster link.
+        const pathRoom = (window.location.pathname.match(/\/room\/([^/]+)/) || [])[1];
+        if (pathRoom && data.room && String(decodeURIComponent(pathRoom)) !== String(data.room.number)) {
+          throw new Error('This QR code belongs to a different room. Please scan the code in your own room.');
+        }
         state.session = data.session_token;
         state.hotel = data.hotel;
         state.room = data.room;
@@ -539,10 +548,13 @@
       state.cart.forEach((line, index) => {
         const div = document.createElement('div');
         div.className = 'line';
+        div.style.alignItems = 'flex-start';
         div.innerHTML = `
           <div style="flex:1">
             <strong>${esc(line.item.name)}</strong>
             <div class="muted" style="font-size:12px">${money(line.item.price, state.hotel.currency_symbol)} each</div>
+            <input type="text" maxlength="250" data-item-note="${index}" placeholder="Note for this item (optional)"
+                   value="${esc(line.notes || '')}" style="margin-top:4px;width:100%;font-size:12px;padding:6px 8px">
           </div>
           <div style="display:flex;align-items:center;gap:8px">
             <button class="btn ghost small" data-dec="${index}">−</button>
@@ -568,6 +580,12 @@
         if (state.cart[i].quantity <= 0) state.cart.splice(i, 1);
         renderCart(); updateCartBar();
       });
+      lines.querySelectorAll('[data-item-note]').forEach(input => {
+        input.oninput = () => {
+          const line = state.cart[Number(input.dataset.itemNote)];
+          if (line) line.notes = input.value.slice(0, 250);
+        };
+      });
     }
 
     async function placeOrder() {
@@ -583,10 +601,13 @@
             notes: line.notes || undefined,
             addon_ids: line.addon_ids
           })),
+          guest_instructions: ($('cart-note').value || '').trim() || undefined,
           idempotency_key: `guest-${state.stay.stay_number}-${Date.now()}`
         };
         const data = await guestApi('/orders', { method: 'POST', body: JSON.stringify(payload) });
         state.cart = [];
+        state.orderNote = '';
+        $('cart-note').value = '';
         updateCartBar();
         $('cart-modal').classList.remove('show');
         toast(`Order ${data.order.order_number} sent. It has been added to your room bill.`, 5000);
@@ -778,7 +799,7 @@
 
     function openCart() {
       renderCart();
-      $('cart-note').value = state.cart.find(l => l.notes)?.notes || '';
+      if (state.orderNote !== undefined) $('cart-note').value = state.orderNote;
       $('cart-modal').classList.add('show');
     }
 
@@ -805,8 +826,10 @@
     $('place-order').addEventListener('click', placeOrder);
     $('request-cancel').addEventListener('click', () => $('request-modal').classList.remove('show'));
     $('request-send').addEventListener('click', sendRequest);
+    // The order-level note applies to the whole order and is stored separately
+    // from each item's own note; it is never copied onto the items.
     $('cart-note').addEventListener('input', (event) => {
-      state.cart.forEach(line => { line.notes = event.target.value.slice(0, 250); });
+      state.orderNote = event.target.value.slice(0, 500);
     });
 
     // Initial connection

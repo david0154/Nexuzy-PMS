@@ -82,7 +82,8 @@ async function initApp() {
 
     hideLoginModal();
     hideSetupWizard();
-    switchTab('dashboard');
+    switchTab(defaultTabForCurrentUser());
+    applyDeepLink();
     startKitchenOrderPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (err) {
@@ -243,7 +244,8 @@ async function handleFirstTimeSetup(e) {
       }
     }
 
-    switchTab('dashboard');
+    switchTab(defaultTabForCurrentUser());
+    applyDeepLink();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (err) {
     errorEl.textContent = err.message;
@@ -277,7 +279,7 @@ document.getElementById('login-form')?.addEventListener('submit', async (e) => {
     updatePropertyUI();
 
     hideLoginModal();
-    switchTab('dashboard');
+    switchTab(defaultTabForCurrentUser());
     startKitchenOrderPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (err) {
@@ -310,14 +312,43 @@ function handleLogout() {
 const ROLE_TAB_ACCESS = {
   admin: null,
   general_manager: null,
-  front_desk: ['dashboard', 'frontdesk', 'groups', 'reservations', 'rooms', 'allocation', 'roomqr', 'restaurant', 'folios', 'cashier', 'expenses', 'nightaudit', 'reports'],
+  // Front office owns arrivals, bookings, folios and the guest-facing screens.
+  front_desk: ['dashboard', 'frontdesk', 'groups', 'reservations', 'rooms', 'allocation', 'roomqr', 'restaurant', 'folios', 'cashier', 'reports'],
   cashier: ['dashboard', 'frontdesk', 'reservations', 'folios', 'cashier', 'expenses', 'restaurant', 'reports'],
-  captain: ['dashboard', 'restaurant', 'folios', 'inventory'],
-  waiter: ['dashboard', 'restaurant'],
-  kitchen: ['dashboard', 'restaurant'],
-  housekeeping: ['dashboard', 'rooms'],
-  maintenance: ['dashboard', 'rooms'],
-  inventory: ['dashboard', 'inventory']
+  // Operational roles never receive the management dashboard or booking screens.
+  captain: ['restaurant'],
+  waiter: ['restaurant'],
+  kitchen: ['restaurant'],
+  housekeeping: ['rooms'],
+  maintenance: ['rooms'],
+  inventory: ['inventory']
+};
+
+// The first screen a role lands on. There is no point opening a dashboard a role
+// cannot use, especially on a kitchen tablet or a housekeeping phone.
+const ROLE_DEFAULT_TAB = {
+  captain: 'restaurant',
+  waiter: 'restaurant',
+  kitchen: 'restaurant',
+  housekeeping: 'rooms',
+  maintenance: 'rooms',
+  inventory: 'inventory'
+};
+
+// Feature-level permissions inside a screen. Hiding a control is a usability
+// aid; the server still rejects an out-of-role action.
+const ROLE_FEATURES = {
+  pos_order: ['admin', 'general_manager', 'front_desk', 'cashier', 'captain', 'waiter'],
+  manage_menu: ['admin', 'general_manager'],
+  manage_tables: ['admin', 'general_manager'],
+  table_bookings: ['admin', 'general_manager', 'front_desk', 'cashier', 'captain'],
+  kds: ['admin', 'general_manager', 'front_desk', 'cashier', 'captain', 'waiter', 'kitchen'],
+  serve_order: ['admin', 'general_manager', 'front_desk', 'cashier', 'captain', 'waiter'],
+  manage_rooms: ['admin', 'general_manager', 'front_desk'],
+  housekeeping_board: ['admin', 'general_manager', 'front_desk', 'housekeeping'],
+  raise_maintenance: ['admin', 'general_manager', 'front_desk', 'cashier', 'housekeeping', 'maintenance'],
+  resolve_maintenance: ['admin', 'general_manager', 'front_desk', 'maintenance'],
+  guest_request_inbox: ['admin', 'general_manager', 'front_desk', 'cashier', 'housekeeping', 'maintenance']
 };
 
 // Roles that receive live guest-service request alerts (matches the server inbox).
@@ -330,11 +361,51 @@ function canAccessTab(tabId) {
   return allowed.includes(tabId);
 }
 
+function canDo(feature) {
+  if (!currentUser) return true;
+  if (!currentUser.role) return false;
+  if (['admin', 'general_manager'].includes(currentUser.role)) return true;
+  const allowed = ROLE_FEATURES[feature];
+  if (!allowed) return true;
+  return allowed.includes(currentUser.role);
+}
+
+// Deep links such as /kitchen, /reception and /service open the matching screen
+// after sign-in, on the one staff hostname.
+function applyDeepLink() {
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get('tab');
+  const sub = params.get('sub');
+  if (!tab) return false;
+  if (!canAccessTab(tab)) return false;
+  switchTab(tab);
+  if (sub && typeof setPosSubTab === 'function') setPosSubTab(sub);
+  return true;
+}
+
+function defaultTabForCurrentUser() {
+  if (!currentUser) return 'dashboard';
+  const preferred = ROLE_DEFAULT_TAB[currentUser.role];
+  if (preferred && canAccessTab(preferred)) return preferred;
+  return canAccessTab('dashboard') ? 'dashboard' : 'restaurant';
+}
+
 function applyRolePermissions() {
   document.querySelectorAll('[id^="tab-btn-"]').forEach(btn => {
     const tabId = btn.id.replace('tab-btn-', '');
     btn.classList.toggle('hidden', !canAccessTab(tabId));
   });
+
+  document.querySelectorAll('[data-perm]').forEach(el => {
+    el.classList.toggle('hidden', !canDo(el.dataset.perm));
+  });
+
+  // The maintenance queue takes the full width when the cleaning board is hidden.
+  const maintCard = document.getElementById('maint-tickets-card');
+  if (maintCard) {
+    maintCard.classList.toggle('lg:col-span-3', !canDo('housekeeping_board'));
+    maintCard.classList.toggle('lg:col-span-1', canDo('housekeeping_board'));
+  }
 
   // A section heading in the More menu is pointless when all its items are hidden.
   const menu = document.getElementById('nav-more-menu');
@@ -412,7 +483,7 @@ document.addEventListener('keydown', (event) => {
 function switchTab(tabId) {
   // Never leave a staff member on a screen their role does not own, even when a
   // shortcut or a stale link asks for it.
-  if (!canAccessTab(tabId)) tabId = 'dashboard';
+  if (!canAccessTab(tabId)) tabId = defaultTabForCurrentUser();
   activeTab = tabId;
   closeMoreMenu();
 
@@ -450,6 +521,8 @@ function switchTab(tabId) {
 // 1. DASHBOARD
 // =========================================================
 async function loadDashboardData() {
+  // A role without the dashboard must not fetch management figures at all.
+  if (!canAccessTab('dashboard')) return;
   try {
     const data = await api('/reports/dashboard');
     const hm = data.hotel_metrics;
@@ -894,6 +967,7 @@ async function loadReservationsData() {
   } catch (err) {
     console.error('Error loading reservations:', err);
   }
+  loadOtaBookings();
 }
 
 function getReservationStatusBadge(status) {
@@ -1125,8 +1199,12 @@ async function voidExpense(expenseId) {
 
 async function loadRoomsHousekeepingData() {
   try {
-    const hkData = await api('/housekeeping/tasks');
+    // Maintenance sees only its own ticket queue; the cleaning board belongs to
+    // housekeeping and reception.
+    const canSeeHk = canDo('housekeeping_board');
+    const hkData = canSeeHk ? await api('/housekeeping/tasks') : { tasks: [] };
     const hkContainer = document.getElementById('housekeeping-tasks-list');
+    if (hkContainer) {
     hkContainer.innerHTML = '';
 
     // Cleaned-and-inspected work is done: it must leave the pending list.
@@ -1159,6 +1237,7 @@ async function loadRoomsHousekeepingData() {
         hkContainer.appendChild(item);
       });
     }
+    }
 
     const maintData = await api('/maintenance/tickets');
     const maintContainer = document.getElementById('maintenance-tickets-list');
@@ -1170,17 +1249,26 @@ async function loadRoomsHousekeepingData() {
       maintData.tickets.forEach(m => {
         const item = document.createElement('div');
         item.className = 'p-3 bg-slate-800/60 border border-slate-800 rounded-xl space-y-1';
+        const canResolve = canDo('resolve_maintenance');
+        const statusOptions = canResolve
+          ? `<select onchange="updateMaintenanceStatus('${m.id}', this.value)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded-lg text-[11px] text-white">
+              <option value="open" ${m.status === 'open' ? 'selected' : ''}>Open</option>
+              <option value="in_progress" ${m.status === 'in_progress' ? 'selected' : ''}>In Progress</option>
+              <option value="waiting_parts" ${m.status === 'waiting_parts' ? 'selected' : ''}>Waiting Parts</option>
+              <option value="completed" ${m.status === 'completed' ? 'selected' : ''}>Completed</option>
+            </select>`
+          : `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 uppercase">${kitchenText(String(m.status).replace(/_/g, ' '))}</span>`;
         item.innerHTML = `
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-white">${m.title}</span>
-            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 uppercase">${m.status}</span>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-white">${kitchenText(m.title)}</span>
+            ${statusOptions}
           </div>
-          <p class="text-[11px] text-slate-400">${m.description || ''}</p>
-          <div class="flex justify-between items-center text-[10px] text-slate-500 pt-1">
-            <span>Room ${m.room_number || 'General'}</span>
-            ${m.status !== 'completed' 
-              ? `<button onclick="resolveMaintenanceTicket('${m.id}')" class="text-emerald-400 hover:underline">Mark Resolved</button>` 
-              : '<span class="text-emerald-400 font-semibold">Resolved</span>'}
+          <p class="text-[11px] text-slate-400">${kitchenText(m.description || '')}</p>
+          <div class="flex flex-wrap gap-2 text-[10px] text-slate-500 pt-1">
+            <span>Room ${kitchenText(m.room_number || 'General')}</span>
+            <span class="uppercase">${kitchenText(m.category || 'general')}</span>
+            <span class="uppercase ${m.priority === 'urgent' ? 'text-rose-300' : ''}">${kitchenText(m.priority || 'medium')}</span>
+            ${m.assigned_to_name ? `<span>Assigned: ${kitchenText(m.assigned_to_name)}</span>` : ''}
           </div>
         `;
         maintContainer.appendChild(item);
@@ -1204,15 +1292,72 @@ async function updateHkTaskStatus(taskId, newStatus) {
   }
 }
 
-async function resolveMaintenanceTicket(ticketId) {
+async function updateMaintenanceStatus(ticketId, status) {
+  let notes;
+  if (status === 'completed') {
+    notes = prompt('Resolution notes (optional):') || null;
+  }
   try {
     await api(`/maintenance/tickets/${ticketId}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status: 'completed' })
+      body: JSON.stringify({ status, resolution_notes: notes || null })
     });
-    alert('Maintenance ticket resolved!');
     loadRoomsHousekeepingData();
-    loadDashboardData();
+  } catch (err) {
+    alert(err.message);
+    loadRoomsHousekeepingData();
+  }
+}
+
+async function resolveMaintenanceTicket(ticketId) {
+  return updateMaintenanceStatus(ticketId, 'completed');
+}
+
+// Raise a maintenance ticket from any role that is allowed to report a fault.
+// This lived only as a dead button before, so maintenance staff had no way in.
+async function openNewMaintenanceModal() {
+  if (!canDo('raise_maintenance')) {
+    alert('Your role cannot raise maintenance tickets. Ask reception or a manager.');
+    return;
+  }
+  try {
+    const rooms = (await api('/rooms')).rooms || [];
+    const select = document.getElementById('maint-room');
+    select.innerHTML = '<option value="">General (not room-specific)</option>' +
+      rooms.map(r => `<option value="${r.id}">Room ${kitchenText(r.room_number)}${r.floor ? ` · ${kitchenText(r.floor)}` : ''}</option>`).join('');
+    document.getElementById('maint-title').value = '';
+    document.getElementById('maint-description').value = '';
+    document.getElementById('maint-category').value = 'general';
+    document.getElementById('maint-priority').value = 'medium';
+    document.getElementById('maint-blocks-room').checked = true;
+    openModal('modal-maintenance');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function handleMaintenanceSubmit(event) {
+  event.preventDefault();
+  const roomId = document.getElementById('maint-room').value || null;
+  const payload = {
+    room_id: roomId,
+    title: document.getElementById('maint-title').value.trim(),
+    description: document.getElementById('maint-description').value.trim() || null,
+    category: document.getElementById('maint-category').value,
+    priority: document.getElementById('maint-priority').value,
+    // A blocking ticket takes the room out of sale until it is resolved.
+    blocks_room: roomId ? document.getElementById('maint-blocks-room').checked : false
+  };
+  if (!payload.title) {
+    alert('Enter a short title for the maintenance issue.');
+    return;
+  }
+  try {
+    const res = await api('/maintenance/tickets', { method: 'POST', body: JSON.stringify(payload) });
+    closeModal('modal-maintenance');
+    alert(res.message || 'Maintenance ticket raised');
+    loadRoomsHousekeepingData();
+    if (canAccessTab('dashboard')) loadDashboardData();
   } catch (err) {
     alert(err.message);
   }
@@ -1222,6 +1367,12 @@ async function resolveMaintenanceTicket(ticketId) {
 // 6. RESTAURANT POS & KDS
 // =========================================================
 async function loadRestaurantPosData() {
+  // Kitchen and waiter tablets open straight on the KDS. They do not need the
+  // POS menu, table map or in-house room list, so those requests are skipped.
+  if (!canDo('pos_order')) {
+    setPosSubTab(canDo('kds') ? 'kds' : 'bookings');
+    return;
+  }
   try {
     const tablesRes = await api('/restaurant/tables');
     renderPosTables(tablesRes.tables);
@@ -1562,6 +1713,19 @@ async function handlePostToRoom() {
 }
 
 function setPosSubTab(sub) {
+  // Each role only reaches the restaurant sub-screens it owns.
+  if (sub === 'pos' && !canDo('pos_order')) sub = canDo('kds') ? 'kds' : 'bookings';
+  if (sub === 'bookings' && !canDo('table_bookings')) sub = canDo('pos_order') ? 'pos' : 'kds';
+  if (sub === 'kds' && !canDo('kds')) sub = canDo('pos_order') ? 'pos' : 'bookings';
+
+  const posBtn = document.getElementById('pos-btn-pos');
+  const kdsBtn = document.getElementById('pos-btn-kds');
+  const bookingsBtn = document.getElementById('pos-btn-bookings');
+  // style.display survives the className rewrites below, class "hidden" does not.
+  if (posBtn) posBtn.style.display = canDo('pos_order') ? '' : 'none';
+  if (kdsBtn) kdsBtn.style.display = canDo('kds') ? '' : 'none';
+  if (bookingsBtn) bookingsBtn.style.display = canDo('table_bookings') ? '' : 'none';
+
   const bookingsView = document.getElementById('subtab-bookings');
   if (bookingsView) {
     bookingsView.classList.toggle('hidden', sub !== 'bookings');
@@ -1599,6 +1763,7 @@ function setPosSubTab(sub) {
 let kitchenAudioContext = null;
 let kitchenPollTimer = null;
 let kitchenKnownTickets = new Set();
+let kitchenReadyKnown = new Set();
 let kitchenPollInitialized = false;
 let guestRequestKnown = new Set();
 let guestRequestPollInitialized = false;
@@ -1696,6 +1861,31 @@ function showKitchenAlert(tickets) {
   showKitchenAlert.timer = setTimeout(() => dismissKitchenAlert(), 45000);
 }
 
+// When the kitchen marks a ticket ready, the waiter gets an audible alert and a
+// serve shortcut. Kitchen staff do not receive this alert: serving is not their
+// step in the workflow.
+function showReadyAlert(tickets) {
+  const banner = document.getElementById('kds-alert-banner');
+  if (!banner) return;
+  const first = tickets[0];
+  const where = first.table_number ? `Table ${first.table_number}` : `Room ${first.room_number || '—'}`;
+  const extra = tickets.length > 1 ? ` +${tickets.length - 1} more` : '';
+  banner.innerHTML = `
+    <div class="flex items-start gap-3">
+      <span class="text-xl">🍽️</span>
+      <div class="flex-1">
+        <div class="text-xs font-black text-white">Order ready to serve</div>
+        <div class="text-[11px] text-emerald-200 mt-0.5">${kitchenText(first.kot_number || 'KOT')} · ${kitchenText(where)}${kitchenText(extra)}</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">The kitchen has finished this ticket. Pick it up and mark it served.</div>
+        <button type="button" onclick="switchTab('restaurant'); if (typeof setPosSubTab === 'function') setPosSubTab('kds');" class="mt-2 px-2 py-1 rounded bg-emerald-500 text-slate-950 text-[10px] font-black">Open Ready Orders</button>
+      </div>
+      <button type="button" onclick="dismissKitchenAlert()" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+    </div>`;
+  banner.classList.remove('hidden');
+  clearTimeout(showKitchenAlert.timer);
+  showKitchenAlert.timer = setTimeout(() => dismissKitchenAlert(), 45000);
+}
+
 // Guest QR service requests (towels, water, repairs) need the same loud alert as
 // a kitchen order: they used to arrive only inside the reception inbox.
 function showGuestRequestAlert(requests) {
@@ -1721,21 +1911,35 @@ function showGuestRequestAlert(requests) {
 
 async function pollKitchenOrders() {
   if (!localStorage.getItem('nexuzy_token')) return;
+  if (!canDo('kds')) return;
   try {
     const data = await api('/restaurant/kds');
     const tickets = data.tickets || [];
     const currentIds = new Set(tickets.map((ticket) => ticket.id));
     const fresh = tickets.filter((ticket) => ticket.status === 'new' && !kitchenKnownTickets.has(ticket.id));
+    const ready = tickets.filter((ticket) => ticket.status === 'ready');
+    const freshReady = ready.filter((ticket) => !kitchenReadyKnown.has(ticket.id));
     kitchenKnownTickets = currentIds;
+    kitchenReadyKnown = new Set(ready.map((ticket) => ticket.id));
     if (!kitchenPollInitialized) {
       kitchenPollInitialized = true;
       return;
     }
-    if (!fresh.length) return;
-    playKitchenChime();
-    showKitchenAlert(fresh);
-    if (document.getElementById('subtab-kds') && !document.getElementById('subtab-kds').classList.contains('hidden')) {
-      loadKdsTickets();
+    const kdsVisible = document.getElementById('subtab-kds')
+      && !document.getElementById('subtab-kds').classList.contains('hidden');
+    // New-ticket alarm belongs to the kitchen (and managers). Waiters are
+    // alerted when the food is ready instead.
+    const getsNewOrderAlert = ['kitchen', 'admin', 'general_manager'].includes(currentUser && currentUser.role);
+    if (fresh.length && getsNewOrderAlert) {
+      playKitchenChime();
+      showKitchenAlert(fresh);
+      if (kdsVisible) loadKdsTickets();
+      return;
+    }
+    if (freshReady.length && canDo('serve_order')) {
+      playKitchenChime();
+      showReadyAlert(freshReady);
+      if (kdsVisible) loadKdsTickets();
     }
   } catch (err) { /* Polling must never disturb billing or reception work. */ }
 }
@@ -1763,6 +1967,7 @@ async function pollGuestRequests() {
 function startKitchenOrderPolling() {
   if (kitchenPollTimer) return;
   kitchenKnownTickets = new Set();
+  kitchenReadyKnown = new Set();
   kitchenPollInitialized = false;
   guestRequestKnown = new Set();
   guestRequestPollInitialized = false;
@@ -1778,6 +1983,7 @@ function stopKitchenOrderPolling() {
   if (kitchenPollTimer) clearInterval(kitchenPollTimer);
   kitchenPollTimer = null;
   kitchenKnownTickets = new Set();
+  kitchenReadyKnown = new Set();
   kitchenPollInitialized = false;
   guestRequestKnown = new Set();
   guestRequestPollInitialized = false;
@@ -1803,25 +2009,38 @@ async function loadKdsTickets() {
       card.innerHTML = `
         <div class="flex items-center justify-between pb-2 border-b border-slate-700">
           <div>
-            <span class="text-sm font-black text-amber-400 font-mono">${kt.kot_number}</span>
-            <span class="text-xs text-white font-bold ml-2">${kt.table_number ? `Table ${kt.table_number}` : `Room #${kt.room_number || 'Takeaway'}`}</span>
+            <span class="text-sm font-black text-amber-400 font-mono">${kitchenText(kt.kot_number)}</span>
+            <span class="text-xs text-white font-bold ml-2">${kt.table_number ? `Table ${kitchenText(kt.table_number)}` : `Room #${kitchenText(kt.room_number || 'Takeaway')}`}</span>
           </div>
-          <span class="text-[10px] px-1.5 py-0.5 rounded uppercase font-bold ${kt.status === 'ready' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">${kt.status}</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded uppercase font-bold ${kt.status === 'ready' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">${kitchenText(kt.status)}</span>
+        </div>
+        <div class="text-[10px] uppercase tracking-wide text-slate-400 font-bold">
+          ${kitchenText(String(kt.order_type || 'dine_in').replace(/_/g, ' '))} · Round ${Number(kt.round_number) || 1}
         </div>
         <div class="space-y-1 text-xs">
           ${(kt.items || []).map(i => `
-            <div class="flex justify-between text-slate-200">
-              <span>${i.quantity}x ${i.item_name}</span>
-              <span class="text-[10px] text-slate-400 uppercase">${i.status}</span>
+            <div class="text-slate-200">
+              <div class="flex justify-between">
+                <span>${Number(i.quantity) || 0}x ${kitchenText(i.item_name)}</span>
+                <span class="text-[10px] text-slate-400 uppercase">${kitchenText(i.status)}</span>
+              </div>
+              ${i.notes ? `<div class="mt-0.5 ml-3 text-[11px] text-amber-200">Item note: ${kitchenText(i.notes)}</div>` : ''}
             </div>
           `).join('')}
         </div>
+        ${(kt.guest_instructions && String(kt.guest_instructions).trim()) ? `
+          <div class="rounded-lg border-2 border-amber-500/70 bg-amber-500/10 p-2">
+            <div class="text-[10px] font-black uppercase tracking-wider text-amber-300">Guest instructions</div>
+            <div class="text-xs text-amber-100 whitespace-pre-wrap break-words mt-1">${kitchenText(kt.guest_instructions)}</div>
+          </div>` : ''}
         <div class="pt-2 border-t border-slate-700 flex justify-end space-x-2">
-          ${kt.status === 'new'
+                      ${kt.status === 'new'
             ? `<button onclick="updateKdsTicketStatus('${kt.id}', 'preparing')" class="px-3 py-1 bg-amber-500 text-slate-950 rounded text-xs font-black">Accept Order</button>`
             : kt.status === 'preparing'
               ? `<button onclick="updateKdsTicketStatus('${kt.id}', 'ready')" class="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-bold">Mark Ready</button>`
-              : `<button onclick="updateKdsTicketStatus('${kt.id}', 'served')" class="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-bold">Mark Served</button>`}
+              : (canDo('serve_order')
+                ? `<button onclick="updateKdsTicketStatus('${kt.id}', 'served')" class="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-bold">Mark Served</button>`
+                : `<span class="px-3 py-1 rounded text-xs font-bold bg-emerald-500/20 text-emerald-300">Ready - awaiting waiter</span>`)}
         </div>
       `;
       container.appendChild(card);
@@ -3143,9 +3362,69 @@ async function openNewReservationModal() {
   document.getElementById('res-floor').value = '';
   document.getElementById('res-smoking').value = 'any';
   document.getElementById('res-amenities').value = '';
+  document.getElementById('res-booking-source').value = 'direct';
+  document.getElementById('res-ota-reference').value = '';
+  document.getElementById('res-ota-platform-name').value = '';
+  document.getElementById('res-ota-notes').value = '';
+  document.getElementById('res-ota-paid-amount').value = 0;
+  document.getElementById('res-hotel-received').value = 0;
+  document.getElementById('res-ota-commission-rate').value = 0;
+  document.getElementById('res-ota-commission-type').value = 'percentage';
+  document.getElementById('res-ota-booking-date').value = '';
+  document.getElementById('res-ota-booking-status').value = 'confirmed';
+  document.getElementById('res-ota-payment-status').value = 'paid_to_ota';
+  document.getElementById('res-hotel-collection-status').value = 'not_received';
+  document.getElementById('res-payment-method').value = '';
+  document.getElementById('res-payment-reference').value = '';
+  document.getElementById('res-payment-date').value = '';
+  document.getElementById('res-room-count').value = 1;
+  document.getElementById('res-additional-charges').value = 0;
+  document.getElementById('res-discount').value = 0;
+  document.getElementById('res-special-requests').value = '';
+  document.getElementById('res-internal-notes').value = '';
+  document.getElementById('res-email').value = '';
+  document.getElementById('res-address').value = '';
+  document.getElementById('res-country').value = '';
+  onBookingSourceChange();
 
   onResRoomTypeChange();
   openModal('modal-reservation');
+}
+
+function onBookingSourceChange() {
+  const select = document.getElementById('res-booking-source');
+  const panel = document.getElementById('res-ota-panel');
+  if (!select || !panel) return;
+  const source = select.value || 'direct';
+  const isOta = source !== 'direct';
+  // Direct bookings never show or submit OTA fields; they appear only after an
+  // OTA source is chosen.
+  panel.classList.toggle('hidden', !isOta);
+  panel.querySelectorAll('input, select, textarea').forEach(field => { field.disabled = !isOta; });
+  const platform = document.getElementById('res-ota-platform-wrap');
+  if (platform) platform.classList.toggle('hidden', source !== 'other_ota');
+  if (isOta) onOtaPaymentStatusChange();
+}
+
+// One choice about who already has the money replaces the whole financial block.
+// "Guest paid the OTA" means the hotel collects nothing and needs no advance.
+function onOtaPaymentStatusChange() {
+  const select = document.getElementById('res-ota-payment-status');
+  if (!select) return;
+  const status = select.value;
+  const prepaid = status === 'paid_to_ota';
+  const note = document.getElementById('res-ota-prepay-note');
+  if (note) note.classList.toggle('hidden', !prepaid);
+  const paidWrap = document.getElementById('res-ota-paid-wrap');
+  if (paidWrap) paidWrap.classList.toggle('hidden', !(status === 'partially_paid' || status === 'payment_pending'));
+  if (prepaid) {
+    const received = document.getElementById('res-hotel-received');
+    if (received) received.value = 0;
+    const collection = document.getElementById('res-hotel-collection-status');
+    if (collection) collection.value = 'not_received';
+    const paid = document.getElementById('res-ota-paid-amount');
+    if (paid) paid.value = 0;
+  }
 }
 
 async function onResRoomTypeChange() {
@@ -3175,8 +3454,17 @@ async function handleReservationSubmit(e) {
   const payload = {
     guest_data: {
       first_name: document.getElementById('res-first-name').value,
-      phone: document.getElementById('res-phone').value
+      phone: document.getElementById('res-phone').value,
+      email: document.getElementById('res-email').value || null,
+      address: document.getElementById('res-address').value || null,
+      country: document.getElementById('res-country').value || null
     },
+    booking_source: document.getElementById('res-booking-source').value,
+    room_count: Number(document.getElementById('res-room-count').value || 1),
+    additional_charges: Number(document.getElementById('res-additional-charges').value || 0),
+    discount: Number(document.getElementById('res-discount').value || 0),
+    special_requests: document.getElementById('res-special-requests').value || null,
+    internal_notes: document.getElementById('res-internal-notes').value || null,
     check_in_date: document.getElementById('res-check-in').value,
     check_out_date: document.getElementById('res-check-out').value,
     room_type_id: document.getElementById('res-room-type').value,
@@ -3194,12 +3482,455 @@ async function handleReservationSubmit(e) {
     deposit_amount: document.getElementById('res-deposit').value
   };
 
+  const source = document.getElementById('res-booking-source').value;
+  if (source !== 'direct') {
+    const otaCommissionType = document.getElementById('res-ota-commission-type').value;
+    const otaCommissionValue = Number(document.getElementById('res-ota-commission-rate').value || 0);
+    Object.assign(payload, {
+      ota_reference: document.getElementById('res-ota-reference').value || null,
+      ota_booking_status: document.getElementById('res-ota-booking-status').value,
+      ota_booking_date: document.getElementById('res-ota-booking-date').value || null,
+      ota_payment_status: document.getElementById('res-ota-payment-status').value,
+      // A fully OTA-prepaid booking sends 0: the server fills in the booking total
+      // so the two numbers can never disagree.
+      ota_paid_amount: document.getElementById('res-ota-payment-status').value === 'paid_to_ota'
+        ? 0
+        : Number(document.getElementById('res-ota-paid-amount').value || 0),
+      hotel_received_amount: Number(document.getElementById('res-hotel-received').value || 0),
+      ota_commission_type: otaCommissionType,
+      // Percentage and fixed commission live in different server columns; the
+      // shared input must not leave a stale value in the other one.
+      ota_commission_rate: otaCommissionType === 'percentage' ? otaCommissionValue : 0,
+      ota_commission_amount: otaCommissionType === 'fixed' ? otaCommissionValue : 0,
+      ota_booking_notes: document.getElementById('res-ota-notes').value || null,
+      hotel_collection_status: document.getElementById('res-hotel-collection-status').value,
+      ota_payment_method: document.getElementById('res-payment-method').value || null,
+      ota_payment_reference: document.getElementById('res-payment-reference').value || null,
+      ota_payment_date: document.getElementById('res-payment-date').value || null
+    });
+    if (source === 'other_ota') {
+      payload.ota_platform_name = document.getElementById('res-ota-platform-name').value || '';
+    }
+  }
+
   try {
     const res = await api('/reservations', { method: 'POST', body: JSON.stringify(payload) });
-    alert(`Reservation confirmed! Booking Reference: ${res.bookingReference}${res.assignedRoom ? `\nRoom ${res.assignedRoom.room_number} ${res.assignedRoom.auto ? 'auto-assigned' : 'assigned'}.` : ''}${res.assignmentWarning ? `\nRoom assignment: ${res.assignmentWarning}` : ''}`);
+    const otaLine = res.otaReference ? `\nOTA: ${res.bookingSourceLabel} · ${res.otaReference}` : '';
+    const taxLine = res.localTax && res.localTax.amount ? `\n${res.localTax.name}: ₹${Number(res.localTax.amount).toLocaleString()}` : '';
+    alert(`Reservation confirmed! Booking Reference: ${res.bookingReference}${otaLine}${res.assignedRoom ? `\nRoom ${res.assignedRoom.room_number} ${res.assignedRoom.auto ? 'auto-assigned' : 'assigned'}.` : ''}${res.assignmentWarning ? `\nRoom assignment: ${res.assignmentWarning}` : ''}${taxLine}`);
     closeModal('modal-reservation');
     loadReservationsData();
     loadDashboardData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// ---------------------------------------------------------
+// OTA booking management
+// ---------------------------------------------------------
+const OTA_PAYMENT_LABELS = {
+  paid_to_ota: 'Paid to OTA', pay_at_hotel: 'Pay at Hotel',
+  partially_paid: 'Partially Paid', payment_pending: 'Payment Pending'
+};
+const OTA_SETTLEMENT_LABELS = {
+  not_settled: 'Not Settled', partially_settled: 'Partially Settled', fully_settled: 'Fully Settled'
+};
+
+function otaFilterQuery() {
+  const val = (id) => (document.getElementById(id) || {}).value || '';
+  const params = new URLSearchParams();
+  const source = val('ota-filter-source');
+  if (source) params.set('booking_source', source);
+  else params.set('ota_only', '1');
+  const pairs = [
+    ['from', val('ota-filter-from')], ['to', val('ota-filter-to')],
+    ['booking_date_from', val('ota-filter-booked-from')], ['booking_date_to', val('ota-filter-booked-to')],
+    ['payment_status', ''], ['settlement_status', val('ota-filter-settlement')],
+    ['status', val('ota-filter-status')], ['guest_name', val('ota-filter-guest')],
+    ['ota_reference', val('ota-filter-reference')]
+  ];
+  for (const [key, value] of pairs) if (value) params.set(key, value);
+  const payment = val('ota-filter-payment');
+  if (payment) params.set('ota_payment_status', payment);
+  return params.toString();
+}
+
+async function loadOtaBookings() {
+  const tbody = document.getElementById('tbody-ota-bookings');
+  if (!tbody) return;
+  try {
+    const query = otaFilterQuery();
+    const data = await api(`/reservations?${query}`);
+    const rows = data.reservations || [];
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="13" class="text-center py-6 text-slate-500">No OTA bookings match these filters.</td></tr>';
+    } else {
+      tbody.innerHTML = rows.map(r => {
+        const outstanding = Math.max(0, Number(r.expected_settlement || 0) - Number(r.actual_settlement || 0));
+        const canSettle = Number(r.expected_settlement || 0) > 0 && outstanding > 0.004 && r.status !== 'cancelled';
+        return `<tr class="hover:bg-slate-800/40">
+          <td class="px-3 py-2 font-mono text-indigo-400">${kitchenText(r.booking_reference)}</td>
+          <td class="px-3 py-2">${kitchenText(r.booking_source_label || r.booking_source)}${r.ota_platform_name ? `<div class="text-[10px] text-slate-500">${kitchenText(r.ota_platform_name)}</div>` : ''}</td>
+          <td class="px-3 py-2 font-mono">${kitchenText(r.ota_reference || '—')}</td>
+          <td class="px-3 py-2 text-white">${kitchenText(r.guest_name)}<div class="text-[10px] text-slate-500">${kitchenText(r.guest_phone || '')}</div></td>
+          <td class="px-3 py-2">${kitchenText(r.check_in_date)}</td>
+          <td class="px-3 py-2">${kitchenText(r.check_out_date)}</td>
+          <td class="px-3 py-2">${kitchenText(r.room_type_name || '')}</td>
+          <td class="px-3 py-2 font-mono">₹${Number(r.total_amount || 0).toLocaleString()}</td>
+          <td class="px-3 py-2">${kitchenText(OTA_PAYMENT_LABELS[r.ota_payment_status] || r.ota_payment_status || '—')}</td>
+          <td class="px-3 py-2 font-mono">₹${Number(r.ota_commission_amount || 0).toLocaleString()}</td>
+          <td class="px-3 py-2">${kitchenText(OTA_SETTLEMENT_LABELS[r.settlement_status] || 'Not Settled')}
+            <div class="text-[10px] text-slate-500">₹${Number(r.actual_settlement || 0).toLocaleString()} of ₹${Number(r.expected_settlement || 0).toLocaleString()}</div>
+          </td>
+          <td class="px-3 py-2"><span class="px-2 py-0.5 text-[10px] font-bold rounded uppercase ${getReservationStatusBadge(r.status)}">${kitchenText(String(r.status).replace(/_/g, ' '))}</span></td>
+          <td class="px-3 py-2 whitespace-nowrap">
+            <button onclick="openReservationManage('${r.id}')" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[11px] font-semibold border border-slate-700">Manage</button>
+            ${r.is_ota ? `<button onclick="editOtaBooking('${r.id}')" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded text-[11px] font-semibold border border-slate-700">Edit OTA</button>` : ''}
+            ${canSettle ? `<button onclick="recordOtaSettlement('${r.id}', ${outstanding})" class="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 rounded text-[11px] font-semibold border border-emerald-500/30">Settle</button>` : ''}
+          </td>
+        </tr>`;
+      }).join('');
+    }
+    await loadOtaSummary();
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="13" class="text-center py-6 text-rose-400">${kitchenText(err.message)}</td></tr>`;
+  }
+}
+
+async function loadOtaSummary() {
+  const box = document.getElementById('ota-summary');
+  if (!box) return;
+  try {
+    const from = (document.getElementById('ota-filter-from') || {}).value || '';
+    const to = (document.getElementById('ota-filter-to') || {}).value || '';
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    const data = await api(`/reservations/ota/summary?${qs.toString()}`);
+    const t = data.totals || {};
+    const card = (label, value, note) => `<div class="bg-slate-800/50 border border-slate-700 rounded-lg p-2"><div class="text-[10px] text-slate-400 uppercase">${label}</div><div class="font-mono text-white">${value}</div>${note ? `<div class="text-[10px] text-slate-500">${note}</div>` : ''}</div>`;
+    box.innerHTML = [
+      card('OTA bookings', t.bookings || 0, `${t.cancelled || 0} cancelled`),
+      card('Gross booking value', `₹${Number(t.gross_booking_value || 0).toLocaleString()}`),
+      card('OTA collected', `₹${Number(t.ota_collected || 0).toLocaleString()}`, 'Not hotel cash'),
+      card('Hotel collected', `₹${Number(t.hotel_collected || 0).toLocaleString()}`),
+      card('Commission', `₹${Number(t.commission || 0).toLocaleString()}`),
+      card('Expected settlement', `₹${Number(t.expected_settlement || 0).toLocaleString()}`),
+      card('Outstanding settlement', `₹${Number(t.outstanding_settlement || 0).toLocaleString()}`)
+    ].join('');
+  } catch (err) {
+    box.innerHTML = `<div class="text-rose-400 col-span-4">${kitchenText(err.message)}</div>`;
+  }
+}
+
+// OTA modification in one validated form. The API revalidates the reference,
+// recalculates commission and the expected settlement, and keeps the audit trail.
+let otaEditReservation = null;
+
+function otaEditNumber(id) {
+  const el = document.getElementById(id);
+  if (!el) return 0;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  return raw === '' ? 0 : Number(raw);
+}
+
+function formatOtaMoney(value) {
+  return `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function showOtaEditError(message) {
+  const box = document.getElementById('ota-edit-error');
+  if (!box) return;
+  box.textContent = message;
+  box.classList.toggle('hidden', !message);
+}
+
+function updateOtaEditPreview() {
+  const box = document.getElementById('ota-edit-preview');
+  const label = document.getElementById('ota-edit-commission-label');
+  if (!box) return;
+  const total = Number(otaEditReservation && otaEditReservation.total_amount) || 0;
+  const type = (document.getElementById('ota-edit-commission-type') || {}).value || 'percentage';
+  const input = otaEditNumber('ota-edit-commission-rate');
+  if (label) label.textContent = type === 'fixed' ? 'Commission Amount (₹)' : 'Commission Rate (%)';
+  let commission = type === 'percentage' ? total * (input / 100) : input;
+  commission = Math.round(Math.min(Math.max(commission, 0), total) * 100) / 100;
+  const expected = Math.round((total - commission) * 100) / 100;
+  box.innerHTML = `Booking total <span class="text-white font-mono">${formatOtaMoney(total)}</span>` +
+    ` · Commission <span class="text-amber-300 font-mono">${formatOtaMoney(commission)}</span>` +
+    ` · Expected hotel settlement <span class="text-emerald-300 font-mono">${formatOtaMoney(expected)}</span>`;
+}
+
+async function editOtaBooking(reservationId) {
+  try {
+    const data = await api(`/reservations/${reservationId}`);
+    const r = data.reservation || {};
+    if (!r.is_ota && !(r.booking_source && r.booking_source !== 'direct')) {
+      alert('This booking is a direct booking, not an OTA booking.');
+      return;
+    }
+    otaEditReservation = r;
+    const set = (id, value) => {
+      const el = document.getElementById(id);
+      if (el) el.value = value == null ? '' : value;
+    };
+    const commissionType = r.ota_commission_type === 'fixed' ? 'fixed' : 'percentage';
+    set('ota-edit-reservation-id', reservationId);
+    set('ota-edit-reference', r.ota_reference || '');
+    set('ota-edit-booking-status', r.ota_booking_status || 'confirmed');
+    set('ota-edit-booking-date', String(r.ota_booking_date || '').slice(0, 10));
+    set('ota-edit-payment-status', r.ota_payment_status || 'payment_pending');
+    set('ota-edit-paid-amount', Number(r.ota_paid_amount || 0));
+    set('ota-edit-hotel-received', Number(r.hotel_received_amount || 0));
+    set('ota-edit-commission-type', commissionType);
+    set('ota-edit-commission-rate', commissionType === 'fixed'
+      ? Number(r.ota_commission_amount || 0)
+      : Number(r.ota_commission_rate || 0));
+    set('ota-edit-collection-status', r.hotel_collection_status || 'not_received');
+    set('ota-edit-payment-method', r.ota_payment_method || '');
+    set('ota-edit-payment-reference', r.ota_payment_reference || '');
+    set('ota-edit-payment-date', String(r.ota_payment_date || '').slice(0, 10));
+    set('ota-edit-notes', r.ota_booking_notes || '');
+    set('ota-edit-internal-notes', r.internal_notes || '');
+
+    const heading = document.getElementById('ota-edit-booking');
+    if (heading) {
+      heading.textContent = [r.booking_reference, r.booking_source_label || r.booking_source, r.guest_name]
+        .filter(Boolean).join(' · ');
+    }
+    showOtaEditError('');
+    updateOtaEditPreview();
+    openModal('modal-ota-edit');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function handleOtaEditSubmit(event) {
+  event.preventDefault();
+  showOtaEditError('');
+  const reservationId = (document.getElementById('ota-edit-reservation-id') || {}).value;
+  if (!reservationId) return showOtaEditError('Reload the OTA list and open the booking again.');
+
+  const reference = document.getElementById('ota-edit-reference').value.trim();
+  if (!reference) return showOtaEditError('OTA booking reference is required.');
+  if (reference.length > 120) return showOtaEditError('OTA booking reference must be 120 characters or fewer.');
+
+  const bookingStatus = document.getElementById('ota-edit-booking-status').value;
+  const bookingDate = document.getElementById('ota-edit-booking-date').value || null;
+  const paymentStatus = document.getElementById('ota-edit-payment-status').value;
+  const collectionStatus = document.getElementById('ota-edit-collection-status').value;
+  const commissionType = document.getElementById('ota-edit-commission-type').value;
+  const paidAmount = otaEditNumber('ota-edit-paid-amount');
+  const hotelReceived = otaEditNumber('ota-edit-hotel-received');
+  const commissionInput = otaEditNumber('ota-edit-commission-rate');
+  const paymentDate = document.getElementById('ota-edit-payment-date').value || null;
+  const allowedBookingStatuses = ['confirmed', 'pending', 'modified', 'cancelled'];
+  const allowedPaymentStatuses = ['paid_to_ota', 'pay_at_hotel', 'partially_paid', 'payment_pending'];
+  const allowedCollectionStatuses = ['not_received', 'partially_received', 'fully_received'];
+
+  if (!allowedBookingStatuses.includes(bookingStatus)) return showOtaEditError('Choose a valid OTA booking status.');
+  if (!allowedPaymentStatuses.includes(paymentStatus)) return showOtaEditError('Choose a valid OTA payment status.');
+  if (!allowedCollectionStatuses.includes(collectionStatus)) return showOtaEditError('Choose a valid hotel collection status.');
+
+  for (const [label, value] of [
+    ['Guest paid to OTA', paidAmount],
+    ['Amount received by hotel', hotelReceived],
+    ['Commission', commissionInput]
+  ]) {
+    if (!Number.isFinite(value) || value < 0) return showOtaEditError(`${label} must be zero or a positive amount.`);
+  }
+  if (commissionType === 'percentage' && commissionInput > 100) {
+    return showOtaEditError('Commission percentage cannot be more than 100%.');
+  }
+  const bookingTotal = Number(otaEditReservation && otaEditReservation.total_amount) || 0;
+  if (commissionType === 'fixed' && commissionInput > bookingTotal) {
+    return showOtaEditError(`Commission cannot be more than the booking total (${formatOtaMoney(bookingTotal)}).`);
+  }
+  if (paymentDate && !/^\d{4}-\d{2}-\d{2}$/.test(paymentDate)) {
+    return showOtaEditError('Payment date must be a valid date.');
+  }
+
+  const payload = {
+    ota_reference: reference,
+    ota_booking_status: bookingStatus,
+    ota_booking_date: bookingDate,
+    ota_payment_status: paymentStatus,
+    ota_paid_amount: paidAmount,
+    hotel_received_amount: hotelReceived,
+    ota_commission_type: commissionType,
+    // The server derives the same figures; sending the matching pair keeps a
+    // historical value from being reused when the commission type changes.
+    ota_commission_rate: commissionType === 'percentage' ? commissionInput : 0,
+    ota_commission_amount: commissionType === 'fixed' ? commissionInput : 0,
+    hotel_collection_status: collectionStatus,
+    ota_payment_method: document.getElementById('ota-edit-payment-method').value || null,
+    ota_payment_reference: document.getElementById('ota-edit-payment-reference').value.trim() || null,
+    ota_payment_date: paymentDate,
+    ota_booking_notes: document.getElementById('ota-edit-notes').value.trim() || null,
+    internal_notes: document.getElementById('ota-edit-internal-notes').value.trim() || null,
+    confirm_change: true
+  };
+
+  const save = document.getElementById('ota-edit-save');
+  if (save) { save.disabled = true; save.textContent = 'Saving…'; }
+  try {
+    const res = await api(`/reservations/${reservationId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    closeModal('modal-ota-edit');
+    const updated = res.reservation || {};
+    alert(`OTA booking ${updated.ota_reference || reference} updated.\nCommission ${formatOtaMoney(updated.ota_commission_amount)} · Expected settlement ${formatOtaMoney(updated.expected_settlement)}.`);
+    loadOtaBookings();
+  } catch (err) {
+    showOtaEditError(err.message);
+  } finally {
+    if (save) { save.disabled = false; save.textContent = 'Save OTA Changes'; }
+  }
+}
+
+async function recordOtaSettlement(reservationId, outstanding) {
+  const raw = prompt(`OTA settlement received by the hotel (₹)`, Number(outstanding).toFixed(2));
+  if (raw === null) return;
+  const amount = Number(raw);
+  if (!(amount > 0)) { alert('Enter a settlement amount greater than zero.'); return; }
+  const reference = prompt('Settlement / bank reference (optional)') || null;
+  const date = prompt('Settlement date (YYYY-MM-DD)', new Date().toISOString().slice(0, 10)) || null;
+  try {
+    await api(`/reservations/${reservationId}/ota-settlements`, {
+      method: 'POST',
+      body: JSON.stringify({ amount, reference, settlement_date: date })
+    });
+    alert('OTA settlement recorded. Guest payments were not affected.');
+    loadOtaBookings();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function loadOtaReport() {
+  const box = document.getElementById('ota-report-block');
+  if (!box) return;
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="text-slate-400">Building OTA report…</div>';
+  try {
+    const from = (document.getElementById('ota-filter-from') || {}).value || '';
+    const to = (document.getElementById('ota-filter-to') || {}).value || '';
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    const data = await api(`/reports/ota?${qs.toString()}`);
+    const rows = data.sources || [];
+    box.innerHTML = `
+      <div class="flex justify-between items-center mb-2">
+        <h4 class="text-xs font-bold text-white">OTA report ${kitchenText(data.from)} to ${kitchenText(data.to)}</h4>
+        <button type="button" class="text-[11px] text-indigo-300 underline" onclick="downloadOtaCsv()">Download CSV</button>
+      </div>
+      <div class="overflow-x-auto"><table class="w-full text-left text-[11px]">
+        <thead class="text-slate-400 uppercase text-[10px]">
+          <tr><th class="py-1">Source</th><th>Bookings</th><th>Cancelled</th><th>Modified</th><th>Gross</th><th>OTA collected</th><th>Hotel collected</th><th>Commission</th><th>Expected</th><th>Actual</th><th>Outstanding</th></tr>
+        </thead>
+        <tbody>${rows.map(r => `<tr class="border-t border-slate-800">
+          <td class="py-1">${kitchenText(r.booking_source)}</td>
+          <td>${Number(r.bookings) || 0}</td><td>${Number(r.cancelled) || 0}</td><td>${Number(r.modified) || 0}</td>
+          <td>₹${Number(r.gross_booking_value || 0).toLocaleString()}</td>
+          <td>₹${Number(r.ota_collected || 0).toLocaleString()}</td>
+          <td>₹${Number(r.hotel_collected || 0).toLocaleString()}</td>
+          <td>₹${Number(r.commission || 0).toLocaleString()}</td>
+          <td>₹${Number(r.expected_settlement || 0).toLocaleString()}</td>
+          <td>₹${Number(r.actual_settlement || 0).toLocaleString()}</td>
+          <td>₹${Number(r.outstanding_settlement || 0).toLocaleString()}</td>
+        </tr>`).join('') || '<tr><td colspan="11" class="py-2 text-slate-500">No OTA bookings in this period.</td></tr>'}</tbody>
+      </table></div>`;
+  } catch (err) {
+    box.innerHTML = `<div class="text-rose-400">${kitchenText(err.message)}</div>`;
+  }
+}
+
+// Reports module panel. Uses the same authoritative /reports/ota endpoint and
+// distinguishes gross value, OTA collections, hotel collections, commission and
+// settlements so nothing is double-counted.
+async function loadOtaReportPanel() {
+  const box = document.getElementById('ota-report-panel');
+  if (!box) return;
+  const from = (document.getElementById('ota-report-from') || {}).value
+    || (document.getElementById('pl-from') || {}).value || '';
+  const to = (document.getElementById('ota-report-to') || {}).value
+    || (document.getElementById('pl-to') || {}).value || '';
+  const qs = new URLSearchParams();
+  if (from) qs.set('from', from);
+  if (to) qs.set('to', to);
+  box.innerHTML = '<div class="text-slate-400">Loading OTA report…</div>';
+  try {
+    const data = await api(`/reports/ota?${qs.toString()}`);
+    const rows = data.sources || [];
+    const t = data.totals || {};
+    const defs = data.definitions || {};
+    const head = ['Source', 'Bookings', 'Cancelled', 'Modified', 'Gross value', 'OTA collected', 'Hotel collected', 'Commission', 'Expected settlement', 'Actual settlement', 'Outstanding'];
+    box.innerHTML = `
+      <div class="flex justify-between items-center mb-2">
+        <span class="text-[11px] text-slate-400">${kitchenText(data.from)} to ${kitchenText(data.to)}</span>
+        <button type="button" class="text-[11px] text-indigo-300 underline" onclick="downloadOtaCsv()">Download CSV</button>
+      </div>
+      <div class="overflow-x-auto"><table class="w-full text-left text-[11px] text-slate-300">
+        <thead class="bg-slate-800/60 uppercase text-[10px] text-slate-400"><tr>${head.map(h => `<th class="px-2 py-1">${h}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map(r => `<tr class="border-t border-slate-800">
+          <td class="px-2 py-1">${kitchenText(r.booking_source)}</td>
+          <td class="px-2 py-1">${Number(r.bookings) || 0}</td>
+          <td class="px-2 py-1">${Number(r.cancelled) || 0}</td>
+          <td class="px-2 py-1">${Number(r.modified) || 0}</td>
+          <td class="px-2 py-1">₹${Number(r.gross_booking_value || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(r.ota_collected || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(r.hotel_collected || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(r.commission || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(r.expected_settlement || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(r.actual_settlement || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(r.outstanding_settlement || 0).toLocaleString()}</td>
+        </tr>`).join('') || '<tr><td colspan="11" class="px-2 py-2 text-slate-500">No OTA bookings in this period.</td></tr>'}</tbody>
+        <tfoot><tr class="border-t-2 border-slate-700 font-bold text-white">
+          <td class="px-2 py-1">Total</td><td class="px-2 py-1">${t.bookings || 0}</td><td class="px-2 py-1">${t.cancelled || 0}</td><td class="px-2 py-1">${t.modified || 0}</td>
+          <td class="px-2 py-1">₹${Number(t.gross_booking_value || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(t.ota_collected || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(t.hotel_collected || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(t.commission || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(t.expected_settlement || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(t.actual_settlement || 0).toLocaleString()}</td>
+          <td class="px-2 py-1">₹${Number(t.outstanding_settlement || 0).toLocaleString()}</td>
+        </tr></tfoot>
+      </table></div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3">
+        <div class="bg-slate-800/50 rounded p-2"><div class="text-[10px] text-slate-400 uppercase">Prepaid via OTA</div><div class="font-mono text-white">${t.prepaid_bookings || 0} bookings</div></div>
+        <div class="bg-slate-800/50 rounded p-2"><div class="text-[10px] text-slate-400 uppercase">Pay at hotel</div><div class="font-mono text-white">${t.pay_at_hotel_bookings || 0} bookings</div></div>
+        <div class="bg-slate-800/50 rounded p-2"><div class="text-[10px] text-slate-400 uppercase">Partially paid</div><div class="font-mono text-white">${t.partially_paid_bookings || 0} bookings</div></div>
+        <div class="bg-slate-800/50 rounded p-2"><div class="text-[10px] text-slate-400 uppercase">Payment pending</div><div class="font-mono text-white">${t.pending_bookings || 0} bookings</div></div>
+      </div>
+      <div class="mt-2 text-[10px] text-slate-500 leading-relaxed">
+        ${Object.entries(defs).map(([k, v]) => `<div><strong>${kitchenText(k.replace(/_/g, ' '))}:</strong> ${kitchenText(v)}</div>`).join('')}
+      </div>
+      ${(data.settlements || []).length ? `<div class="mt-3"><div class="text-[11px] font-bold text-white mb-1">Recorded OTA settlements</div><div class="overflow-x-auto"><table class="w-full text-left text-[11px]"><thead class="text-slate-400 uppercase text-[10px]"><tr><th class="py-1">Date</th><th>Booking</th><th>OTA ref</th><th>Amount</th><th>Reference</th></tr></thead><tbody>${data.settlements.map(s => `<tr class="border-t border-slate-800"><td class="py-1">${kitchenText(s.settlement_date || String(s.created_at).slice(0, 10))}</td><td>${kitchenText(s.booking_reference)}</td><td>${kitchenText(s.ota_reference || '—')}</td><td>₹${Number(s.amount || 0).toLocaleString()}</td><td>${kitchenText(s.reference || '—')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+  } catch (err) {
+    box.innerHTML = `<div class="text-rose-400">${kitchenText(err.message)}</div>`;
+  }
+}
+
+async function downloadOtaCsv() {
+  const from = (document.getElementById('ota-report-from') || {}).value
+    || (document.getElementById('ota-filter-from') || {}).value || '';
+  const to = (document.getElementById('ota-report-to') || {}).value
+    || (document.getElementById('ota-filter-to') || {}).value || '';
+  const qs = new URLSearchParams({ format: 'csv' });
+  if (from) qs.set('from', from);
+  if (to) qs.set('to', to);
+  try {
+    const res = await fetch(`${API_BASE}/reports/ota?${qs.toString()}`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('nexuzy_token')}` }
+    });
+    if (!res.ok) throw new Error('Could not export the OTA report');
+    const blob = await res.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `ota-report-${from || 'all'}-to-${to || 'today'}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
   } catch (err) {
     alert(err.message);
   }

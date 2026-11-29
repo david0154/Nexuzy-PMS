@@ -557,6 +557,7 @@ router.post('/uninstall', authenticateToken, requireRoles('admin'), async (req, 
         error: 'Uninstall is available only in an installed Nexuzy PMS build, not when running from source.'
       });
     }
+    const deleteData = Boolean(req.body && req.body.delete_data);
 
     await logAudit({
       propertyId: req.user.property_id,
@@ -564,22 +565,27 @@ router.post('/uninstall', authenticateToken, requireRoles('admin'), async (req, 
       action: 'UNINSTALL_APP',
       entityType: 'system',
       entityId: null,
-      details: { kind: info.kind, install_dir: info.install_dir, data_dir: info.data_dir },
+      details: { kind: info.kind, install_dir: info.install_dir, data_dir: info.data_dir, delete_data: deleteData },
       req
     });
 
     res.json({
       success: true,
-      message: info.kind === 'inno'
-        ? 'Uninstalling Nexuzy PMS. The app will close; hotel data stays in the data folder.'
-        : 'Uninstalling Nexuzy PMS. Hotel data is preserved in the stated data folder.'
+      message: deleteData
+        ? 'Uninstalling Nexuzy PMS and deleting its hotel database, uploads and backups.'
+        : (info.kind === 'inno'
+          ? 'Uninstalling Nexuzy PMS. The app will close; hotel data stays in the data folder.'
+          : 'Uninstalling Nexuzy PMS. Hotel data is preserved in the stated data folder.')
     });
 
     setTimeout(() => {
       try {
         const child = process.platform === 'win32'
-          ? spawn(info.uninstaller, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], { detached: true, stdio: 'ignore' })
-          : spawn('sh', [info.uninstaller, '--yes'], { detached: true, stdio: 'ignore' });
+          ? spawn(info.uninstaller, [
+            '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+            ...(deleteData ? ['/DELETEDATA=1'] : [])
+          ], { detached: true, stdio: 'ignore' })
+          : spawn('sh', [info.uninstaller, '--yes', ...(deleteData ? ['--delete-data'] : [])], { detached: true, stdio: 'ignore' });
         child.unref();
       } catch (err) {
         console.error('Uninstaller could not start:', err.message);

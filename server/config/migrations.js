@@ -16,8 +16,8 @@ const COLUMNS = {
     ['local_tax_name', "TEXT DEFAULT 'Local Tax'"],
     ['local_tax_amount', 'REAL DEFAULT 0'],
     ['local_tax_max_guests', 'INTEGER DEFAULT 0'],
-    ['local_tax_start_date', 'TEXT'],
-    ['local_tax_end_date', 'TEXT'],
+    ['local_tax_calculation_type', "TEXT DEFAULT 'per_person_per_night'"],
+    ['local_tax_rounding_mode', "TEXT DEFAULT 'none'"],
     ['rounding_enabled', 'INTEGER DEFAULT 0'],
     ['room_qr_enabled', 'INTEGER DEFAULT 1'],
     ['guest_portal_enabled', 'INTEGER DEFAULT 1'],
@@ -59,7 +59,36 @@ const COLUMNS = {
     ['amenities_preference', 'TEXT'],
     ['assignment_mode', "TEXT DEFAULT 'manual'"],
     ['assignment_reason', 'TEXT'],
-    ['preference_notes', 'TEXT']
+    ['preference_notes', 'TEXT'],
+    ['room_count', 'INTEGER DEFAULT 1'],
+    ['ota_platform_name', 'TEXT'],
+    ['ota_reference', 'TEXT'],
+    ['ota_booking_status', 'TEXT'],
+    ['ota_booking_date', 'TEXT'],
+    ['ota_payment_status', 'TEXT'],
+    ['ota_paid_amount', 'REAL DEFAULT 0'],
+    ['ota_total_amount', 'REAL DEFAULT 0'],
+    ['ota_additional_charges', 'REAL DEFAULT 0'],
+    ['ota_discount', 'REAL DEFAULT 0'],
+    ['hotel_received_amount', 'REAL DEFAULT 0'],
+    ['ota_commission_type', 'TEXT'],
+    ['ota_commission_rate', 'REAL DEFAULT 0'],
+    ['ota_commission_amount', 'REAL DEFAULT 0'],
+    ['expected_settlement', 'REAL DEFAULT 0'],
+    ['actual_settlement', 'REAL DEFAULT 0'],
+    ['settlement_status', "TEXT DEFAULT 'not_settled'"],
+    ['settlement_date', 'TEXT'],
+    ['settlement_reference', 'TEXT'],
+    ['settlement_notes', 'TEXT'],
+    ['ota_booking_notes', 'TEXT'],
+    ['ota_payment_method', 'TEXT'],
+    ['ota_payment_reference', 'TEXT'],
+    ['ota_payment_date', 'TEXT'],
+    ['hotel_collection_status', "TEXT DEFAULT 'not_received'"],
+    ['internal_notes', 'TEXT'],
+    ['ota_modified_at', 'DATETIME'],
+    ['local_tax_estimate', 'REAL DEFAULT 0'],
+    ['tax_snapshot', 'TEXT']
   ],
   payment_refunds: [
     ['restaurant_booking_id', 'TEXT']
@@ -105,6 +134,7 @@ const COLUMNS = {
     ['posted_folio_id', 'TEXT'],
     ['idempotency_key', 'TEXT'],
     ['guest_name', 'TEXT'],
+    ['guest_instructions', 'TEXT'],
     ['discount_amount', 'REAL DEFAULT 0'],
     ['updated_at', 'DATETIME']
   ],
@@ -116,7 +146,8 @@ const COLUMNS = {
     ['print_count', 'INTEGER DEFAULT 0'],
     ['printed_at', 'DATETIME'],
     ['cancel_reason', 'TEXT'],
-    ['created_by', 'TEXT']
+    ['created_by', 'TEXT'],
+    ['guest_instructions', 'TEXT']
   ],
   folio_entries: [
     ['idempotency_key', 'TEXT']
@@ -158,6 +189,14 @@ const INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_booking_documents_reservation ON booking_documents(reservation_id)',
   'CREATE INDEX IF NOT EXISTS idx_checkout_snapshots_stay ON checkout_snapshots(stay_id)',
   'CREATE INDEX IF NOT EXISTS idx_lan_sessions_active ON lan_sessions(is_active, last_seen_at)',
+  'CREATE INDEX IF NOT EXISTS idx_lan_devices_property ON lan_devices(property_id, authorization_status)',
+  'CREATE INDEX IF NOT EXISTS idx_lan_devices_ip ON lan_devices(property_id, ip_address)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_records_zone ON dns_records(zone_id, name, type)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_records_name ON dns_records(name, type)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_filters_kind ON dns_filters(kind, pattern)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_filters_source ON dns_filters(source)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_logs_created ON dns_query_logs(created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_logs_domain ON dns_query_logs(domain)',
   'CREATE INDEX IF NOT EXISTS idx_folio_entries_folio ON folio_entries(folio_id)',
   'CREATE INDEX IF NOT EXISTS idx_reservations_room_dates ON reservations(assigned_room_id, check_in_date, check_out_date)',
   'CREATE INDEX IF NOT EXISTS idx_folio_entries_idempotency ON folio_entries(folio_id, idempotency_key)',
@@ -187,7 +226,30 @@ const INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_room_allocations_room ON room_allocations(property_id, room_id, allocation_status)',
   'CREATE INDEX IF NOT EXISTS idx_room_allocations_reservation ON room_allocations(reservation_id, allocation_status)',
   'CREATE INDEX IF NOT EXISTS idx_room_allocations_stay ON room_allocations(stay_id, allocation_status)',
-  'CREATE INDEX IF NOT EXISTS idx_reservations_room_type_dates ON reservations(property_id, room_type_id, check_in_date, check_out_date)'
+  'CREATE INDEX IF NOT EXISTS idx_reservations_room_type_dates ON reservations(property_id, room_type_id, check_in_date, check_out_date)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_ota_source ON reservations(property_id, booking_source, ota_reference)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_ota_settlement ON reservations(property_id, settlement_status)',
+  'CREATE INDEX IF NOT EXISTS idx_ota_settlements_reservation ON ota_settlements(reservation_id)',
+  'CREATE INDEX IF NOT EXISTS idx_ota_settlements_property ON ota_settlements(property_id, settlement_date)',
+  'CREATE INDEX IF NOT EXISTS idx_kitchen_tickets_orders ON kitchen_tickets(order_id, round_number)'
+];
+
+// A property may register an OTA reference only once per platform, ignoring
+// case and surrounding whitespace. Cancelled bookings keep their row and its
+// reference, so the constraint still blocks a silent overwrite.
+const OTA_UNIQUE_INDEX =
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_reservations_ota_unique
+   ON reservations(property_id, booking_source,
+                  lower(trim(ota_reference)),
+                  lower(trim(COALESCE(ota_platform_name, ''))))
+   WHERE ota_reference IS NOT NULL AND trim(ota_reference) != ''`;
+
+// Obsolete local-tax date activation fields. Dropped where the SQLite build
+// supports it; leaving them on an old build is harmless because nothing reads
+// them any more.
+const OBSOLETE_COLUMNS = [
+  ['properties', 'local_tax_start_date'],
+  ['properties', 'local_tax_end_date']
 ];
 
 async function tableExists(table) {
@@ -217,6 +279,73 @@ async function applyMigrations() {
     release_reason TEXT,
     allocation_reason TEXT
   )`);
+  // LAN Manager device registry (new in 1.2.2). Additive on every install.
+  await db.exec(`CREATE TABLE IF NOT EXISTS lan_devices (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    device_name TEXT NOT NULL,
+    device_type TEXT DEFAULT 'staff',
+    ip_address TEXT,
+    mac_address TEXT,
+    assigned_role TEXT,
+    authorization_status TEXT DEFAULT 'authorized',
+    last_seen DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  // Built-in DNS server (new in 1.2.2). Configuration lives in system_settings.
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_zones (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    ttl INTEGER DEFAULT 300,
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_records (
+    id TEXT PRIMARY KEY,
+    zone_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    content TEXT NOT NULL,
+    ttl INTEGER,
+    priority INTEGER,
+    weight INTEGER,
+    port INTEGER,
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (zone_id) REFERENCES dns_zones(id) ON DELETE CASCADE
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_filters (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'block',
+    pattern TEXT NOT NULL,
+    source TEXT DEFAULT 'manual',
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_blocklist_sources (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    url TEXT NOT NULL,
+    is_active INTEGER DEFAULT 1,
+    entry_count INTEGER DEFAULT 0,
+    last_updated DATETIME,
+    last_error TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_query_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_ip TEXT,
+    domain TEXT NOT NULL,
+    qtype TEXT,
+    action TEXT NOT NULL,
+    rcode INTEGER DEFAULT 0,
+    latency_ms INTEGER,
+    upstream TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
   const applied = [];
   for (const [table, columns] of Object.entries(COLUMNS)) {
     if (!(await tableExists(table))) continue;
@@ -226,6 +355,41 @@ async function applyMigrations() {
       if (names.has(name)) continue;
       await db.run(`ALTER TABLE "${table}" ADD COLUMN "${name}" ${definition}`);
       applied.push(`${table}.${name}`);
+    }
+  }
+
+  // An installation that had the legacy "round to nearest rupee" flag enabled
+  // keeps that behaviour when the rounding mode column is first added.
+  if (applied.includes('properties.local_tax_rounding_mode')) {
+    await db.run(
+      "UPDATE properties SET local_tax_rounding_mode = 'round_final' WHERE COALESCE(rounding_enabled, 0) = 1 AND local_tax_rounding_mode = 'none'"
+    );
+  }
+
+  // OTA settlement ledger is additive and safe on every existing install.
+  await db.exec(`CREATE TABLE IF NOT EXISTS ota_settlements (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    reservation_id TEXT NOT NULL,
+    amount REAL NOT NULL,
+    settlement_date TEXT,
+    reference TEXT,
+    notes TEXT,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  for (const [table, column] of OBSOLETE_COLUMNS) {
+    if (!(await tableExists(table))) continue;
+    const existing = await db.all(`PRAGMA table_info("${table}")`);
+    if (!existing.some(c => c.name === column)) continue;
+    try {
+      await db.run(`ALTER TABLE "${table}" DROP COLUMN "${column}"`);
+      applied.push(`${table}.${column} (removed)`);
+    } catch (err) {
+      // SQLite before 3.35 cannot drop a column. The field is no longer read,
+      // so the upgrade is still safe.
+      console.warn(`Local tax date column ${table}.${column} left in place: ${err.message}`);
     }
   }
 
@@ -239,6 +403,15 @@ async function applyMigrations() {
         console.warn(`Migration index warning: ${err.message}`);
       }
     }
+  }
+
+  try {
+    await db.run(OTA_UNIQUE_INDEX);
+  } catch (err) {
+    // An existing database may already hold duplicate OTA references entered
+    // before this release. Do not fail startup; the API still rejects new
+    // duplicates, and the index is created once the data is cleaned up.
+    console.warn(`OTA reference uniqueness index not created: ${err.message}`);
   }
 
   if (applied.length) {

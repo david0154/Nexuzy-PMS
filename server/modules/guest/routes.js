@@ -40,6 +40,21 @@ function httpError(message, statusCode = 400) {
   return error;
 }
 
+// Guest notes are kept verbatim, but an over-long note is reported instead of
+// being silently truncated: the guest must know their instruction was not lost.
+function guestNote(value, label, maxLength) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    throw httpError(`${label} must be text.`);
+  }
+  const text = String(value).trim();
+  if (!text) return null;
+  if (text.length > maxLength) {
+    throw httpError(`${label} is too long. Please keep it under ${maxLength} characters.`);
+  }
+  return text;
+}
+
 function nowSql(offsetMs = 0) {
   return new Date(Date.now() + offsetMs).toISOString().slice(0, 19).replace('T', ' ');
 }
@@ -418,6 +433,14 @@ guestRouter.post('/orders', async (req, res) => {
     if (!rawItems.length) return res.status(400).json({ success: false, error: 'Add at least one item to your order' });
     if (rawItems.length > 40) return res.status(400).json({ success: false, error: 'Too many items in one order' });
 
+    // Order-level guest instructions apply to the whole order and are stored
+    // separately from each item's own note.
+    const guestInstructions = guestNote(
+      req.body.guest_instructions !== undefined ? req.body.guest_instructions : req.body.instructions,
+      'Order instructions',
+      500
+    );
+
     const lines = [];
     for (const raw of rawItems) {
       const menuItem = await db.get(
@@ -431,7 +454,7 @@ guestRouter.post('/orders', async (req, res) => {
       if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
         throw httpError(`Choose a whole quantity between 1 and 50 for ${menuItem.name}.`);
       }
-      const notes = raw.notes ? String(raw.notes).slice(0, 250) : null;
+      const notes = guestNote(raw.notes, `Note for ${menuItem.name}`, 250);
 
       // Add-on prices come from the database, never from the browser.
       const addonIds = Array.isArray(raw.addon_ids) ? [...new Set(raw.addon_ids.map(String))] : [];
@@ -485,14 +508,14 @@ guestRouter.post('/orders', async (req, res) => {
       await conn.run(
         `INSERT INTO restaurant_orders
          (id, order_number, property_id, order_type, stay_id, room_id, status,
-          subtotal, tax_amount, total_amount, waiter_name, guest_name, idempotency_key,
-          payment_status, posted_folio_id, settlement_method, settled_at, updated_at)
-         VALUES (?, ?, ?, 'room_service', ?, ?, 'active', ?, ?, ?, NULL, ?, ?, 'posted_to_room', ?, 'room_folio', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+          subtotal, tax_amount, total_amount, waiter_name, guest_name, guest_instructions,
+          idempotency_key, payment_status, posted_folio_id, settlement_method, settled_at, updated_at)
+         VALUES (?, ?, ?, 'room_service', ?, ?, 'active', ?, ?, ?, NULL, ?, ?, ?, 'posted_to_room', ?, 'room_folio', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
         [
           orderId, orderNumber, property.id, req.guestStay.id, req.guestStay.room_id,
           subtotal, taxAmount, totalAmount,
           `${req.guestSession.first_name || ''} ${req.guestSession.last_name || ''}`.trim() || 'Guest',
-          key, folio.id
+          guestInstructions, key, folio.id
         ]
       );
 
@@ -521,9 +544,13 @@ guestRouter.post('/orders', async (req, res) => {
         kotNumbers.push(kotNumber);
         await conn.run(
           `INSERT INTO kitchen_tickets
-           (id, kot_number, order_id, table_id, room_id, station, status, round_number, notes, created_by)
-           VALUES (?, ?, ?, NULL, ?, ?, 'new', 1, ?, NULL)`,
-          [kotId, kotNumber, orderId, req.guestStay.room_id, station, `Guest QR order ${orderNumber}`]
+           (id, kot_number, order_id, table_id, room_id, station, status, round_number, notes,
+            guest_instructions, created_by)
+           VALUES (?, ?, ?, NULL, ?, ?, 'new', 1, ?, ?, NULL)`,
+          [
+            kotId, kotNumber, orderId, req.guestStay.room_id, station,
+            `Guest QR order ${orderNumber}`, guestInstructions
+          ]
         );
         for (const line of stationLines) {
           await conn.run('UPDATE order_items SET kot_id = ? WHERE id = ?', [kotId, line.orderItemId]);
@@ -587,6 +614,7 @@ guestRouter.post('/orders', async (req, res) => {
         subtotal,
         tax_amount: taxAmount,
         total_amount: totalAmount,
+        guest_instructions: guestInstructions,
         status: 'new',
         kot_numbers: result.kotNumbers
       }

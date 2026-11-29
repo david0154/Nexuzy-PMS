@@ -18,7 +18,7 @@ function nightsBetween(from, to) {
 }
 
 // GET /api/v1/night-audit/status
-router.get('/status', authenticateToken, async (req, res) => {
+router.get('/status', authenticateToken, requireRoles('admin', 'general_manager', 'front_desk'), async (req, res) => {
   try {
     const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     const currentDate = property.business_date;

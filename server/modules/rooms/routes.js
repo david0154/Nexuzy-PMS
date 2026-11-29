@@ -9,6 +9,9 @@ const MANAGER_ROLES = ['admin', 'general_manager'];
 const OPERATIONAL_STATUSES = ['available', 'occupied', 'out_of_order', 'out_of_service', 'blocked'];
 const HOUSEKEEPING_STATUSES = ['clean', 'dirty', 'cleaning', 'inspected', 'dnd'];
 const MAINTENANCE_STATUSES = ['ok', 'reported', 'under_repair'];
+// Operational status is changed by reception, housekeeping and maintenance;
+// kitchen, waiter and store logins cannot block or release rooms.
+const ROOM_STATUS_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier', 'housekeeping', 'maintenance'];
 
 function numberOrDefault(value, fallback) {
   const parsed = Number(value);
@@ -211,7 +214,7 @@ router.post('/', authenticateToken, requireRoles(...MANAGER_ROLES), async (req, 
 });
 
 // PATCH /api/v1/rooms/:id/status
-router.patch('/:id/status', authenticateToken, async (req, res) => {
+router.patch('/:id/status', authenticateToken, requireRoles(...ROOM_STATUS_ROLES), async (req, res) => {
   try {
     const { id } = req.params;
     const { operational_status, housekeeping_status, maintenance_status } = req.body;

@@ -12,7 +12,9 @@ function round2(value) {
 }
 
 // GET /api/v1/reports/dashboard
-router.get('/dashboard', authenticateToken, async (req, res) => {
+// Management figures are not available to kitchen, waiter, housekeeping,
+// maintenance or store logins.
+router.get('/dashboard', authenticateToken, requireRoles(...REPORT_ROLES), async (req, res) => {
   try {
     const prop = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     const bizDate = prop ? prop.business_date : new Date().toISOString().slice(0, 10);
@@ -481,6 +483,124 @@ router.get('/performance', authenticateToken, requireRoles(...REPORT_ROLES), asy
       ];
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="hotel-performance-${from}-to-${to}.csv"`);
+      return res.send(lines.join('\n'));
+    }
+
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/v1/reports/ota
+// Manual OTA booking reporting. Figures are read from the reservation and the
+// separate OTA settlement ledger, never from guest payment rows, so OTA money
+// is not double-counted as hotel cash.
+router.get('/ota', authenticateToken, requireRoles(...REPORT_ROLES), async (req, res) => {
+  try {
+    const propertyId = req.user.property_id;
+    const today = new Date().toISOString().slice(0, 10);
+    const from = String(req.query.from || '').slice(0, 10) || `${today.slice(0, 4)}-01-01`;
+    const to = String(req.query.to || '').slice(0, 10) || today;
+    const where = [
+      'res.property_id = ?',
+      "res.booking_source != 'direct'",
+      'date(res.check_in_date) >= date(?)',
+      'date(res.check_in_date) <= date(?)'
+    ];
+    const params = [propertyId, from, to];
+    if (req.query.booking_source) {
+      where.push('res.booking_source = ?');
+      params.push(String(req.query.booking_source));
+    }
+
+    const rows = await db.all(
+      `SELECT res.booking_source,
+              COUNT(*) AS bookings,
+              SUM(CASE WHEN res.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+              SUM(CASE WHEN res.ota_booking_status = 'modified' OR res.ota_modified_at IS NOT NULL THEN 1 ELSE 0 END) AS modified,
+              SUM(CASE WHEN res.ota_payment_status = 'paid_to_ota' THEN 1 ELSE 0 END) AS prepaid_bookings,
+              SUM(CASE WHEN res.ota_payment_status = 'pay_at_hotel' THEN 1 ELSE 0 END) AS pay_at_hotel_bookings,
+              SUM(CASE WHEN res.ota_payment_status = 'partially_paid' THEN 1 ELSE 0 END) AS partially_paid_bookings,
+              SUM(CASE WHEN res.ota_payment_status = 'payment_pending' THEN 1 ELSE 0 END) AS pending_bookings,
+              COALESCE(SUM(res.total_amount), 0) AS gross_booking_value,
+              COALESCE(SUM(res.ota_paid_amount), 0) AS ota_collected,
+              COALESCE(SUM(res.hotel_received_amount), 0) AS hotel_collected,
+              COALESCE(SUM(res.ota_commission_amount), 0) AS commission,
+              COALESCE(SUM(res.expected_settlement), 0) AS expected_settlement,
+              COALESCE(SUM(res.actual_settlement), 0) AS actual_settlement,
+              COALESCE(SUM(res.expected_settlement - res.actual_settlement), 0) AS outstanding_settlement
+       FROM reservations res
+       WHERE ${where.join(' AND ')}
+       GROUP BY res.booking_source`,
+      params
+    );
+
+    const sources = rows.map(row => ({
+      ...row,
+      gross_booking_value: round2(row.gross_booking_value),
+      ota_collected: round2(row.ota_collected),
+      hotel_collected: round2(row.hotel_collected),
+      commission: round2(row.commission),
+      expected_settlement: round2(row.expected_settlement),
+      actual_settlement: round2(row.actual_settlement),
+      outstanding_settlement: round2(row.outstanding_settlement)
+    }));
+
+    const totals = sources.reduce((acc, row) => {
+      for (const key of ['bookings', 'cancelled', 'modified', 'prepaid_bookings', 'pay_at_hotel_bookings',
+        'partially_paid_bookings', 'pending_bookings']) {
+        acc[key] = Number(acc[key]) + Number(row[key] || 0);
+      }
+      for (const key of ['gross_booking_value', 'ota_collected', 'hotel_collected', 'commission',
+        'expected_settlement', 'actual_settlement', 'outstanding_settlement']) {
+        acc[key] = round2(Number(acc[key]) + Number(row[key] || 0));
+      }
+      return acc;
+    }, {
+      bookings: 0, cancelled: 0, modified: 0, prepaid_bookings: 0, pay_at_hotel_bookings: 0,
+      partially_paid_bookings: 0, pending_bookings: 0, gross_booking_value: 0, ota_collected: 0,
+      hotel_collected: 0, commission: 0, expected_settlement: 0, actual_settlement: 0,
+      outstanding_settlement: 0
+    });
+
+    const settlements = await db.all(
+      `SELECT s.*, res.booking_reference, res.ota_reference, res.booking_source
+       FROM ota_settlements s
+       JOIN reservations res ON s.reservation_id = res.id
+       WHERE s.property_id = ? AND date(COALESCE(s.settlement_date, s.created_at)) >= date(?)
+         AND date(COALESCE(s.settlement_date, s.created_at)) <= date(?)
+       ORDER BY date(COALESCE(s.settlement_date, s.created_at)) DESC`,
+      [propertyId, from, to]
+    );
+
+    const payload = {
+      success: true,
+      from,
+      to,
+      sources,
+      totals,
+      settlements,
+      definitions: {
+        gross_booking_value: 'Total reservation value as booked through the OTA, including taxes and charges.',
+        ota_collected: 'Money the guest paid the OTA. This is not hotel cash.',
+        hotel_collected: 'Money the hotel collected directly from the guest.',
+        commission: 'OTA commission retained or invoiced by the platform.',
+        expected_settlement: 'Booking value less OTA commission.',
+        actual_settlement: 'Remittances recorded in the OTA settlement ledger.',
+        outstanding_settlement: 'Expected settlement not yet received.'
+      }
+    };
+
+    if (String(req.query.format || '').toLowerCase() === 'csv') {
+      const lines = ['source,bookings,cancelled,modified,gross_booking_value,ota_collected,hotel_collected,commission,expected_settlement,actual_settlement,outstanding_settlement'];
+      for (const row of sources) {
+        lines.push([row.booking_source, row.bookings, row.cancelled, row.modified,
+          row.gross_booking_value, row.ota_collected, row.hotel_collected, row.commission,
+          row.expected_settlement, row.actual_settlement, row.outstanding_settlement].join(','));
+      }
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="ota-report-${from}-to-${to}.csv"`);
       return res.send(lines.join('\n'));
     }
 

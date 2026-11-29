@@ -14,10 +14,13 @@ copy.
 
 1. Start the PMS on the host with `start.bat` (Windows) or `./start.sh`
    (Linux/macOS), or run `npm start`.
-2. Open `http://localhost:5000` on the host and sign in as an administrator.
+2. Open `http://localhost:5056` on the host and sign in as an administrator.
+   See [UNIVERSAL_LAN.md](UNIVERSAL_LAN.md) for the staff/guest hostnames and the
+   separate guest portal on port 3030, and [DNS_SERVER.md](DNS_SERVER.md) for the
+   built-in DNS server (no separate Technitium installation is needed).
 3. Confirm the Dashboard and Settings screens load normally.
 
-If port 5000 is occupied, start with another port, for example:
+If port 5056 is occupied, start with another port, for example:
 
 ```bash
 PORT=5050 npm start
@@ -29,7 +32,7 @@ The Settings panel always shows the port the server is actually listening on.
 
 1. Go to **Settings & Backup → Local Network & Connected Devices**.
 2. Read the warning, then tick **Enable access on this local network**.
-3. Set the port (default target `5000`) and click **Apply Network Settings**.
+3. Set the staff port (default `5056`) and click **Apply Network Settings**.
 4. Confirm the panel shows:
    - host computer name;
    - private LAN IPv4 address (for example `192.168.1.20`);
@@ -54,11 +57,44 @@ shows an error. Choose another port; the displayed URL updates to match.
 Every device gets its own session. Administrators can review **Recent Device
 Sessions** and click **Revoke** to sign a device out immediately.
 
+### Any router, same network
+
+The router brand does not matter, and the hotel does not need internet access for
+LAN mode. Any private address the router hands out is accepted — `192.168.x.x`,
+`10.x.x.x`, `172.16–31.x.x`, `169.254.x.x` and carrier-grade NAT
+`100.64–127.x.x` (common on ISP routers and phone hotspots). The listener binds
+dual-stack where the operating system supports it and falls back to IPv4, so an
+IPv6-only router still works. Do not port-forward: staff and guest devices must
+be on the same private network. If the host has both Wi-Fi and Ethernet, use the
+address listed for the adapter that is on the same network as the device.
+
+Room QR posters use the same detected private address. A guest phone on the same
+Wi-Fi can open the room portal even when staff LAN sign-in is switched off, but a
+phone on mobile data cannot. Re-print or re-open a poster after changing the
+host's network so it carries the current address.
+
+### Two adapters, one hotel computer
+
+A computer can hold a private address on more than one network — for example
+Wi-Fi `192.168.0.x` for the hotel router and Ethernet `192.168.1.x` on a spare or
+unidentified network with no gateway. An adapter without a default route cannot
+serve phones, so Nexuzy PMS never advertises it: the staff URL, guest URL, DNS
+record and room QR follow the adapter that actually carries the hotel LAN, and
+the panel warns about the other one. Choosing such an adapter explicitly is
+rejected with an explanation instead of printing dead QR codes. Settings →
+Local Network → **QR for every network** draws the staff and guest code for each
+detected adapter, so the desk can scan the card that matches the phone's Wi-Fi.
+
 ## 4. Windows firewall
 
-The most common reason a phone cannot connect is Windows Firewall. On the hotel
-computer, double-click **`enable-lan-firewall.bat`** and approve the Administrator
-prompt. The script allows inbound TCP only for the installed Node.js executable.
+The most common reason a phone cannot connect is Windows Firewall. Use
+**Settings → Local Network → Windows Firewall → Allow this app through
+(Administrator)**, or double-click **`enable-lan-firewall.bat`**, and approve the
+Administrator prompt. Windows matches a rule by the exact executable path: a rule
+for `C:\Program Files\nodejs\node.exe` does **not** open the bundled runtime at
+`<install>\node\node.exe`, so phones stay blocked while the URL still works on the
+host. The script rewrites the rule for the runtime that is actually serving the
+PMS and adds the matching UDP rule.
 Windows often marks a working hotel LAN as **Public** when it has no internet
 gateway, so the rule covers the Windows network profiles; Nexuzy PMS still rejects
 every non-private client address itself.
@@ -71,8 +107,10 @@ To add the recommended executable-specific rule manually (administrator
 PowerShell, adjust the Node path if needed):
 
 ```powershell
+# Use the full path of the node.exe that runs server\index.js
+# (installed app: %LOCALAPPDATA%\Programs\Nexuzy PMS\node\node.exe)
 New-NetFirewallRule -DisplayName "Nexuzy PMS LAN (Node.js)" -Direction Inbound `
-  -Program "C:\Program Files\nodejs\node.exe" -Protocol TCP -Action Allow -Profile Any
+  -Program "C:\Users\<user>\AppData\Local\Programs\Nexuzy PMS\node\node.exe" -Protocol TCP -Action Allow -Profile Any
 ```
 
 The rule is limited to the Node executable, and the PMS rejects every non-private
@@ -83,7 +121,7 @@ create a router port-forward for this port.
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
-| Other device cannot open the URL | Wrong adapter URL, different Wi-Fi/VLAN, guest isolation, or firewall | Select the LAN URL for the adapter the phone shares; run `enable-lan-firewall.bat` as Administrator; use Test LAN Connection. |
+| Other device cannot open the URL | Wrong adapter URL, different Wi-Fi/VLAN, guest isolation, or firewall | Scan the card under **QR for every network** that matches the phone's Wi-Fi; run the firewall repair in Settings; use Test LAN Connection. |
 | Host URL changed | DHCP gave the host a new address | Open Settings and refresh; use a DHCP reservation for a stable address. |
 | Port conflict on start | Another program owns the port | Choose another port in Settings or start with `PORT=<number>`. |
 | `403 LAN access is disabled` | LAN mode is off | Enable it in Settings, or use the host's `localhost` URL. |

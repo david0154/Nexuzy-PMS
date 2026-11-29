@@ -586,7 +586,21 @@ async function loadNetworkSettings() {
     const status = await api('/network/status');
     lanStatusCache = status;
     document.getElementById('lan-enabled').checked = Boolean(status.enabled);
-    document.getElementById('lan-port').value = status.port;
+    document.getElementById('lan-port').value = status.staff_port || status.port;
+    const setValue = (id, value) => { const el = document.getElementById(id); if (el) el.value = value == null ? '' : value; };
+    setValue('lan-staff-hostname', status.staff_hostname);
+    setValue('lan-guest-hostname', status.guest_hostname);
+    setValue('lan-local-domain', status.local_domain);
+    setValue('lan-guest-port', status.guest_port);
+    setValue('lan-dns-ip', status.dns_server_ip);
+    // Show the address that works on any router first; the hostname only works
+    // on devices that use the built-in DNS server.
+    const staffUrl = status.staff_lan_url || status.staff_url || `http://${status.staff_hostname}:${status.staff_port || status.port}`;
+    document.getElementById('lan-staff-url').textContent = staffUrl;
+    const guestPort = status.guest_port_live || status.guest_port;
+    document.getElementById('lan-guest-url').textContent = status.guest_lan_url
+      || status.guest_url
+      || `http://${status.guest_hostname}:${guestPort} (guest service starting)`;
     const urlSelect = document.getElementById('lan-url');
     const lanUrls = status.lan_urls && status.lan_urls.length
       ? status.lan_urls
@@ -594,6 +608,13 @@ async function loadNetworkSettings() {
     urlSelect.innerHTML = lanUrls.length
       ? lanUrls.map((item, index) => `<option value="${item.url}" data-address="${item.address}" ${item.url === status.lan_url || (!status.lan_url && index === 0) ? 'selected' : ''}>${item.url} (${item.interface || 'LAN'})</option>`).join('')
       : '<option value="">No private LAN address found</option>';
+    const interfaceSelect = document.getElementById('lan-interface');
+    if (interfaceSelect) {
+      const adapters = status.addresses || [];
+      interfaceSelect.innerHTML = adapters.length
+        ? adapters.map(item => `<option value="${item.address}" data-interface="${item.interface}" ${item.address === status.primary_address ? 'selected' : ''}>${item.interface} — ${item.address}</option>`).join('')
+        : '<option value="">No private Wi-Fi/Ethernet address detected</option>';
+    }
     document.getElementById('lan-hostname').textContent = status.host_name;
     document.getElementById('lan-address').textContent = status.addresses.length ? status.addresses.map(a => a.address).join(', ') : 'No private LAN address';
     document.getElementById('lan-current-port').textContent = status.port;
@@ -605,7 +626,10 @@ async function loadNetworkSettings() {
     security.textContent = status.security_mode === 'http_demo' ? 'HTTP demo · not encrypted' : 'HTTPS not available';
     security.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300';
     document.getElementById('lan-warnings').innerHTML = (status.warnings || []).map(w => `<div>⚠ ${w}</div>`).join('');
+    const hostnameNote = document.getElementById('lan-hostname-note');
+    if (hostnameNote) hostnameNote.textContent = status.hostname_note || '';
     await loadLanSessions();
+    await Promise.all([loadLanDevices(), loadLanDnsStatus(), loadDnsPanel(), loadLanFirewall()]);
     if (typeof runLanDiagnostics === 'function') runLanDiagnostics();
   } catch (err) {
     console.error('Network settings:', err);
@@ -616,6 +640,15 @@ async function handleSaveLanConfig(event) {
   event.preventDefault();
   const enabled = document.getElementById('lan-enabled').checked;
   const port = Number(document.getElementById('lan-port').value);
+  const payload = {
+    enabled,
+    staff_port: port,
+    guest_port: Number(document.getElementById('lan-guest-port').value),
+    staff_hostname: document.getElementById('lan-staff-hostname').value.trim(),
+    guest_hostname: document.getElementById('lan-guest-hostname').value.trim(),
+    local_domain: document.getElementById('lan-local-domain').value.trim(),
+    dns_server_ip: document.getElementById('lan-dns-ip').value.trim()
+  };
   if (enabled && !confirm('Enable LAN sharing? Other devices on this private network will be able to reach the PMS sign-in page. Never forward this port from your router.')) {
     document.getElementById('lan-enabled').checked = lanStatusCache ? lanStatusCache.enabled : false;
     return;
@@ -623,13 +656,759 @@ async function handleSaveLanConfig(event) {
   try {
     const res = await api('/network/config', {
       method: 'PATCH',
-      body: JSON.stringify({ enabled, port })
+      body: JSON.stringify(payload)
     });
     alert(res.message);
     await loadNetworkSettings();
   } catch (err) {
     alert(err.message);
     await loadNetworkSettings();
+  }
+}
+
+// Applies the Wi-Fi or Ethernet adapter the hotel selected: staff URL, guest
+// URL, DNS records and every new room QR follow that one address.
+async function applyLanInterface() {
+  const select = document.getElementById('lan-interface');
+  const option = select && select.selectedOptions ? select.selectedOptions[0] : null;
+  const adapter = option ? option.dataset.interface : '';
+  if (!adapter) return alert('No Wi-Fi or Ethernet adapter with a private address was detected. Connect it, then refresh.');
+  if (!confirm(`Use ${option.textContent} for staff URLs, guest URLs, DNS records and room QR codes?`)) return;
+  try {
+    const res = await api('/network/config', {
+      method: 'PATCH',
+      body: JSON.stringify({ preferred_interface: adapter })
+    });
+    alert(res.message);
+    await loadNetworkSettings();
+    if (typeof loadRoomQrManagement === 'function') await loadRoomQrManagement();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function copyTextValue(value, label) {
+  if (!value) return alert('No URL available yet.');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(value).then(() => alert(`${label} copied`)).catch(() => alert(value));
+  } else {
+    alert(value);
+  }
+}
+
+function copyStaffUrl() {
+  copyTextValue(document.getElementById('lan-staff-url').textContent.trim(), 'Staff URL');
+}
+
+function copyGuestUrl() {
+  copyTextValue(document.getElementById('lan-guest-url').textContent.trim(), 'Guest URL');
+}
+
+async function openNetworkQr(kind) {
+  try {
+    const label = kind === 'guest' ? 'guest' : 'staff';
+    const select = document.getElementById('lan-url');
+    const selected = select && select.selectedOptions ? select.selectedOptions[0] : null;
+    const address = selected ? selected.dataset.address : null;
+    const data = await api(`/network/qr?kind=${encodeURIComponent(label)}${address ? `&address=${encodeURIComponent(address)}` : ''}`);
+    const img = document.getElementById('lan-qr-img');
+    if (img) img.src = data.data_url;
+    const urlLabel = document.getElementById('lan-qr-url');
+    if (urlLabel) {
+      urlLabel.textContent = data.warning ? `${data.url} — ${data.warning}` : data.url;
+      urlLabel.className = data.warning ? 'text-[10px] font-mono text-amber-300 mt-1 break-all' : 'text-[10px] font-mono text-emerald-300 mt-1 break-all';
+    }
+    const container = document.getElementById('lan-qr-container');
+    if (container) container.classList.remove('hidden');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// Windows only allows a program through its firewall by exact executable path.
+// An old rule for C:\Program Files\nodejs\node.exe does not open the bundled
+// runtime this app uses, which silently blocks every phone.
+async function loadLanFirewall() {
+  const box = document.getElementById('lan-firewall-status');
+  if (!box) return;
+  try {
+    const data = await api('/network/firewall');
+    if (!data.supported) {
+      box.className = 'text-[11px] text-slate-500';
+      box.textContent = data.note || 'The firewall check applies to Windows hosts.';
+      return;
+    }
+    if (data.covers_app) {
+      box.className = 'text-[11px] text-emerald-300';
+      box.textContent = `✅ ${data.note}`;
+    } else {
+      box.className = 'text-[11px] text-amber-300';
+      box.textContent = `⚠ ${data.note} Running as: ${data.exec_path || 'unknown'}`;
+    }
+  } catch (err) {
+    box.textContent = err.message;
+  }
+}
+
+async function repairLanFirewall() {
+  try {
+    const res = await api('/network/firewall/repair', { method: 'POST', body: '{}' });
+    alert(res.message || 'Approve the Windows Administrator prompt, then reload this panel.');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// Staff and guest QR codes for EVERY private network at once: the hotel
+// computer may be wired to the router and also on the Wi-Fi the phones use.
+function lanEscape(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+async function showAllNetworkQr() {
+  const grid = document.getElementById('lan-qr-grid');
+  if (!grid) return;
+  grid.innerHTML = '<div class="text-[11px] text-slate-500">Building QR codes…</div>';
+  try {
+    const status = await api('/network/status');
+    const addresses = status.addresses || [];
+    if (!addresses.length) {
+      grid.innerHTML = '<div class="text-[11px] text-amber-300">No private Wi-Fi/Ethernet address was detected. Connect this computer to the hotel network first.</div>';
+      return;
+    }
+    const cards = [];
+    for (const item of addresses) {
+      const query = `&address=${encodeURIComponent(item.address)}`;
+      const [staff, guest] = await Promise.all([
+        api(`/network/qr?kind=staff${query}`),
+        api(`/network/qr?kind=guest${query}`)
+      ]);
+      cards.push({ item, staff, guest });
+    }
+    grid.innerHTML = cards.map(({ item, staff, guest }) => `
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl text-center">
+        <div class="text-[11px] font-bold text-white">${lanEscape(item.interface)} · ${lanEscape(item.address)}</div>
+        <div class="text-[9px] ${item.has_gateway === false ? 'text-amber-300' : 'text-slate-500'}">${item.has_gateway === false ? 'no gateway — phones on this network usually cannot connect' : 'connected network'}</div>
+        <div class="grid grid-cols-2 gap-2 mt-2">
+          <div>
+            <img src="${staff.data_url}" alt="Staff QR" width="140" height="140" class="mx-auto rounded bg-white p-1">
+            <div class="text-[9px] uppercase tracking-wider text-slate-400 mt-1">Staff</div>
+            <div class="text-[9px] font-mono text-emerald-300 break-all">${lanEscape(staff.url)}</div>
+          </div>
+          <div>
+            <img src="${guest.data_url}" alt="Guest QR" width="140" height="140" class="mx-auto rounded bg-white p-1">
+            <div class="text-[9px] uppercase tracking-wider text-slate-400 mt-1">Guest</div>
+            <div class="text-[9px] font-mono text-amber-300 break-all">${lanEscape(guest.url)}</div>
+          </div>
+        </div>
+      </div>`).join('');
+  } catch (err) {
+    grid.innerHTML = `<div class="text-[11px] text-rose-300">${lanEscape(err.message)}</div>`;
+  }
+}
+
+async function loadLanDnsStatus() {
+  const box = document.getElementById('lan-dns-status');
+  if (!box) return;
+  box.innerHTML = '<span class="text-slate-500">Checking hostnames...</span>';
+  try {
+    const data = await api('/network/dns');
+    const line = (label, item) => {
+      const ok = item && item.ok;
+      return `<div class="${ok ? 'text-emerald-300' : 'text-amber-300'}">${ok ? '✅' : '⚠'} <strong>${label}</strong> → ${item && item.resolved && item.resolved.length ? item.resolved.join(', ') : 'not resolved'}</div>`;
+    };
+    const guidance = (data.guidance || []).length
+      ? `<div class="mt-1 space-y-0.5 text-slate-400">${data.guidance.map(g => `<div>• ${g}</div>`).join('')}</div>`
+      : '';
+    box.innerHTML = line(data.hostnames.staff.hostname, data.hostnames.staff)
+      + line(data.hostnames.guest.hostname, data.hostnames.guest)
+      + `<div class="text-slate-500">Zone ${data.zone} · DNS server ${data.dns_server_ip || 'not set'}${data.dns_server_reachable === false ? ' (not answering)' : ''}</div>`
+      + '<div class="text-slate-500">These names resolve on this computer only. A phone uses the router DNS, so give it the IP URL above unless the router hands out this computer as its DNS server.</div>'
+      + guidance;
+  } catch (err) {
+    box.innerHTML = `<span class="text-rose-300">${err.message}</span>`;
+  }
+}
+
+// ---------- Built-in DNS server ----------
+let dnsStatusCache = null;
+let dnsConfigCache = null;
+let dnsRecordsCache = [];
+
+function dnsEscape(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function dnsSetValue(id, value) {
+  const el = document.getElementById(id);
+  if (el) el.value = value == null ? '' : value;
+}
+
+async function loadDnsPanel() {
+  if (!document.getElementById('dns-server-badge')) return;
+  try {
+    const [status, config, zones, filters, sources] = await Promise.all([
+      api('/dns/status'),
+      api('/dns/config'),
+      api('/dns/zones'),
+      api('/dns/filters'),
+      api('/dns/blocklist-sources')
+    ]);
+    dnsStatusCache = status;
+    dnsConfigCache = config.config;
+
+    const badge = document.getElementById('dns-server-badge');
+    badge.textContent = status.running ? 'DNS running' : 'DNS stopped';
+    badge.className = `px-2 py-0.5 rounded text-[10px] font-bold border ${status.running ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-rose-500/15 text-rose-300 border-rose-500/30'}`;
+    const listen = status.listen ? `${status.listen.address}:${status.listen.port}` : `${status.bind_address}:${status.port}`;
+    const owner = status.conflict_owner;
+    const ownerLine = owner
+      ? `<div class="text-rose-300">Port ${dnsEscape(status.port)} is held by <strong>${dnsEscape(owner.name || 'another program')}</strong> (PID ${dnsEscape(owner.pid)}${owner.path ? ` · ${dnsEscape(owner.path)}` : ''}).</div>`
+      : '';
+    const fallback = status.port_fallback;
+    const fallbackLine = fallback
+      ? `<div class="text-amber-300">⚠ Port ${dnsEscape(fallback.from)} is busy; DNS is answering on port ${dnsEscape(fallback.to)}. Point the router/DHCP DNS at ${dnsEscape(status.lan_ip || 'this computer')} port ${dnsEscape(fallback.to)}, or close the program using port ${dnsEscape(fallback.from)}.</div>`
+      : '';
+    document.getElementById('dns-server-line').innerHTML = `
+      <div class="${status.last_error ? 'text-amber-300' : 'text-slate-400'}">${status.last_error ? `⚠ ${dnsEscape(status.last_error)}` : `Listening on ${dnsEscape(listen)} (UDP + TCP) · zone hotel.nexuzy · ${status.zones} zone(s), ${status.records} record(s)`}</div>
+      ${ownerLine}
+      ${fallbackLine}
+      <div class="text-slate-500">LAN IP ${dnsEscape(status.lan_ip || 'not detected')} · upstream ${dnsEscape(status.upstream_protocol)} · ${status.running ? `uptime ${status.uptime_seconds}s` : 'not serving'}${status.port_conflict ? ' · port conflict' : ''}</div>`;
+
+    const metrics = [
+      ['Total requests', status.stats.total],
+      ['Queries / min', status.stats.query_rate_per_minute],
+      ['Cache entries', `${status.cache.entries}/${status.cache.max_entries}`],
+      ['Cache hits', status.cache.hits],
+      ['Blocked', status.stats.blocked],
+      ['Failed', status.stats.failed],
+      ['Local answers', status.stats.local],
+      ['Forwarded', status.stats.forwarded]
+    ];
+    document.getElementById('dns-metrics').innerHTML = metrics.map(([label, value]) =>
+      `<div class="p-2 bg-slate-800/60 border border-slate-700 rounded-lg"><div class="text-[10px] uppercase text-slate-500">${label}</div><div class="text-white font-mono">${dnsEscape(value)}</div></div>`
+    ).join('');
+    const top = (status.top_domains || []).slice(0, 5).map(row => `${dnsEscape(row.domain)} (${row.count})`).join(' · ');
+    document.getElementById('dns-top-domains').innerHTML = top ? `<div class="text-slate-400">Top queried: <span class="text-slate-200">${top}</span></div>` : '';
+
+    dnsSetValue('dns-bind-address', config.config.bind_address);
+    dnsSetValue('dns-port', config.config.port);
+    dnsSetValue('dns-port-candidates', (config.config.port_candidates || []).join(', '));
+    const autoPort = document.getElementById('dns-auto-port');
+    if (autoPort) autoPort.checked = config.config.auto_port !== false;
+    dnsSetValue('dns-forwarders', (config.config.forwarders || []).join(', '));
+    dnsSetValue('dns-fallback-forwarders', (config.config.fallback_forwarders || []).join(', '));
+    dnsSetValue('dns-upstream-protocol', config.config.upstream_protocol);
+    dnsSetValue('dns-upstream-port', config.config.upstream_port);
+    dnsSetValue('dns-doh-url', config.config.doh_url);
+    dnsSetValue('dns-dot-host', config.config.dot_host);
+    dnsSetValue('dns-dot-port', config.config.dot_port);
+    dnsSetValue('dns-timeout', config.config.timeout_ms);
+    dnsSetValue('dns-retries', config.config.retries);
+    dnsSetValue('dns-cache-max', config.config.cache_max_entries);
+    dnsSetValue('dns-log-retention', config.config.log_retention_days);
+    document.getElementById('dns-cache-enabled').checked = Boolean(config.config.cache_enabled);
+    document.getElementById('dns-filtering-enabled').checked = Boolean(config.config.filtering_enabled);
+    document.getElementById('dns-log-queries').checked = Boolean(config.config.log_queries);
+    document.getElementById('dns-enabled').checked = Boolean(config.config.enabled);
+
+    const zoneSelect = document.getElementById('dns-zone-select');
+    const selected = zoneSelect.value;
+    zoneSelect.innerHTML = (zones.zones || []).map(zone =>
+      `<option value="${zone.id}">${dnsEscape(zone.name)} (TTL ${zone.ttl})</option>`
+    ).join('');
+    if (selected && (zones.zones || []).some(zone => zone.id === selected)) zoneSelect.value = selected;
+    await loadDnsRecords();
+
+    document.getElementById('dns-filters-list').innerHTML = (filters.filters || []).length
+      ? filters.filters.map(filter => `
+        <div class="flex items-center justify-between gap-2 p-1.5 bg-slate-900/60 border border-slate-700 rounded">
+          <span class="font-mono ${filter.kind === 'allow' ? 'text-emerald-300' : 'text-rose-300'}">${filter.is_active ? '' : '⏸ '}${dnsEscape(filter.pattern)} <span class="text-slate-500">(${dnsEscape(filter.source)})</span></span>
+          <span class="flex gap-1">
+            <button onclick="toggleDnsFilter('${filter.id}', ${filter.is_active ? 'false' : 'true'})" class="px-1.5 py-0.5 bg-slate-700/60 rounded text-[10px]">${filter.is_active ? 'Disable' : 'Enable'}</button>
+            <button onclick="deleteDnsFilter('${filter.id}')" class="px-1.5 py-0.5 bg-rose-600/20 text-rose-300 rounded text-[10px]">Delete</button>
+          </span>
+        </div>`).join('')
+      : '<div class="text-slate-500">No allow or block rules yet.</div>';
+
+    document.getElementById('dns-sources-list').innerHTML = (sources.sources || []).length
+      ? sources.sources.map(source => `
+        <div class="flex flex-wrap items-center justify-between gap-2 p-1.5 bg-slate-900/60 border border-slate-700 rounded">
+          <span class="text-slate-300 break-all">${dnsEscape(source.name)} <span class="text-slate-500">${source.entry_count || 0} domains</span>${source.last_error ? ` <span class="text-rose-300">${dnsEscape(source.last_error)}</span>` : ''}</span>
+          <span class="flex gap-1">
+            <button onclick="updateDnsSource('${source.id}')" class="px-1.5 py-0.5 bg-slate-700/60 rounded text-[10px]">Update now</button>
+            <button onclick="deleteDnsSource('${source.id}')" class="px-1.5 py-0.5 bg-rose-600/20 text-rose-300 rounded text-[10px]">Remove</button>
+          </span>
+        </div>`).join('')
+      : '<div class="text-slate-500">No external blocklist sources. Add a maintained hosts/domain list URL and press Update now.</div>';
+    await loadDnsLogs();
+  } catch (err) {
+    const line = document.getElementById('dns-server-line');
+    if (line) line.innerHTML = `<span class="text-rose-300">${dnsEscape(err.message)}</span>`;
+  }
+}
+
+// One click: ask the server who holds the DNS port, start DNS when it is free,
+// and otherwise show the exact program plus the commands to free the port.
+async function retryDnsPort() {
+  try {
+    const data = await api('/dns/retry', { method: 'POST', body: '{}' });
+    alert(data.started
+      ? (data.message || 'The DNS server is running.')
+      : (data.message || 'The DNS server did not start.'));
+  } catch (err) {
+    const info = err.data && err.data.inspection;
+    if (info && info.owner) {
+      const lines = [info.hint || err.message];
+      if (info.commands) {
+        lines.push(
+          '',
+          'Find the process:',
+          `  ${info.commands.find}`,
+          'Identify it:',
+          `  ${info.commands.identify}`,
+          'Stop it (use an Administrator prompt if access is denied):',
+          `  ${info.commands.stop}`,
+          '',
+          'Then press “Find port 53 owner & retry” again.'
+        );
+      }
+      alert(lines.join('\n'));
+    } else {
+      alert(err.message);
+    }
+  }
+  try { await loadDnsPanel(); } catch (refreshErr) { /* panel keeps its last state */ }
+}
+
+async function loadDnsRecords() {
+  const body = document.getElementById('dns-records-body');
+  if (!body) return;
+  const zoneId = document.getElementById('dns-zone-select').value;
+  try {
+    const data = await api(`/dns/records${zoneId ? `?zone_id=${encodeURIComponent(zoneId)}` : ''}`);
+    dnsRecordsCache = data.records || [];
+    body.innerHTML = dnsRecordsCache.length ? dnsRecordsCache.map(record => `
+      <tr class="border-t border-slate-800">
+        <td class="p-1 font-mono text-slate-200">${dnsEscape(record.name)}</td>
+        <td class="text-indigo-300">${dnsEscape(record.type)}</td>
+        <td class="font-mono text-slate-300 break-all">${dnsEscape(record.content)}</td>
+        <td class="text-slate-500">${record.ttl == null ? 'zone' : record.ttl}</td>
+        <td class="text-slate-500">${record.priority == null ? '—' : record.priority}</td>
+        <td class="text-right whitespace-nowrap">
+          <button onclick="editDnsRecord('${record.id}')" class="px-1.5 py-0.5 bg-slate-700/60 rounded text-[10px]">Edit</button>
+          <button onclick="deleteDnsRecord('${record.id}')" class="px-1.5 py-0.5 bg-rose-600/20 text-rose-300 rounded text-[10px]">Delete</button>
+        </td>
+      </tr>`).join('') : '<tr><td colspan="6" class="p-2 text-slate-500">No records in this zone.</td></tr>';
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="6" class="p-2 text-rose-300">${dnsEscape(err.message)}</td></tr>`;
+  }
+}
+
+async function dnsAction(action) {
+  try {
+    const res = await api(`/dns/${action}`, { method: 'POST', body: '{}' });
+    alert(res.message || 'DNS updated');
+    await loadDnsPanel();
+  } catch (err) {
+    alert(err.message);
+    await loadDnsPanel();
+  }
+}
+
+async function handleSaveDnsUpstream(event) {
+  event.preventDefault();
+  const split = (value) => value.split(',').map(item => item.trim()).filter(Boolean);
+  const payload = {
+    bind_address: document.getElementById('dns-bind-address').value.trim() || '0.0.0.0',
+    port: Number(document.getElementById('dns-port').value) || 53,
+    auto_port: Boolean(document.getElementById('dns-auto-port')?.checked),
+    port_candidates: split(document.getElementById('dns-port-candidates').value).map(Number).filter(value => Number.isInteger(value) && value > 0 && value <= 65535 && value !== 53),
+    forwarders: split(document.getElementById('dns-forwarders').value),
+    fallback_forwarders: split(document.getElementById('dns-fallback-forwarders').value),
+    upstream_protocol: document.getElementById('dns-upstream-protocol').value,
+    upstream_port: Number(document.getElementById('dns-upstream-port').value) || 53,
+    doh_url: document.getElementById('dns-doh-url').value.trim(),
+    dot_host: document.getElementById('dns-dot-host').value.trim(),
+    dot_port: Number(document.getElementById('dns-dot-port').value) || 853,
+    timeout_ms: Number(document.getElementById('dns-timeout').value) || 2500,
+    retries: Number(document.getElementById('dns-retries').value) || 0,
+    cache_max_entries: Number(document.getElementById('dns-cache-max').value) || 5000,
+    log_retention_days: Number(document.getElementById('dns-log-retention').value) || 7,
+    cache_enabled: document.getElementById('dns-cache-enabled').checked,
+    filtering_enabled: document.getElementById('dns-filtering-enabled').checked,
+    log_queries: document.getElementById('dns-log-queries').checked,
+    enabled: document.getElementById('dns-enabled').checked
+  };
+  try {
+    const res = await api('/dns/config', { method: 'PATCH', body: JSON.stringify(payload) });
+    alert(res.message || 'DNS configuration saved');
+    await loadDnsPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function updateDnsRecordFields() {
+  const type = document.getElementById('dns-record-type').value;
+  const priority = document.getElementById('dns-record-priority');
+  const weight = document.getElementById('dns-record-weight');
+  const port = document.getElementById('dns-record-port');
+  priority.disabled = !['MX', 'SRV'].includes(type);
+  weight.disabled = type !== 'SRV';
+  port.disabled = type !== 'SRV';
+}
+
+function resetDnsRecordForm() {
+  document.getElementById('dns-record-id').value = '';
+  document.getElementById('dns-record-name').value = '';
+  document.getElementById('dns-record-content').value = '';
+  document.getElementById('dns-record-ttl').value = '';
+  document.getElementById('dns-record-priority').value = '';
+  document.getElementById('dns-record-weight').value = '';
+  document.getElementById('dns-record-port').value = '';
+  document.getElementById('dns-record-type').value = 'A';
+  updateDnsRecordFields();
+}
+
+function editDnsRecord(id) {
+  const record = dnsRecordsCache.find(item => item.id === id);
+  if (!record) return;
+  document.getElementById('dns-record-id').value = record.id;
+  document.getElementById('dns-record-name').value = record.name;
+  document.getElementById('dns-record-type').value = record.type;
+  document.getElementById('dns-record-content').value = record.content;
+  document.getElementById('dns-record-ttl').value = record.ttl == null ? '' : record.ttl;
+  document.getElementById('dns-record-priority').value = record.priority == null ? '' : record.priority;
+  document.getElementById('dns-record-weight').value = record.weight == null ? '' : record.weight;
+  document.getElementById('dns-record-port').value = record.port == null ? '' : record.port;
+  updateDnsRecordFields();
+}
+
+async function handleDnsRecordSave(event) {
+  event.preventDefault();
+  const id = document.getElementById('dns-record-id').value;
+  const payload = {
+    zone_id: document.getElementById('dns-zone-select').value,
+    name: document.getElementById('dns-record-name').value.trim(),
+    type: document.getElementById('dns-record-type').value,
+    content: document.getElementById('dns-record-content').value.trim(),
+    ttl: document.getElementById('dns-record-ttl').value === '' ? null : Number(document.getElementById('dns-record-ttl').value),
+    priority: document.getElementById('dns-record-priority').value === '' ? null : Number(document.getElementById('dns-record-priority').value),
+    weight: document.getElementById('dns-record-weight').value === '' ? null : Number(document.getElementById('dns-record-weight').value),
+    port: document.getElementById('dns-record-port').value === '' ? null : Number(document.getElementById('dns-record-port').value)
+  };
+  try {
+    const res = id
+      ? await api(`/dns/records/${id}`, { method: 'PATCH', body: JSON.stringify(payload) })
+      : await api('/dns/records', { method: 'POST', body: JSON.stringify(payload) });
+    resetDnsRecordForm();
+    await loadDnsPanel();
+    alert(res.message || 'Record saved');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function deleteDnsRecord(id) {
+  if (!confirm('Delete this DNS record?')) return;
+  try {
+    await api(`/dns/records/${id}`, { method: 'DELETE' });
+    await loadDnsPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function createDnsZone() {
+  const name = document.getElementById('dns-new-zone').value.trim();
+  if (!name) return alert('Enter a zone name such as hotel.nexuzy');
+  try {
+    const res = await api('/dns/zones', {
+      method: 'POST',
+      body: JSON.stringify({ name, ttl: Number(document.getElementById('dns-new-zone-ttl').value) || 300 })
+    });
+    document.getElementById('dns-new-zone').value = '';
+    await loadDnsPanel();
+    alert(res.message);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function deleteDnsZone() {
+  const zoneId = document.getElementById('dns-zone-select').value;
+  if (!zoneId) return alert('Select a zone first.');
+  if (!confirm('Delete this zone and all of its records?')) return;
+  try {
+    await api(`/dns/zones/${zoneId}`, { method: 'DELETE' });
+    await loadDnsPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function applyDnsDefaults() {
+  if (!confirm('Point pms.hotel.nexuzy and guest.hotel.nexuzy at this server\'s current LAN IP?')) return;
+  try {
+    const res = await api('/dns/apply-defaults', { method: 'POST', body: '{}' });
+    await loadDnsPanel();
+    alert(res.message);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function addDnsFilterText(kind) {
+  const field = kind === 'allow' ? 'dns-allow-text' : 'dns-block-text';
+  const text = document.getElementById(field).value.trim();
+  if (!text) return alert('Paste at least one domain.');
+  try {
+    const res = await api('/dns/filters', { method: 'POST', body: JSON.stringify({ kind, text }) });
+    document.getElementById(field).value = '';
+    await loadDnsPanel();
+    alert(res.message);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function toggleDnsFilter(id, active) {
+  try {
+    await api(`/dns/filters/${id}`, { method: 'PATCH', body: JSON.stringify({ is_active: active }) });
+    await loadDnsPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function deleteDnsFilter(id) {
+  if (!confirm('Delete this DNS filter rule?')) return;
+  try {
+    await api(`/dns/filters/${id}`, { method: 'DELETE' });
+    await loadDnsPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function addDnsSource() {
+  const name = document.getElementById('dns-source-name').value.trim();
+  const url = document.getElementById('dns-source-url').value.trim();
+  if (!url) return alert('Enter a blocklist URL.');
+  try {
+    const res = await api('/dns/blocklist-sources', { method: 'POST', body: JSON.stringify({ name: name || url, url }) });
+    document.getElementById('dns-source-name').value = '';
+    document.getElementById('dns-source-url').value = '';
+    await loadDnsPanel();
+    alert(res.message);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function updateDnsSource(id) {
+  if (!confirm('Download this blocklist now? The list is stored locally and applied immediately.')) return;
+  try {
+    const res = await api(`/dns/blocklist-sources/${id}/update`, { method: 'POST', body: '{}' });
+    await loadDnsPanel();
+    alert(res.message);
+  } catch (err) {
+    alert(err.message);
+    await loadDnsPanel();
+  }
+}
+
+async function deleteDnsSource(id) {
+  if (!confirm('Remove this source and all domains it added?')) return;
+  try {
+    await api(`/dns/blocklist-sources/${id}`, { method: 'DELETE' });
+    await loadDnsPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function loadDnsLogs() {
+  const body = document.getElementById('dns-logs-body');
+  if (!body) return;
+  try {
+    const data = await api('/dns/logs?limit=60');
+    body.innerHTML = (data.logs || []).map(row => `
+      <tr class="border-t border-slate-800">
+        <td class="p-1 text-slate-500">${dnsEscape(String(row.created_at || '').slice(5, 19))}</td>
+        <td class="font-mono text-slate-400">${dnsEscape(row.client_ip || '—')}</td>
+        <td class="font-mono text-slate-200 break-all">${dnsEscape(row.domain)}</td>
+        <td class="text-slate-500">${dnsEscape(row.qtype)}</td>
+        <td class="${row.action === 'blocked' ? 'text-rose-300' : row.action === 'failed' ? 'text-amber-300' : 'text-slate-400'}">${dnsEscape(row.action)}</td>
+        <td class="text-slate-500">${row.latency_ms == null ? '—' : row.latency_ms}</td>
+      </tr>`).join('') || '<tr><td colspan="6" class="p-2 text-slate-500">No queries logged yet.</td></tr>';
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="6" class="p-2 text-rose-300">${dnsEscape(err.message)}</td></tr>`;
+  }
+}
+
+async function clearDnsLogs() {
+  if (!confirm('Clear the DNS query log?')) return;
+  try {
+    await api('/dns/logs', { method: 'DELETE' });
+    await loadDnsPanel();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function clearDnsCache() {
+  try {
+    const res = await api('/dns/cache/clear', { method: 'POST', body: '{}' });
+    await loadDnsPanel();
+    alert(res.message);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function runDnsDiagnostics() {
+  const box = document.getElementById('dns-diagnostics');
+  if (!box) return;
+  box.innerHTML = '<div class="text-slate-500">Running DNS diagnostics...</div>';
+  try {
+    const data = await api('/dns/diagnostics', { method: 'POST', body: '{}' });
+    box.innerHTML = (data.checks || []).map(check =>
+      `<div class="${check.ok ? 'text-emerald-300' : 'text-amber-300'}">${check.ok ? '✅' : '⚠'} <strong>${dnsEscape(check.name)}</strong> — ${dnsEscape(check.detail)}</div>`
+    ).join('');
+  } catch (err) {
+    box.innerHTML = `<div class="text-rose-300">${dnsEscape(err.message)}</div>`;
+  }
+}
+
+async function validateDnsConfig() {
+  try {
+    const data = await api('/dns/validate', { method: 'POST', body: '{}' });
+    const box = document.getElementById('dns-diagnostics');
+    box.innerHTML = data.valid
+      ? '<div class="text-emerald-300">✅ DNS configuration is valid.</div>'
+      : data.issues.map(issue => `<div class="text-amber-300">⚠ ${dnsEscape(issue)}</div>`).join('');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function exportDnsConfig() {
+  try {
+    const res = await fetch(`${API_BASE}/dns/export`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('nexuzy_token')}` }
+    });
+    if (!res.ok) throw new Error('Export failed');
+    const blob = await res.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `nexuzy-dns-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(link.href);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function importDnsConfig(input) {
+  const file = input && input.files ? input.files[0] : null;
+  if (!file) return alert('Choose a DNS backup JSON file first.');
+  try {
+    const text = await file.text();
+    const payload = JSON.parse(text);
+    if (!confirm('Import this DNS backup? Existing zones and records are kept; new entries are added.')) return;
+    const res = await api('/dns/import', { method: 'POST', body: JSON.stringify({ payload }) });
+    input.value = '';
+    await loadDnsPanel();
+    alert(res.message);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function loadLanDevices() {
+  const box = document.getElementById('lan-devices-list');
+  if (!box) return;
+  try {
+    const data = await api('/network/devices');
+    const devices = data.devices || [];
+    const sessions = data.active_sessions || [];
+    if (!devices.length && !sessions.length) {
+      box.innerHTML = '<div class="text-slate-500">No LAN devices observed yet. A device appears after a staff member signs in from the network.</div>';
+      return;
+    }
+    const statusColor = (s) => s === 'authorized' ? 'text-emerald-300' : s === 'revoked' ? 'text-rose-300' : 'text-amber-300';
+    box.innerHTML = devices.map(d => `
+      <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-lg flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="text-white font-semibold">${d.device_name} <span class="text-[10px] uppercase text-slate-500">${d.device_type}</span></div>
+          <div class="text-[10px] text-slate-500">${d.ip_address || 'no IP'} · ${d.assigned_role || 'no role'} · <span class="${statusColor(d.authorization_status)}">${d.authorization_status}</span></div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="renameLanDevice('${d.id}')" class="px-2 py-1 bg-slate-700/60 text-slate-200 rounded text-[10px] font-bold">Rename</button>
+          <button onclick="revokeLanDevice('${d.id}')" class="px-2 py-1 bg-rose-600/20 text-rose-300 rounded text-[10px] font-bold border border-rose-500/30">Revoke</button>
+          <button onclick="disableLanDevice('${d.id}')" class="px-2 py-1 bg-slate-700/60 text-slate-300 rounded text-[10px] font-bold">Disable</button>
+        </div>
+      </div>`).join('')
+      + sessions.map(s => `<div class="p-2 bg-slate-800/30 border border-slate-800 rounded-lg text-[10px] text-slate-400">Live: <span class="text-white">${s.full_name || s.username}</span> · ${s.role || ''} · ${s.ip_address || '—'} · seen ${String(s.last_seen_at || '').slice(0, 16)}</div>`).join('');
+  } catch (err) {
+    box.innerHTML = `<div class="text-slate-500">${err.message}</div>`;
+  }
+}
+
+async function registerLanDevice() {
+  const name = document.getElementById('lan-device-name').value.trim();
+  if (!name) return alert('Enter a device name.');
+  try {
+    await api('/network/devices/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        device_name: name,
+        ip_address: document.getElementById('lan-device-ip').value.trim() || null,
+        device_type: document.getElementById('lan-device-type').value
+      })
+    });
+    document.getElementById('lan-device-name').value = '';
+    document.getElementById('lan-device-ip').value = '';
+    await loadLanDevices();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function revokeLanDevice(deviceId) {
+  if (!confirm('Revoke this device? Its active sessions will be signed out immediately.')) return;
+  try {
+    const res = await api(`/network/devices/${deviceId}/revoke`, { method: 'POST', body: '{}' });
+    alert(res.message);
+    await Promise.all([loadLanDevices(), loadLanSessions()]);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function disableLanDevice(deviceId) {
+  try {
+    await api(`/network/devices/${deviceId}/disable`, { method: 'POST', body: '{}' });
+    await loadLanDevices();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function renameLanDevice(deviceId) {
+  const name = window.prompt('New device name:');
+  if (!name || !name.trim()) return;
+  try {
+    await api(`/network/devices/${deviceId}`, { method: 'PATCH', body: JSON.stringify({ device_name: name.trim() }) });
+    await loadLanDevices();
+  } catch (err) {
+    alert(err.message);
   }
 }
 
@@ -650,6 +1429,11 @@ async function showLanQr() {
     const address = selected ? selected.dataset.address : null;
     const res = await api(`/network/qr${address ? `?address=${encodeURIComponent(address)}` : ''}`);
     document.getElementById('lan-qr-img').src = res.data_url;
+    const urlLabel = document.getElementById('lan-qr-url');
+    if (urlLabel) {
+      urlLabel.textContent = res.warning ? `${res.url} — ${res.warning}` : res.url;
+      urlLabel.className = res.warning ? 'text-[10px] font-mono text-amber-300 mt-1 break-all' : 'text-[10px] font-mono text-emerald-300 mt-1 break-all';
+    }
     document.getElementById('lan-qr-container').classList.remove('hidden');
   } catch (err) {
     alert(err.message);
@@ -832,14 +1616,21 @@ async function uninstallNexuzyPms() {
   if (!installation.uninstall_available) {
     return alert('Uninstall is available only in an installed Nexuzy PMS build.');
   }
-  const typed = prompt('This removes Nexuzy PMS from this computer. Hotel data will be preserved, but take a backup first.\n\nType UNINSTALL to continue:');
+  const typed = prompt('This removes Nexuzy PMS from this computer. Hotel data will be preserved unless you choose to delete it next. Take a backup first.\n\nType UNINSTALL to continue:');
   if (typed !== 'UNINSTALL') {
     if (typed !== null) alert('Uninstall cancelled. The confirmation text must be exactly UNINSTALL.');
     return;
   }
+  const deleteData = confirm(
+    'Also delete the hotel database, uploaded logos and backups?\n\n'
+    + 'OK = remove everything (no files left behind).\n'
+    + 'Cancel = keep the data folder so a future reinstall can use it.'
+  );
   try {
-    const res = await api('/system/uninstall', { method: 'POST', body: JSON.stringify({ confirm: 'UNINSTALL' }) });
-    alert(`${res.message}\n\nHotel data remains in:\n${installation.data_dir || 'the data folder'}`);
+    const res = await api('/system/uninstall', { method: 'POST', body: JSON.stringify({ confirm: 'UNINSTALL', delete_data: deleteData }) });
+    alert(deleteData
+      ? res.message
+      : `${res.message}\n\nHotel data remains in:\n${installation.data_dir || 'the data folder'}`);
   } catch (err) {
     alert(err.message);
   }

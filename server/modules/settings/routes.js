@@ -11,13 +11,22 @@ const {
 const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
+const { LOCAL_TAX_TYPES, ROUNDING_MODES } = require('../../services/tax');
 
 // GET /api/v1/settings
 // Returns all operational and integration settings
 router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), async (req, res) => {
   try {
-    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    let property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
+
+    // An address saved by an older release can point at the staff port or at a
+    // previous router. Repair it before the form shows the value, so the
+    // administrator never copies a dead URL into a printed QR poster.
+    try {
+      await require('../../services/roomqr').autoConfigureGuestUrl();
+      property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    } catch (err) { /* settings must still load without the network */ }
 
     const smtpRow = await db.get("SELECT setting_value FROM system_settings WHERE setting_key = 'smtp_config'");
     let smtp = smtpRow ? JSON.parse(smtpRow.setting_value) : { host: '', port: 587, secure: false, user: '', pass: '', from_email: '' };
@@ -50,7 +59,7 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
       require_advance_for_confirmation, advance_percentage, advance_due_days, invoice_prefix,
       phone_country_code,
       restaurant_tax_enabled, local_tax_enabled, local_tax_name, local_tax_amount,
-      local_tax_max_guests, local_tax_start_date, local_tax_end_date, rounding_enabled,
+      local_tax_max_guests, local_tax_calculation_type, local_tax_rounding_mode, rounding_enabled,
       room_qr_enabled, guest_portal_enabled, guest_order_enabled, guest_bill_enabled,
       guest_service_enabled, guest_help_enabled, lan_guest_url, wifi_instructions,
       wifi_name, wifi_password,
@@ -74,10 +83,34 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
     if (local_tax_max_guests !== undefined && (!Number.isInteger(Number(local_tax_max_guests)) || Number(local_tax_max_guests) < 0)) {
       return res.status(400).json({ success: false, error: 'Eligible guest count must be a whole number of zero or more' });
     }
-    for (const [label, value] of [['Local tax start date', local_tax_start_date], ['Local tax end date', local_tax_end_date]]) {
-      if (value && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
-        return res.status(400).json({ success: false, error: `${label} must be a valid date` });
-      }
+    if (local_tax_calculation_type !== undefined && !LOCAL_TAX_TYPES.includes(String(local_tax_calculation_type))) {
+      return res.status(400).json({ success: false, error: 'Local tax calculation type is not recognised' });
+    }
+    if (local_tax_rounding_mode !== undefined && !ROUNDING_MODES.includes(String(local_tax_rounding_mode))) {
+      return res.status(400).json({ success: false, error: 'Local tax rounding method is not recognised' });
+    }
+    // Older clients and scripts still send the boolean rounding flag; honour it
+    // by translating it to the equivalent rounding mode.
+    const effectiveRoundingMode = local_tax_rounding_mode !== undefined
+      ? String(local_tax_rounding_mode)
+      : (rounding_enabled !== undefined ? (rounding_enabled ? 'round_final' : 'none') : null);
+    const effectiveRoundingFlag = rounding_enabled !== undefined
+      ? (rounding_enabled ? 1 : 0)
+      : (local_tax_rounding_mode !== undefined ? (String(local_tax_rounding_mode) === 'round_final' ? 1 : 0) : null);
+    const effectiveType = local_tax_calculation_type !== undefined
+      ? String(local_tax_calculation_type)
+      : String(prop.local_tax_calculation_type || 'per_person_per_night');
+    const effectiveAmount = local_tax_amount !== undefined
+      ? Number(local_tax_amount)
+      : Number(prop.local_tax_amount || 0);
+    if (effectiveType === 'percent_of_room_tariff' && effectiveAmount > 100) {
+      return res.status(400).json({ success: false, error: 'Local tax percentage cannot exceed 100%' });
+    }
+    if (effectiveType !== 'percent_of_room_tariff' && effectiveAmount > 100000) {
+      return res.status(400).json({ success: false, error: 'Local tax amount is too large' });
+    }
+    if (local_tax_max_guests !== undefined && Number(local_tax_max_guests) > 50) {
+      return res.status(400).json({ success: false, error: 'Eligible guest count cannot exceed 50' });
     }
     if (room_assignment_mode !== undefined && !['auto', 'manual'].includes(String(room_assignment_mode))) {
       return res.status(400).json({ success: false, error: 'Room assignment mode must be auto or manual' });
@@ -130,8 +163,8 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
            local_tax_name = COALESCE(?, local_tax_name),
            local_tax_amount = COALESCE(?, local_tax_amount),
            local_tax_max_guests = COALESCE(?, local_tax_max_guests),
-           local_tax_start_date = COALESCE(?, local_tax_start_date),
-           local_tax_end_date = COALESCE(?, local_tax_end_date),
+           local_tax_calculation_type = COALESCE(?, local_tax_calculation_type),
+           local_tax_rounding_mode = COALESCE(?, local_tax_rounding_mode),
            rounding_enabled = COALESCE(?, rounding_enabled),
            room_qr_enabled = COALESCE(?, room_qr_enabled),
            guest_portal_enabled = COALESCE(?, guest_portal_enabled),
@@ -163,9 +196,9 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         local_tax_name,
         local_tax_amount === undefined ? null : Number(local_tax_amount),
         local_tax_max_guests === undefined ? null : Number(local_tax_max_guests),
-        local_tax_start_date === undefined ? null : (local_tax_start_date || null),
-        local_tax_end_date === undefined ? null : (local_tax_end_date || null),
-        rounding_enabled === undefined ? null : (rounding_enabled ? 1 : 0),
+        local_tax_calculation_type === undefined ? null : String(local_tax_calculation_type),
+        effectiveRoundingMode,
+        effectiveRoundingFlag,
         room_qr_enabled === undefined ? null : (room_qr_enabled ? 1 : 0),
         guest_portal_enabled === undefined ? null : (guest_portal_enabled ? 1 : 0),
         guest_order_enabled === undefined ? null : (guest_order_enabled ? 1 : 0),

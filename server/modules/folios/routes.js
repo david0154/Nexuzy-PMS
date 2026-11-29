@@ -15,6 +15,7 @@ const { nextDocumentNumber, insertDocument } = require('../../services/documents
 const { sendInvoicePdf } = require('../../services/pdf');
 
 const POSTING_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
+const FOLIO_READ_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
 const APPROVER_ROLES = ['admin', 'general_manager'];
 
 function idempotencyKey(req) {
@@ -43,7 +44,7 @@ async function loadFolioContext(folioId, propertyId) {
 // ---------------------------------------------------------------
 // Read folio ledger
 // ---------------------------------------------------------------
-router.get('/:id', authenticateToken, async (req, res) => {
+router.get('/:id', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (req, res) => {
   try {
     const folio = await loadFolioContext(req.params.id, req.user.property_id);
     if (!folio) return res.status(404).json({ success: false, error: 'Folio not found for this property' });
@@ -423,7 +424,7 @@ router.post('/:id/transfers', authenticateToken, requireRoles(...POSTING_ROLES),
 // ---------------------------------------------------------------
 // Download the locked tax invoice as a real PDF
 // ---------------------------------------------------------------
-router.get('/:id/invoice/pdf', authenticateToken, async (req, res) => {
+router.get('/:id/invoice/pdf', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (req, res) => {
   try {
     const invoice = await db.get(
       `SELECT i.id, i.invoice_number FROM invoices i

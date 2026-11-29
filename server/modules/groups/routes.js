@@ -2,8 +2,12 @@ const express = require('express');
 const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const db = require('../../config/database');
-const { authenticateToken } = require('../../middleware/auth');
+const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
+
+// Group blocks are a front-office function. Kitchen, waiter, housekeeping,
+// maintenance and store logins have no business reading or creating them.
+const GROUP_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
 
 // Helper to re-evaluate and update group master status
 async function refreshGroupStatus(groupId, propertyId) {
@@ -37,7 +41,7 @@ async function refreshGroupStatus(groupId, propertyId) {
 }
 
 // GET /api/v1/groups
-router.get('/', authenticateToken, async (req, res) => {
+router.get('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
     const groups = await db.all(
       `SELECT g.*, 
@@ -61,7 +65,7 @@ router.get('/', authenticateToken, async (req, res) => {
 });
 
 // GET /api/v1/groups/:id
-router.get('/:id', authenticateToken, async (req, res) => {
+router.get('/:id', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
     const { id } = req.params;
     const group = await db.get(
@@ -99,7 +103,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
 });
 
 // POST /api/v1/groups (Create Master Group + Room Slots)
-router.post('/', authenticateToken, async (req, res) => {
+router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
     const {
       group_name, contact_name, contact_phone, contact_email,
@@ -188,7 +192,7 @@ router.post('/', authenticateToken, async (req, res) => {
 });
 
 // POST /api/v1/groups/:id/check-in-selected (Section 7.2 Staggered Check-In)
-router.post('/:id/check-in-selected', authenticateToken, async (req, res) => {
+router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
     const { id: groupId } = req.params;
     const { room_reservation_ids } = req.body; // Array of group_room_reservations IDs
@@ -329,7 +333,7 @@ router.post('/:id/check-in-selected', authenticateToken, async (req, res) => {
 });
 
 // POST /api/v1/groups/:id/check-out-selected (Section 7.3 Staggered Check-Out)
-router.post('/:id/check-out-selected', authenticateToken, async (req, res) => {
+router.post('/:id/check-out-selected', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
     const { id: groupId } = req.params;
     const { room_reservation_ids, transfer_balance_to_master = false } = req.body;
@@ -450,7 +454,7 @@ router.post('/:id/check-out-selected', authenticateToken, async (req, res) => {
 });
 
 // POST /api/v1/groups/:id/rooms/:roomReservationId/cancel
-router.post('/:id/rooms/:roomReservationId/cancel', authenticateToken, async (req, res) => {
+router.post('/:id/rooms/:roomReservationId/cancel', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
     const { id: groupId, roomReservationId } = req.params;
     const { reason } = req.body;

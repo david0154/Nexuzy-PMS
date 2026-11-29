@@ -34,8 +34,8 @@ CREATE TABLE IF NOT EXISTS properties (
     local_tax_name TEXT DEFAULT 'Local Tax',
     local_tax_amount REAL DEFAULT 0,
     local_tax_max_guests INTEGER DEFAULT 0,
-    local_tax_start_date TEXT,
-    local_tax_end_date TEXT,
+    local_tax_calculation_type TEXT DEFAULT 'per_person_per_night',
+    local_tax_rounding_mode TEXT DEFAULT 'none',
     rounding_enabled INTEGER DEFAULT 0,
     room_qr_enabled INTEGER DEFAULT 1,
     guest_portal_enabled INTEGER DEFAULT 1,
@@ -185,6 +185,35 @@ CREATE TABLE IF NOT EXISTS reservations (
     status TEXT DEFAULT 'confirmed', -- enquiry, tentative, awaiting_advance, confirmed, partially_paid, fully_prepaid, checked_in, checked_out, cancelled, no_show
     booking_source TEXT DEFAULT 'direct',
     special_requests TEXT,
+    room_count INTEGER DEFAULT 1,
+    ota_platform_name TEXT,
+    ota_reference TEXT,
+    ota_booking_status TEXT,
+    ota_booking_date TEXT,
+    ota_payment_status TEXT,
+    ota_paid_amount REAL DEFAULT 0,
+    ota_total_amount REAL DEFAULT 0,
+    ota_additional_charges REAL DEFAULT 0,
+    ota_discount REAL DEFAULT 0,
+    hotel_received_amount REAL DEFAULT 0,
+    ota_commission_type TEXT,
+    ota_commission_rate REAL DEFAULT 0,
+    ota_commission_amount REAL DEFAULT 0,
+    expected_settlement REAL DEFAULT 0,
+    actual_settlement REAL DEFAULT 0,
+    settlement_status TEXT DEFAULT 'not_settled',
+    settlement_date TEXT,
+    settlement_reference TEXT,
+    settlement_notes TEXT,
+    ota_booking_notes TEXT,
+    ota_payment_method TEXT,
+    ota_payment_reference TEXT,
+    ota_payment_date TEXT,
+    hotel_collection_status TEXT DEFAULT 'not_received',
+    internal_notes TEXT,
+    ota_modified_at DATETIME,
+    local_tax_estimate REAL DEFAULT 0,
+    tax_snapshot TEXT,
     confirmation_required INTEGER DEFAULT 0,
     total_amount REAL DEFAULT 0,
     advance_required REAL DEFAULT 0,
@@ -463,6 +492,7 @@ CREATE TABLE IF NOT EXISTS restaurant_orders (
     posted_folio_id TEXT,
     idempotency_key TEXT,
     guest_name TEXT,
+    guest_instructions TEXT,
     discount_amount REAL DEFAULT 0,
     updated_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -505,6 +535,7 @@ CREATE TABLE IF NOT EXISTS kitchen_tickets (
     status TEXT DEFAULT 'new', -- 'new', 'preparing', 'ready', 'served', 'cancelled'
     round_number INTEGER DEFAULT 1,
     notes TEXT,
+    guest_instructions TEXT,
     print_count INTEGER DEFAULT 0,
     printed_at DATETIME,
     cancel_reason TEXT,
@@ -879,6 +910,82 @@ CREATE TABLE IF NOT EXISTS lan_sessions (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
+-- Known LAN devices for the Nexuzy LAN Manager.
+-- Registration is administrative metadata; MAC addresses are advisory only and
+-- never used as an authentication factor.
+CREATE TABLE IF NOT EXISTS lan_devices (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    device_name TEXT NOT NULL,
+    device_type TEXT DEFAULT 'staff',
+    ip_address TEXT,
+    mac_address TEXT,
+    assigned_role TEXT,
+    authorization_status TEXT DEFAULT 'authorized',
+    last_seen DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+);
+
+-- Built-in DNS server: authoritative zones, records, filtering and query log.
+CREATE TABLE IF NOT EXISTS dns_zones (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    ttl INTEGER DEFAULT 300,
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS dns_records (
+    id TEXT PRIMARY KEY,
+    zone_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    content TEXT NOT NULL,
+    ttl INTEGER,
+    priority INTEGER,
+    weight INTEGER,
+    port INTEGER,
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (zone_id) REFERENCES dns_zones(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS dns_filters (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'block',
+    pattern TEXT NOT NULL,
+    source TEXT DEFAULT 'manual',
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS dns_blocklist_sources (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    url TEXT NOT NULL,
+    is_active INTEGER DEFAULT 1,
+    entry_count INTEGER DEFAULT 0,
+    last_updated DATETIME,
+    last_error TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS dns_query_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_ip TEXT,
+    domain TEXT NOT NULL,
+    qtype TEXT,
+    action TEXT NOT NULL,
+    rcode INTEGER DEFAULT 0,
+    latency_ms INTEGER,
+    upstream TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Hotel Operating Expenses (cash-out ledger, separate from guest folios)
 CREATE TABLE IF NOT EXISTS hotel_expenses (
     id TEXT PRIMARY KEY,
@@ -927,6 +1034,22 @@ CREATE TABLE IF NOT EXISTS restaurant_bookings (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (property_id) REFERENCES properties(id),
     FOREIGN KEY (table_id) REFERENCES restaurant_tables(id)
+);
+
+-- OTA settlement ledger. Kept separate from guest payments so an OTA
+-- remittance is never recorded as cash received at reception.
+CREATE TABLE IF NOT EXISTS ota_settlements (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    reservation_id TEXT NOT NULL,
+    amount REAL NOT NULL,
+    settlement_date TEXT,
+    reference TEXT,
+    notes TEXT,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id),
+    FOREIGN KEY (reservation_id) REFERENCES reservations(id)
 );
 
 -- Indexes that depend on columns added by migrations are created by

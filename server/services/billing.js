@@ -250,7 +250,8 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
             p.state AS property_state, p.gstin AS property_gstin, p.phone AS property_phone,
             p.email AS property_email, p.currency_symbol, p.default_room_tax_rate,
             p.default_restaurant_tax_rate, p.restaurant_tax_enabled, p.local_tax_enabled,
-            p.local_tax_name, p.local_tax_amount, p.local_tax_max_guests, p.rounding_enabled,
+            p.local_tax_name, p.local_tax_amount, p.local_tax_max_guests,
+            p.local_tax_calculation_type, p.local_tax_rounding_mode, p.rounding_enabled,
             p.logo_url, p.upi_id, p.phone_country_code,
             res.booking_reference
      FROM stays s
@@ -389,7 +390,9 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
     .filter(p => p.payment_type !== 'advance_deposit')
     .reduce((sum, p) => sum + Number(p.amount || 0), 0));
   const netBalance = round2(totals.gross - paid + refunded);
-  const roundingEnabled = Number(stay.rounding_enabled) === 1;
+  const localTaxRoundingMode = stay.local_tax_rounding_mode
+    || (Number(stay.rounding_enabled) === 1 ? 'round_final' : 'none');
+  const roundingEnabled = localTaxRoundingMode === 'round_final';
   const roundingPreview = roundingEnabled && netBalance > 0.004
     ? { enabled: true, rounded_payable: Math.round(netBalance), adjustment: round2(Math.round(netBalance) - netBalance) }
     : { enabled: roundingEnabled, rounded_payable: netBalance, adjustment: 0 };
@@ -485,6 +488,8 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
       local_tax_name: stay.local_tax_name || 'Local Tax',
       local_tax_amount: Number(stay.local_tax_amount || 0),
       local_tax_max_guests: Number(stay.local_tax_max_guests || 0),
+      local_tax_calculation_type: stay.local_tax_calculation_type || 'per_person_per_night',
+      local_tax_rounding_mode: localTaxRoundingMode,
       rounding_enabled: roundingEnabled
     },
     existing_invoice: existingInvoice || null,

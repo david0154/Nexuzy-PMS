@@ -15,6 +15,20 @@ const { sendDocumentEmail } = require('../../services/mailer');
 const { sendInvoicePdf } = require('../../services/pdf');
 const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
 const { assignReservationRoom } = require('../../services/allocation');
+const { estimateLocalTax } = require('../../services/tax');
+const {
+  BOOKING_SOURCES,
+  LABELS,
+  OtaValidationError,
+  normalizeBookingSource,
+  isOtaSource,
+  buildOtaFields,
+  computeOtaFinancials,
+  deriveCollectionStatus,
+  findDuplicateReference,
+  recalculateActualSettlement,
+  decorateOta
+} = require('../../services/ota');
 
 const BOOKING_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
 const APPROVER_ROLES = ['admin', 'general_manager'];
@@ -245,7 +259,7 @@ function buildBookingBillInvoice(ctx) {
 // ---------------------------------------------------------------
 // Guests
 // ---------------------------------------------------------------
-router.get('/guests', authenticateToken, async (req, res) => {
+router.get('/guests', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
     const { search } = req.query;
     let query = 'SELECT * FROM guests';
@@ -263,7 +277,7 @@ router.get('/guests', authenticateToken, async (req, res) => {
   }
 });
 
-router.post('/guests', authenticateToken, async (req, res) => {
+router.post('/guests', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
     const { first_name, last_name, phone, email, id_type, id_number, address, city, state, company_name, gstin } = req.body;
     if (!first_name || !phone) {
@@ -285,19 +299,43 @@ router.post('/guests', authenticateToken, async (req, res) => {
 // ---------------------------------------------------------------
 // Reservations list / detail
 // ---------------------------------------------------------------
-router.get('/', authenticateToken, async (req, res) => {
+router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
-    const { status, payment_status, from, to, search } = req.query;
+    const {
+      status, payment_status, from, to, search, booking_source, ota_reference,
+      settlement_status, guest_name, booking_date_from, booking_date_to, ota_only,
+      ota_payment_status
+    } = req.query;
     const where = ['res.property_id = ?'];
     const params = [req.user.property_id];
     if (status) { where.push('res.status = ?'); params.push(status); }
     if (payment_status) { where.push('res.payment_status = ?'); params.push(payment_status); }
     if (from) { where.push('date(res.check_in_date) >= date(?)'); params.push(from); }
     if (to) { where.push('date(res.check_in_date) <= date(?)'); params.push(to); }
+    if (booking_source) {
+      where.push('res.booking_source = ?');
+      params.push(normalizeBookingSource(booking_source));
+    }
+    if (ota_reference) {
+      where.push('lower(trim(res.ota_reference)) = lower(?)');
+      params.push(String(ota_reference).trim());
+    }
+    if (settlement_status) { where.push('res.settlement_status = ?'); params.push(settlement_status); }
+    if (ota_payment_status) { where.push('res.ota_payment_status = ?'); params.push(ota_payment_status); }
+    if (ota_only === '1' || ota_only === 'true') {
+      where.push("res.booking_source != 'direct'");
+    }
+    if (booking_date_from) { where.push('date(COALESCE(res.ota_booking_date, res.created_at)) >= date(?)'); params.push(booking_date_from); }
+    if (booking_date_to) { where.push('date(COALESCE(res.ota_booking_date, res.created_at)) <= date(?)'); params.push(booking_date_to); }
+    if (guest_name) {
+      where.push("(g.first_name LIKE ? OR g.last_name LIKE ? OR (g.first_name || ' ' || COALESCE(g.last_name,'')) LIKE ?)");
+      const s = `%${guest_name}%`;
+      params.push(s, s, s);
+    }
     if (search) {
-      where.push("(res.booking_reference LIKE ? OR g.first_name LIKE ? OR g.last_name LIKE ? OR g.phone LIKE ?)");
+      where.push("(res.booking_reference LIKE ? OR res.ota_reference LIKE ? OR g.first_name LIKE ? OR g.last_name LIKE ? OR g.phone LIKE ?)");
       const s = `%${search}%`;
-      params.push(s, s, s, s);
+      params.push(s, s, s, s, s);
     }
 
     const reservations = await db.all(
@@ -315,16 +353,141 @@ router.get('/', authenticateToken, async (req, res) => {
        ORDER BY res.check_in_date DESC, res.created_at DESC`,
       params
     );
-    res.json({ success: true, reservations });
+    res.json({
+      success: true,
+      reservations: reservations.map(decorateOta),
+      booking_sources: BOOKING_SOURCES
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-router.get('/:id', authenticateToken, async (req, res) => {
+// ---------------------------------------------------------------
+// OTA booking management
+// ---------------------------------------------------------------
+// Declared before /:id so the literal paths are not captured as reservation ids.
+router.get('/ota/meta', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  res.json({
+    success: true,
+    booking_sources: BOOKING_SOURCES,
+    labels: LABELS
+  });
+});
+
+router.get('/ota/summary', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const { from, to } = req.query;
+    const where = ["res.property_id = ?", "res.booking_source != 'direct'"];
+    const params = [req.user.property_id];
+    if (from) { where.push('date(res.check_in_date) >= date(?)'); params.push(from); }
+    if (to) { where.push('date(res.check_in_date) <= date(?)'); params.push(to); }
+
+    const rows = await db.all(
+      `SELECT res.booking_source,
+              COUNT(*) AS bookings,
+              COALESCE(SUM(res.total_amount), 0) AS gross_booking_value,
+              COALESCE(SUM(res.ota_paid_amount), 0) AS ota_collected,
+              COALESCE(SUM(res.hotel_received_amount), 0) AS hotel_collected,
+              COALESCE(SUM(res.ota_commission_amount), 0) AS commission,
+              COALESCE(SUM(res.expected_settlement), 0) AS expected_settlement,
+              COALESCE(SUM(res.actual_settlement), 0) AS actual_settlement,
+              SUM(CASE WHEN res.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+              SUM(CASE WHEN res.ota_payment_status = 'pay_at_hotel' THEN 1 ELSE 0 END) AS pay_at_hotel,
+              SUM(CASE WHEN res.ota_payment_status = 'paid_to_ota' THEN 1 ELSE 0 END) AS prepaid
+       FROM reservations res
+       WHERE ${where.join(' AND ')}
+       GROUP BY res.booking_source`,
+      params
+    );
+    const sources = rows.map(row => ({
+      ...row,
+      booking_source_label: LABELS.booking_source[row.booking_source] || row.booking_source,
+      outstanding_settlement: round2(Number(row.expected_settlement) - Number(row.actual_settlement))
+    }));
+    const totals = sources.reduce((acc, row) => {
+      acc.bookings += Number(row.bookings) || 0;
+      acc.gross_booking_value = round2(acc.gross_booking_value + Number(row.gross_booking_value));
+      acc.ota_collected = round2(acc.ota_collected + Number(row.ota_collected));
+      acc.hotel_collected = round2(acc.hotel_collected + Number(row.hotel_collected));
+      acc.commission = round2(acc.commission + Number(row.commission));
+      acc.expected_settlement = round2(acc.expected_settlement + Number(row.expected_settlement));
+      acc.actual_settlement = round2(acc.actual_settlement + Number(row.actual_settlement));
+      acc.outstanding_settlement = round2(acc.outstanding_settlement + Number(row.outstanding_settlement));
+      acc.cancelled += Number(row.cancelled) || 0;
+      acc.pay_at_hotel += Number(row.pay_at_hotel) || 0;
+      acc.prepaid += Number(row.prepaid) || 0;
+      return acc;
+    }, {
+      bookings: 0, gross_booking_value: 0, ota_collected: 0, hotel_collected: 0,
+      commission: 0, expected_settlement: 0, actual_settlement: 0,
+      outstanding_settlement: 0, cancelled: 0, pay_at_hotel: 0, prepaid: 0
+    });
+    res.json({ success: true, sources, totals, from: from || null, to: to || null });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/ota-settlements', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const reservation = await db.get(
+      'SELECT * FROM reservations WHERE id = ? AND property_id = ?',
+      [req.params.id, req.user.property_id]
+    );
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    if (!isOtaSource(reservation.booking_source)) {
+      return res.status(400).json({ success: false, error: 'Settlements can only be recorded against an OTA booking' });
+    }
+    if (reservation.status === 'cancelled') {
+      return res.status(400).json({ success: false, error: 'A cancelled booking cannot receive a new settlement' });
+    }
+    const amount = round2(req.body.amount);
+    if (!(amount > 0)) return res.status(400).json({ success: false, error: 'Settlement amount must be greater than zero' });
+    const settlementDate = req.body.settlement_date || new Date().toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(settlementDate))) {
+      return res.status(400).json({ success: false, error: 'Settlement date must be a valid date' });
+    }
+    const id = uuidv4();
+    const result = await db.transaction(async (conn) => {
+      // The settlement ledger never touches the guest payments ledger, so an
+      // OTA remittance can never look like cash received at the front desk.
+      await conn.run(
+        `INSERT INTO ota_settlements
+         (id, property_id, reservation_id, amount, settlement_date, reference, notes, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, req.user.property_id, reservation.id, amount, settlementDate,
+          req.body.reference || null, req.body.notes || null, req.user.id
+        ]
+      );
+      const updated = await recalculateActualSettlement(conn, reservation.id);
+      return updated;
+    });
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'RECORD_OTA_SETTLEMENT',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      details: { amount, settlement_date: settlementDate, reference: req.body.reference || null },
+      req
+    });
+    res.json({ success: true, message: 'OTA settlement recorded', settlement_id: id, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
     const ctx = await getBookingContext(db, req.params.id);
     if (!ctx) return res.status(404).json({ success: false, error: 'Reservation not found' });
+
+    const otaSettlements = await db.all(
+      'SELECT * FROM ota_settlements WHERE reservation_id = ? ORDER BY settlement_date ASC, created_at ASC',
+      [req.params.id]
+    ).catch(() => []);
 
     const documents = await db.all(
       `SELECT id, document_type, document_number, version, status, delivery_status,
@@ -340,7 +503,8 @@ router.get('/:id', authenticateToken, async (req, res) => {
     );
     res.json({
       success: true,
-      reservation: ctx.reservation,
+      reservation: decorateOta(ctx.reservation),
+      ota_settlements: otaSettlements,
       payments: ctx.payments,
       refunds: ctx.refunds,
       documents,
@@ -366,6 +530,7 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       rate_per_night, deposit_amount, deposit_method,
       booking_source, special_requests,
       rate_plan, idempotency_key: bodyIdempotency,
+      room_count, additional_charges, discount, internal_notes,
       bed_preference, ac_preference, floor_preference, accessibility_required,
       smoking_preference, amenities_preference, preference_notes,
       assignment_mode, auto_assign
@@ -384,12 +549,69 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
     }
 
-    const policyRequiresAdvance = Boolean(property && property.require_advance_for_confirmation);
+    const bookingNights = Math.max(1, nightsBetween(check_in_date, check_out_date));
+    const roomCount = Math.max(1, Math.min(50, Math.floor(Number(room_count || 1)) || 1));
+    const additionalCharges = Math.max(0, Number(additional_charges) || 0);
+    const discountValue = Math.max(0, Number(discount) || 0);
+    const roomTotal = round2(Number(rate_per_night) * bookingNights * roomCount);
+    const gstAmount = round2(roomTotal * (Number(pricing.roomType.tax_rate || 0) / 100));
+    const grossBeforeAdjust = round2(roomTotal + gstAmount + additionalCharges);
+    if (discountValue > grossBeforeAdjust + 0.004) {
+      return res.status(400).json({ success: false, error: 'Discount cannot be larger than the booking amount' });
+    }
+    // Authoritative booking total. Additional charges and discount are part of
+    // the reservation value but never alter GST, which is calculated on room rent.
+    const bookingTotal = round2(grossBeforeAdjust - discountValue);
+
+    // OTA details are validated rather than dropped, so a malformed reference
+    // or amount is reported back to the receptionist.
+    let otaFields;
+    try {
+      otaFields = buildOtaFields({ ...req.body, booking_source });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ success: false, error: err.message });
+    }
+    const otaFinancials = computeOtaFinancials(otaFields, bookingTotal, {
+      actual_settlement: 0
+    });
+
+    const localTax = estimateLocalTax(property, {
+      rooms: roomCount,
+      guests: Number(adult_count || 1) + Number(child_count || 0),
+      nights: bookingNights,
+      nightlyRate: Number(rate_per_night)
+    });
+    const taxSnapshot = JSON.stringify({
+      captured_at: new Date().toISOString(),
+      nights: bookingNights,
+      rooms: roomCount,
+      room_total: roomTotal,
+      gst_amount: gstAmount,
+      additional_charges: additionalCharges,
+      discount: discountValue,
+      booking_total: bookingTotal,
+      local_tax: {
+        enabled: localTax.enabled,
+        name: localTax.name || (property && property.local_tax_name) || 'Local Tax',
+        estimated_amount: localTax.amount,
+        calculation_type: property && property.local_tax_calculation_type,
+        rounding_mode: property && property.local_tax_rounding_mode
+      }
+    });
+
+    // A booking the guest already paid in full to the OTA is settled: the hotel
+    // must never be asked to collect the same money again. Only "pay at hotel"
+    // OTA bookings and direct bookings follow the property's advance policy.
+    const otaPrepaid = isOtaSource(otaFields.booking_source) && otaFields.ota_payment_status === 'paid_to_ota';
+    if (otaPrepaid && otaFields.ota_paid_amount <= 0) otaFields.ota_paid_amount = bookingTotal;
+    const policyRequiresAdvance = Boolean(property && property.require_advance_for_confirmation) && !otaPrepaid;
     const advanceRequired = policyRequiresAdvance
-      ? round2(pricing.total * (Number(property.advance_percentage || 0) / 100))
+      ? round2(bookingTotal * (Number(property.advance_percentage || 0) / 100))
       : 0;
     const deposit = round2(deposit_amount);
-    const paymentStatus = deposit <= 0 ? 'unpaid' : (deposit >= pricing.total ? 'fully_prepaid' : 'partially_paid');
+    const paymentStatus = otaPrepaid
+      ? 'fully_prepaid'
+      : (deposit <= 0 ? 'unpaid' : (deposit >= bookingTotal ? 'fully_prepaid' : 'partially_paid'));
     const status = policyRequiresAdvance && deposit + 0.004 < advanceRequired ? 'awaiting_advance' : 'confirmed';
     const dueDate = property && property.advance_due_days
       ? new Date(Date.now() + Number(property.advance_due_days) * 86400000).toISOString().slice(0, 10)
@@ -399,18 +621,42 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       let finalGuestId = guest_id;
       if (!finalGuestId && guest_data) {
         finalGuestId = uuidv4();
+        const fullName = String(guest_data.full_name || '').trim();
+        const first = String(guest_data.first_name || (fullName ? fullName.split(/\s+/)[0] : '')).trim();
+        const last = String(guest_data.last_name || (fullName ? fullName.split(/\s+/).slice(1).join(' ') : '')).trim();
+        if (!first) throw new Error('Guest full name is required');
+        if (!String(guest_data.phone || '').trim()) throw new Error('Guest phone number is required');
         await conn.run(
-          `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, id_type, id_number, city, state)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, id_type, id_number,
+                               address, city, state, country)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            finalGuestId, req.user.property_id, guest_data.first_name,
-            guest_data.last_name || null, guest_data.phone,
+            finalGuestId, req.user.property_id, first, last || null,
+            String(guest_data.phone).trim(),
             guest_data.email || null, guest_data.id_type || null,
-            guest_data.id_number || null, guest_data.city || null, guest_data.state || null
+            guest_data.id_number || null, guest_data.address || null,
+            guest_data.city || null, guest_data.state || null,
+            guest_data.country || 'India'
           ]
         );
       }
       if (!finalGuestId) throw new Error('Valid guest ID or guest details required');
+
+      if (isOtaSource(otaFields.booking_source)) {
+        const duplicate = await findDuplicateReference(conn, {
+          propertyId: req.user.property_id,
+          bookingSource: otaFields.booking_source,
+          otaReference: otaFields.ota_reference,
+          platformName: otaFields.ota_platform_name
+        });
+        if (duplicate) {
+          const error = new Error(
+            `OTA reference ${otaFields.ota_reference} is already registered for ${LABELS.booking_source[otaFields.booking_source]} (booking ${duplicate.booking_reference}).`
+          );
+          error.statusCode = 409;
+          throw error;
+        }
+      }
 
       if (assigned_room_id) {
         const conflict = await roomConflict(conn, assigned_room_id, check_in_date, check_out_date);
@@ -420,31 +666,70 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       const resId = uuidv4();
       const bookingRef = `RES-${Date.now().toString().slice(-6)}`;
 
+      // Column/value map keeps the insert in step with the migration list.
+      const reservationRow = {
+        id: resId,
+        booking_reference: bookingRef,
+        property_id: req.user.property_id,
+        guest_id: finalGuestId,
+        check_in_date,
+        check_out_date,
+        room_type_id,
+        assigned_room_id: null,
+        adult_count: adult_count || 1,
+        child_count: child_count || 0,
+        rate_per_night: Number(rate_per_night),
+        deposit_required: advanceRequired,
+        deposit_paid: 0,
+        status,
+        booking_source: otaFields.booking_source,
+        special_requests: special_requests || null,
+        confirmation_required: policyRequiresAdvance ? 1 : 0,
+        total_amount: bookingTotal,
+        advance_required: advanceRequired,
+        advance_due_date: dueDate,
+        payment_status: paymentStatus,
+        rate_plan: rate_plan || 'standard',
+        confirmed_at: status === 'confirmed' ? new Date().toISOString().replace('T', ' ').substring(0, 19) : null,
+        confirmed_by: status === 'confirmed' ? req.user.id : null,
+        updated_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
+        bed_preference: bed_preference || null,
+        ac_preference: ac_preference || 'any',
+        floor_preference: floor_preference || null,
+        accessibility_required: accessibility_required ? 1 : 0,
+        smoking_preference: smoking_preference || 'any',
+        amenities_preference: amenities_preference || null,
+        preference_notes: preference_notes || null,
+        assignment_mode: assignment_mode || (auto_assign ? 'auto' : 'manual'),
+        room_count: roomCount,
+        local_tax_estimate: localTax.amount || 0,
+        tax_snapshot: taxSnapshot,
+        internal_notes: otaFields.internal_notes,
+        ota_platform_name: otaFields.ota_platform_name,
+        ota_reference: otaFields.ota_reference,
+        ota_booking_status: otaFields.ota_booking_status,
+        ota_booking_date: otaFields.ota_booking_date,
+        ota_payment_status: otaFields.ota_payment_status,
+        ota_paid_amount: otaFields.ota_paid_amount,
+        hotel_received_amount: otaFields.hotel_received_amount,
+        ota_commission_type: otaFields.ota_commission_type,
+        ota_commission_rate: otaFields.ota_commission_rate,
+        ota_commission_amount: otaFinancials.ota_commission_amount,
+        expected_settlement: otaFinancials.expected_settlement,
+        actual_settlement: 0,
+        settlement_status: 'not_settled',
+        hotel_collection_status: otaFields.hotel_collection_status
+          || deriveCollectionStatus(otaFields.hotel_received_amount, bookingTotal),
+        ota_booking_notes: otaFields.ota_booking_notes,
+        ota_payment_method: otaFields.ota_payment_method,
+        ota_payment_reference: otaFields.ota_payment_reference,
+        ota_payment_date: otaFields.ota_payment_date
+      };
+      const reservationColumns = Object.keys(reservationRow);
       await conn.run(
-        `INSERT INTO reservations
-         (id, booking_reference, property_id, guest_id, check_in_date, check_out_date,
-          room_type_id, assigned_room_id, adult_count, child_count, rate_per_night,
-          deposit_required, deposit_paid, status, booking_source, special_requests,
-          confirmation_required, total_amount, advance_required, advance_due_date,
-          payment_status, rate_plan, confirmed_at, confirmed_by, updated_at,
-          bed_preference, ac_preference, floor_preference, accessibility_required,
-          smoking_preference, amenities_preference, preference_notes, assignment_mode)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP,
-                 ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          resId, bookingRef, req.user.property_id, finalGuestId, check_in_date, check_out_date,
-          room_type_id, adult_count || 1, child_count || 0,
-          Number(rate_per_night), advanceRequired,
-          status, booking_source || 'direct', special_requests || null,
-          policyRequiresAdvance ? 1 : 0, pricing.total, advanceRequired, dueDate,
-          paymentStatus, rate_plan || 'standard',
-          status === 'confirmed' ? new Date().toISOString().replace('T', ' ').substring(0, 19) : null,
-          status === 'confirmed' ? req.user.id : null,
-          bed_preference || null, ac_preference || 'any', floor_preference || null,
-          accessibility_required ? 1 : 0, smoking_preference || 'any',
-          amenities_preference || null, preference_notes || null,
-          assignment_mode || (auto_assign ? 'auto' : 'manual')
-        ]
+        `INSERT INTO reservations (${reservationColumns.join(', ')})
+         VALUES (${reservationColumns.map(() => '?').join(', ')})`,
+        Object.values(reservationRow).map(value => (value === undefined ? null : value))
       );
 
       // Room allocation goes through the shared allocation service so the
@@ -519,14 +804,16 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       action: 'CREATE_RESERVATION',
       entityType: 'reservation',
       entityId: result.resId,
-      details: {
+            details: {
         bookingRef: result.bookingRef,
         check_in_date,
         check_out_date,
         status: result.reservation.status,
         total_amount: result.reservation.total_amount,
         advance_required: result.reservation.advance_required,
-        advance_received: deposit
+        advance_received: deposit,
+        booking_source: otaFields.booking_source,
+        ota_reference: otaFields.ota_reference
       },
       req
     });
@@ -548,10 +835,15 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
         auto: String(result.reservation.assignment_mode) === 'auto'
       } : null,
       assignmentWarning: result.assignmentWarning,
-      receipt: result.receipt
+      receipt: result.receipt,
+      bookingSource: otaFields.booking_source,
+      bookingSourceLabel: LABELS.booking_source[otaFields.booking_source],
+      otaReference: otaFields.ota_reference,
+      localTax: { enabled: localTax.enabled, name: localTax.name, amount: localTax.amount },
+      reservation: decorateOta(result.reservation)
     });
   } catch (err) {
-    res.status(400).json({ success: false, error: err.message });
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
   }
 });
 
@@ -589,11 +881,18 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
     }
 
     const pricing = await priceStay(db, roomTypeId, rate, checkIn, checkOut);
+    // Multiple-room reservations keep their room count through a modification.
+    const revisedRooms = req.body.room_count !== undefined
+      ? Math.max(1, Math.min(50, Math.floor(Number(req.body.room_count)) || 1))
+      : Math.max(1, Number(reservation.room_count || 1));
+    const revisedNights = Math.max(1, nightsBetween(checkIn, checkOut));
+    const revisedRoomTotal = round2(rate * revisedNights * revisedRooms);
+    const revisedTotal = round2(revisedRoomTotal * (1 + Number(pricing.roomType.tax_rate || 0) / 100));
     const oldTotal = Number(reservation.total_amount) ||
       (Number(reservation.rate_per_night) * Math.max(1, nightsBetween(reservation.check_in_date, reservation.check_out_date)));
-    const difference = round2(pricing.total - oldTotal);
+    const difference = round2(revisedTotal - oldTotal);
     const advance = Number(reservation.deposit_paid || 0);
-    const revisedBalance = round2(pricing.total - advance);
+    const revisedBalance = round2(revisedTotal - advance);
 
     if (Math.abs(difference) > 0.004 && !req.body.confirm_change) {
       return res.status(409).json({
@@ -602,7 +901,7 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
         requires_confirmation: true,
         change_summary: {
           old_total: round2(oldTotal),
-          new_total: pricing.total,
+          new_total: revisedTotal,
           difference,
           advance_received: advance,
           revised_balance: revisedBalance,
@@ -611,13 +910,46 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
       });
     }
 
+    // OTA modifications arrive from the platform; re-validate the reference and
+    // recalculate commission and the expected settlement from the new total.
+    let otaFields = null;
+    let otaFinancials = null;
+    const touchesOta = ['booking_source', 'ota_reference', 'ota_platform_name', 'ota_payment_status',
+      'ota_paid_amount', 'hotel_received_amount', 'ota_commission_type', 'ota_commission_rate',
+      'ota_commission_amount', 'hotel_collection_status', 'ota_booking_notes', 'ota_booking_date',
+      'ota_booking_status', 'internal_notes', 'ota_payment_method', 'ota_payment_reference',
+      'ota_payment_date'].some(key => req.body[key] !== undefined);
+    if (touchesOta) {
+      try {
+        otaFields = buildOtaFields(req.body, reservation);
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      }
+      if (isOtaSource(otaFields.booking_source)) {
+        const duplicate = await findDuplicateReference(db, {
+          propertyId: req.user.property_id,
+          bookingSource: otaFields.booking_source,
+          otaReference: otaFields.ota_reference,
+          platformName: otaFields.ota_platform_name,
+          excludeReservationId: reservation.id
+        });
+        if (duplicate) {
+          return res.status(409).json({
+            success: false,
+            error: `OTA reference ${otaFields.ota_reference} is already registered for ${LABELS.booking_source[otaFields.booking_source]} (booking ${duplicate.booking_reference}).`
+          });
+        }
+      }
+      otaFinancials = computeOtaFinancials(otaFields, revisedTotal, reservation);
+    }
+
     const result = await db.transaction(async (conn) => {
       const before = { ...reservation };
       await conn.run(
         `UPDATE reservations SET
            check_in_date = ?, check_out_date = ?, room_type_id = ?, assigned_room_id = ?,
            adult_count = ?, child_count = ?, rate_per_night = ?, rate_plan = ?,
-           special_requests = ?, total_amount = ?, advance_required = ?,
+           special_requests = ?, total_amount = ?, advance_required = ?, room_count = ?,
            updated_at = CURRENT_TIMESTAMP, version = version + 1
          WHERE id = ?`,
         [
@@ -626,11 +958,40 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
           req.body.child_count !== undefined ? Number(req.body.child_count) : reservation.child_count,
           rate, req.body.rate_plan || reservation.rate_plan || 'standard',
           req.body.special_requests !== undefined ? req.body.special_requests : reservation.special_requests,
-          pricing.total,
+          revisedTotal,
           req.body.advance_required !== undefined ? round2(req.body.advance_required) : reservation.advance_required,
+          revisedRooms,
           reservation.id
         ]
       );
+
+      if (otaFields) {
+        await conn.run(
+          `UPDATE reservations SET
+             booking_source = ?, ota_platform_name = ?, ota_reference = ?, ota_booking_status = ?,
+             ota_booking_date = ?, ota_payment_status = ?, ota_paid_amount = ?,
+             hotel_received_amount = ?, ota_commission_type = ?, ota_commission_rate = ?,
+             ota_commission_amount = ?, expected_settlement = ?, settlement_status = ?,
+             hotel_collection_status = ?, ota_booking_notes = ?, ota_payment_method = ?,
+             ota_payment_reference = ?, ota_payment_date = ?, internal_notes = ?,
+             ota_modified_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+          [
+            otaFields.booking_source, otaFields.ota_platform_name, otaFields.ota_reference,
+            otaFields.ota_booking_status, otaFields.ota_booking_date, otaFields.ota_payment_status,
+            otaFields.ota_paid_amount,
+            otaFields.hotel_received_amount === undefined
+              ? Number(reservation.hotel_received_amount || 0)
+              : otaFields.hotel_received_amount,
+            otaFields.ota_commission_type, otaFields.ota_commission_rate,
+            otaFinancials.ota_commission_amount, otaFinancials.expected_settlement,
+            otaFinancials.settlement_status, otaFields.hotel_collection_status,
+            otaFields.ota_booking_notes, otaFields.ota_payment_method,
+            otaFields.ota_payment_reference, otaFields.ota_payment_date,
+            otaFields.internal_notes, reservation.id
+          ]
+        );
+      }
 
       const updated = await conn.get('SELECT * FROM reservations WHERE id = ?', [reservation.id]);
       let confirmation = null;
@@ -748,7 +1109,7 @@ router.post('/:id/confirm', authenticateToken, requireRoles(...BOOKING_ROLES), a
 // ---------------------------------------------------------------
 // Advances, refunds and ledger
 // ---------------------------------------------------------------
-router.get('/:id/advances', authenticateToken, async (req, res) => {
+router.get('/:id/advances', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
     const ctx = await getBookingContext(db, req.params.id);
     if (!ctx) return res.status(404).json({ success: false, error: 'Reservation not found' });

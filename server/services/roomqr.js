@@ -9,6 +9,7 @@ const path = require('path');
 const QRCode = require('qrcode');
 const PDFDocument = require('pdfkit');
 const network = require('../modules/network/service');
+const db = require('../config/database');
 
 const DATA_DIR = process.env.DB_PATH
   ? path.dirname(process.env.DB_PATH)
@@ -22,14 +23,6 @@ function isLoopbackHost(value) {
   return /^(https?:\/\/)?(localhost|127\.|\[::1\])/i.test(String(value || ''));
 }
 
-function configuredHost(url) {
-  try {
-    return new URL(/^https?:\/\//i.test(url) ? url : `http://${url}`).hostname;
-  } catch (err) {
-    return '';
-  }
-}
-
 async function localAddresses() {
   try {
     const status = await network.status();
@@ -39,51 +32,175 @@ async function localAddresses() {
   }
 }
 
-async function guestPortalInfo(property) {
+function parseGuestUrl(value) {
+  try {
+    return new URL(/^https?:\/\//i.test(value) ? value : `http://${value}`);
+  } catch (err) {
+    return null;
+  }
+}
+
+function savedPortOf(parsed) {
+  if (parsed.port) return Number(parsed.port);
+  return parsed.protocol === 'https:' ? 443 : 80;
+}
+
+async function guestPortalInfo(property, options = {}) {
+  const config = await network.getConfig(true);
+  const status = await network.status();
+  // Use the port the guest listener actually owns; a saved setting can differ
+  // while a change is applied or when the listener fell back.
+  const guestPort = Number(status.guest_port_live)
+    || Number(status.guest_service && status.guest_service.running ? status.guest_service.port : 0)
+    || Number(config.guest_port)
+    || 3030;
+  const guestRunning = Boolean(status.guest_running || (status.guest_service && status.guest_service.running));
+  const hostnameUrl = `http://${config.guest_hostname}:${guestPort}`;
   const configured = String((property && property.lan_guest_url) || '').trim() || String(process.env.NEXUZY_GUEST_BASE_URL || '').trim();
   const allowLoopback = process.env.NODE_ENV === 'test' || Boolean(process.env.NEXUZY_ALLOW_LOOPBACK_GUEST_URL);
   let warning = null;
 
+  // A hotel computer can sit on two private networks (for example 192.168.1.x
+  // and 192.168.0.x). A QR code must point at the network the guest phones are
+  // actually on, so an explicitly requested address always wins.
+  const preferred = String((options && options.address) || '').trim();
+  const lanCandidates = (status.guest_lan_urls || [])
+    .filter(item => item && item.url && !isLoopbackHost(item.url));
+  if (preferred) {
+    const match = lanCandidates.find(item => item.address === preferred);
+    if (match) {
+      return {
+        base_url: String(match.url).replace(/\/+$/, ''),
+        configured: configured || null,
+        warning: guestRunning
+          ? null
+          : `The guest portal listener is not running on port ${guestPort}. The room page still opens on the staff port.`,
+        via_ip: true,
+        address: preferred
+      };
+    }
+  }
+
   if (configured) {
-    if (isLoopbackHost(configured) && !allowLoopback) {
-      warning = 'The configured guest address is localhost. Guests cannot scan it; the detected Wi-Fi address is used instead.';
+    const parsed = parseGuestUrl(configured);
+    if (!parsed) {
+      warning = 'The saved guest portal address is not a valid URL. The detected Wi-Fi address is used instead.';
     } else {
-      const host = configuredHost(configured);
+      const host = parsed.hostname;
       const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-      if (isIp) {
+      const savedPort = savedPortOf(parsed);
+      if (isLoopbackHost(configured) && !allowLoopback) {
+        warning = 'The saved guest address is localhost. Guests cannot scan it; the detected Wi-Fi address is used instead.';
+      } else if (isIp && !allowLoopback) {
         const locals = await localAddresses();
         if (locals.length && !locals.includes(host)) {
-          warning = `The configured guest address ${host} is not an address of this computer. The current Wi-Fi/LAN address is used instead. Update Settings to remove this warning.`;
-        } else {
-          return { base_url: configured.replace(/\/+$/, ''), configured, warning: null };
+          warning = `The saved guest address ${host} is not an address of this computer. The current Wi-Fi/LAN address is used instead. Update Settings to remove this warning.`;
         }
-      } else {
-        return { base_url: configured.replace(/\/+$/, ''), configured, warning: null };
       }
+      if (!warning && savedPort !== guestPort) {
+        // The usual breakage: the guest address was saved with the staff port,
+        // so the printed QR opened a port that serves no room page at all.
+        return {
+          base_url: `http://${host}:${guestPort}`,
+          configured,
+          warning: `The saved guest address used port ${savedPort}, but the guest portal runs on port ${guestPort}. QR codes now use port ${guestPort}; update Settings to clear this notice.`,
+          corrected_port: guestPort
+        };
+      }
+      if (!warning) return { base_url: configured.replace(/\/+$/, ''), configured, warning: null };
     }
   }
 
-  // Never advertise localhost or a stale adapter address to a guest phone.
+  const portalWarning = guestRunning
+    ? null
+    : `The guest portal listener is not running on port ${guestPort}. Room links still open on the staff port, but fix the guest port for the poster URL to be exact.`;
+
+  // Prefer the private LAN address: any router hands it out, while the hotel
+  // hostname resolves only on devices that use the built-in DNS server.
   try {
-    const status = await network.status();
-    const candidates = [status.guest_lan_url, status.lan_url, ...(status.lan_urls || []).map(u => u.url)]
-      .filter(Boolean)
-      .filter(url => !isLoopbackHost(url));
+    const candidates = [...new Set([
+      status.guest_lan_url,
+      ...lanCandidates.map(item => item.url)
+    ].filter(Boolean))].filter(url => !isLoopbackHost(url));
     if (candidates.length) {
-      return { base_url: String(candidates[0]).replace(/\/+$/, ''), configured: configured || null, warning };
+      const chosen = String(candidates[0]).replace(/\/+$/, '');
+      const address = (chosen.match(/\/\/(\d{1,3}(?:\.\d{1,3}){3}):/) || [])[1] || null;
+      return {
+        base_url: chosen,
+        configured: configured || null,
+        warning: [warning, portalWarning].filter(Boolean).join(' ') || null,
+        via_ip: true,
+        address
+      };
     }
   } catch (err) {
-    // Fall through to the explicit error below.
+    // Fall through to the hostname and the explicit error below.
   }
-  return { base_url: null, configured: configured || null, warning: warning || 'No private LAN address is available. Connect this computer to the hotel Wi-Fi/Ethernet.' };
+
+  if (guestRunning) {
+    return {
+      base_url: hostnameUrl,
+      configured: hostnameUrl,
+      warning: 'No private LAN address was detected. QR codes use the guest hostname, which only works on devices that use this server as their DNS server.',
+      via_hostname: true
+    };
+  }
+
+  return {
+    base_url: null,
+    configured: configured || null,
+    warning: 'No private LAN address is available. Connect this computer to the hotel Wi-Fi/Ethernet and make sure the guest portal is running.'
+  };
 }
 
-async function guestBaseUrl(property) {
-  const info = await guestPortalInfo(property);
+// Keeps the saved guest portal address aligned with the live network so a
+// router change or a stale staff-port URL does not break printed posters.
+async function autoConfigureGuestUrl() {
+  const status = await network.status();
+  const guestPort = Number(status.guest_port_live) || Number(status.guest_port) || 3030;
+  const target = status.guest_lan_url;
+  if (!target) return { updated: 0, target: null };
+  const locals = (status.addresses || []).map(item => item.address);
+  let rows = [];
+  try {
+    rows = await db.all('SELECT id, lan_guest_url FROM properties');
+  } catch (err) {
+    return { updated: 0, target };
+  }
+  let updated = 0;
+  for (const row of rows) {
+    const saved = String(row.lan_guest_url || '').trim();
+    let next = null;
+    if (!saved) {
+      next = target;
+    } else {
+      const parsed = parseGuestUrl(saved);
+      if (!parsed) {
+        next = target;
+      } else {
+        const host = parsed.hostname;
+        const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+        if (isLoopbackHost(saved) || (isIp && locals.length && !locals.includes(host)) || savedPortOf(parsed) !== guestPort) {
+          next = target;
+        }
+      }
+    }
+    if (!next || next === saved) continue;
+    await db.run('UPDATE properties SET lan_guest_url = ? WHERE id = ?', [next, row.id]);
+    updated += 1;
+  }
+  return { updated, target };
+}
+
+async function guestBaseUrl(property, options = {}) {
+  const info = await guestPortalInfo(property, options);
   return info.base_url;
 }
 
-function guestUrl(baseUrl, token) {
+function guestUrl(baseUrl, token, roomNumber) {
+  if (roomNumber) {
+    return `${baseUrl}/room/${encodeURIComponent(String(roomNumber))}?t=${encodeURIComponent(token)}`;
+  }
   return `${baseUrl}/guest-room.html?qr=${encodeURIComponent(token)}`;
 }
 
@@ -127,7 +244,7 @@ async function streamPosterPdf(res, property, rooms) {
     first = false;
 
     const baseUrl = room.portal_base_url || await guestBaseUrl(property);
-    const url = room.qr_url || (baseUrl ? guestUrl(baseUrl, room.qr_token) : '');
+    const url = room.qr_url || (baseUrl ? guestUrl(baseUrl, room.qr_token, room.room_number) : '');
     const qrBuffer = url ? await qrPngBuffer(url, 1200) : null;
 
     // Header band
@@ -202,6 +319,7 @@ module.exports = {
   newQrToken,
   guestBaseUrl,
   guestPortalInfo,
+  autoConfigureGuestUrl,
   guestUrl,
   qrPngBuffer,
   streamPosterPdf,

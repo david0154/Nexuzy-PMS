@@ -26,7 +26,16 @@ function getDb() {
     // clients queue for the single SQLite writer instead of failing.
     dbInstance.run('PRAGMA journal_mode = WAL;');
     dbInstance.run('PRAGMA foreign_keys = ON;');
-    dbInstance.run('PRAGMA busy_timeout = 5000;');
+    dbInstance.run('PRAGMA busy_timeout = 10000;');
+    // Read speed for a hotel-sized database: keep the working set in memory and
+    // avoid an fsync on every read transaction. WAL still guarantees that a
+    // committed write survives a crash (NORMAL only risks the last commit on a
+    // power cut, which SQLite treats as a rolled-back transaction).
+    dbInstance.run('PRAGMA synchronous = NORMAL;');
+    dbInstance.run('PRAGMA cache_size = -32000;');
+    dbInstance.run('PRAGMA temp_store = MEMORY;');
+    dbInstance.run('PRAGMA mmap_size = 268435456;');
+    dbInstance.run('PRAGMA wal_autocheckpoint = 1000;');
   }
   return dbInstance;
 }

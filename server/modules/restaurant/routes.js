@@ -104,10 +104,32 @@ async function validateMenuItems(conn, items, property) {
       lineTax,
       total: round2(taxable + lineTax),
       addonsJson: addonRows.length ? JSON.stringify(addonRows.map(a => ({ id: a.id, name: a.name, price: a.price }))) : null,
-      notes: item.notes ? String(item.notes).slice(0, 300) : null
+      notes: normalizeItemNote(item.notes, menuItem.name)
     });
   }
   return lines;
+}
+
+// Item notes are preserved verbatim. An over-long note is rejected so the
+// waiter or guest knows it was not silently cut short.
+function normalizeItemNote(value, label) {
+  if (value === undefined || value === null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (text.length > 300) {
+    throw new Error(`Note for ${label} is too long. Keep it under 300 characters.`);
+  }
+  return text;
+}
+
+function normalizeOrderInstructions(value) {
+  if (value === undefined || value === null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (text.length > 500) {
+    throw new Error('Order instructions are too long. Keep them under 500 characters.');
+  }
+  return text;
 }
 
 async function loadOrder(conn, orderId, propertyId = null) {
@@ -147,7 +169,7 @@ function billPayload(order) {
 // ---------------------------------------------------------------
 // Tables / menu
 // ---------------------------------------------------------------
-router.get('/tables', authenticateToken, async (req, res) => {
+router.get('/tables', authenticateToken, requireRoles(...SERVICE_ROLES, 'kitchen'), async (req, res) => {
   try {
     const tables = await db.all(
       `SELECT t.*, o.order_number, o.total_amount as current_order_total
@@ -323,7 +345,7 @@ router.delete('/tables/:id', authenticateToken, requireRoles(...APPROVER_ROLES),
   }
 });
 
-router.get('/menu', authenticateToken, async (req, res) => {
+router.get('/menu', authenticateToken, requireRoles(...SERVICE_ROLES, 'kitchen'), async (req, res) => {
   try {
     const categories = await db.all(
       'SELECT * FROM menu_categories WHERE property_id = ? AND is_active = 1 ORDER BY display_order ASC, name ASC',
@@ -573,6 +595,7 @@ router.post('/orders', authenticateToken, requireRoles(...SERVICE_ROLES), async 
     const { table_id, order_type = 'dine_in', room_id, stay_id: inputStayId, items, waiter_name, guest_name } = req.body;
     let stayId = inputStayId || null;
     const key = idempotencyKey(req, req.body);
+    const guestInstructions = normalizeOrderInstructions(req.body.guest_instructions);
 
     if (key) {
       const existing = await db.get(
@@ -638,12 +661,13 @@ router.post('/orders', authenticateToken, requireRoles(...SERVICE_ROLES), async 
       await conn.run(
         `INSERT INTO restaurant_orders
          (id, order_number, property_id, table_id, order_type, stay_id, room_id, status,
-          subtotal, tax_amount, total_amount, waiter_name, guest_name, idempotency_key, payment_status, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, 'unpaid', CURRENT_TIMESTAMP)`,
+          subtotal, tax_amount, total_amount, waiter_name, guest_name, guest_instructions,
+          idempotency_key, payment_status, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 'unpaid', CURRENT_TIMESTAMP)`,
         [
           orderId, orderNo, req.user.property_id, table_id || null, order_type,
           stayId || null, room_id || null, subtotal, taxAmount, totalAmount,
-          waiter_name || req.user.full_name, guest_name || null, key
+          waiter_name || req.user.full_name, guest_name || null, guestInstructions, key
         ]
       );
 
@@ -692,7 +716,7 @@ router.post('/orders', authenticateToken, requireRoles(...SERVICE_ROLES), async 
   }
 });
 
-router.get('/orders/:id', authenticateToken, async (req, res) => {
+router.get('/orders/:id', authenticateToken, requireRoles(...SERVICE_ROLES, 'kitchen'), async (req, res) => {
   try {
     const order = await loadOrder(db, req.params.id, req.user.property_id);
     if (!order) return res.status(404).json({ success: false, error: 'Order not found for this property' });
@@ -789,11 +813,17 @@ router.post('/orders/:id/send-kitchen', authenticateToken, requireRoles(...SERVI
     const kotNo = `KOT-${Date.now().toString().slice(-6)}`;
 
     await db.transaction(async (conn) => {
+      // Every KOT round keeps the order-level guest instructions, so a later
+      // round is prepared with the same delivery guidance as the first.
       await conn.run(
         `INSERT INTO kitchen_tickets
-         (id, kot_number, order_id, table_id, room_id, station, status, round_number, notes, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?)`,
-        [kotId, kotNo, order.id, order.table_id, order.room_id, station, round, notes || null, req.user.id]
+         (id, kot_number, order_id, table_id, room_id, station, status, round_number, notes,
+          guest_instructions, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?)`,
+        [
+          kotId, kotNo, order.id, order.table_id, order.room_id, station, round,
+          notes || null, order.guest_instructions || null, req.user.id
+        ]
       );
       for (const item of newItems) {
         await conn.run(
@@ -826,10 +856,11 @@ router.post('/orders/:id/send-kitchen', authenticateToken, requireRoles(...SERVI
   }
 });
 
-router.get('/kds', authenticateToken, async (req, res) => {
+router.get('/kds', authenticateToken, requireRoles(...SERVICE_ROLES, 'kitchen'), async (req, res) => {
   try {
     const tickets = await db.all(
-      `SELECT kt.*, t.table_number, r.room_number, o.order_number, o.order_type
+      `SELECT kt.*, t.table_number, r.room_number, o.order_number, o.order_type,
+              o.guest_instructions AS order_guest_instructions, o.status AS order_status
        FROM kitchen_tickets kt
        JOIN restaurant_orders o ON kt.order_id = o.id
        LEFT JOIN restaurant_tables t ON kt.table_id = t.id
@@ -839,7 +870,13 @@ router.get('/kds', authenticateToken, async (req, res) => {
       [req.user.property_id]
     );
     for (const ticket of tickets) {
-      ticket.items = await db.all('SELECT * FROM order_items WHERE kot_id = ?', [ticket.id]);
+      ticket.items = await db.all(
+        'SELECT * FROM order_items WHERE kot_id = ? ORDER BY created_at ASC LIMIT 200',
+        [ticket.id]
+      );
+      // The ticket keeps its own snapshot; fall back to the live order so
+      // tickets created before this release still show the guest's request.
+      ticket.guest_instructions = ticket.guest_instructions || ticket.order_guest_instructions || null;
     }
     res.json({ success: true, tickets });
   } catch (err) {
@@ -852,6 +889,14 @@ router.patch('/kds/:id/status', authenticateToken, requireRoles(...SERVICE_ROLES
     const { status } = req.body;
     if (!['preparing', 'ready', 'served'].includes(status)) {
       return res.status(400).json({ success: false, error: 'Invalid KOT status' });
+    }
+    // Kitchen owns preparation and "ready". Serving is confirmed by the waiter,
+    // captain or a manager at the table.
+    if (status === 'served' && !SERVICE_ROLES.includes(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Only the waiter, captain or a manager can mark an order served.'
+      });
     }
     const ticket = await db.get(
       `SELECT kt.* FROM kitchen_tickets kt
