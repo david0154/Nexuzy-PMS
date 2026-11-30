@@ -9,7 +9,12 @@ const root = path.join(__dirname, '..');
 const pkg = require(path.join(root, 'package.json'));
 const problems = [];
 
-const tag = process.env.GITHUB_REF_NAME || process.env.RELEASE_TAG;
+// A branch or pull-request build has no release tag: GitHub sets GITHUB_REF_NAME
+// to "main" there, which is not a version and must not fail the check. Only a
+// real tag ref (or an explicit RELEASE_TAG) is compared with package.json.
+const refName = process.env.GITHUB_REF_NAME || '';
+const refType = process.env.GITHUB_REF_TYPE || (/^v\d+\.\d+\.\d+/.test(refName) ? 'tag' : '');
+const tag = refType === 'tag' ? (refName || process.env.RELEASE_TAG) : process.env.RELEASE_TAG;
 if (tag && tag !== `v${pkg.version}`) {
   problems.push(`Tag ${tag} does not match package.json version v${pkg.version}`);
 }
