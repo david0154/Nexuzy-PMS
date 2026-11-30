@@ -280,6 +280,7 @@ router.patch('/config', authenticateToken, requireRoles('admin'), async (req, re
 
     // Selecting Wi-Fi or Ethernet makes the chosen adapter the single source of
     // truth for staff URLs, guest URLs, DNS records and room QR codes.
+    let interfaceWarning = null;
     if (req.body.preferred_interface !== undefined) {
       const adapter = String(req.body.preferred_interface || '').trim();
       updates.preferred_interface = adapter;
@@ -293,10 +294,10 @@ router.patch('/config', authenticateToken, requireRoles('admin'), async (req, re
           });
         }
         if (found.has_gateway === false) {
-          return res.status(400).json({
-            success: false,
-            error: `Adapter "${adapter}" (${found.address}) has no gateway, so it looks like an isolated or unidentified network. Phones on the hotel Wi-Fi cannot reach it. Pick the adapter that has the hotel network, or fix the cable/router first.`
-          });
+          // A gateway-less adapter is a second router or switch cabled to this
+          // computer. Its devices reach this address directly over that cable,
+          // so the choice is honoured with an explanation instead of refused.
+          interfaceWarning = `${found.interface} (${found.address}) has no default gateway. Nexuzy PMS now uses it because devices connected to that router or switch reach it directly. Devices on another network must scan the QR card for their own address.`;
         }
         if (updates.server_ip === undefined) updates.server_ip = found.address;
         if (updates.dns_server_ip === undefined) updates.dns_server_ip = found.address;
@@ -389,6 +390,7 @@ router.patch('/config', authenticateToken, requireRoles('admin'), async (req, re
         ? `Staff: ${staffTarget} · Guest: ${guestTarget}${status.preferred_interface ? ` · using ${status.preferred_interface} (${status.server_ip})` : ''}`
         : 'Local network access disabled. Only this computer can connect.',
       ...status,
+      interface_warning: interfaceWarning,
       rebound: Boolean(rebind),
       guest_rebound: Boolean(guestRebind)
     });

@@ -24,18 +24,21 @@ must match `package.json`.
 
 ### Fixed — QR codes follow the live network, not a dead adapter
 
-- An adapter with a private address but **no default gateway** (Windows
-  "Unidentified network", a spare switch port or a leftover static address) is
-  no longer advertised. Staff URLs, guest URLs, DNS records and room QR codes
-  use the adapter that actually carries the hotel LAN, and the panel explains
-  why. Selecting such an adapter is rejected with a clear message instead of
-  printing QR codes no phone can open.
-- A saved Wi-Fi/Ethernet choice that lost its gateway is cleared at startup, so
-  the hotel is never stuck on a dead network after moving the computer.
+- By default an adapter with a private address but **no default gateway**
+  (Windows "Unidentified network", a spare switch port or a leftover static
+  address) does not win over the adapter that carries the hotel LAN.
+- An adapter without a gateway can also be a **second router or switch cabled to
+  this computer**. Choosing it explicitly is honoured: staff URLs, guest URLs,
+  DNS records and room QR codes use its address, the choice survives restarts,
+  and the panel explains that only devices on that router reach it directly.
 - **QR for every network** in Local Network draws a staff and a guest QR for
-  every detected adapter, labelled with the interface, address and whether it
-  has a gateway — wired and Wi-Fi phones each scan their own card.
-- Room QR's network selector marks adapters that have no gateway.
+  every detected adapter, labelled with the interface, address and network, so
+  wired and Wi-Fi phones each scan the card for their own router.
+- `/api/v1/network/status` now reports `subnet`, `subnet_groups`, per-adapter
+  `note` text and a `multi_router` guidance block when the computer sits on more
+  than one subnet. Diagnostics probe every adapter, not only the advertised one.
+- Room QR's network selector marks adapters that have no gateway and states that
+  they are a second router.
 - The Windows Firewall check now matches the rule against the **running**
   `node.exe` (not the system Node.js install) and offers a one-click elevated
   repair. The bundled script rewrites the rule for the app's own runtime and

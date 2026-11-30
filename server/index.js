@@ -106,10 +106,16 @@ async function bootstrap() {
       // so staff URLs, DNS records and room QR codes follow the live adapter.
       if (lanConfig.preferred_interface) {
         const chosen = (status.addresses || []).find(item => item.interface === lanConfig.preferred_interface);
-        if (!chosen || !chosen.has_gateway) {
+        if (!chosen) {
+          const stale = lanConfig.preferred_interface;
           await network.saveConfig({ preferred_interface: '' });
           lanConfig.preferred_interface = '';
-          console.warn(`  Adapter ${chosen ? `${chosen.interface} (${chosen.address}) has no gateway` : 'selection is gone'}; using ${desiredIp || 'the detected network'}.`);
+          console.warn(`  Adapter ${stale} is gone; using ${desiredIp || 'the detected network'}.`);
+        } else if (!chosen.has_gateway) {
+          // Kept on purpose: a second router or switch cabled to this computer.
+          // Its devices reach this address directly, so the choice must survive
+          // a restart or every QR code falls back to the other network.
+          console.log(`  Using ${chosen.interface} (${chosen.address}) without a default gateway (second router/switch).`);
         }
       }
       if (desiredIp && (lanConfig.server_ip !== desiredIp || lanConfig.dns_server_ip !== desiredIp)) {

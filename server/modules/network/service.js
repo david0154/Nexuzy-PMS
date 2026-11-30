@@ -96,6 +96,16 @@ function isPrivateIp(ip) {
   return false;
 }
 
+// The network a device has to be on for a direct connection to work. Windows
+// gives every adapter its own subnet; two routers on two subnets are two
+// separate LANs even when both are cables from the same building.
+function subnetOf(ip) {
+  const value = stripIp(ip);
+  const parts = value.split('.');
+  if (parts.length !== 4) return value;
+  return `${parts[0]}.${parts[1]}.${parts[2]}.*`;
+}
+
 function adapterScore(entry) {
   const name = String(entry.interface || '').toLowerCase();
   const address = String(entry.address || '');
@@ -116,7 +126,12 @@ function lanAddresses() {
     for (const entry of entries || []) {
       if (entry.family !== 'IPv4' || entry.internal) continue;
       if (!isPrivateIp(entry.address)) continue;
-      addresses.push({ interface: name, address: entry.address, score: adapterScore({ interface: name, address: entry.address }) });
+      addresses.push({
+        interface: name,
+        address: entry.address,
+        subnet: subnetOf(entry.address),
+        score: adapterScore({ interface: name, address: entry.address })
+      });
     }
   }
   return addresses.sort((a, b) => b.score - a.score || a.interface.localeCompare(b.interface));
@@ -315,7 +330,11 @@ async function status() {
   // a saved choice on a network with no gateway is ignored and reported, so the
   // hotel is never stuck on a dead adapter after a cable or router change.
   const preferredAdapter = addresses.find(a => config.preferred_interface && a.interface === config.preferred_interface);
-  const usablePreferred = preferredAdapter && preferredAdapter.has_gateway ? preferredAdapter : null;
+  // An explicit choice always wins, even without a default gateway. A second
+  // router or switch cabled to this computer hands out an address that its own
+  // devices reach directly over that cable, so hiding it is what made staff and
+  // room QR codes fail for every device behind the second router.
+  const usablePreferred = preferredAdapter || null;
   const primary = usablePreferred
     || routed
     || addresses.find(a => a.has_gateway && a.score >= 0)
@@ -323,7 +342,27 @@ async function status() {
     || preferredAdapter
     || addresses[0]
     || null;
-  const subnets = [...new Set(addresses.map(a => a.address.split('.').slice(0, 3).join('.')))];
+  const subnets = [...new Set(addresses.map(a => a.subnet))];
+  // One entry per network, so the panel can say who reaches which address.
+  const subnetGroups = [];
+  for (const item of addresses) {
+    let group = subnetGroups.find(entry => entry.subnet === item.subnet);
+    if (!group) {
+      group = { subnet: item.subnet, has_gateway: false, addresses: [] };
+      subnetGroups.push(group);
+    }
+    group.addresses.push({
+      interface: item.interface,
+      address: item.address,
+      has_gateway: item.has_gateway !== false
+    });
+    if (item.has_gateway !== false) group.has_gateway = true;
+  }
+  for (const group of subnetGroups) {
+    group.note = group.has_gateway
+      ? `Devices on ${group.subnet} reach this computer normally.`
+      : `No default gateway on ${group.subnet}: this is a second router or switch cabled to this computer. Devices connected to that router reach ${group.addresses[0].address} directly; devices on another subnet do not.`;
+  }
   const url = primary ? `http://${primary.address}:${port}` : `http://localhost:${port}`;
   const lanUrls = addresses.map(a => ({
     interface: a.interface,
@@ -382,10 +421,28 @@ async function status() {
     connect_urls: addresses.map(a => ({
       interface: a.interface,
       address: a.address,
+      subnet: a.subnet,
       has_gateway: a.has_gateway !== false,
       staff_url: `http://${a.address}:${port}`,
-      guest_url: `http://${a.address}:${guestPort}`
+      guest_url: `http://${a.address}:${guestPort}`,
+      note: a.has_gateway !== false
+        ? `Hotel network — devices on ${a.subnet} reach this address.`
+        : `Second router or switch (no gateway) — devices connected to ${a.subnet} reach this address directly; devices on another subnet cannot.`
     })),
+    subnet_groups: subnetGroups,
+    multi_router: {
+      detected: subnetGroups.length > 1,
+      groups: subnetGroups,
+      guidance: subnetGroups.length > 1
+        ? [
+          `This computer is on ${subnetGroups.length} networks: ${subnetGroups.map(group => group.subnet).join(', ')}. A phone can only open the address of the network it is connected to.`,
+          'Show or print the QR card for each network, and put the matching card in each area of the hotel.',
+          'Best fix: set every extra router to Access Point / bridge mode and switch off its DHCP and NAT, so all devices share one subnet and one address works everywhere.',
+          `If the second router must stay a router, allow it to reach ${primary ? primary.address : 'this computer'} (a static route or a LAN-to-LAN forward of the staff and guest ports) — never forward these ports from the internet.`,
+          'Turn off AP/client isolation and guest-network isolation on every router and access point; otherwise wireless devices cannot reach the PMS at all.'
+        ]
+        : []
+    },
     hostname_note: 'The hotel.nexuzy names resolve only on devices that use this computer as their DNS server. Phones on the normal router DNS must use the IP URL above.',
     local_url: `http://localhost:${port}`,
     security_mode: config.https_enabled ? 'https_requested' : 'http_demo',
@@ -400,10 +457,10 @@ async function status() {
         ? ['Do not forward this port from your router. Nexuzy PMS must stay on the private network.']
         : []),
       ...(preferredAdapter && !preferredAdapter.has_gateway
-        ? [`${preferredAdapter.interface} (${preferredAdapter.address}) has no gateway, so it looks like an isolated or unidentified network. Staff and guest QR codes use ${primary ? `${primary.interface} (${primary.address})` : 'the detected network'} instead.`]
+        ? [`${preferredAdapter.interface} (${preferredAdapter.address}) has no default gateway and is used on purpose: it is cabled to a second router or switch, and devices on that network reach it directly. Devices on any other network must scan the QR card for their own address.`]
         : []),
       ...(subnets.length > 1
-        ? [`This computer is on ${subnets.length} private networks (${subnets.join(', ')}). Phones must be on the same network as ${primary ? primary.address : 'the advertised address'}; the staff/guest QR panels let you pick either one.`]
+        ? [`This computer is on ${subnets.length} private networks (${subnets.join(', ')}). A device can only open the address of the network it is connected to: show each area the QR card for its own address. Putting the second router in Access Point/bridge mode (DHCP and NAT off) makes one address and one QR work everywhere.`]
         : [])
     ],
     notes: [
@@ -551,6 +608,20 @@ async function diagnostics() {
   const current = await status();
   const localProbe = await httpProbe(`${current.local_url}/api/health`);
   const lanProbe = current.addresses.length ? await httpProbe(`${current.lan_url}/api/health`) : { ok: false, error: 'NO_PRIVATE_ADDRESS' };
+  // Probe every adapter, not just the advertised one: this proves the listener
+  // also answers on a second router's cable.
+  const addressProbes = await Promise.all((current.addresses || []).map(async (item) => {
+    const probe = await httpProbe(`http://${item.address}:${current.staff_port || current.port}/api/health`);
+    return {
+      interface: item.interface,
+      address: item.address,
+      subnet: item.subnet,
+      has_gateway: item.has_gateway !== false,
+      ok: probe.ok,
+      status: probe.status || null,
+      error: probe.error || null
+    };
+  }));
   const guestProbe = current.guest_service && current.guest_service.running
     ? await httpProbe(`http://127.0.0.1:${current.guest_service.port}/`)
     : { ok: false, error: 'GUEST_SERVICE_NOT_RUNNING' };
@@ -574,7 +645,7 @@ async function diagnostics() {
     network_profiles: profiles,
     firewall_script: process.platform === 'win32' ? 'enable-lan-firewall.bat' : null,
     hostnames: { staff: staffHost, guest: guestHost },
-    probes: { local: localProbe, lan_url: lanProbe, guest: guestProbe },
+    probes: { local: localProbe, lan_url: lanProbe, guest: guestProbe, by_address: addressProbes },
     checks: [
       {
         key: 'enabled',
@@ -587,6 +658,14 @@ async function diagnostics() {
         ok: current.addresses.length > 0,
         label: 'A private LAN address is available',
         detail: current.addresses.length ? current.addresses.map(a => a.address).join(', ') : 'Connect this computer to Wi-Fi or Ethernet.'
+      },
+      {
+        key: 'per_address',
+        ok: addressProbes.length > 0 && addressProbes.every(item => item.ok),
+        label: 'The server answers on every detected network',
+        detail: addressProbes.length
+          ? addressProbes.map(item => `${item.address} (${item.subnet}${item.has_gateway ? '' : ', no gateway'}): ${item.ok ? `HTTP ${item.status}` : (item.error || 'no answer')}`).join(' · ')
+          : 'No private address detected'
       },
       {
         key: 'listener',

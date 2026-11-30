@@ -163,7 +163,7 @@ async function loadRoomQrManagement() {
     if (addressSelect) {
       const choices = data.addresses || [];
       addressSelect.innerHTML = '<option value="">Detected network</option>' + choices.map(item =>
-        `<option value="${qrEscape(item.address)}" ${item.address === (roomQrState.address || data.primary_address) ? 'selected' : ''}>${qrEscape(item.guest_url)} (${qrEscape(item.interface || 'LAN')}${item.has_gateway === false ? ' · no gateway' : ''})</option>`
+        `<option value="${qrEscape(item.address)}" ${item.address === (roomQrState.address || data.primary_address) ? 'selected' : ''}>${qrEscape(item.guest_url)} (${qrEscape(item.interface || 'LAN')}${item.has_gateway === false ? ' · second router (no gateway)' : ''})</option>`
       ).join('');
     }
 

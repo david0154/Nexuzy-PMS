@@ -170,9 +170,16 @@ async function main() {
     const connect = await request('GET', '/api/v1/network/status');
     assert.ok(Array.isArray(connect.body.connect_urls), 'connect_urls must list every adapter');
     assert.ok(String(connect.body.hostname_note || '').includes('router'), 'The hostname caveat must be explicit');
+    assert.ok(Array.isArray(connect.body.subnet_groups), 'Each network/subnet is reported separately');
+    assert.ok(connect.body.multi_router && Array.isArray(connect.body.multi_router.guidance), 'Multi-router guidance is provided');
     for (const row of connect.body.connect_urls) {
       assert.strictEqual(row.staff_url, `http://${row.address}:${connect.body.staff_port}`);
       assert.strictEqual(row.guest_url, `http://${row.address}:${connect.body.guest_port_live}`);
+      assert.ok(/\.\*$/.test(String(row.subnet || '')), `Every adapter carries its subnet: ${row.subnet}`);
+      assert.ok(String(row.note || '').length > 0, 'Every adapter explains who can reach it');
+      if (row.has_gateway === false) {
+        assert.ok(/second router|no gateway/i.test(row.note), `A gateway-less adapter is described as a second router: ${row.note}`);
+      }
     }
     const qrOptions = await request('GET', '/api/v1/network/qr?kind=guest');
     assert.ok(Array.isArray(qrOptions.body.addresses), 'The QR response must list selectable networks');
@@ -211,9 +218,15 @@ async function main() {
       const adapter = connect.body.connect_urls.find(row => row.has_gateway !== false) || connect.body.connect_urls[0];
       const deadAdapter = connect.body.connect_urls.find(row => row.has_gateway === false);
       if (deadAdapter) {
-        const rejected = await request('PATCH', '/api/v1/network/config', { preferred_interface: deadAdapter.interface });
-        assert.strictEqual(rejected.status, 400, 'An adapter with no gateway must be rejected');
-        assert.ok(/gateway/i.test(rejected.body.error), rejected.body.error);
+        // A gateway-less adapter is a second router or switch cabled to this
+        // computer. Its devices reach it directly, so choosing it is honoured
+        // (with an explanation) instead of refused.
+        const secondRouter = await request('PATCH', '/api/v1/network/config', { preferred_interface: deadAdapter.interface });
+        assert.strictEqual(secondRouter.status, 200, JSON.stringify(secondRouter.body));
+        assert.strictEqual(secondRouter.body.preferred_interface, deadAdapter.interface);
+        assert.strictEqual(secondRouter.body.staff_lan_url, deadAdapter.staff_url);
+        assert.strictEqual(secondRouter.body.guest_lan_url, deadAdapter.guest_url);
+        assert.ok(/gateway/i.test(String(secondRouter.body.interface_warning || '')), 'The second-router choice is explained');
       }
       const applied = await request('PATCH', '/api/v1/network/config', { preferred_interface: adapter.interface });
       assert.strictEqual(applied.status, 200, `Adapter selection: ${JSON.stringify(applied.body)}`);

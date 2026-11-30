@@ -76,14 +76,43 @@ host's network so it carries the current address.
 ### Two adapters, one hotel computer
 
 A computer can hold a private address on more than one network — for example
-Wi-Fi `192.168.0.x` for the hotel router and Ethernet `192.168.1.x` on a spare or
-unidentified network with no gateway. An adapter without a default route cannot
-serve phones, so Nexuzy PMS never advertises it: the staff URL, guest URL, DNS
-record and room QR follow the adapter that actually carries the hotel LAN, and
-the panel warns about the other one. Choosing such an adapter explicitly is
-rejected with an explanation instead of printing dead QR codes. Settings →
-Local Network → **QR for every network** draws the staff and guest code for each
-detected adapter, so the desk can scan the card that matches the phone's Wi-Fi.
+Wi-Fi `192.168.0.106` on the hotel router and Ethernet `192.168.1.8` on a second
+router or switch cabled to the same computer. By default the staff URL, guest URL,
+DNS records and room QR follow the adapter that carries the default gateway (the
+hotel Wi-Fi). Settings → Local Network lets you pick the other adapter
+**explicitly**: Nexuzy PMS then keeps that choice across restarts and uses its
+address for every staff, guest and room QR, because devices connected to that
+second router reach it directly over the cable even though this computer has no
+default route through it. The panel shows a warning explaining who can reach that
+address. Settings → Local Network → **QR for every network** draws the staff and
+guest code for each detected adapter.
+
+### Multiple routers / more than one subnet
+
+A device can only open the address of the network (subnet) it is connected to.
+If the hotel has two routers that each run DHCP, they create two subnets — for
+example `192.168.0.x` and `192.168.1.x` — and the QR that works in one area fails
+in the other. Nexuzy PMS detects this and lists one QR card per subnet instead of
+pretending one address covers the building.
+
+Use one of these, in order of preference:
+
+1. **Bridge the routers (best).** Set every extra router/access point to
+   **Access Point / bridge mode** and switch off its **DHCP** and **NAT**. Every
+   device then shares one subnet, and one address and one QR work everywhere.
+2. **Let the second router route.** Keep it a router, but give it a static route
+   back to `192.168.0.x` (many routers call this “route” or “LAN-to-LAN”), or
+   forward the staff and guest ports from its LAN side to the PMS address. Never
+   forward these ports from the internet.
+3. **Use the matching QR per area.** Open **QR for every network**, pick the card
+   whose address belongs to the network used in that area, and place that card in
+   that area only. The room QR screen has the same per-address choice.
+
+On every router and access point also turn off **AP isolation**, **client
+isolation** and **guest network isolation**: with isolation on, wireless devices
+can reach the internet but not the PMS, which looks exactly like a broken QR.
+Because Windows Firewall is on for all profiles, no rule change is needed when a
+device arrives through a second router.
 
 ## 4. Windows firewall
 

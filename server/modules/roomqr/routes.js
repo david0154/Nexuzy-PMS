@@ -42,6 +42,7 @@ async function portalAddresses() {
       addresses: (status.addresses || []).map(item => ({
         interface: item.interface,
         address: item.address,
+        subnet: item.subnet,
         has_gateway: item.has_gateway !== false,
         guest_url: `http://${item.address}:${status.guest_port_live}`,
         staff_url: `http://${item.address}:${status.port}`

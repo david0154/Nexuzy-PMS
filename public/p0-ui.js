@@ -612,7 +612,7 @@ async function loadNetworkSettings() {
     if (interfaceSelect) {
       const adapters = status.addresses || [];
       interfaceSelect.innerHTML = adapters.length
-        ? adapters.map(item => `<option value="${item.address}" data-interface="${item.interface}" ${item.address === status.primary_address ? 'selected' : ''}>${item.interface} — ${item.address}</option>`).join('')
+        ? adapters.map(item => `<option value="${item.address}" data-interface="${item.interface}" ${item.address === status.primary_address ? 'selected' : ''}>${item.interface} — ${item.address}${item.has_gateway === false ? ' (second router, reachable on that cable)' : ''}</option>`).join('')
         : '<option value="">No private Wi-Fi/Ethernet address detected</option>';
     }
     document.getElementById('lan-hostname').textContent = status.host_name;
@@ -628,6 +628,16 @@ async function loadNetworkSettings() {
     document.getElementById('lan-warnings').innerHTML = (status.warnings || []).map(w => `<div>⚠ ${w}</div>`).join('');
     const hostnameNote = document.getElementById('lan-hostname-note');
     if (hostnameNote) hostnameNote.textContent = status.hostname_note || '';
+    const multi = status.multi_router || {};
+    const multiBox = document.getElementById('lan-multi-router');
+    if (multiBox) {
+      const guidance = multi.guidance || [];
+      multiBox.innerHTML = multi.detected && guidance.length
+        ? `<div class="text-[11px] font-semibold text-amber-300">${lanEscape(guidance[0])}</div>`
+          + guidance.slice(1).map(line => `<div>• ${lanEscape(line)}</div>`).join('')
+        : '';
+      multiBox.classList.toggle('hidden', !(multi.detected && guidance.length));
+    }
     await loadLanSessions();
     await Promise.all([loadLanDevices(), loadLanDnsStatus(), loadDnsPanel(), loadLanFirewall()]);
     if (typeof runLanDiagnostics === 'function') runLanDiagnostics();
@@ -679,7 +689,7 @@ async function applyLanInterface() {
       method: 'PATCH',
       body: JSON.stringify({ preferred_interface: adapter })
     });
-    alert(res.message);
+    alert([res.message, res.interface_warning].filter(Boolean).join('\n\n'));
     await loadNetworkSettings();
     if (typeof loadRoomQrManagement === 'function') await loadRoomQrManagement();
   } catch (err) {
@@ -776,6 +786,7 @@ async function showAllNetworkQr() {
       grid.innerHTML = '<div class="text-[11px] text-amber-300">No private Wi-Fi/Ethernet address was detected. Connect this computer to the hotel network first.</div>';
       return;
     }
+    const notes = new Map((status.connect_urls || []).map(row => [row.address, row.note]));
     const cards = [];
     for (const item of addresses) {
       const query = `&address=${encodeURIComponent(item.address)}`;
@@ -788,7 +799,7 @@ async function showAllNetworkQr() {
     grid.innerHTML = cards.map(({ item, staff, guest }) => `
       <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl text-center">
         <div class="text-[11px] font-bold text-white">${lanEscape(item.interface)} · ${lanEscape(item.address)}</div>
-        <div class="text-[9px] ${item.has_gateway === false ? 'text-amber-300' : 'text-slate-500'}">${item.has_gateway === false ? 'no gateway — phones on this network usually cannot connect' : 'connected network'}</div>
+        <div class="text-[9px] ${item.has_gateway === false ? 'text-amber-300' : 'text-slate-500'}">${lanEscape(notes.get(item.address) || (item.has_gateway === false ? 'second router / switch (no gateway) — scan this card on devices connected to it' : 'connected network'))}</div>
         <div class="grid grid-cols-2 gap-2 mt-2">
           <div>
             <img src="${staff.data_url}" alt="Staff QR" width="140" height="140" class="mx-auto rounded bg-white p-1">
