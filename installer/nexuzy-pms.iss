@@ -23,6 +23,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 LicenseFile={{LICENSE}}
+InfoBeforeFile=TERMS.txt
 OutputDir={{OUTPUT_DIR}}
 OutputBaseFilename=Nexuzy-PMS-Setup-{#MyAppVersion}{{SETUP_SUFFIX}}
 SetupIconFile={{ICON}}

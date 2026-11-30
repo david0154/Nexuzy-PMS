@@ -24,6 +24,86 @@ const GITHUB_TOKEN = process.env.GITHUB_TOKEN || process.env.NEXUZY_GITHUB_TOKEN
 
 let releaseCache = { at: 0, release: null };
 
+// Terms of use, license and developer details. The version string is stored with
+// the acceptance, so a later change to these terms asks again instead of
+// silently relying on an old agreement.
+const TERMS_VERSION = '2026-11-30';
+const TERMS_TITLE = 'Nexuzy PMS — Terms of Use, License & Developer';
+const DEVELOPER_INFO = {
+  name: 'Nexuzy Lab',
+  lead: 'David',
+  email: 'david@nexuzy.in',
+  website: 'https://pms.nexuzy.in',
+  repository: 'https://github.com/david0154/Nexuzy-PMS'
+};
+const TERMS_TEXT = [
+  'Nexuzy PMS is property, restaurant, bar and operations management software for one hotel computer, used by its staff devices and guests over the private hotel network.',
+  '',
+  '1. License. Nexuzy PMS is released under the MIT License. You may use, copy, modify and distribute it, provided the copyright notice and this permission notice are included in all copies or substantial portions of the software. The software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and non-infringement.',
+  '',
+  '2. Your data and responsibility. The hotel owns the database, uploads and backups stored on this computer. You are responsible for taking backups and for keeping the computer, its Windows account and its network secure. Nexuzy Lab has no access to your data and does not host it.',
+  '',
+  '3. Private network only. This build serves plain HTTP for the hotel LAN. Do not expose its ports to the public internet and do not port-forward it from the router. LAN sharing accepts private-network clients only and refuses public internet addresses.',
+  '',
+  '4. Financial records. Invoices, taxes, GST and payment records produced by the software follow the values you enter. Verify tax rates, invoice details and statutory requirements for your property before issuing documents to guests.',
+  '',
+  '5. Updates. The app checks the public GitHub releases page for a newer version when you ask it to. Downloading and installing an update is your decision; take a backup first.',
+  '',
+  '6. No warranty, limitation of liability. To the maximum extent permitted by law, the authors and copyright holders are not liable for any claim, damages or other liability arising from the use of the software or from data loss, network problems, power loss or hardware failure.',
+  '',
+  'By continuing you confirm that you are authorised to install and operate this software for the property and that you accept these terms and the MIT License.',
+  '',
+  `Developer: ${DEVELOPER_INFO.name} (${DEVELOPER_INFO.lead}) · ${DEVELOPER_INFO.email} · ${DEVELOPER_INFO.website}`
+].join('\n');
+
+async function readTermsAcceptance() {
+  try {
+    const row = await db.get("SELECT setting_value FROM system_settings WHERE setting_key = 'terms_acceptance'");
+    if (!row) return null;
+    return JSON.parse(row.setting_value);
+  } catch (err) {
+    return null;
+  }
+}
+
+// GET /api/v1/system/terms — public: the sign-in screen shows this before use.
+router.get('/terms', async (req, res) => {
+  const acceptance = await readTermsAcceptance();
+  res.json({
+    success: true,
+    version: TERMS_VERSION,
+    title: TERMS_TITLE,
+    body: TERMS_TEXT,
+    license: { name: 'MIT', url: 'https://opensource.org/license/mit' },
+    developer: DEVELOPER_INFO,
+    accepted: Boolean(acceptance && acceptance.version === TERMS_VERSION),
+    accepted_at: acceptance ? acceptance.accepted_at : null
+  });
+});
+
+// POST /api/v1/system/terms/accept — records the agreement on this computer.
+router.post('/terms/accept', async (req, res) => {
+  try {
+    const version = String((req.body && req.body.version) || TERMS_VERSION);
+    if (version !== TERMS_VERSION) {
+      return res.status(400).json({ success: false, error: 'These terms changed. Reload the page and read them again.' });
+    }
+    const record = {
+      version,
+      accepted_at: new Date().toISOString(),
+      accepted_by: (req.body && req.body.accepted_by) ? String(req.body.accepted_by).slice(0, 120) : null
+    };
+    await db.run(
+      `INSERT OR REPLACE INTO system_settings (setting_key, setting_value, updated_at)
+       VALUES ('terms_acceptance', ?, CURRENT_TIMESTAMP)`,
+      [JSON.stringify(record)]
+    );
+    res.json({ success: true, ...record, developer: DEVELOPER_INFO });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 function safeStat(target) {
   try {
     return fs.statSync(target);
@@ -207,6 +287,7 @@ router.get('/version', (req, res) => {
     developer: pkg.author,
     homepage: pkg.homepage,
     repository: pkg.repository || null,
+    license: pkg.license || 'MIT',
     node: process.version
   });
 });

@@ -1781,6 +1781,10 @@
               </div>
             </div>
             <div id="about-app-container" class="text-xs text-slate-500">Loading app details...</div>
+            <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800">
+              <button type="button" onclick="openTermsModal(true)" class="btn-secondary text-xs">📄 Terms of Use, License &amp; Developer</button>
+              <span class="text-[11px] text-slate-500">MIT License · Nexuzy Lab (David) · david@nexuzy.in · pms.nexuzy.in</span>
+            </div>
           </div>
 
           <!-- 6. Staff Users & Access -->
@@ -2986,9 +2990,77 @@
     </div>
   </div>
 
+  <!-- Terms of use, license and developer details. Shown once on first use and
+       reopenable from About; the acceptance is stored on this computer. -->
+  <div id="modal-terms" class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/90 backdrop-blur-md hidden p-4">
+    <div class="w-full max-w-2xl bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl max-h-[92vh] flex flex-col">
+      <div class="p-4 border-b border-slate-800">
+        <h3 id="terms-title" class="font-bold text-white text-base">Terms of Use, License &amp; Developer</h3>
+        <p id="terms-version" class="text-[11px] text-slate-500"></p>
+      </div>
+      <pre id="terms-body" class="flex-1 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300 p-4 font-sans"></pre>
+      <div class="p-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div id="terms-developer" class="text-[11px] text-slate-500"></div>
+        <div class="flex gap-2">
+          <button id="terms-accept" type="button" class="btn-primary text-xs">I agree — Accept terms &amp; license</button>
+          <button id="terms-close" type="button" class="btn-secondary text-xs hidden">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="admin-ui.js?v=1.2.2-dns"></script>
   <script src="roomqr-ui.js?v=1.2.2-dns"></script>
   <script src="inventory-ui.js?v=1.2.2-dns"></script>
   <script src="allocation-ui.js?v=1.2.2-dns"></script>
+  <script>
+  (function () {
+    var termsCache = null;
+    function esc(value) {
+      return String(value == null ? '' : value).replace(/[&<>]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]; });
+    }
+    function loadTerms() {
+      return fetch('/api/v1/system/terms').then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      });
+    }
+    window.openTermsModal = function (readOnly) {
+      (termsCache ? Promise.resolve(termsCache) : loadTerms()).then(function (data) {
+        termsCache = data;
+        document.getElementById('terms-title').textContent = data.title;
+        document.getElementById('terms-version').textContent = 'Version ' + data.version + ' · License ' + data.license.name + (data.accepted_at ? ' · accepted ' + data.accepted_at.slice(0, 10) : ' · not accepted yet');
+        document.getElementById('terms-body').textContent = data.body;
+        document.getElementById('terms-developer').innerHTML = esc(data.developer.name) + ' · ' + esc(data.developer.email) + ' · ' + esc(data.developer.website);
+        document.getElementById('terms-close').classList.toggle('hidden', !readOnly);
+        document.getElementById('terms-accept').classList.toggle('hidden', Boolean(readOnly));
+        document.getElementById('modal-terms').classList.remove('hidden');
+      }).catch(function (err) { console.error('Terms:', err); });
+    };
+    function acceptTerms() {
+      (termsCache ? Promise.resolve(termsCache) : loadTerms()).then(function (data) {
+        return fetch('/api/v1/system/terms/accept', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ version: data.version })
+        }).then(function (res) {
+          if (!res.ok) throw new Error('Could not record the acceptance');
+          document.getElementById('modal-terms').classList.add('hidden');
+          termsCache = null;
+        });
+      }).catch(function (err) { alert(err.message); });
+    }
+    document.addEventListener('DOMContentLoaded', function () {
+      document.getElementById('terms-accept').addEventListener('click', acceptTerms);
+      document.getElementById('terms-close').addEventListener('click', function () {
+        document.getElementById('modal-terms').classList.add('hidden');
+      });
+      loadTerms().then(function (data) {
+        termsCache = data;
+        if (!data.accepted) window.openTermsModal(false);
+      }).catch(function (err) { console.error('Terms check:', err); });
+    });
+  })();
+  </script>
 </body>
 </html>

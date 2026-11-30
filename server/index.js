@@ -130,6 +130,24 @@ async function bootstrap() {
       console.warn(`LAN address synchronization skipped: ${err.message}`);
     }
 
+    // A fresh install must never need a manual firewall step. When Windows
+    // Firewall has no rule for the node.exe this PMS runs or its ports, ask for
+    // Administrator once and create them; a wrong rule for another node.exe is
+    // exactly what leaves every phone blocked while the host still works.
+    try {
+      const ensured = await network.ensureFirewall([
+        status.staff_port || status.port,
+        status.guest_port_live || status.guest_port
+      ]);
+      if (ensured.attempted && ensured.result) {
+        console.log('  Windows Firewall opened for this runtime (Administrator prompt approved).');
+      } else if (ensured.error) {
+        console.warn(`  Windows Firewall still needs the one-click repair: ${ensured.error}`);
+      }
+    } catch (err) {
+      console.warn(`  Windows Firewall check skipped: ${err.message}`);
+    }
+
     fs.mkdirSync(path.dirname(RUNTIME_FILE), { recursive: true });
     fs.writeFileSync(RUNTIME_FILE, JSON.stringify({
       port: started.port,

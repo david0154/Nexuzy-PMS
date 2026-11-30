@@ -54,6 +54,23 @@ must match `package.json`.
 - Room posters carry a second small QR when the computer answers on more than
   one network, so one printed poster still works in the wing behind another
   router.
+- The firewall panel no longer claims a rule allows the app when that rule
+  targets a **different** `node.exe`. It reports `matches_runtime`,
+  `ports_covered` and `wrong_program_rules`, and explains exactly which rule
+  applies.
+- On first start the app now opens Windows Firewall itself: if no rule covers the
+  running `node.exe` or its ports, it asks for Administrator once and creates the
+  program, staff/guest port and DNS rules. The installer does the same, so a new
+  computer needs no manual firewall step.
+
+### Added — Terms of use, license and developer information
+
+- A **Terms of Use, License & Developer** screen is shown on first use, stored on
+  the computer with its version, and can be reopened from **About, Support &
+  Uninstall**. It states the MIT License, data ownership, the private-network-only
+  rule, financial responsibility, updates and the liability limitation.
+- The Windows installer shows the same terms before installing and the MIT
+  license page during setup.
 - Room QR's network selector marks adapters that have no gateway and states that
   they are a second router.
 - The Windows Firewall check now matches the rule against the **running**

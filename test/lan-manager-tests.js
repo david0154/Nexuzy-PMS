@@ -251,7 +251,21 @@ async function main() {
       if (firewall.body.supported) {
         assert.strictEqual(typeof firewall.body.exec_path, 'string', 'The running runtime path is reported');
         assert.strictEqual(typeof firewall.body.covers_app, 'boolean', 'The rule is matched against this runtime');
+        assert.strictEqual(typeof firewall.body.matches_runtime, 'boolean', 'Whether a rule targets this exact node.exe is reported');
+        assert.ok(Array.isArray(firewall.body.ports_covered), 'Covered ports are reported');
+        assert.ok(Array.isArray(firewall.body.wrong_program_rules), 'Rules for another node.exe are reported');
       }
+
+      // Terms of use, license and developer details are public and stored here.
+      const terms = await request('GET', '/api/v1/system/terms');
+      assert.strictEqual(terms.status, 200, JSON.stringify(terms.body));
+      assert.ok(/MIT/i.test(terms.body.body), 'The license is stated in the terms');
+      assert.ok(terms.body.developer && terms.body.developer.email, 'Developer contact is included');
+      const accepted = await request('POST', '/api/v1/system/terms/accept', { version: terms.body.version });
+      assert.strictEqual(accepted.status, 200, JSON.stringify(accepted.body));
+      const reread = await request('GET', '/api/v1/system/terms');
+      assert.strictEqual(reread.body.accepted, true, 'The acceptance is remembered on this computer');
+      console.log('✔ Terms, license and developer details are available and recorded');
       const unknownAdapter = await request('PATCH', '/api/v1/network/config', { preferred_interface: 'No Such Adapter 42' });
       assert.strictEqual(unknownAdapter.status, 400, 'An adapter without a private address is rejected');
       const foreignIp = await request('PATCH', '/api/v1/network/config', { server_ip: '203.0.113.9' });

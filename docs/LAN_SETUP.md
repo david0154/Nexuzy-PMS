@@ -134,6 +134,13 @@ device arrives through a second router.
 
 ## 4. Windows firewall
 
+The app now handles this automatically: the installer creates the program, port
+and DNS rules, and on first start the app asks for Administrator once if nothing
+covers the `node.exe` it is running. The panel only reports success when a rule
+targets **this** runtime (or its ports); a rule for another `node.exe` is listed
+as wrong instead of being counted. If you ever move or replace the runtime, click
+**Allow this app through (Administrator)** again.
+
 The most common reason a phone cannot connect is Windows Firewall. Use
 **Settings → Local Network → Windows Firewall → Allow this app through
 (Administrator)**, or double-click **`enable-lan-firewall.bat`**, and approve the

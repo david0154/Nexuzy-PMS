@@ -31,6 +31,8 @@ const DEFAULT_CONFIG = {
   // An empty value means "pick the best private adapter automatically".
   preferred_interface: '',
   automatic_health_check: true,
+  // Set once the installer/startup has opened Windows Firewall for this runtime.
+  firewall_auto_repair_done: false,
   monitoring_interval_seconds: 30,
   https_enabled: false,
   allow_http_demo: true
@@ -590,28 +592,80 @@ async function firewallStatus(ports = []) {
   const execPath = normalizeProgram(process.execPath);
   const wantedPorts = [...new Set(ports.map(Number).filter(p => Number.isInteger(p) && p > 0))];
   const apps = rules.map(rule => normalizeProgram(rule.program)).filter(Boolean);
-  const programRule = rules.find(rule => normalizeProgram(rule.program) === execPath);
-  const anyProgramRule = rules.find((rule) => {
+  // A rule only opens a program when its Program is exactly the executable this
+  // process runs. A rule for another node.exe (the system Node.js install) does
+  // NOT open the bundled runtime, which is the most common reason phones fail
+  // while the same URL still works on the host computer.
+  const programRule = rules.find(rule => normalizeProgram(rule.program) === execPath) || null;
+  const portCovered = (rule) => {
+    const covered = String(rule.port || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
+    if (!covered.length) return false;
+    if (covered.includes('any')) return true;
+    if (!wantedPorts.length) return false;
+    return wantedPorts.every(port => covered.includes(String(port)));
+  };
+  // A port rule has no program path (Windows stores it as an empty/any program).
+  const portRule = rules.find((rule) => {
     const program = normalizeProgram(rule.program);
-    if (program !== '*' && program !== 'any') return false;
-    if (!wantedPorts.length) return true;
-    const covered = String(rule.port || '').split(',').map(value => value.trim());
-    return covered.includes('Any') || wantedPorts.every(port => covered.includes(String(port)));
+    if (program && program !== '*' && program !== 'any') return false;
+    return portCovered(rule);
+  }) || null;
+  const covering = programRule || portRule || null;
+  const wrongProgramSignatures = [...new Set(rules
+    .map(rule => rule.program)
+    .filter((program) => {
+      const value = normalizeProgram(program);
+      return value && value !== execPath && value !== 'any' && value !== '*'; // port rules have no program
+    }))].slice(0, 10);
+  const coveredPorts = wantedPorts.filter(port => {
+    const source = portRule;
+    if (!source) return false;
+    const covered = String(source.port || '').split(',').map(value => value.trim().toLowerCase());
+    return covered.includes('any') || covered.includes(String(port));
   });
-  const covering = programRule || anyProgramRule || null;
+  let note;
+  if (programRule) {
+    note = `Windows Firewall allows ${programRule.displayName} inbound (profiles: ${programRule.profile || 'Any'}), and that rule targets the node.exe this PMS is running. Phones on the private network can connect.`;
+  } else if (portRule) {
+    note = `No rule names this node.exe, but the port rule "${portRule.displayName}" opens ${wantedPorts.length ? wantedPorts.join(', ') : 'the app ports'} for every program. Phones on the private network can connect.`;
+  } else if (wrongProgramSignatures.length) {
+    note = `Windows Firewall only has a rule for ${wrongProgramSignatures[0]}, which is NOT the node.exe this PMS runs (${process.execPath}). Every phone is blocked even on the right Wi-Fi; run the repair (Administrator prompt) or enable-lan-firewall.bat.`;
+  } else {
+    note = 'Windows Firewall has no inbound rule for the node.exe this PMS is running or for its ports. Every phone is blocked even on the right Wi-Fi; run the repair (Administrator prompt) or enable-lan-firewall.bat.';
+  }
   return {
     supported: true,
     present: Boolean(programRule) || apps.some(Boolean),
     enabled: Boolean(covering),
     covers_app: Boolean(covering),
+    matches_runtime: Boolean(programRule),
+    port_rule: portRule ? { name: portRule.displayName, ports: String(portRule.port || '').split(',').map(v => v.trim()).filter(Boolean) } : null,
+    ports_covered: coveredPorts,
+    wrong_program_rules: wrongProgramSignatures,
     exec_path: process.execPath,
     rule_name: covering ? covering.displayName : null,
     programs: [...new Set(apps)].slice(0, 20),
     needs_repair: !covering,
-    note: covering
-      ? `Windows Firewall already allows ${covering.displayName === 'Nexuzy PMS LAN (Node.js)' ? 'the running node.exe' : covering.displayName} inbound; the PMS still rejects public IP clients.`
-      : 'Windows Firewall has no inbound rule for the node.exe this PMS is running. Phones are blocked even on the right Wi-Fi; run the one-click repair (Administrator prompt) or enable-lan-firewall.bat.'
+    note
   };
+}
+
+// Called at startup. A fresh install must not need a manual firewall step, so
+// when nothing covers this runtime the app opens the Administrator prompt once
+// and records that it did. A declined prompt is reported, never retried in a
+// loop, and the panel keeps the one-click button.
+async function ensureFirewall(ports = []) {
+  const config = await getConfig(true);
+  const firewall = await firewallStatus(ports);
+  if (!firewall.supported || firewall.covers_app !== false) return { attempted: false, firewall };
+  if (config.firewall_auto_repair_done) return { attempted: false, firewall, skipped: 'already_attempted' };
+  try {
+    const result = await repairFirewall(ports);
+    await saveConfig({ firewall_auto_repair_done: true });
+    return { attempted: true, firewall, result };
+  } catch (err) {
+    return { attempted: true, firewall, error: err.message };
+  }
 }
 
 // Runs the bundled firewall script with a normal UAC prompt. The script rebuilds
@@ -817,6 +871,7 @@ module.exports = {
   status,
   diagnostics,
   firewallStatus,
+  ensureFirewall,
   repairFirewall,
   lanGuard,
   closeServer,
