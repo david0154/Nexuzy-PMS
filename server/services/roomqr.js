@@ -239,6 +239,17 @@ async function streamPosterPdf(res, property, rooms) {
   const contentWidth = pageWidth - 80;
   let first = true;
 
+  // A hotel computer can answer on more than one network (Wi-Fi plus a second
+  // router on another subnet). A poster carrying only one address is dead in
+  // the other wing, so every other network gets its own small QR too.
+  let networkBases = [];
+  try {
+    const status = await network.status();
+    networkBases = (status.connect_urls || [])
+      .map(row => ({ address: row.address, interface: row.interface, base: row.guest_url }))
+      .filter(row => row.base);
+  } catch (err) { networkBases = []; }
+
   for (const room of rooms) {
     if (!first) doc.addPage();
     first = false;
@@ -246,6 +257,10 @@ async function streamPosterPdf(res, property, rooms) {
     const baseUrl = room.portal_base_url || await guestBaseUrl(property);
     const url = room.qr_url || (baseUrl ? guestUrl(baseUrl, room.qr_token, room.room_number) : '');
     const qrBuffer = url ? await qrPngBuffer(url, 1200) : null;
+    const usedBase = baseUrl ? String(baseUrl).replace(/\/+$/, '') : '';
+    const alternate = networkBases.find(item => String(item.base).replace(/\/+$/, '') !== usedBase);
+    const alternateUrl = alternate ? guestUrl(alternate.base, room.qr_token, room.room_number) : '';
+    const alternateQr = alternateUrl ? await qrPngBuffer(alternateUrl, 600) : null;
 
     // Header band
     doc.rect(40, 40, contentWidth, 58).fill('#111111');
@@ -268,6 +283,13 @@ async function streamPosterPdf(res, property, rooms) {
 
     if (qrBuffer) {
       doc.image(qrBuffer, (pageWidth - 220) / 2, 172, { width: 220, height: 220 });
+      if (alternateQr) {
+        doc.image(alternateQr, pageWidth - 145, 176, { width: 100, height: 100 });
+        doc.font('Helvetica').fontSize(6.5).fillColor('#333333')
+          .text('If the large code does not open, scan this one', pageWidth - 163, 280, { width: 136, align: 'center' });
+        doc.fontSize(6).fillColor('#555555')
+          .text(alternate.address, pageWidth - 163, 296, { width: 136, align: 'center' });
+      }
     } else {
       doc.rect((pageWidth - 220) / 2, 172, 220, 220).strokeColor('#000000').lineWidth(2).stroke();
       doc.fontSize(10).fillColor('#000000')

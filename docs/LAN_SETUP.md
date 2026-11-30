@@ -57,6 +57,17 @@ shows an error. Choose another port; the displayed URL updates to match.
 Every device gets its own session. Administrators can review **Recent Device
 Sessions** and click **Revoke** to sign a device out immediately.
 
+### Works on any router out of the box
+
+A new install needs no network configuration: LAN sharing is **on by default**,
+the staff and guest listeners bind every adapter, and the Windows installer opens
+the app ports (plus UDP/TCP 53) while it installs, so phones can connect as soon
+as the app starts. The application itself accepts any private range
+(`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`, `169.254.x.x`, `100.64–127.x.x`) and
+rejects only public internet clients, so the router brand, its DHCP range and the
+Wi-Fi name do not matter. Changing the staff or guest port in Settings rebuilds
+the firewall rule from the in-app repair button.
+
 ### Any router, same network
 
 The router brand does not matter, and the hotel does not need internet access for

@@ -272,7 +272,7 @@ async function run() {
 
     const lanOff = await request('GET', '/api/v1/network/status');
     assert.strictEqual(lanOff.status, 200);
-    assert.strictEqual(lanOff.body.enabled, false, 'LAN must default to disabled');
+    assert.strictEqual(lanOff.body.enabled, true, 'LAN sharing must be on so phones work right after install');
 
     const lanOn = await request('PATCH', '/api/v1/network/config', { enabled: true });
     assert.strictEqual(lanOn.status, 200, JSON.stringify(lanOn.body));

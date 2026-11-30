@@ -15,7 +15,10 @@ const db = require('../../config/database');
 
 const DEFAULT_PORT = Number(process.env.PORT) || 5056;
 const DEFAULT_CONFIG = {
-  enabled: false,
+  // A hotel installs this app so staff phones and room posters work. The guard
+  // still rejects every non-private client, so LAN sharing starts on and a
+  // fresh install needs no network step at all.
+  enabled: true,
   port: DEFAULT_PORT,
   staff_port: DEFAULT_PORT,
   guest_port: 3030,

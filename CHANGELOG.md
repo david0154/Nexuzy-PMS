@@ -47,6 +47,13 @@ must match `package.json`.
   and guest ports. A program rule that points at a different `node.exe` (the
   system Node.js install, for example) silently blocks every phone while the
   same URL still works on the host computer.
+- **LAN sharing is on by default.** A fresh install accepts private-network
+  devices immediately; the guard still rejects every public internet client.
+  The Windows installer now opens the staff port, the guest port and DNS 53
+  while installing, so no manual firewall step is needed on a new computer.
+- Room posters carry a second small QR when the computer answers on more than
+  one network, so one printed poster still works in the wing behind another
+  router.
 - Room QR's network selector marks adapters that have no gateway and states that
   they are a second router.
 - The Windows Firewall check now matches the rule against the **running**

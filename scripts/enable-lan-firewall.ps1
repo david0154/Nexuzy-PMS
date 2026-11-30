@@ -8,8 +8,8 @@
 # Run through enable-lan-firewall.bat, the in-app "Allow this app through"
 # button, or "Run with PowerShell" as Administrator.
 param(
-  [int]$StaffPort = 0,
-  [int]$GuestPort = 0
+  [int]$StaffPort = 5056,
+  [int]$GuestPort = 3030
 )
 
 $ErrorActionPreference = 'Stop'
