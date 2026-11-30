@@ -37,6 +37,16 @@ must match `package.json`.
 - `/api/v1/network/status` now reports `subnet`, `subnet_groups`, per-adapter
   `note` text and a `multi_router` guidance block when the computer sits on more
   than one subnet. Diagnostics probe every adapter, not only the advertised one.
+- Every adapter now reports the neighbours seen on its network (`peers`,
+  `peer_count`), so "0 devices seen" proves a cable is not attached to a live
+  router while a non-zero count proves the address on the QR card is real.
+- Local Network always lists one line per network with its address and the
+  devices seen on it, and draws both QR cards automatically when the computer
+  has two networks.
+- The Windows firewall repair now also creates **port** rules for the live staff
+  and guest ports. A program rule that points at a different `node.exe` (the
+  system Node.js install, for example) silently blocks every phone while the
+  same URL still works on the host computer.
 - Room QR's network selector marks adapters that have no gateway and states that
   they are a second router.
 - The Windows Firewall check now matches the rule against the **running**

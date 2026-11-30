@@ -90,6 +90,13 @@ guest code for each detected adapter.
 ### Multiple routers / more than one subnet
 
 A device can only open the address of the network (subnet) it is connected to.
+For example, a hotel computer on Wi-Fi `192.168.0.106` that is also cabled to a
+TP-Link router at `192.168.1.1` with the address `192.168.1.8` serves **two**
+networks. A phone on the Wi-Fi opens `192.168.0.106`; a device on the other router
+opens `192.168.1.8`. Neither address works from the other side, because the two
+routers do not route between their LANs — the computer answers on both, and the
+Local Network panel now lists both networks with the devices it has seen on each
+(`0 device(s) seen yet` means the cable is not attached to a live network).
 If the hotel has two routers that each run DHCP, they create two subnets — for
 example `192.168.0.x` and `192.168.1.x` — and the QR that works in one area fails
 in the other. Nexuzy PMS detects this and lists one QR card per subnet instead of

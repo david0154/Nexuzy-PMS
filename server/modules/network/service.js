@@ -106,6 +106,47 @@ function subnetOf(ip) {
   return `${parts[0]}.${parts[1]}.${parts[2]}.*`;
 }
 
+// Live neighbours the operating system has already talked to on each adapter.
+// They prove that a cable is attached to a real network and show the hotel
+// which devices share the address printed on a QR card.
+function arpPeers() {
+  return new Promise((resolve) => {
+    const command = process.platform === 'win32' ? 'arp' : 'ip';
+    const args = process.platform === 'win32' ? ['-a'] : ['neigh'];
+    execFile(command, args, { timeout: 4000, windowsHide: true }, (err, stdout) => {
+      if (err) return resolve([]);
+      const peers = [];
+      let via = null;
+      for (const raw of String(stdout || '').split(/\r?\n/)) {
+        const line = raw.trim();
+        const header = line.match(/^Interface:\s*(\d+\.\d+\.\d+\.\d+)/i);
+        if (header) { via = header[1]; continue; }
+        const win = line.match(/^(\d+\.\d+\.\d+\.\d+)\s+([0-9a-f]{2}(?:[\-:][0-9a-f]{2}){5})\s+(\S+)/i);
+        if (!win) continue;
+        const address = win[1];
+        const mac = String(win[2]).replace(/:/g, '-').toLowerCase();
+        if (/\.255$/.test(address) || /^22[34]\./.test(address) || /^239\./.test(address)) continue;
+        if (mac === 'ff-ff-ff-ff-ff-ff' || /^01-00-5e/.test(mac)) continue;
+        peers.push({ via, address, mac });
+      }
+      resolve(peers);
+    });
+  });
+}
+
+async function localPeers(addresses) {
+  let peers = [];
+  try { peers = await arpPeers(); } catch (err) { peers = []; }
+  const byAdapter = new Map();
+  for (const item of addresses || []) {
+    const found = peers.filter(peer => peer.via === item.address);
+    item.peer_count = found.length;
+    item.peers = found.slice(0, 12).map(peer => ({ address: peer.address, mac: peer.mac }));
+    byAdapter.set(item.address, item.peers);
+  }
+  return byAdapter;
+}
+
 function adapterScore(entry) {
   const name = String(entry.interface || '').toLowerCase();
   const address = String(entry.address || '');
@@ -318,6 +359,7 @@ async function status() {
   for (const item of addresses) {
     item.has_gateway = gateways ? gateways.has(String(item.interface || '').toLowerCase()) : true;
   }
+  await localPeers(addresses);
   const routed = addresses.find(a => a.address === routeAddress && a.score >= 0 && a.has_gateway);
   // Prefer the address the administrator already pointed the router/DNS at, so
   // hostnames, QR codes and the LAN URL all describe one and the same network.
@@ -354,14 +396,19 @@ async function status() {
     group.addresses.push({
       interface: item.interface,
       address: item.address,
-      has_gateway: item.has_gateway !== false
+      has_gateway: item.has_gateway !== false,
+      peer_count: item.peer_count || 0
     });
+    group.peer_count = (group.peer_count || 0) + (item.peer_count || 0);
     if (item.has_gateway !== false) group.has_gateway = true;
   }
   for (const group of subnetGroups) {
     group.note = group.has_gateway
       ? `Devices on ${group.subnet} reach this computer normally.`
       : `No default gateway on ${group.subnet}: this is a second router or switch cabled to this computer. Devices connected to that router reach ${group.addresses[0].address} directly; devices on another subnet do not.`;
+    if (group.peer_count === 0) {
+      group.note += ' No other device has answered on this cable yet, so the link may be unplugged or the router may be off.';
+    }
   }
   const url = primary ? `http://${primary.address}:${port}` : `http://localhost:${port}`;
   const lanUrls = addresses.map(a => ({
@@ -425,6 +472,8 @@ async function status() {
       has_gateway: a.has_gateway !== false,
       staff_url: `http://${a.address}:${port}`,
       guest_url: `http://${a.address}:${guestPort}`,
+      peer_count: a.peer_count || 0,
+      peers: a.peers || [],
       note: a.has_gateway !== false
         ? `Hotel network — devices on ${a.subnet} reach this address.`
         : `Second router or switch (no gateway) — devices connected to ${a.subnet} reach this address directly; devices on another subnet cannot.`
@@ -500,7 +549,7 @@ function inboundAllowRules(execPath) {
     `$p = ${quote(execPath)};`,
     '$rules = @();',
     '$rules += Get-NetFirewallApplicationFilter -Program $p -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue;',
-    "$rules += Get-NetFirewallRule -DisplayName 'Nexuzy PMS LAN*' -ErrorAction SilentlyContinue;",
+    "$rules += Get-NetFirewallRule -DisplayName 'Nexuzy PMS*' -ErrorAction SilentlyContinue;",
     '$rules | Sort-Object InstanceID -Unique | ForEach-Object {',
     '  if ($_.Direction -ne "Inbound" -or $_.Enabled -ne "True" -or $_.Action -ne "Allow") { return }',
     '  $app = ($_ | Get-NetFirewallApplicationFilter).Program;',
@@ -564,7 +613,7 @@ async function firewallStatus(ports = []) {
 
 // Runs the bundled firewall script with a normal UAC prompt. The script rebuilds
 // the rule against the node.exe that is actually serving this PMS.
-function repairFirewall() {
+function repairFirewall(ports = []) {
   if (process.platform !== 'win32') {
     return Promise.reject(new Error('Windows firewall repair applies only to Windows hosts.'));
   }
@@ -573,7 +622,11 @@ function repairFirewall() {
     return Promise.reject(new Error('The firewall script was not found. Reinstall Nexuzy PMS or run enable-lan-firewall.bat as Administrator.'));
   }
   const quote = value => `'${String(value).replace(/'/g, "''")}'`;
-  const command = `Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',${quote(script)}`;
+  const numbers = [...new Set(ports.map(Number).filter(port => Number.isInteger(port) && port >= 1024 && port <= 65535))];
+  const portArgs = numbers.length
+    ? `,'-StaffPort',${quote(numbers[0])}${numbers[1] ? `,'-GuestPort',${quote(numbers[1])}` : ''}`
+    : '';
+  const command = `Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',${quote(script)}${portArgs}`;
   return new Promise((resolve, reject) => {
     execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { timeout: 20000, windowsHide: true }, (err) => {
       if (err) {

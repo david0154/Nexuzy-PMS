@@ -172,6 +172,13 @@ async function main() {
     assert.ok(String(connect.body.hostname_note || '').includes('router'), 'The hostname caveat must be explicit');
     assert.ok(Array.isArray(connect.body.subnet_groups), 'Each network/subnet is reported separately');
     assert.ok(connect.body.multi_router && Array.isArray(connect.body.multi_router.guidance), 'Multi-router guidance is provided');
+    for (const group of connect.body.subnet_groups) {
+      assert.strictEqual(typeof group.peer_count, 'number', 'Each network reports how many devices were seen on it');
+    }
+    for (const row of connect.body.connect_urls) {
+      assert.ok(Array.isArray(row.peers), 'Each adapter lists the devices seen on its network');
+      assert.strictEqual(typeof row.peer_count, 'number', 'Each adapter counts the devices seen on its network');
+    }
     for (const row of connect.body.connect_urls) {
       assert.strictEqual(row.staff_url, `http://${row.address}:${connect.body.staff_port}`);
       assert.strictEqual(row.guest_url, `http://${row.address}:${connect.body.guest_port_live}`);

@@ -7,6 +7,11 @@
 #
 # Run through enable-lan-firewall.bat, the in-app "Allow this app through"
 # button, or "Run with PowerShell" as Administrator.
+param(
+  [int]$StaffPort = 0,
+  [int]$GuestPort = 0
+)
+
 $ErrorActionPreference = 'Stop'
 $ruleName = 'Nexuzy PMS LAN (Node.js)'
 
@@ -85,6 +90,30 @@ if ($node) {
       -Description 'Nexuzy PMS local-network access (UDP, built-in DNS).' | Out-Null
   }
   Write-Host "Node.js runtime allowed: $node"
+}
+
+# Port rules are independent of the node.exe path. A rule that points at the
+# wrong runtime (for example the system Node.js install) silently blocks every
+# phone while this computer still works, so the ports are opened as well.
+$ports = @($StaffPort, $GuestPort) | Where-Object { $_ -ge 1024 -and $_ -le 65535 } | Sort-Object -Unique
+if ($ports.Count -gt 0) {
+  $portRule = 'Nexuzy PMS Ports (TCP)'
+  $existingPort = Get-NetFirewallRule -DisplayName $portRule -ErrorAction SilentlyContinue
+  if ($existingPort) {
+    Set-NetFirewallRule -DisplayName $portRule -Enabled True -Action Allow -Profile Any | Out-Null
+    $existingPort | Get-NetFirewallPortFilter | Set-NetFirewallPortFilter -LocalPort $ports -Protocol TCP | Out-Null
+    Write-Host "Updated firewall port rule for: $($ports -join ', ')"
+  } else {
+    New-NetFirewallRule `
+      -DisplayName $portRule `
+      -Direction Inbound `
+      -Protocol TCP `
+      -LocalPort $ports `
+      -Action Allow `
+      -Profile Any `
+      -Description 'Nexuzy PMS staff and guest portal ports. Internal hotel LAN only.' | Out-Null
+    Write-Host "Created firewall port rule for: $($ports -join ', ')"
+  }
 }
 
 # The built-in DNS server needs UDP and TCP 53. These rules are separate from

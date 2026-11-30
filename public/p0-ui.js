@@ -628,6 +628,7 @@ async function loadNetworkSettings() {
     document.getElementById('lan-warnings').innerHTML = (status.warnings || []).map(w => `<div>⚠ ${w}</div>`).join('');
     const hostnameNote = document.getElementById('lan-hostname-note');
     if (hostnameNote) hostnameNote.textContent = status.hostname_note || '';
+    renderLanNetworks(status);
     const multi = status.multi_router || {};
     const multiBox = document.getElementById('lan-multi-router');
     if (multiBox) {
@@ -637,6 +638,15 @@ async function loadNetworkSettings() {
           + guidance.slice(1).map(line => `<div>• ${lanEscape(line)}</div>`).join('')
         : '';
       multiBox.classList.toggle('hidden', !(multi.detected && guidance.length));
+    }
+    // Two networks means two cards: draw both without hiding them behind a
+    // button, so the desk can scan the one that matches each area.
+    if (multi.detected && typeof showAllNetworkQr === 'function') {
+      const grid = document.getElementById('lan-qr-grid');
+      if (grid && !grid.dataset.rendered) {
+        grid.dataset.rendered = '1';
+        showAllNetworkQr();
+      }
     }
     await loadLanSessions();
     await Promise.all([loadLanDevices(), loadLanDnsStatus(), loadDnsPanel(), loadLanFirewall()]);
@@ -816,6 +826,32 @@ async function showAllNetworkQr() {
   } catch (err) {
     grid.innerHTML = `<div class="text-[11px] text-rose-300">${lanEscape(err.message)}</div>`;
   }
+}
+
+// One line per network this computer is attached to: the address a device must
+// open, whether that network has a gateway, and whether anything else has been
+// seen on that cable yet. Two routers on two subnets is not one address.
+function renderLanNetworks(status) {
+  const box = document.getElementById('lan-networks');
+  if (!box) return;
+  const rows = status.subnet_groups || [];
+  if (!rows.length) { box.innerHTML = ''; return; }
+  box.innerHTML = rows.map(group => {
+    const first = (group.addresses && group.addresses[0]) || {};
+    const staffPort = status.staff_port || status.port;
+    const url = first.address ? `http://${first.address}:${staffPort}` : '';
+    const gateway = group.has_gateway ? 'has gateway' : 'no gateway (second router/switch)';
+    const devices = group.peer_count ? `${group.peer_count} device(s) seen` : 'no other device seen yet';
+    return `<div class="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-slate-800/40 border border-slate-700">
+      <span class="font-mono text-white">${lanEscape(group.subnet)}</span>
+      <span class="text-slate-400">${lanEscape(gateway)}</span>
+      <span class="text-slate-400">${lanEscape(devices)}</span>
+      <span class="font-mono text-emerald-300 break-all">${lanEscape(url)}</span>
+    </div>`;
+  }).join('')
+    + (rows.length > 1
+      ? '<div class="text-[11px] text-amber-300 pt-1">Two different networks: a device can only open the address of the network it is connected to. Scan the card for that network, or bridge the extra router so all devices share one.</div>'
+      : '');
 }
 
 async function loadLanDnsStatus() {

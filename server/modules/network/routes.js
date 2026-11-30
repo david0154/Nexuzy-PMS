@@ -221,7 +221,10 @@ router.get('/firewall', authenticateToken, requireRoles('admin', 'general_manage
 // POST /api/v1/network/firewall/repair — rebuild the rule for the running node.exe
 router.post('/firewall/repair', authenticateToken, requireRoles('admin'), async (req, res) => {
   try {
-    const result = await network.repairFirewall();
+    // Pass the live ports so the repair also creates path-independent port
+    // rules: a program rule aimed at the wrong node.exe blocks every phone.
+    const live = await network.status();
+    const result = await network.repairFirewall([live.staff_port || live.port, live.guest_port_live || live.guest_port]);
     res.json({ success: true, ...result });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
