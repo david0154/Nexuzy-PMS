@@ -63,6 +63,18 @@ must match `package.json`.
   program, staff/guest port and DNS rules. The installer does the same, so a new
   computer needs no manual firewall step.
 
+### Fixed — updates and uninstall
+
+- Updating no longer shows "try again / skip / cancel" for `node.exe` and
+  `node_sqlite3.node`. The installer stops every `node.exe` that belongs to this
+  installation (not just the saved PID) before it copies files, and falls back to
+  replacing a still-locked file after the next restart instead of prompting.
+- Uninstalling no longer leaves those two binaries behind: the uninstaller stops
+  the app before removing files and retries the runtime paths at the end.
+- The Node.js archive is unpacked with the .NET zip API, so the GitHub Actions
+  installer build no longer fails with `Cannot find an overload for
+  "ExtractToDirectory"` under PowerShell 7.
+
 ### Added — Terms of use, license and developer information
 
 - A **Terms of Use, License & Developer** screen is shown on first use, stored on

@@ -91,13 +91,24 @@ async function prepareNodeRuntime() {
   fs.mkdirSync(extractDir, { recursive: true });
   log('extracting Node.js runtime');
   const quote = value => `'${value.replace(/'/g, "''")}'`;
+  // Extract with the .NET API instead of Expand-Archive. PowerShell 7's
+  // Archive module calls a three-argument ExtractToDirectory overload that does
+  // not exist, which is what broke the GitHub Actions build; the two-argument
+  // call works on Windows PowerShell 5.1 and on PowerShell 7.
   run('powershell.exe', [
     '-NoProfile',
     '-ExecutionPolicy', 'Bypass',
     '-Command',
     // No Write-Progress: PowerShell fails with ResourceUnavailable when the
     // build output is redirected to a log instead of a console.
-    `$ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath ${quote(zipPath)} -DestinationPath ${quote(extractDir)} -Force`
+    [
+      "$ProgressPreference = 'SilentlyContinue';",
+      '$ErrorActionPreference = \'Stop\';',
+      `$zip = ${quote(zipPath)}; $dest = ${quote(extractDir)};`,
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem;',
+      'if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force };',
+      '[System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $dest);'
+    ].join(' ')
   ]);
 
   const extracted = path.join(extractDir, NODE_ZIP_NAME.replace(/\.zip$/i, ''));

@@ -30,10 +30,12 @@ let releaseCache = { at: 0, release: null };
 const TERMS_VERSION = '2026-11-30';
 const TERMS_TITLE = 'Nexuzy PMS — Terms of Use, License & Developer';
 const DEVELOPER_INFO = {
+  company: 'Nexuzy Lab',
   name: 'Nexuzy Lab',
   lead: 'David',
   email: 'david@nexuzy.in',
-  website: 'https://pms.nexuzy.in',
+  website: 'https://nexuzy.in',
+  application_website: 'https://pms.nexuzy.in',
   repository: 'https://github.com/david0154/Nexuzy-PMS'
 };
 const TERMS_TEXT = [
@@ -53,7 +55,9 @@ const TERMS_TEXT = [
   '',
   'By continuing you confirm that you are authorised to install and operate this software for the property and that you accept these terms and the MIT License.',
   '',
-  `Developer: ${DEVELOPER_INFO.name} (${DEVELOPER_INFO.lead}) · ${DEVELOPER_INFO.email} · ${DEVELOPER_INFO.website}`
+  `Developer: ${DEVELOPER_INFO.company}, lead developer ${DEVELOPER_INFO.lead} · ${DEVELOPER_INFO.email}`,
+  `Company website: ${DEVELOPER_INFO.website} · Application website: ${DEVELOPER_INFO.application_website}`,
+  `Source code: ${DEVELOPER_INFO.repository}`
 ].join('\n');
 
 async function readTermsAcceptance() {
@@ -577,7 +581,7 @@ router.post('/update/install', authenticateToken, requireRoles('admin'), async (
       return res.json({
         success: true,
         manual: true,
-        message: `Update downloaded to ${destination}. Close Nexuzy PMS, run the installer, then reopen the app.`
+        message: `Update downloaded to ${destination}. Run the installer — it closes Nexuzy PMS for you and starts it again — and your data is kept.`
       });
     }
 

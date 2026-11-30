@@ -60,7 +60,7 @@ Name: "autostart"; Description: "Start Nexuzy PMS (and its built-in DNS server) 
 [Files]
 ; data\, uploads, backups and .env are never part of the payload, so upgrades
 ; leave the hotel's database and uploaded logos untouched.
-Source: "{{PAYLOAD}}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{{PAYLOAD}}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
 
 [InstallDelete]
 ; Remove the previous version's program files before copying the new ones. Inno
@@ -107,6 +107,13 @@ Type: filesandordirs; Name: "{app}\installer"
 Type: files; Name: "{app}\theme-light-dashboard.png"
 Type: files; Name: "{app}\theme-light-restaurant.png"
 Type: dirifempty; Name: "{app}\data"
+; The runtime binaries are locked while the app runs; these entries are applied
+; after the normal uninstall, so a stopped app leaves nothing behind.
+Type: files; Name: "{app}\node\node.exe"
+Type: files; Name: "{app}\node_modules\sqlite3\build\Release\node_sqlite3.node"
+Type: files; Name: "{app}\node_modules\sqlite3\build\Release\sqlite3.dll"
+Type: dirifempty; Name: "{app}\node"
+Type: dirifempty; Name: "{app}\node_modules"
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -157,6 +164,23 @@ begin
   end;
 end;
 
+procedure KillAppProcesses();
+var
+  ResultCode: Integer;
+  AppPath: String;
+begin
+  AppPath := ExpandConstant('{app}');
+  // node.exe and node_sqlite3.node stay open while the app runs, which is what
+  // produced the "try again / skip" prompts during an update. Kill only node.exe
+  // processes started from this installation.
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -Command "Get-Process node -ErrorAction SilentlyContinue | ' +
+    'Where-Object { $_.Path -and $_.Path.StartsWith(''' + AppPath + ''', ''OrdinalIgnoreCase'') } | ' +
+    'Stop-Process -Force -ErrorAction SilentlyContinue"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1500);
+end;
+
 procedure StopRunningServer();
 var
   Pid, ResultCode: Integer;
@@ -168,6 +192,9 @@ begin
          '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(1200);
   end;
+  // The saved PID can be missing or stale after a manual start, so also stop
+  // any node.exe that belongs to this installation before files are replaced.
+  KillAppProcesses();
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

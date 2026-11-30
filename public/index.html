@@ -1783,7 +1783,7 @@
             <div id="about-app-container" class="text-xs text-slate-500">Loading app details...</div>
             <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800">
               <button type="button" onclick="openTermsModal(true)" class="btn-secondary text-xs">📄 Terms of Use, License &amp; Developer</button>
-              <span class="text-[11px] text-slate-500">MIT License · Nexuzy Lab (David) · david@nexuzy.in · pms.nexuzy.in</span>
+              <span class="text-[11px] text-slate-500">MIT License · Nexuzy Lab · Lead developer David · nexuzy.in · pms.nexuzy.in</span>
             </div>
           </div>
 
@@ -3031,7 +3031,7 @@
         document.getElementById('terms-title').textContent = data.title;
         document.getElementById('terms-version').textContent = 'Version ' + data.version + ' · License ' + data.license.name + (data.accepted_at ? ' · accepted ' + data.accepted_at.slice(0, 10) : ' · not accepted yet');
         document.getElementById('terms-body').textContent = data.body;
-        document.getElementById('terms-developer').innerHTML = esc(data.developer.name) + ' · ' + esc(data.developer.email) + ' · ' + esc(data.developer.website);
+        document.getElementById('terms-developer').innerHTML = esc(data.developer.company || data.developer.name) + ' · Lead developer ' + esc(data.developer.lead) + ' · ' + esc(data.developer.email) + ' · ' + esc(data.developer.website) + (data.developer.application_website ? ' · ' + esc(data.developer.application_website) : '');
         document.getElementById('terms-close').classList.toggle('hidden', !readOnly);
         document.getElementById('terms-accept').classList.toggle('hidden', Boolean(readOnly));
         document.getElementById('modal-terms').classList.remove('hidden');

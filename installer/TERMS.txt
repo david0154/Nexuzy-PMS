@@ -44,5 +44,9 @@ MIT License.
 
 Developer
 ---------
-Nexuzy Lab · David · david@nexuzy.in · https://pms.nexuzy.in
+Company: Nexuzy Lab
+Lead developer: David
+Email: david@nexuzy.in
+Company website: https://nexuzy.in
+Application website: https://pms.nexuzy.in
 Source: https://github.com/david0154/Nexuzy-PMS
