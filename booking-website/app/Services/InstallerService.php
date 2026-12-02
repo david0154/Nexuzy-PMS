@@ -164,6 +164,7 @@ final class InstallerService
 
         try {
             MigrationRunner::run();
+            MigrationRunner::verifyRequiredTables();
         } catch (\Throwable $e) {
             Logger::error('Installer migration failed: ' . $e->getMessage());
             return ['ok' => false, 'errors' => ['Database setup failed: ' . $e->getMessage()]];
