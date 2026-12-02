@@ -68,6 +68,30 @@ function Copy-Project([string]$destination) {
     if (-not (Test-Path (Join-Path $destination 'app\Services\MigrationRunner.php'))) {
         throw 'MigrationRunner is missing from the package.'
     }
+
+    # Every controller-referenced view must ship with exact casing.
+    $requiredViews = @(
+        'resources\views\home\index.php',
+        'resources\views\admin\login.php',
+        'resources\views\errors\404.php',
+        'resources\views\errors\500.php',
+        'resources\views\errors\maintenance.php',
+        'resources\views\layouts\public.php',
+        'resources\views\layouts\admin.php',
+        'resources\views\layouts\blank.php'
+    )
+    foreach ($view in $requiredViews) {
+        if (-not (Test-Path (Join-Path $destination $view))) {
+            throw ("Required view is missing from the package: " + $view)
+        }
+    }
+
+    # Installer entry points must both ship.
+    foreach ($installerFile in @('installer\index.php', 'public\install\index.php')) {
+        if (-not (Test-Path (Join-Path $destination $installerFile))) {
+            throw ("Installer file is missing from the package: " + $installerFile)
+        }
+    }
     if (Test-Path (Join-Path $destination 'config\config.php')) {
         throw 'A live config/config.php must never be shipped.'
     }

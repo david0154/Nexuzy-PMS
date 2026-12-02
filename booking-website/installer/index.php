@@ -27,10 +27,27 @@ $installed = InstallerService::isInstalled();
 $step = (int) ($_GET['step'] ?? 1);
 $requirements = InstallerService::requirements();
 $blocking = array_filter($requirements, static fn (array $check): bool => $check['required'] && !$check['ok']);
-$urlBase = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/'))), '/');
+// Detect the application base URL from the installer's own script path.
+// The public installer is served from .../install/ (or .../public/install/ on a
+// document root that points at the project root). The internal /public segment
+// is never part of the application URL, and only the trailing installer
+// directory itself is stripped — subdirectory installs keep their prefix.
+$scriptName = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/'));
+$scriptDir = rtrim(dirname($scriptName), '/');
+$segments = $scriptDir === '' ? [] : explode('/', trim($scriptDir, '/'));
+// Strip a trailing installer entry directory (install / installer).
+if (!empty($segments) && in_array((string) end($segments), ['install', 'installer'], true)) {
+    array_pop($segments);
+}
+// Strip an internal public/ document-root segment if it became the tail.
+if (!empty($segments) && (string) end($segments) === 'public') {
+    array_pop($segments);
+}
+$urlBase = '/' . implode('/', $segments);
+$urlBase = rtrim($urlBase, '/');
 $guessedUrl = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https://' : 'http://')
     . ($_SERVER['HTTP_HOST'] ?? 'localhost')
-    . rtrim(str_replace('/installer', '', $urlBase), '/');
+    . $urlBase;
 
 if (!isset($_SESSION['nxb_install_token'])) {
     $_SESSION['nxb_install_token'] = bin2hex(random_bytes(24));
