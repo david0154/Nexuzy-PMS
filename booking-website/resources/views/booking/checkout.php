@@ -1,0 +1,144 @@
+<?php
+/**
+ * @var array<string, mixed> $room
+ * @var array<string, mixed> $quote
+ * @var array<string, mixed> $availability
+ * @var array<int, string> $methods
+ * @var bool $sellable
+ * @var bool $pmsOnline
+ * @var string $checkIn
+ * @var string $checkOut
+ * @var int $adults
+ * @var int $children
+ * @var int $roomCount
+ * @var array<string, mixed> $old
+ * @var string $csrf
+ */
+$selectedMethod = $old['booking_method'] ?? ($methods[0] ?? 'reserve');
+$methodCopy = [
+    'full' => ['Pay in full now', 'Pay the full ' . money($quote['total']) . ' securely online. Your booking is confirmed as soon as the hotel system validates the room.'],
+    'advance' => ['Pay ' . money($quote['advance']) . ' advance', 'Reserve with an advance and pay the remaining ' . money($quote['balance']) . ' at the hotel.'],
+    'reserve' => ['Reserve now, pay at the hotel', 'Send a reservation request. No online payment is collected; the hotel will contact you to confirm availability.'],
+];
+?>
+<section class="page-head">
+    <div class="container">
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+            <a href="<?= e(url('/')) ?>">Home</a><span>/</span>
+            <a href="<?= e(url('rooms')) ?>">Rooms</a><span>/</span>
+            <span>Checkout</span>
+        </nav>
+        <h1>Complete your booking</h1>
+        <p><?= e($room['name']) ?> · <?= e(date('d M', strtotime($checkIn))) ?> — <?= e(date('d M Y', strtotime($checkOut))) ?> · <?= (int) $quote['nights'] ?> night<?= (int) $quote['nights'] === 1 ? '' : 's' ?></p>
+    </div>
+</section>
+
+<div class="container booking-layout">
+    <form method="post" action="<?= e(url('book')) ?>" class="form-card" data-checkout-form>
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <input type="hidden" name="room_type_id" value="<?= (int) $room['id'] ?>">
+        <input type="hidden" name="check_in" value="<?= e($checkIn) ?>">
+        <input type="hidden" name="check_out" value="<?= e($checkOut) ?>">
+        <input type="hidden" name="adults" value="<?= (int) $adults ?>">
+        <input type="hidden" name="children" value="<?= (int) $children ?>">
+        <input type="hidden" name="rooms" value="<?= (int) $roomCount ?>">
+
+        <h2>Guest details</h2>
+        <div class="form-grid">
+            <div class="field field--full">
+                <label for="guest_name">Full name</label>
+                <input type="text" id="guest_name" name="guest_name" value="<?= e($old['guest_name'] ?? ($user['name'] ?? '')) ?>" required autocomplete="name">
+            </div>
+            <div class="field">
+                <label for="guest_email">Email address</label>
+                <input type="email" id="guest_email" name="guest_email" value="<?= e($old['guest_email'] ?? ($user['email'] ?? '')) ?>" required autocomplete="email">
+                <span class="hint">Your voucher and receipts are sent here.</span>
+            </div>
+            <div class="field">
+                <label for="guest_phone">Mobile number</label>
+                <input type="tel" id="guest_phone" name="guest_phone" value="<?= e($old['guest_phone'] ?? ($user['phone'] ?? '')) ?>" required autocomplete="tel">
+                <span class="hint">Include the country code, e.g. +91.</span>
+            </div>
+            <div class="field field--full">
+                <label for="special_requests">Special requests <span class="muted">(optional)</span></label>
+                <textarea id="special_requests" name="special_requests" placeholder="Late arrival, high floor, extra bed…"><?= e($old['special_requests'] ?? '') ?></textarea>
+                <span class="hint">Requests are passed to the hotel and depend on availability.</span>
+            </div>
+            <div class="field field--full">
+                <label for="coupon_code">Coupon code <span class="muted">(optional)</span></label>
+                <input type="text" id="coupon_code" name="coupon_code" value="<?= e($old['coupon_code'] ?? '') ?>" placeholder="Enter a code">
+                <span class="hint">Applied to the room charges before tax when the code is valid.</span>
+            </div>
+        </div>
+
+        <h2 style="margin-top:2rem">How would you like to book?</h2>
+        <div class="method-options">
+            <?php foreach ($methods as $method): ?>
+                <label class="method">
+                    <input type="radio" name="booking_method" value="<?= e($method) ?>" data-method <?= $selectedMethod === $method ? 'checked' : '' ?> required>
+                    <span>
+                        <strong><?= e($methodCopy[$method][0] ?? ucfirst($method)) ?></strong>
+                        <span><?= e($methodCopy[$method][1] ?? '') ?></span>
+                    </span>
+                </label>
+            <?php endforeach; ?>
+        </div>
+        <?php if (!$sellable): ?>
+            <div class="alert alert--warning" style="margin-top:1rem">
+                Online payment is unavailable for these dates because live availability cannot be guaranteed. Choose <strong>Reserve now, pay at the hotel</strong> and our team will confirm your room.
+            </div>
+        <?php endif; ?>
+
+        <div class="checkbox" style="margin-top:1.4rem">
+            <input type="checkbox" id="terms" name="terms" value="1" required <?= !empty($old['terms']) ? 'checked' : '' ?>>
+            <label for="terms">I agree to the <a href="<?= e(url('booking-policy')) ?>">booking policy</a>, <a href="<?= e(url('cancellation')) ?>">cancellation policy</a> and <a href="<?= e(url('terms')) ?>">terms &amp; conditions</a>.</label>
+        </div>
+
+        <div class="form-actions">
+            <button class="btn btn--primary btn--lg" type="submit" data-book-submit
+                data-label-full="Pay <?= e(money($quote['total'])) ?> securely"
+                data-label-advance="Pay <?= e(money($quote['advance'])) ?> advance"
+                data-label-reserve="Send reservation request">
+                <?= e($methodCopy[$selectedMethod][0] ?? 'Continue') ?>
+            </button>
+            <a class="btn btn--ghost" href="<?= e(url('rooms/' . $room['slug'])) ?>">Back to room</a>
+        </div>
+        <p class="muted" style="font-size:.78rem;margin-top:.8rem">
+            Card details are entered only on Razorpay's secure checkout. We never see or store them.
+        </p>
+    </form>
+
+    <aside class="summary-card">
+        <img src="<?= e(media_url($room['cover_image'] ?? null)) ?>" alt="<?= e($room['name']) ?>" style="border-radius:12px;aspect-ratio:16/10;object-fit:cover;width:100%;margin-bottom:1rem">
+        <h2><?= e($room['name']) ?></h2>
+        <ul class="summary-list">
+            <li><span>Check-in</span><span><?= e(date('D, d M Y', strtotime($checkIn))) ?></span></li>
+            <li><span>Check-out</span><span><?= e(date('D, d M Y', strtotime($checkOut))) ?></span></li>
+            <li><span>Guests</span><span><?= (int) $adults ?> adults<?= (int) $children > 0 ? ', ' . (int) $children . ' children' : '' ?></span></li>
+            <li><span>Rooms</span><span><?= (int) $roomCount ?> × <?= (int) $quote['nights'] ?> night<?= (int) $quote['nights'] === 1 ? '' : 's' ?></span></li>
+            <li><span>Room charges</span><span><?= e(money($quote['room_total'])) ?></span></li>
+            <?php if ((float) $quote['extra_adult_total'] > 0): ?>
+                <li><span>Extra guests</span><span><?= e(money($quote['extra_adult_total'])) ?></span></li>
+            <?php endif; ?>
+            <?php if ((float) $quote['discount'] > 0): ?>
+                <li><span>Discount <?= e($quote['coupon_code'] ?? '') ?></span><span>− <?= e(money($quote['discount'])) ?></span></li>
+            <?php endif; ?>
+            <li><span>GST <?= e((float) $quote['tax_rate']) ?>%</span><span><?= e(money($quote['tax'])) ?></span></li>
+            <?php if ((float) $quote['rounding'] !== 0.0): ?>
+                <li><span>Rounding</span><span><?= e(money($quote['rounding'])) ?></span></li>
+            <?php endif; ?>
+            <li class="total"><span>Total</span><span><?= e(money($quote['total'])) ?></span></li>
+            <li><span>Advance option</span><span><?= e(money($quote['advance'])) ?></span></li>
+            <li><span>Balance at hotel</span><span><?= e(money($quote['balance'])) ?></span></li>
+        </ul>
+        <div class="alert alert--info" data-method-note="reserve" <?= $selectedMethod !== 'reserve' ? 'hidden' : '' ?>>
+            You are sending a request, not a confirmed booking. No payment is collected now. The hotel will contact you to confirm availability.
+        </div>
+        <div class="alert alert--info" data-method-note="advance" <?= $selectedMethod !== 'advance' ? 'hidden' : '' ?>>
+            You pay <?= e(money($quote['advance'])) ?> now and <?= e(money($quote['balance'])) ?> at the hotel.
+        </div>
+        <div class="alert alert--info" data-method-note="full" <?= $selectedMethod !== 'full' ? 'hidden' : '' ?>>
+            You pay the full amount now. If the hotel cannot confirm the room, the payment is refunded in full.
+        </div>
+    </aside>
+</div>

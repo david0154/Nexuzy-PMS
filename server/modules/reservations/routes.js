@@ -10,7 +10,9 @@ const {
   getBookingContext,
   buildBookingDocumentPayload
 } = require('../../services/documents');
-const { recordPayment, round2 } = require('../../services/billing');
+const { recordPayment, round2, buildCheckoutPreview, getInvoiceResponse, checkoutBillPayload } = require('../../services/billing');
+const notifications = require('../../services/notifications');
+const websiteSync = require('../../services/website-sync');
 const { sendDocumentEmail } = require('../../services/mailer');
 const { sendInvoicePdf } = require('../../services/pdf');
 const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
@@ -256,6 +258,45 @@ function buildBookingBillInvoice(ctx) {
   };
 }
 
+// The reservation tab prints the document that matches the booking's life
+// stage: an advance booking bill before arrival and while the guest is in
+// house, and the complete checkout bill/tax invoice once the stay is checked
+// out. It never keeps printing the advance bill after the guest has left.
+async function resolveReservationBill(conn, reservationId, propertyId) {
+  const stay = await conn.get(
+    `SELECT s.id, s.status, s.check_in_time, s.expected_check_out,
+            f.id AS folio_id, f.folio_number, f.status AS folio_status
+     FROM stays s
+     LEFT JOIN folios f ON f.stay_id = s.id
+     WHERE s.reservation_id = ? AND s.property_id = ?
+     ORDER BY s.check_in_time DESC LIMIT 1`,
+    [reservationId, propertyId]
+  );
+
+  if (stay && (stay.status === 'checked_out' || stay.folio_status === 'closed')) {
+    const invoice = stay.folio_id ? await conn.get(
+      `SELECT id FROM invoices
+       WHERE folio_id = ? AND invoice_type = 'tax_invoice' AND status != 'cancelled'
+       ORDER BY created_at DESC LIMIT 1`,
+      [stay.folio_id]
+    ) : null;
+    if (invoice) {
+      const payload = await getInvoiceResponse(conn, invoice.id);
+      if (payload) return { kind: 'final_invoice', invoice: payload, stay };
+    }
+    if (stay.folio_id) {
+      const preview = await buildCheckoutPreview(conn, stay.id, propertyId);
+      if (preview) {
+        return { kind: 'checkout_bill', invoice: checkoutBillPayload(preview), preview, stay };
+      }
+    }
+  }
+
+  const ctx = await getBookingContext(conn, reservationId);
+  if (!ctx) return null;
+  return { kind: 'booking_bill', invoice: buildBookingBillInvoice(ctx), ctx, stay };
+}
+
 // ---------------------------------------------------------------
 // Guests
 // ---------------------------------------------------------------
@@ -344,7 +385,27 @@ router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, r
               g.phone as guest_phone, g.email as guest_email,
               rt.name as room_type_name,
               r.room_number,
-              (SELECT COUNT(*) FROM booking_documents bd WHERE bd.reservation_id = res.id) as document_count
+              (SELECT COUNT(*) FROM booking_documents bd WHERE bd.reservation_id = res.id) as document_count,
+              (SELECT s3.status FROM stays s3 WHERE s3.reservation_id = res.id
+                ORDER BY s3.check_in_time DESC LIMIT 1) as stay_status,
+              (SELECT i.invoice_number FROM stays s2
+                JOIN folios f2 ON f2.stay_id = s2.id
+                JOIN invoices i ON i.folio_id = f2.id
+                WHERE s2.reservation_id = res.id AND i.invoice_type = 'tax_invoice'
+                  AND i.status != 'cancelled'
+                ORDER BY i.created_at DESC LIMIT 1) as final_invoice_number,
+              (SELECT i2.paid_amount FROM stays s4
+                JOIN folios f4 ON f4.stay_id = s4.id
+                JOIN invoices i2 ON i2.folio_id = f4.id
+                WHERE s4.reservation_id = res.id AND i2.invoice_type = 'tax_invoice'
+                  AND i2.status != 'cancelled'
+                ORDER BY i2.created_at DESC LIMIT 1) as final_invoice_paid,
+              (SELECT i3.balance_due FROM stays s5
+                JOIN folios f5 ON f5.stay_id = s5.id
+                JOIN invoices i3 ON i3.folio_id = f5.id
+                WHERE s5.reservation_id = res.id AND i3.invoice_type = 'tax_invoice'
+                  AND i3.status != 'cancelled'
+                ORDER BY i3.created_at DESC LIMIT 1) as final_invoice_balance
        FROM reservations res
        JOIN guests g ON res.guest_id = g.id
        JOIN room_types rt ON res.room_type_id = rt.id
@@ -495,6 +556,18 @@ router.get('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req
        FROM booking_documents WHERE reservation_id = ? ORDER BY created_at DESC`,
       [req.params.id]
     );
+    // Once the stay is invoiced, the invoice is the settlement truth: the folio
+    // payment is not an advance, so booking totals alone must not be displayed
+    // as an outstanding balance in the management panel.
+    const finalInvoice = await db.get(
+      `SELECT i.invoice_number, i.invoice_date, i.grand_total, i.paid_amount, i.balance_due
+       FROM stays s
+       JOIN folios f ON f.stay_id = s.id
+       JOIN invoices i ON i.folio_id = f.id
+       WHERE s.reservation_id = ? AND i.invoice_type = 'tax_invoice' AND i.status != 'cancelled'
+       ORDER BY i.created_at DESC LIMIT 1`,
+      [req.params.id]
+    );
     const history = await db.all(
       `SELECT id, action, details, user_id, created_at FROM audit_logs
        WHERE entity_type = 'reservation' AND entity_id = ?
@@ -509,6 +582,7 @@ router.get('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req
       refunds: ctx.refunds,
       documents,
       history,
+      final_invoice: finalInvoice || null,
       totals: ctx.totals,
       nights: ctx.nights
     });
@@ -797,6 +871,19 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       const saved = await conn.get('SELECT * FROM reservations WHERE id = ?', [resId]);
       return { resId, bookingRef, reservation: saved, receipt, assignment, assignmentWarning };
     });
+
+    // Every booking taken at the desk raises a staff alert, paid or unpaid.
+    try {
+      const guestRow = await db.get('SELECT first_name, last_name FROM guests WHERE id = ?', [result.reservation.guest_id]);
+      const guestName = guestRow ? `${guestRow.first_name || ''} ${guestRow.last_name || ''}`.trim() : null;
+      await notifications.bookingCreated(req.user.property_id, {
+        ...result.reservation,
+        guest_name: guestName,
+        room_number: result.assignment ? result.assignment.room.room_number : null
+      }, { source: 'front_desk', unpaid: result.reservation.payment_status === 'unpaid' });
+    } catch (notifyErr) {
+      // A failed alert must never fail the booking.
+    }
 
     await logAudit({
       propertyId: req.user.property_id,
@@ -1095,6 +1182,21 @@ router.post('/:id/confirm', authenticateToken, requireRoles(...BOOKING_ROLES), a
       req
     });
 
+    // Tell the hotel's website that an online request has been approved, so the
+    // guest's confirmation page and status never stay on "pending hotel".
+    if (result.updated.booking_source === 'website') {
+      try {
+        await websiteSync.pushBookingStatus(
+          req.user.property_id,
+          result.updated,
+          'booking.confirmed',
+          'Confirmed by the hotel'
+        );
+      } catch (pushErr) {
+        console.warn(`Website confirmation push failed: ${pushErr.message}`);
+      }
+    }
+
     res.json({
       success: true,
       message: 'Reservation confirmed',
@@ -1289,6 +1391,19 @@ router.post('/:id/cancel', authenticateToken, requireRoles(...BOOKING_ROLES), as
       req
     });
 
+    if (result.updated.booking_source === 'website') {
+      try {
+        await websiteSync.pushBookingStatus(
+          req.user.property_id,
+          result.updated,
+          'booking.cancelled',
+          reason || 'Cancelled by the hotel'
+        );
+      } catch (pushErr) {
+        console.warn(`Website cancellation push failed: ${pushErr.message}`);
+      }
+    }
+
     res.json({
       success: true,
       message: 'Reservation cancelled',
@@ -1457,10 +1572,12 @@ router.post('/:id/documents/:docId/send', authenticateToken, requireRoles(...BOO
 // ---------------------------------------------------------------
 router.get('/:id/bill/pdf', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
-    const ctx = await getBookingContext(db, req.params.id);
-    if (!ctx) return res.status(404).json({ success: false, error: 'Reservation not found' });
-    const invoice = buildBookingBillInvoice(ctx);
-    await sendInvoicePdf(res, invoice, `booking-bill-${ctx.reservation.booking_reference}.pdf`);
+    const bill = await resolveReservationBill(db, req.params.id, req.user.property_id);
+    if (!bill) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    const filename = bill.kind === 'booking_bill'
+      ? `booking-bill-${bill.ctx.reservation.booking_reference}.pdf`
+      : `${bill.invoice.invoice_number}.pdf`;
+    await sendInvoicePdf(res, bill.invoice, filename);
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
   }
@@ -1479,20 +1596,39 @@ router.get('/:id/whatsapp', authenticateToken, requireRoles(...BOOKING_ROLES), a
       });
     }
 
-    const lines = [
-      `*${r.property_name}*`,
-      `Booking Bill - ${r.booking_reference}`,
-      `Guest: ${r.guest_name}`,
-      `Check-in: ${r.check_in_date}`,
-      `Check-out: ${r.check_out_date} (${ctx.nights} night(s))`,
-      `Room: ${r.room_type_name}${r.room_number ? ` #${r.room_number}` : ''}`,
-      `Booking total: ${formatMoney(ctx.totals.total_amount)}`,
-      `Advance received: ${formatMoney(ctx.totals.net_advance)}`,
-      `Balance due: ${formatMoney(ctx.totals.balance_due)}`
-    ];
+    const bill = await resolveReservationBill(db, req.params.id, req.user.property_id);
+    const lines = [];
+    if (bill && bill.kind !== 'booking_bill') {
+      const inv = bill.invoice;
+      lines.push(
+        `*${r.property_name}*`,
+        `${bill.kind === 'final_invoice' ? 'Tax Invoice' : 'Checkout Bill'} - ${inv.invoice_number}`,
+        `Guest: ${r.guest_name}`,
+        `Room: ${inv.room_number || r.room_number || r.room_type_name}`,
+        `Check-in: ${r.check_in_date}`,
+        `Check-out: ${r.check_out_date} (${ctx.nights} night(s))`,
+        `Total payable: ${formatMoney(inv.grand_total)}`,
+        `Amount paid: ${formatMoney(inv.paid_amount)}`,
+        `Balance due: ${formatMoney(inv.balance_due)}`
+      );
+    } else {
+      lines.push(
+        `*${r.property_name}*`,
+        `Booking Bill - ${r.booking_reference}`,
+        `Guest: ${r.guest_name}`,
+        `Check-in: ${r.check_in_date}`,
+        `Check-out: ${r.check_out_date} (${ctx.nights} night(s))`,
+        `Room: ${r.room_type_name}${r.room_number ? ` #${r.room_number}` : ''}`,
+        `Booking total: ${formatMoney(ctx.totals.total_amount)}`,
+        `Advance received: ${formatMoney(ctx.totals.net_advance)}`,
+        `Balance due: ${formatMoney(ctx.totals.balance_due)}`
+      );
+    }
     if (r.upi_id) lines.push(`Pay by UPI: ${r.upi_id}`);
     if (r.property_phone) lines.push(`Hotel contact: ${r.property_phone}`);
-    lines.push('', 'Your PDF booking bill is attached. Please contact us for any clarification.');
+    lines.push('', bill && bill.kind === 'booking_bill'
+      ? 'Your PDF booking bill is attached. Please contact us for any clarification.'
+      : 'Your PDF checkout bill is attached. Please contact us for any clarification.');
 
     const message = lines.join('\n');
     res.json({ success: true, phone, message, url: whatsappUrl(phone, message) });

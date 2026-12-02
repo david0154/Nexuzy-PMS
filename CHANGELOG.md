@@ -4,6 +4,54 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.2.3] — 2026-12-02
+
+### Added — Booking notification inbox
+
+- New per-property notification inbox with a 🔔 bell in the header: unread
+  badge, latest 25 alerts, click-to-open the reservation and **Mark all read**.
+  Polls every 60 seconds, so an online request is noticed without opening the
+  reservations screen.
+- **Every booking raises an alert**: `booking.new` for front-desk reservations,
+  `booking.website` for Nexuzy Booking requests (a `warning` when the booking is
+  unpaid, `success` when paid) and `booking.website_rejected` (critical) when the
+  PMS refuses a website request for lack of availability.
+- API: `GET /api/v1/notifications`, `POST /api/v1/notifications/:id/read`,
+  `POST /api/v1/notifications/read-all`; always scoped to the session's property.
+- New `notifications` table, additive migration, indexes on
+  `(property_id, is_read, created_at)` and `(property_id, entity_type, entity_id)`.
+  Notification failures never fail a booking.
+- Confirming or cancelling a website reservation now pushes
+  `booking.confirmed` / `booking.cancelled` back to the website, so the guest's
+  tracking page leaves *pending hotel confirmation*.
+- Documentation: `docs/NOTIFICATIONS.md` and `docs/WEBSITE_INTEGRATION.md`; the
+  website repository gains `docs/PMS_INTEGRATION.md`.
+- New acceptance suite `test/website-integration-tests.js`
+  (`npm run test:website`): unpaid website booking becomes a tentative PMS
+  reservation, raises an unread alert, replay is idempotent, read/read-all work,
+  front-desk bookings alert too, overbooking is rejected and alerted, and
+  notifications never leak between properties.
+
+### Fixed — website bookings keep their own source label
+
+- `normalizeBookingSource()` no longer collapses `booking_source = 'website'` to
+  `direct`. Website reservations are now labelled **Hotel Website (Nexuzy
+  Booking)** in the API, keep the **ONLINE WEBSITE BOOKING** badge in the
+  reservations list, and are still excluded from OTA commission, prepayment and
+  settlement logic (the hotel website is a direct channel, not an OTA).
+
+### Added — Connect a hotel website with a pasted API key
+
+- Settings → Integrations → Nexuzy Booking Website now accepts the **website
+  URL, API key and secret generated in Nexuzy Booking** (Settings → API &
+  Integrations → Add Nexuzy PMS). **Connect with API key** validates the URL,
+  stores the secret encrypted, verifies the signed handshake and immediately
+  pulls the hotel profile, room categories, rates and live availability into the
+  website.
+- The website URL field explains where the value comes from; the previous
+  PMS-side "generate secret" button remains available for rotations.
+- Version is now **1.2.3**. This file and `package.json` must stay in step.
+
 ## [1.2.2] — 2026-11-27
 
 ### Added — Automatic DNS port fallback and Wi-Fi/Ethernet selection

@@ -1,0 +1,649 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\App;
+use App\Core\DB;
+use App\Core\Logger;
+use App\Core\Settings;
+use App\Models\Booking;
+use App\Support\BookingStatus;
+use App\Support\ValidationException;
+
+/**
+ * Booking lifecycle: creation, pricing, status transitions, payment
+ * application, PMS confirmation and expiry.
+ *
+ * Every financial mutation runs inside a database transaction and is recorded
+ * in booking_status_history. Records are never deleted.
+ */
+final class BookingService
+{
+    /**
+     * Creates a booking request in the state required by the chosen method.
+     *
+     * @return array{booking: array<string, mixed>, quote: array<string, mixed>, room_type: array<string, mixed>}
+     */
+    public static function create(array $input, ?int $customerId, string $ip = '', string $userAgent = ''): array
+    {
+        $roomTypeId = (int) ($input['room_type_id'] ?? 0);
+        $roomType = DB::fetch('SELECT * FROM room_types WHERE id = ? AND is_active = 1', [$roomTypeId]);
+        if (!$roomType) {
+            throw new ValidationException('That room category is no longer available.');
+        }
+
+        $checkIn = (string) ($input['check_in'] ?? '');
+        $checkOut = (string) ($input['check_out'] ?? '');
+        $adults = max(1, (int) ($input['adults'] ?? 1));
+        $children = max(0, (int) ($input['children'] ?? 0));
+        $rooms = max(1, (int) ($input['rooms'] ?? 1));
+        $method = (string) ($input['booking_method'] ?? 'reserve');
+        $couponCode = trim((string) ($input['coupon_code'] ?? ''));
+
+        $errors = [];
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $checkIn) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $checkOut)) {
+            $errors['dates'] = 'Choose valid check-in and check-out dates.';
+        }
+        $nights = App::nights($checkIn, $checkOut);
+        if ($nights < 1) {
+            $errors['dates'] = 'Check-out must be after check-in.';
+        }
+        if ($nights > 30) {
+            $errors['dates'] = 'For stays longer than 30 nights, please contact the hotel directly.';
+        }
+        if ($checkIn < App::today()) {
+            $errors['dates'] = 'Check-in cannot be in the past.';
+        }
+        if (!in_array($method, ['full', 'advance', 'reserve'], true)) {
+            $errors['booking_method'] = 'Choose a valid booking method.';
+        }
+
+        $name = trim((string) ($input['guest_name'] ?? ''));
+        $email = strtolower(trim((string) ($input['guest_email'] ?? '')));
+        $phone = trim((string) ($input['guest_phone'] ?? ''));
+        if ($name === '' || mb_strlen($name) < 2) {
+            $errors['guest_name'] = 'Enter the guest name.';
+        }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $errors['guest_email'] = 'Enter a valid email address for the booking confirmation.';
+        }
+        if (!preg_match('/^[0-9+\-\s()]{7,20}$/', $phone)) {
+            $errors['guest_phone'] = 'Enter a valid mobile number.';
+        }
+        if (!empty($input['terms'])) {
+            // accepted below
+        } else {
+            $errors['terms'] = 'Please accept the booking terms and cancellation policy.';
+        }
+
+        $capacity = (int) ($roomType['max_occupancy'] ?: $roomType['adult_capacity'] ?: 2) * $rooms;
+        if ($adults + $children > $capacity) {
+            $errors['guests'] = 'This room category allows up to ' . $capacity . ' guests for ' . $rooms . ' room(s).';
+        }
+        if ($errors) {
+            throw new ValidationException(reset($errors), $errors);
+        }
+
+        $quote = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, $couponCode);
+        if ($couponCode !== '' && $quote['coupon'] === null) {
+            throw new ValidationException('That coupon code is not valid for this stay.', [
+                'coupon_code' => 'Coupon is invalid, expired or does not meet the minimum amount.',
+            ]);
+        }
+
+        $pmsOnline = AvailabilityService::pmsOnline();
+        $availability = AvailabilityService::forRoomType($roomTypeId, $checkIn, $checkOut);
+
+        if ($method !== 'reserve') {
+            if (!$pmsOnline || $availability['stale'] || !$availability['known']) {
+                throw new ValidationException(
+                    'Online payment is temporarily unavailable because live availability could not be verified. '
+                    . 'Please reserve without payment and the hotel will confirm your booking.',
+                    ['booking_method' => 'Choose "Reserve now, pay at hotel" or try again in a few minutes.']
+                );
+            }
+            if ($availability['available'] < $rooms) {
+                throw new ValidationException('Sorry, this room category is no longer available for those dates.');
+            }
+        }
+
+        $expiryHours = max(1, Settings::int('pending_expiry_hours', 72));
+        $expiresAt = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))
+            ->modify('+' . $expiryHours . ' hours')
+            ->format('Y-m-d H:i:s');
+
+        $initialStatus = match ($method) {
+            'full' => BookingStatus::AWAITING_FULL_PAYMENT,
+            'advance' => BookingStatus::AWAITING_ADVANCE_PAYMENT,
+            default => BookingStatus::PENDING_HOTEL_CONFIRMATION,
+        };
+
+        // The room category decides which hotel/PMS connection owns this booking.
+        $connection = PmsService::connectionForRoomType((int) $roomType['id']);
+        $connectionId = $connection ? (int) $connection['id'] : null;
+
+        $booking = DB::transaction(function () use (
+            $roomType, $quote, $input, $customerId, $checkIn, $checkOut, $nights, $adults, $children,
+            $rooms, $method, $name, $email, $phone, $expiresAt, $initialStatus, $ip, $userAgent, $connectionId
+        ) {
+            $now = gmdate('Y-m-d H:i:s');
+            $id = DB::insert('bookings', [
+                'request_reference' => self::generateRequestReference(),
+                'customer_id' => $customerId,
+                'guest_name' => $name,
+                'guest_email' => $email,
+                'guest_phone' => $phone,
+                'guest_address' => trim((string) ($input['guest_address'] ?? '')) ?: null,
+                'guest_city' => trim((string) ($input['guest_city'] ?? '')) ?: null,
+                'guest_country' => trim((string) ($input['guest_country'] ?? '')) ?: null,
+                'guest_gstin' => strtoupper(trim((string) ($input['guest_gstin'] ?? ''))) ?: null,
+                'room_type_id' => (int) $roomType['id'],
+                'pms_connection_id' => $connectionId,
+                'check_in' => $checkIn,
+                'check_out' => $checkOut,
+                'nights' => $nights,
+                'adults' => $adults,
+                'children' => $children,
+                'rooms' => $rooms,
+                'rate_per_night' => $quote['average_rate'],
+                'room_total' => $quote['room_total'] + $quote['extra_adult_total'],
+                'discount_total' => $quote['discount'],
+                'tax_total' => $quote['tax'],
+                'total_amount' => $quote['total'],
+                'advance_amount' => $method === 'advance' ? $quote['advance'] : ($method === 'full' ? $quote['total'] : 0),
+                'paid_amount' => 0,
+                'balance_amount' => $quote['total'],
+                'booking_method' => $method,
+                'advance_rule' => $method === 'advance' ? self::advanceRuleLabel() : null,
+                'balance_payment_mode' => $method === 'advance' ? (string) Settings::get('balance_payment_mode', 'at_hotel') : null,
+                'coupon_id' => $quote['coupon']['id'] ?? null,
+                'coupon_code' => $quote['coupon_code'] ?? null,
+                'status' => BookingStatus::DRAFT,
+                'payment_status' => 'UNPAID',
+                'pms_sync_status' => 'NOT_SENT',
+                'special_requests' => trim((string) ($input['special_requests'] ?? '')) ?: null,
+                'source' => 'website',
+                'expires_at' => $expiresAt,
+                'ip_address' => $ip ?: null,
+                'user_agent' => $userAgent ?: null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            DB::insert('booking_guests', [
+                'booking_id' => $id,
+                'name' => $name,
+                'is_primary' => 1,
+            ]);
+
+            foreach ((array) ($input['additional_guests'] ?? []) as $guestName) {
+                $guestName = trim((string) $guestName);
+                if ($guestName !== '') {
+                    DB::insert('booking_guests', ['booking_id' => $id, 'name' => mb_substr($guestName, 0, 160)]);
+                }
+            }
+
+            self::addHistory($id, null, BookingStatus::DRAFT, 'website', $email, 'Booking request started.');
+            self::transitionRaw($id, $initialStatus, 'website', $email, 'Booking method: ' . $method);
+
+            if ($method === 'reserve' && AvailabilityService::holdEnabled()) {
+                $holdUntil = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))
+                    ->modify('+' . AvailabilityService::holdMinutes() . ' minutes')
+                    ->format('Y-m-d H:i:s');
+                AvailabilityService::createHold($id, (int) $roomType['id'], $checkIn, $checkOut, $rooms, $holdUntil);
+                DB::run('UPDATE bookings SET hold_until = ? WHERE id = ?', [$holdUntil, $id]);
+            }
+
+            if ($quote['coupon_id'] ?? null) {
+                CouponService::consume((int) $quote['coupon_id']);
+            }
+
+            return Booking::find($id);
+        });
+
+        Logger::activity('booking.created', 'booking', $booking['id'], [
+            'method' => $method,
+            'total' => $quote['total'],
+        ]);
+
+        if ($method === 'reserve') {
+            PmsService::queueReservationRequest($booking);
+            MailService::queue('booking_request', $booking['guest_email'], ['booking_id' => $booking['id']]);
+            // Reservation alerts go to the hotel that owns this room, not just a
+            // global staff address.
+            MailService::queue('admin_new_request', PmsService::hotelEmailForBooking($booking), ['booking_id' => $booking['id']]);
+        } else {
+            MailService::queue($method === 'advance' ? 'payment_due_advance' : 'payment_due_full', $booking['guest_email'], ['booking_id' => $booking['id']]);
+        }
+
+        return ['booking' => $booking, 'quote' => $quote, 'room_type' => $roomType];
+    }
+
+    public static function advanceRuleLabel(): string
+    {
+        $mode = (string) Settings::get('advance_type', 'percent');
+        $value = (float) Settings::get('advance_value', 30);
+        if ($mode === 'fixed') {
+            return 'Fixed ' . money($value);
+        }
+        if ($mode === 'per_guest') {
+            return 'Fixed per guest';
+        }
+        return rtrim(rtrim(number_format($value, 2, '.', ''), '0'), '.') . '% advance';
+    }
+
+    public static function generateRequestReference(): string
+    {
+        return 'NXB-REQ-' . strtoupper(bin2hex(random_bytes(4)));
+    }
+
+    /**
+     * Generates NXB-YYYY-000001 using a per-year sequence. Safe under
+     * concurrent requests because the counter is incremented atomically.
+     */
+    public static function generateBookingNumber(): string
+    {
+        $year = (new \DateTimeImmutable('now', App::timezone()))->format('Y');
+        DB::run(
+            'INSERT INTO number_sequences (scope, period, last_number) VALUES (?, ?, 0)
+             ON DUPLICATE KEY UPDATE last_number = last_number',
+            ['booking', $year]
+        );
+        DB::run(
+            'UPDATE number_sequences SET last_number = LAST_INSERT_ID(last_number + 1) WHERE scope = ? AND period = ?',
+            ['booking', $year]
+        );
+        $next = (int) DB::value('SELECT LAST_INSERT_ID()');
+        if ($next < 1) {
+            $next = (int) DB::value('SELECT last_number FROM number_sequences WHERE scope = ? AND period = ?', ['booking', $year]);
+        }
+        return sprintf('NXB-%s-%06d', $year, max(1, $next));
+    }
+
+    public static function transition(array $booking, string $to, string $actorType, ?string $actorId, string $reason = '', array $extra = []): array
+    {
+        $from = (string) $booking['status'];
+        if (!BookingStatus::canTransition($from, $to)) {
+            Logger::warning('Blocked booking status transition', [
+                'booking' => $booking['id'] ?? null,
+                'from' => $from,
+                'to' => $to,
+            ]);
+            return $booking;
+        }
+        self::transitionRaw((int) $booking['id'], $to, $actorType, $actorId, $reason, $extra);
+        return Booking::find((int) $booking['id']) ?? $booking;
+    }
+
+    private static function transitionRaw(int $bookingId, string $to, string $actorType, ?string $actorId, string $reason = '', array $extra = []): void
+    {
+        $current = DB::fetch('SELECT status FROM bookings WHERE id = ?', [$bookingId]);
+        $from = $current['status'] ?? null;
+        $paymentReference = $extra['payment_reference'] ?? null;
+        $pmsReference = $extra['pms_reference'] ?? null;
+        unset($extra['payment_reference'], $extra['pms_reference']);
+        $data = array_merge($extra, ['status' => $to, 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        DB::update('bookings', $data, 'id = ?', [$bookingId]);
+        self::addHistory($bookingId, $from, $to, $actorType, $actorId, $reason, $paymentReference, $pmsReference);
+    }
+
+    public static function addHistory(int $bookingId, ?string $from, string $to, string $actorType, ?string $actorId, string $reason = '', ?string $paymentReference = null, ?string $pmsReference = null): void
+    {
+        DB::insert('booking_status_history', [
+            'booking_id' => $bookingId,
+            'from_status' => $from,
+            'to_status' => $to,
+            'actor_type' => $actorType,
+            'actor_id' => $actorId !== null ? mb_substr($actorId, 0, 120) : null,
+            'reason' => $reason !== '' ? mb_substr($reason, 0, 500) : null,
+            'payment_reference' => $paymentReference,
+            'pms_reference' => $pmsReference,
+        ]);
+    }
+
+    public static function recalculatePayments(int $bookingId): array
+    {
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            throw new \RuntimeException('Booking not found.');
+        }
+        $paid = (float) DB::value(
+            "SELECT COALESCE(SUM(amount),0) FROM payments WHERE booking_id = ? AND status = 'paid'",
+            [$bookingId]
+        );
+        $refunded = (float) DB::value(
+            "SELECT COALESCE(SUM(amount),0) FROM refunds WHERE booking_id = ? AND status IN ('processed','processing')",
+            [$bookingId]
+        );
+        $total = (float) $booking['total_amount'];
+        $balance = max(0, round($total - $paid, 2));
+        $paymentStatus = BookingStatus::paymentStatus($total, $paid, $refunded);
+
+        DB::update('bookings', [
+            'paid_amount' => $paid,
+            'refunded_amount' => $refunded,
+            'balance_amount' => $balance,
+            'payment_status' => $paymentStatus,
+            'updated_at' => gmdate('Y-m-d H:i:s'),
+        ], 'id = ?', [$bookingId]);
+
+        return Booking::find($bookingId) ?? $booking;
+    }
+
+    /**
+     * Marks the booking paid and sends it to the PMS for final confirmation.
+     */
+    public static function applySuccessfulPayment(int $bookingId, string $paymentReference, string $actorType = 'gateway'): array
+    {
+        $booking = self::recalculatePayments($bookingId);
+        $status = (string) $booking['status'];
+
+        if (in_array($status, [
+            BookingStatus::AWAITING_FULL_PAYMENT,
+            BookingStatus::AWAITING_ADVANCE_PAYMENT,
+            BookingStatus::PENDING_HOTEL_CONFIRMATION,
+            BookingStatus::PAYMENT_PROCESSING,
+        ], true)) {
+            $booking = self::transition($booking, BookingStatus::PAYMENT_RECEIVED, $actorType, $paymentReference, 'Payment verified.', [
+                'payment_reference' => $paymentReference,
+                'pms_sync_status' => 'PENDING',
+            ]);
+            $booking = self::transition($booking, BookingStatus::PENDING_PMS, $actorType, $paymentReference, 'Sent to Nexuzy PMS for availability validation.');
+            PmsService::queueReservationRequest($booking);
+            MailService::queue('payment_received', $booking['guest_email'], ['booking_id' => $booking['id'], 'payment_reference' => $paymentReference]);
+            MailService::queue('admin_payment_received', PmsService::hotelEmailForBooking($booking), ['booking_id' => $booking['id']]);
+        } elseif (BookingStatus::isConfirmed($status)) {
+            $target = (float) $booking['balance_amount'] <= 0.009 ? BookingStatus::PAID : BookingStatus::PARTIALLY_PAID;
+            $booking = self::transition($booking, $target, $actorType, $paymentReference, 'Balance payment received.');
+            PmsService::queue('payment.record', [
+                'booking_id' => (int) $booking['id'],
+                'booking_number' => $booking['booking_number'],
+                'pms_reservation_id' => $booking['pms_reservation_id'],
+                'amount' => (float) $booking['paid_amount'],
+                'payment_reference' => $paymentReference,
+                'total_amount' => (float) $booking['total_amount'],
+                'paid_amount' => (float) $booking['paid_amount'],
+                'balance_amount' => (float) $booking['balance_amount'],
+            ], 'booking', (int) $booking['id'], 'payment.record:' . $booking['id'] . ':' . $paymentReference);
+            MailService::queue('payment_received_balance', $booking['guest_email'], ['booking_id' => $booking['id']]);
+        }
+
+        return Booking::find($bookingId) ?? $booking;
+    }
+
+    /**
+     * Applies a PMS confirmation. Payment success alone never confirms a
+     * booking — only this PMS-authored event does.
+     */
+    public static function confirmFromPms(int $bookingId, array $payload): array
+    {
+        $booking = DB::transaction(function () use ($bookingId, $payload) {
+            $booking = DB::fetch('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [$bookingId]);
+            if (!$booking) {
+                throw new \RuntimeException('Booking not found for PMS confirmation.');
+            }
+            if (BookingStatus::isConfirmed((string) $booking['status'])) {
+                return $booking;
+            }
+
+            $number = $booking['booking_number'] ?: self::generateBookingNumber();
+            $paid = (float) $booking['paid_amount'];
+            $total = (float) $booking['total_amount'];
+            $status = $total > 0 && $paid + 0.009 >= $total
+                ? BookingStatus::PAID
+                : ($paid > 0 ? BookingStatus::PARTIALLY_PAID : BookingStatus::CONFIRMED);
+
+            $extra = [
+                'booking_number' => $number,
+                'pms_reservation_id' => (string) ($payload['pms_reservation_id'] ?? $booking['pms_reservation_id']),
+                'pms_booking_reference' => (string) ($payload['pms_booking_reference'] ?? $booking['pms_booking_reference']),
+                'pms_assigned_room' => (string) ($payload['assigned_room_number'] ?? $payload['pms_assigned_room'] ?? $booking['pms_assigned_room'] ?? ''),
+                'pms_sync_status' => 'SYNCED',
+                'pms_last_error' => null,
+                'confirmed_at' => gmdate('Y-m-d H:i:s'),
+                'expires_at' => null,
+                'hold_until' => null,
+            ];
+            if (isset($payload['total_amount']) && is_numeric($payload['total_amount'])) {
+                $pmsTotal = (float) $payload['total_amount'];
+                if ($pmsTotal > 0) {
+                    $extra['total_amount'] = $pmsTotal;
+                    $extra['balance_amount'] = max(0, round($pmsTotal - $paid, 2));
+                    $extra['tax_total'] = isset($payload['tax_total']) ? (float) $payload['tax_total'] : $booking['tax_total'];
+                }
+            }
+            if (!empty($payload['assigned_room_number'])) {
+                $extra['pms_assigned_room'] = (string) $payload['assigned_room_number'];
+            }
+
+            DB::update('bookings', array_merge($extra, [
+                'status' => $status,
+                'updated_at' => gmdate('Y-m-d H:i:s'),
+            ]), 'id = ?', [$bookingId]);
+
+            self::addHistory(
+                $bookingId,
+                (string) $booking['status'],
+                $status,
+                'pms',
+                (string) ($payload['pms_reservation_id'] ?? 'pms'),
+                'Confirmed by Nexuzy PMS' . (!empty($payload['assigned_room_number']) ? ' · Room ' . $payload['assigned_room_number'] : ''),
+                null,
+                (string) ($payload['pms_reservation_id'] ?? '')
+            );
+
+            DB::run(
+                "UPDATE booking_holds SET status = 'converted', released_at = UTC_TIMESTAMP() WHERE booking_id = ? AND status = 'active'",
+                [$bookingId]
+            );
+
+            return DB::fetch('SELECT * FROM bookings WHERE id = ?', [$bookingId]);
+        });
+
+        MailService::queue('booking_confirmed', $booking['guest_email'], ['booking_id' => (int) $booking['id']]);
+        MailService::queue('admin_booking_confirmed', PmsService::hotelEmailForBooking($booking), ['booking_id' => (int) $booking['id']]);
+        Logger::activity('booking.confirmed', 'booking', $booking['id'], ['number' => $booking['booking_number']]);
+
+        return $booking;
+    }
+
+    public static function holdConfirmedFromPms(int $bookingId, array $payload): void
+    {
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            return;
+        }
+        $needsStatus = in_array($booking['status'], [BookingStatus::PENDING_PMS, BookingStatus::PAYMENT_RECEIVED], true);
+        $extra = [
+            'pms_reservation_id' => (string) ($payload['pms_reservation_id'] ?? ''),
+            'pms_booking_reference' => (string) ($payload['pms_booking_reference'] ?? ''),
+            'pms_sync_status' => 'HELD',
+            'hold_until' => isset($payload['hold_until']) ? self::utcFromIso((string) $payload['hold_until']) : $booking['hold_until'],
+        ];
+        if ($needsStatus) {
+            $extra['status'] = BookingStatus::PENDING_HOTEL_CONFIRMATION;
+        }
+        $extra['updated_at'] = gmdate('Y-m-d H:i:s');
+        DB::update('bookings', $extra, 'id = ?', [$bookingId]);
+        if ($needsStatus) {
+            self::addHistory($bookingId, (string) $booking['status'], BookingStatus::PENDING_HOTEL_CONFIRMATION, 'pms', (string) ($payload['pms_reservation_id'] ?? 'pms'), 'Availability held by the hotel system.');
+        }
+    }
+
+    public static function rejectFromPms(int $bookingId, string $reason, array $payload = []): void
+    {
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            return;
+        }
+        $paid = (float) $booking['paid_amount'];
+
+        if ($paid > 0) {
+            $booking = self::transition($booking, BookingStatus::RECONCILIATION_REQUIRED, 'pms', $payload['pms_reservation_id'] ?? null, 'PMS rejected after payment: ' . $reason);
+            Settings::set('reconciliation_flag_at', gmdate('Y-m-d H:i:s'));
+            MailService::queue('reconciliation_required', PmsService::hotelEmailForBooking($booking), [
+                'booking_id' => (int) $booking['id'],
+                'reason' => $reason,
+            ]);
+            MailService::queue('booking_rejected_paid', $booking['guest_email'], [
+                'booking_id' => (int) $booking['id'],
+                'reason' => $reason,
+            ]);
+            Logger::error('Paid booking rejected by PMS — reconciliation required', [
+                'booking' => $booking['id'],
+                'reason' => $reason,
+            ]);
+            return;
+        }
+
+        self::transition($booking, BookingStatus::REJECTED, 'pms', $payload['pms_reservation_id'] ?? null, $reason);
+        AvailabilityService::releaseHolds($bookingId);
+        MailService::queue('booking_rejected', $booking['guest_email'], [
+            'booking_id' => (int) $booking['id'],
+            'reason' => $reason,
+        ]);
+    }
+
+    public static function cancel(int $bookingId, string $reason, string $actorType, ?string $actorId, bool $requestRefund = false, ?float $refundAmount = null): array
+    {
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            throw new \RuntimeException('Booking not found.');
+        }
+        if (BookingStatus::isFinal((string) $booking['status']) && $booking['status'] !== BookingStatus::REJECTED) {
+            return $booking;
+        }
+
+        $booking = DB::transaction(function () use ($booking, $reason, $actorType, $actorId) {
+            DB::run(
+                'UPDATE bookings SET status = ?, cancelled_at = UTC_TIMESTAMP(), cancellation_reason = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+                [BookingStatus::CANCELLED, mb_substr($reason, 0, 500), $booking['id']]
+            );
+            self::addHistory((int) $booking['id'], (string) $booking['status'], BookingStatus::CANCELLED, $actorType, $actorId, $reason);
+            AvailabilityService::releaseHolds((int) $booking['id']);
+            return Booking::find((int) $booking['id']);
+        });
+
+        PmsService::queue('booking.cancel', [
+            'booking_id' => (int) $booking['id'],
+            'booking_number' => $booking['booking_number'],
+            'pms_reservation_id' => $booking['pms_reservation_id'],
+            'reason' => $reason,
+        ], 'booking', (int) $booking['id'], 'booking.cancel:' . $booking['id']);
+
+        if ($requestRefund && (float) $booking['paid_amount'] > 0) {
+            $amount = $refundAmount !== null ? min($refundAmount, (float) $booking['paid_amount']) : (float) $booking['paid_amount'];
+            RefundService::create($booking, $amount, $reason, $actorType, $actorId);
+        }
+
+        MailService::queue('booking_cancelled', $booking['guest_email'], ['booking_id' => (int) $booking['id']]);
+        Logger::activity('booking.cancelled', 'booking', $booking['id'], ['reason' => $reason]);
+
+        return $booking;
+    }
+
+    /**
+     * Expires unpaid, unconfirmed requests. Paid-but-unconfirmed bookings are
+     * never silently expired — they move to reconciliation.
+     *
+     * @return array{expired: int, reconciliation: int}
+     */
+    public static function expireDue(int $limit = 200): array
+    {
+        $rows = DB::fetchAll(
+            'SELECT id FROM bookings WHERE expires_at IS NOT NULL AND expires_at <= UTC_TIMESTAMP()
+             AND status IN (?,?,?,?) ORDER BY expires_at ASC LIMIT ' . max(1, min(500, $limit)),
+            [
+                BookingStatus::PENDING_HOTEL_CONFIRMATION,
+                BookingStatus::AWAITING_ADVANCE_PAYMENT,
+                BookingStatus::AWAITING_FULL_PAYMENT,
+                BookingStatus::PAYMENT_PROCESSING,
+            ]
+        );
+
+        $expired = 0;
+        $reconciliation = 0;
+
+        foreach ($rows as $row) {
+            $booking = DB::transaction(function () use ($row) {
+                $booking = DB::fetch('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [(int) $row['id']]);
+                if (!$booking) {
+                    return null;
+                }
+                if (BookingStatus::isConfirmed((string) $booking['status'])) {
+                    return null;
+                }
+                if ((float) $booking['paid_amount'] > 0) {
+                    DB::run(
+                        'UPDATE bookings SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+                        [BookingStatus::RECONCILIATION_REQUIRED, $booking['id']]
+                    );
+                    self::addHistory((int) $booking['id'], (string) $booking['status'], BookingStatus::RECONCILIATION_REQUIRED, 'system', 'expiry-worker', 'Paid booking expired before confirmation — reconciliation required.');
+                    AvailabilityService::releaseHolds((int) $booking['id']);
+                    return ['type' => 'reconciliation', 'booking' => $booking];
+                }
+                DB::run(
+                    'UPDATE bookings SET status = ?, cancellation_reason = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+                    [BookingStatus::EXPIRED, 'Automatically expired ' . Settings::int('pending_expiry_hours', 72) . ' hours after the request was created.', $booking['id']]
+                );
+                self::addHistory((int) $booking['id'], (string) $booking['status'], BookingStatus::EXPIRED, 'system', 'expiry-worker', 'Unconfirmed and unpaid request reached its expiry time.');
+                AvailabilityService::releaseHolds((int) $booking['id']);
+                return ['type' => 'expired', 'booking' => $booking];
+            });
+
+            if (!$booking) {
+                continue;
+            }
+            if ($booking['type'] === 'expired') {
+                $expired++;
+                PmsService::queue('booking.cancel', [
+                    'booking_id' => (int) $booking['booking']['id'],
+                    'booking_number' => $booking['booking']['booking_number'],
+                    'pms_reservation_id' => $booking['booking']['pms_reservation_id'],
+                    'reason' => 'Website request expired automatically.',
+                ], 'booking', (int) $booking['booking']['id'], 'booking.cancel:' . $booking['booking']['id']);
+                MailService::queue('booking_expired', $booking['booking']['guest_email'], ['booking_id' => (int) $booking['booking']['id']]);
+                MailService::queue('admin_booking_expired', PmsService::hotelEmailForBooking($booking['booking']), ['booking_id' => (int) $booking['booking']['id']]);
+            } else {
+                $reconciliation++;
+                MailService::queue('reconciliation_required', PmsService::hotelEmailForBooking($booking['booking']), ['booking_id' => (int) $booking['booking']['id'], 'reason' => 'Paid request expired before PMS confirmation.']);
+            }
+        }
+
+        return ['expired' => $expired, 'reconciliation' => $reconciliation];
+    }
+
+    /** Sends a reminder 12 hours before expiry. Idempotent per booking. */
+    public static function sendExpiryReminders(): int
+    {
+        $rows = DB::fetchAll(
+            "SELECT * FROM bookings WHERE status IN ('PENDING_HOTEL_CONFIRMATION','AWAITING_ADVANCE_PAYMENT','AWAITING_FULL_PAYMENT')
+             AND paid_amount = 0 AND expires_at IS NOT NULL
+             AND expires_at BETWEEN UTC_TIMESTAMP() AND DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR)"
+        );
+        $sent = 0;
+        foreach ($rows as $booking) {
+            $exists = DB::value(
+                "SELECT id FROM email_logs WHERE booking_id = ? AND template = 'booking_expiring' AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 24 HOUR)",
+                [$booking['id']]
+            );
+            if ($exists) {
+                continue;
+            }
+            MailService::queue('booking_expiring', $booking['guest_email'], ['booking_id' => (int) $booking['id']]);
+            $sent++;
+        }
+        return $sent;
+    }
+
+    public static function utcFromIso(string $value): string
+    {
+        try {
+            return (new \DateTimeImmutable($value))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        } catch (\Throwable $e) {
+            return gmdate('Y-m-d H:i:s');
+        }
+    }
+}

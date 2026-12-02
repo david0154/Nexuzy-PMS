@@ -1,0 +1,37 @@
+{
+    "name": "nexuzy/booking",
+    "description": "Nexuzy Booking — open-source hotel booking website with a self-hosted Nexuzy PMS integration.",
+    "type": "project",
+    "license": "MIT",
+    "homepage": "https://nexuzy.in",
+    "authors": [
+        {
+            "name": "Nexuzy Lab",
+            "homepage": "https://nexuzy.in"
+        }
+    ],
+    "require": {
+        "php": ">=8.2",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "ext-openssl": "*",
+        "ext-mbstring": "*",
+        "ext-curl": "*",
+        "ext-zlib": "*",
+        "phpmailer/phpmailer": "^6.9"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "app/"
+        }
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    },
+    "scripts": {
+        "lint": "find app routes cron installer -name '*.php' -print0 | xargs -0 -n1 php -l"
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

@@ -500,6 +500,63 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
   };
 }
 
+// Printable form of a checkout bill taken from the live folio ledger. It is
+// used when a completed checkout does not have its locked GST invoice yet, so
+// the guest always receives the full amount actually payable instead of the
+// reservation's advance estimate.
+function checkoutBillPayload(preview) {
+  const totals = preview.totals || {};
+  const stay = preview.stay || {};
+  const guest = stay.guest || {};
+  const tax = round2(totals.total_tax);
+  const cgst = round2(tax / 2);
+  const sgst = round2(tax - cgst);
+  const localTax = round2(totals.local_tax);
+  const items = (preview.entries || []).map((entry, index) => ({
+    id: entry.id || `checkout-line-${index + 1}`,
+    date: entry.date || null,
+    department: entry.department,
+    description: entry.description,
+    quantity: Number(entry.quantity) || 0,
+    unit_price: Number(entry.unit_price) || 0,
+    tax_rate: Number(entry.tax_rate) || 0,
+    tax_amount: round2(entry.tax_amount),
+    total_amount: round2(entry.total_amount)
+  }));
+
+  return {
+    invoice_number: (preview.folio && preview.folio.folio_number) || stay.stay_number || 'CHECKOUT',
+    date: dateOnly(stay.actual_check_out_time) || dateOnly(stay.expected_check_out) || new Date().toISOString().slice(0, 10),
+    document_label: 'CHECKOUT BILL',
+    is_tax_invoice: false,
+    disclaimer: 'Complete bill for the stay. The GST tax invoice is issued by the hotel billing desk.',
+    property: preview.property || null,
+    customer: {
+      name: guest.name || 'Guest',
+      company: guest.company || null,
+      gstin: guest.gstin || null,
+      phone: guest.phone || null,
+      email: guest.email || null
+    },
+    room_number: stay.room_number || null,
+    stay_number: stay.stay_number || null,
+    folio_number: preview.folio ? preview.folio.folio_number : null,
+    booking_reference: stay.booking_reference || null,
+    items,
+    subtotal: round2(totals.net_charges),
+    taxable_value: round2(Math.max(0, Number(totals.net_charges) - localTax)),
+    cgst,
+    sgst,
+    total_tax: tax,
+    grand_total: round2(totals.gross_charges),
+    paid_amount: round2(totals.total_payments),
+    balance_due: round2(totals.balance_due),
+    refund_due: round2(totals.refund_due),
+    tax_breakdown: preview.tax_breakdown || [],
+    currency_symbol: (preview.property && preview.property.currency_symbol) || '₹'
+  };
+}
+
 async function confirmCheckoutPreview(conn, { propertyId, stayId, preview, userId, notes = null }) {
   const totalTax = preview.totals.total_tax;
   const id = uuidv4();
@@ -916,6 +973,7 @@ module.exports = {
   recordPayment,
   taxBreakdown,
   buildCheckoutPreview,
+  checkoutBillPayload,
   confirmCheckoutPreview,
   createFolioInvoice,
   getInvoiceResponse

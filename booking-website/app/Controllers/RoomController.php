@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Core\App;
+use App\Core\DB;
+use App\Core\Request;
+use App\Core\Response;
+use App\Core\Settings;
+use App\Services\AvailabilityService;
+use App\Services\PricingService;
+
+final class RoomController extends Controller
+{
+    public function index(Request $request): Response
+    {
+        [$checkIn, $checkOut] = $this->dates($request);
+        $adults = max(1, min(12, (int) $request->query('adults', 2)));
+        $children = max(0, min(8, (int) $request->query('children', 0)));
+        $rooms = max(1, min(5, (int) $request->query('rooms', 1)));
+
+        $search = AvailabilityService::search($checkIn, $checkOut, $adults, $children, $rooms);
+
+        return $this->view('rooms/index', [
+            'title' => 'Rooms & suites — ' . App::hotel()['name'],
+            'metaDescription' => 'Browse rooms and suites at ' . App::hotel()['name'] . '. Live availability and the best direct rate.',
+            'canonical' => url('rooms'),
+            'checkIn' => $checkIn,
+            'checkOut' => $checkOut,
+            'adults' => $adults,
+            'children' => $children,
+            'roomCount' => $rooms,
+            'rooms' => $search['rooms'],
+            'nights' => $search['nights'],
+            'pmsOnline' => $search['pms_online'],
+            'bodyClass' => 'page-rooms',
+        ]);
+    }
+
+    public function show(Request $request, string $slug): Response
+    {
+        $roomType = DB::fetch('SELECT * FROM room_types WHERE slug = ? AND is_active = 1', [$slug]);
+        if (!$roomType) {
+            return $this->view('errors/404', [
+                'title' => 'Room not found',
+                'metaDescription' => '',
+            ], 404);
+        }
+
+        [$checkIn, $checkOut] = $this->dates($request);
+        $adults = max(1, min(12, (int) $request->query('adults', (int) $roomType['adult_capacity'])));
+        $children = max(0, min(8, (int) $request->query('children', 0)));
+        $rooms = max(1, min(5, (int) $request->query('rooms', 1)));
+
+        $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
+        $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
+        $roomType['availability'] = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
+        $roomType['quote'] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
+        $roomType['from_price'] = PricingService::fromPrice($roomType);
+        $roomType['accent'] = AvailabilityService::accent((int) $roomType['id']);
+
+        $others = DB::fetchAll(
+            'SELECT * FROM room_types WHERE is_active = 1 AND id <> ? ORDER BY sort_order ASC LIMIT 3',
+            [(int) $roomType['id']]
+        );
+        foreach ($others as &$other) {
+            $other['media'] = AvailabilityService::media((int) $other['id']);
+            $other['from_price'] = PricingService::fromPrice($other);
+            $other['accent'] = AvailabilityService::accent((int) $other['id']);
+            $other['availability'] = AvailabilityService::forRoomType((int) $other['id'], $checkIn, $checkOut);
+        }
+        unset($other);
+
+        return $this->view('rooms/show', [
+            'title' => (string) (($roomType['seo_title'] ?: $roomType['name']) . ' — ' . App::hotel()['name']),
+            'metaDescription' => (string) ($roomType['seo_description'] ?: $roomType['short_description'] ?: ''),
+            'canonical' => url('rooms/' . $roomType['slug']),
+            'room' => $roomType,
+            'others' => $others,
+            'checkIn' => $checkIn,
+            'checkOut' => $checkOut,
+            'adults' => $adults,
+            'children' => $children,
+            'roomCount' => $rooms,
+            'pmsOnline' => AvailabilityService::pmsOnline(),
+            'bodyClass' => 'page-room',
+        ]);
+    }
+
+    /** @return array{0: string, 1: string} */
+    private function dates(Request $request): array
+    {
+        $checkIn = (string) $request->query('check_in', '');
+        $checkOut = (string) $request->query('check_out', '');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $checkIn) || strtotime($checkIn) === false) {
+            $checkIn = (new \DateTimeImmutable('+1 day', App::timezone()))->format('Y-m-d');
+        }
+        if ($checkIn < App::today()) {
+            $checkIn = App::today();
+        }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $checkOut) || strtotime($checkOut) === false) {
+            $checkOut = (new \DateTimeImmutable($checkIn))->modify('+2 days')->format('Y-m-d');
+        }
+        if ($checkOut <= $checkIn) {
+            $checkOut = (new \DateTimeImmutable($checkIn))->modify('+1 day')->format('Y-m-d');
+        }
+        return [$checkIn, $checkOut];
+    }
+}

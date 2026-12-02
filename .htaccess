@@ -1,0 +1,19 @@
+# Nexuzy Booking — root .htaccess (only used when the hosting document root
+# cannot be pointed at the public/ folder).
+Options -Indexes
+DirectoryIndex public/index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block the private application folders explicitly.
+    RewriteRule ^(app|config|database|resources|storage|vendor|integrations|cron|installer)(/|$) - [F,L]
+
+    # Send everything into public/.
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+
+<FilesMatch "^(\.env.*|composer\.(json|lock)|.*\.sql|.*\.log|.*\.md|config\.php)$">
+    Require all denied
+</FilesMatch>

@@ -1,0 +1,356 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\App;
+use App\Core\Crypto;
+use App\Core\DB;
+use App\Core\Logger;
+use App\Core\Settings;
+use App\Core\View;
+
+/**
+ * Transactional email through PHPMailer over the hotel's own SMTP account.
+ *
+ * Emails are queued in email_logs and delivered by cron/send-booking-emails.php,
+ * so a slow SMTP provider never blocks checkout.
+ */
+final class MailService
+{
+    /** Subject and body copy for every notification type. */
+    private const TEMPLATES = [
+        'welcome' => ['Welcome to {hotel}', 'Your account is ready', 'Thank you for creating an account at {hotel}. You can now review your bookings, download vouchers and manage your stays in one place.'],
+        'verify_email' => ['Verify your email — {hotel}', 'Confirm your email address', 'Please confirm your email address so we can send your booking documents securely. This link expires in 24 hours.'],
+        'password_reset' => ['Reset your password — {hotel}', 'Password reset requested', 'Use the button below to choose a new password. If you did not request this, you can safely ignore this email.'],
+        'booking_request' => ['Booking request received — {reference}', 'Your booking request has been received', "Thank you. Your request is now **pending hotel confirmation**: the hotel will contact you to verify availability and confirm your reservation. No online payment has been collected."],
+        'payment_due_full' => ['Complete your payment — {reference}', 'Your room is held while you pay', 'Your booking request has been created. Complete the full payment to send it to the hotel for final confirmation.'],
+        'payment_due_advance' => ['Advance payment required — {reference}', 'Confirm your stay with an advance', 'Your booking request has been created. Pay the advance amount to send it to the hotel for final confirmation; the balance can be settled later.'],
+        'payment_received' => ['Payment received — {reference}', 'Payment received, awaiting hotel confirmation', 'We have verified your payment. The hotel system is validating availability now and you will receive your confirmed voucher by email. This usually takes less than a minute.'],
+        'payment_received_manual' => ['Payment recorded — {reference}', 'Payment recorded', 'The hotel has recorded a payment against your booking. Your updated receipt is attached.'],
+        'payment_received_balance' => ['Balance payment received — {reference}', 'Thank you — your balance is settled', 'Your remaining balance has been received. Your final receipt is attached.'],
+        'booking_confirmed' => ['Booking confirmed — {booking_number}', 'Your stay is confirmed', 'Your reservation has been confirmed by {hotel}. Your voucher and payment receipt are attached. We look forward to welcoming you.'],
+        'booking_rejected' => ['Booking could not be confirmed — {reference}', 'We could not confirm this booking', 'We are sorry — the hotel could not confirm availability for these dates. No payment was collected. Please choose different dates or contact the hotel.'],
+        'booking_rejected_paid' => ['Action needed on your booking — {reference}', 'Your booking needs attention', 'Your payment was received, but the hotel could not confirm availability for these dates. Our team will contact you to arrange an alternative room or a full refund.'],
+        'booking_expiring' => ['Your booking request expires soon — {reference}', 'Please complete your booking', 'Your held room will be released automatically if the booking is not confirmed before the expiry time shown below.'],
+        'booking_expired' => ['Booking request expired — {reference}', 'Your request has expired', 'Your unconfirmed request has expired and any temporary hold has been released. You can start a new booking at any time.'],
+        'booking_cancelled' => ['Booking cancelled — {reference}', 'Your booking has been cancelled', 'Your booking has been cancelled as requested. A cancellation document is attached for your records.'],
+        'refund_update' => ['Refund update — {reference}', 'Refund status updated', 'There is an update on the refund for your booking. Details are shown below.'],
+        'balance_reminder' => ['Balance due — {reference}', 'Balance payment reminder', 'A balance remains on your confirmed booking. You can pay online or settle it at the hotel during check-in.'],
+        'admin_new_request' => ['New booking request — {reference}', 'A new booking request needs review', 'A guest has submitted a request that is waiting for hotel confirmation. Review it in the Reservations screen of the admin panel.'],
+        'admin_payment_received' => ['Payment received — {reference}', 'Payment received for a website booking', 'A website payment has been verified and sent to Nexuzy PMS for confirmation.'],
+        'admin_booking_confirmed' => ['Booking confirmed — {booking_number}', 'A website booking is confirmed', 'Nexuzy PMS confirmed a website reservation.'],
+        'admin_booking_expired' => ['Booking request expired — {reference}', 'A request expired automatically', 'An unpaid, unconfirmed website request reached its expiry time and the temporary hold was released.'],
+        'reconciliation_required' => ['Reconciliation required — {reference}', 'Paid booking needs manual reconciliation', 'A paid website booking could not be confirmed by Nexuzy PMS. Please refund or re-accommodate the guest and record the resolution.'],
+        'test_email' => ['Test email from {hotel}', 'SMTP configuration works', 'This is a test message from Nexuzy Booking. If you received it, your hotel email settings are correct.'],
+        'booking_access_link' => ['Your secure booking link — {reference}', 'Open your booking securely', 'Use the button below to open your booking, download documents and check payment status. Anyone with this link can view the booking, so please keep it private.'],
+        'admin_cancel_request' => ['Cancellation requested — {reference}', 'A guest requested cancellation', 'A paid booking has a cancellation request that needs your review and refund decision.'],
+        'contact_message' => ['Website enquiry — {hotel}', 'New message from the website', 'A guest has sent a message through the contact form. Reply directly to the sender using the details below.'],
+    ];
+
+    public static function queue(string $template, string $to, array $context = []): ?int
+    {
+        $to = strtolower(trim($to));
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+            Logger::warning('Email skipped: invalid recipient', ['template' => $template]);
+            return null;
+        }
+        $bookingId = isset($context['booking_id']) ? (int) $context['booking_id'] : null;
+        $subject = self::subject($template, $context, $bookingId);
+
+        return DB::insert('email_logs', [
+            'to_email' => $to,
+            'subject' => $subject,
+            'template' => $template,
+            'payload' => json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'booking_id' => $bookingId,
+            'status' => 'queued',
+        ]);
+    }
+
+    public static function subject(string $template, array $context = [], ?int $bookingId = null): string
+    {
+        $copy = self::copyFor($template, $context, $bookingId);
+        return $copy['subject'];
+    }
+
+    /**
+     * Renders and sends a queued email immediately.
+     */
+    public static function sendNow(string $template, string $to, array $context = [], bool $log = true): array
+    {
+        $booking = isset($context['booking_id']) ? \App\Models\Booking::find((int) $context['booking_id']) : null;
+        $copy = self::copyFor($template, $context, $booking ? (int) $booking['id'] : null);
+
+        $attachments = [];
+        if ($booking) {
+            $attachments = self::attachmentsFor($template, $booking);
+        }
+
+        $html = View::capture('emails/layout', [
+            'subject' => $copy['subject'],
+            'heading' => $copy['heading'],
+            'intro' => $copy['intro'],
+            'details' => $copy['details'],
+            'cta' => $copy['cta'],
+            'booking' => $booking,
+            'template' => $template,
+            'hotel' => App::hotel(),
+        ]);
+
+        $result = self::deliver($to, $copy['subject'], $html, $attachments);
+
+        if ($log) {
+            DB::insert('email_logs', [
+                'to_email' => $to,
+                'subject' => $copy['subject'],
+                'template' => $template,
+                'payload' => json_encode($context, JSON_UNESCAPED_SLASHES),
+                'booking_id' => $booking ? (int) $booking['id'] : null,
+                'status' => $result['ok'] ? 'sent' : 'failed',
+                'error' => $result['ok'] ? null : mb_substr($result['error'], 0, 500),
+                'sent_at' => $result['ok'] ? gmdate('Y-m-d H:i:s') : null,
+            ]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Delivers queued emails. Returns the number sent.
+     */
+    public static function sendQueued(int $limit = 30): int
+    {
+        $rows = DB::fetchAll(
+            "SELECT * FROM email_logs WHERE status = 'queued' ORDER BY id ASC LIMIT " . max(1, min(100, $limit))
+        );
+        $sent = 0;
+        foreach ($rows as $row) {
+            $context = json_decode((string) $row['payload'], true) ?: [];
+            if ($row['booking_id']) {
+                $context['booking_id'] = (int) $row['booking_id'];
+            }
+            $booking = $row['booking_id'] ? \App\Models\Booking::find((int) $row['booking_id']) : null;
+            $copy = self::copyFor((string) $row['template'], $context, $booking ? (int) $booking['id'] : null);
+            $attachments = $booking ? self::attachmentsFor((string) $row['template'], $booking) : [];
+            $html = View::capture('emails/layout', [
+                'subject' => $copy['subject'],
+                'heading' => $copy['heading'],
+                'intro' => $copy['intro'],
+                'details' => $copy['details'],
+                'cta' => $copy['cta'],
+                'booking' => $booking,
+                'template' => $row['template'],
+                'hotel' => App::hotel(),
+            ]);
+
+            $result = self::deliver((string) $row['to_email'], $copy['subject'], $html, $attachments);
+            if ($result['ok']) {
+                DB::run(
+                    "UPDATE email_logs SET status = 'sent', sent_at = UTC_TIMESTAMP(), error = NULL, subject = ? WHERE id = ?",
+                    [mb_substr($copy['subject'], 0, 255), $row['id']]
+                );
+                $sent++;
+            } else {
+                DB::run(
+                    "UPDATE email_logs SET status = 'failed', error = ? WHERE id = ?",
+                    [mb_substr($result['error'], 0, 500), $row['id']]
+                );
+                Logger::error('Email delivery failed', ['id' => $row['id'], 'error' => $result['error']]);
+            }
+        }
+        return $sent;
+    }
+
+    /**
+     * @return array{ok: bool, error: string}
+     */
+    public static function deliver(string $to, string $subject, string $html, array $attachments = []): array
+    {
+        $host = (string) Settings::get('smtp_host', '');
+        $fromEmail = (string) Settings::get('smtp_from_email', (string) Settings::get('hotel_email', ''));
+        $fromName = (string) Settings::get('smtp_from_name', App::hotel()['name'] ?? 'Hotel');
+
+        if ($host === '') {
+            Logger::warning('Email not sent: SMTP is not configured', ['to' => $to]);
+            return ['ok' => false, 'error' => 'SMTP is not configured.'];
+        }
+
+        $class = 'PHPMailer\\PHPMailer\\PHPMailer';
+        if (!class_exists($class)) {
+            return ['ok' => false, 'error' => 'PHPMailer is missing from vendor/. Reinstall the release ZIP.'];
+        }
+
+        try {
+            $mailer = new $class(true);
+            $mailer->isSMTP();
+            $mailer->Host = $host;
+            $mailer->Port = (int) Settings::get('smtp_port', 587);
+            $secure = (string) Settings::get('smtp_secure', 'tls');
+            if ($secure !== 'none') {
+                $mailer->SMTPSecure = $secure === 'ssl' ? 'ssl' : 'tls';
+            }
+            $mailer->SMTPAuth = true;
+            $mailer->Username = (string) Settings::get('smtp_username', '');
+            $encrypted = (string) Settings::get('smtp_password', '');
+            $mailer->Password = $encrypted !== '' ? (Crypto::decrypt($encrypted) ?? '') : '';
+            $mailer->CharSet = 'UTF-8';
+            $mailer->Timeout = 20;
+            $mailer->setFrom($fromEmail ?: $mailer->Username, $fromName);
+            $mailer->addAddress($to);
+            $mailer->isHTML(true);
+            $mailer->Subject = $subject;
+            $mailer->Body = $html;
+            $mailer->AltBody = trim(strip_tags(str_replace(['<br>', '</p>'], ["\n", "\n\n"], $html)));
+
+            foreach ($attachments as $attachment) {
+                if (!empty($attachment['bytes']) && !empty($attachment['name'])) {
+                    $mailer->addStringAttachment($attachment['bytes'], $attachment['name'], 'base64', $attachment['type'] ?? 'application/pdf');
+                }
+            }
+            $mailer->send();
+            return ['ok' => true, 'error' => ''];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * @return array{subject: string, heading: string, intro: string, details: array<int, array{0: string, 1: string}>, cta: ?array}
+     */
+    private static function copyFor(string $template, array $context, ?int $bookingId): array
+    {
+        $hotel = App::hotel();
+        $booking = $bookingId ? \App\Models\Booking::find($bookingId) : null;
+        $copy = self::TEMPLATES[$template] ?? ['{hotel} update', 'Booking update', 'There is an update on your booking.', ''];
+        $reference = $booking['booking_number'] ?? $booking['request_reference'] ?? ($context['reference'] ?? '');
+        $replacements = [
+            '{hotel}' => (string) ($hotel['name'] ?? 'the hotel'),
+            '{reference}' => (string) $reference,
+            '{booking_number}' => (string) ($booking['booking_number'] ?? $reference),
+        ];
+        $subject = strtr($copy[0], $replacements);
+        $heading = strtr($copy[1], $replacements);
+        $intro = strtr($copy[2], $replacements);
+
+        if (!empty($context['reason'])) {
+            $intro .= "\n\n**Reason:** " . (string) $context['reason'];
+        }
+        if (!empty($context['message'])) {
+            $intro .= "\n\n" . (string) $context['message'];
+        }
+        $details = [];
+        if (!empty($context['name']) && !empty($context['email'])) {
+            $details[] = ['From', (string) $context['name'] . ' <' . (string) $context['email'] . '>'];
+        }
+        if ($booking) {
+            $details[] = ['Booking reference', $booking['booking_number'] ?: $booking['request_reference']];
+            $details[] = ['Guest', $booking['guest_name']];
+            $details[] = ['Room', $booking['room_type_name']];
+            $details[] = ['Check-in', date('d M Y', strtotime($booking['check_in'])) . ' · after ' . ($hotel['checkin_time'] ?? '14:00')];
+            $details[] = ['Check-out', date('d M Y', strtotime($booking['check_out'])) . ' · before ' . ($hotel['checkout_time'] ?? '11:00')];
+            $details[] = ['Guests', $booking['adults'] . ' adult(s)' . ((int) $booking['children'] > 0 ? ', ' . $booking['children'] . ' child(ren)' : '')];
+            $details[] = ['Total', money($booking['total_amount'])];
+            if ((float) $booking['paid_amount'] > 0) {
+                $details[] = ['Paid', money($booking['paid_amount'])];
+            }
+            if ((float) $booking['balance_amount'] > 0 && \App\Support\BookingStatus::isConfirmed((string) $booking['status'])) {
+                $details[] = ['Balance due', money($booking['balance_amount'])];
+            }
+            if ($booking['expires_at'] && !\App\Support\BookingStatus::isConfirmed((string) $booking['status'])) {
+                $details[] = ['Request expires', dt_local($booking['expires_at'])];
+            }
+        }
+        if (!empty($context['payment_reference'])) {
+            $details[] = ['Payment reference', (string) $context['payment_reference']];
+        }
+        if (!empty($context['reset_url'])) {
+            $details[] = ['Reset link expires', 'in 60 minutes'];
+        }
+
+        $cta = null;
+        if (!empty($context['reset_url'])) {
+            $cta = ['label' => 'Choose a new password', 'url' => (string) $context['reset_url']];
+        } elseif (!empty($context['verify_url'])) {
+            $cta = ['label' => 'Verify my email', 'url' => (string) $context['verify_url']];
+        } elseif ($booking) {
+            $cta = ['label' => 'View my booking', 'url' => url('booking/' . $booking['request_reference'])];
+        }
+
+        return [
+            'subject' => $subject,
+            'heading' => $heading,
+            'intro' => $intro,
+            'details' => $details,
+            'cta' => $cta,
+        ];
+    }
+
+    /**
+     * @return array<int, array{name: string, bytes: string, type: string}>
+     */
+    private static function attachmentsFor(string $template, array $booking): array
+    {
+        $attachments = [];
+        $status = (string) $booking['status'];
+        $confirmedTemplates = ['booking_confirmed', 'booking_cancelled', 'payment_received_balance', 'payment_received_manual', 'balance_reminder', 'refund_update'];
+        $paymentTemplates = ['payment_received', 'payment_received_manual', 'payment_received_balance'];
+        try {
+            if ($template === 'booking_request') {
+                // Pending request: the guest still receives a PDF, clearly marked
+                // "not confirmed — pending hotel confirmation".
+                $pdf = DocumentService::requestAcknowledgement($booking);
+                $attachments[] = ['name' => $pdf['filename'], 'bytes' => $pdf['bytes'], 'type' => 'application/pdf'];
+            } elseif (in_array($template, $confirmedTemplates, true) && \App\Support\BookingStatus::isConfirmed($status)) {
+                $pdf = DocumentService::voucher($booking);
+                $attachments[] = ['name' => $pdf['filename'], 'bytes' => $pdf['bytes'], 'type' => 'application/pdf'];
+                $invoice = DocumentService::invoice($booking);
+                $attachments[] = ['name' => $invoice['filename'], 'bytes' => $invoice['bytes'], 'type' => 'application/pdf'];
+                foreach (DocumentService::receipts($booking) as $receipt) {
+                    $attachments[] = ['name' => $receipt['filename'], 'bytes' => $receipt['bytes'], 'type' => 'application/pdf'];
+                }
+            } elseif (in_array($template, $paymentTemplates, true) && (float) $booking['paid_amount'] > 0) {
+                // Payment verified. The invoice shows the advance or full amount
+                // paid and any balance still due.
+                $invoice = DocumentService::invoice($booking);
+                $attachments[] = ['name' => $invoice['filename'], 'bytes' => $invoice['bytes'], 'type' => 'application/pdf'];
+                foreach (DocumentService::receipts($booking) as $receipt) {
+                    $attachments[] = ['name' => $receipt['filename'], 'bytes' => $receipt['bytes'], 'type' => 'application/pdf'];
+                }
+            } elseif ($template === 'booking_cancelled') {
+                $pdf = DocumentService::cancellation($booking);
+                $attachments[] = ['name' => $pdf['filename'], 'bytes' => $pdf['bytes'], 'type' => 'application/pdf'];
+            }
+        } catch (\Throwable $e) {
+            Logger::warning('Unable to build PDF attachment: ' . $e->getMessage(), ['template' => $template]);
+        }
+        return $attachments;
+    }
+
+    public static function testConnection(array $config): array
+    {
+        $class = 'PHPMailer\\PHPMailer\\PHPMailer';
+        if (!class_exists($class)) {
+            return ['ok' => false, 'error' => 'PHPMailer is not installed.'];
+        }
+        try {
+            $mailer = new $class(true);
+            $mailer->isSMTP();
+            $mailer->Host = (string) $config['host'];
+            $mailer->Port = (int) $config['port'];
+            if (($config['secure'] ?? 'tls') !== 'none') {
+                $mailer->SMTPSecure = ($config['secure'] ?? 'tls') === 'ssl' ? 'ssl' : 'tls';
+            }
+            $mailer->SMTPAuth = true;
+            $mailer->Username = (string) $config['username'];
+            $mailer->Password = (string) $config['password'];
+            $mailer->Timeout = 15;
+            $mailer->smtpConnect();
+            $mailer->smtpClose();
+            return ['ok' => true, 'error' => ''];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+}

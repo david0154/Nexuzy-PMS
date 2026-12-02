@@ -1,0 +1,83 @@
+# Security
+
+Nexuzy Booking handles guest personal data, reservations and payments. This document explains what the
+application implements, what the hotel must do, and how to report a problem.
+
+## Reporting a vulnerability
+
+Email **security@nexuzy.in** with reproduction steps and the affected version. Please do not open a public issue
+for an unpatched vulnerability. We aim to acknowledge within three working days.
+
+## Implemented controls
+
+### Authentication and sessions
+
+* Passwords hashed with **Argon2id** where available, otherwise bcrypt (cost 12). Minimum 8 characters.
+* Session cookies are `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, with strict mode enabled and periodic ID
+  regeneration. Sessions are stored server-side and can be revoked per user.
+* Staff sign-in is rate limited (6 attempts / 15 minutes per IP + email) and every attempt is written to
+  `security_logs`.
+* Google sign-in creates **customer** accounts only. It can never grant staff or administrator access.
+* One active administrator must always remain; the panel refuses to remove the last one.
+
+### Request handling
+
+* All SQL uses prepared statements through PDO; identifiers are validated before interpolation.
+* CSRF tokens protect every state-changing route (`csrf` middleware).
+* All output is escaped with `e()`; rich text (policy pages) is authored by administrators only.
+* Security headers: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`.
+* Uploads are validated by MIME type and extension, size-limited, renamed randomly and stored outside executable
+  paths; PHP execution is disabled inside `public/uploads`.
+* Private folders (`app`, `config`, `database`, `storage`, `resources`, `vendor`, `cron`) are blocked by
+  `.htaccess` and by the bootstrap guard.
+
+### Payments
+
+* Razorpay orders are created server-side; the amount and currency are compared with the booking before an order
+  is reused.
+* `payment_id|order_id` signatures are verified with the hotel's own key secret. Webhooks are verified with the
+  webhook secret.
+* Every webhook is stored by unique `event_id`, so duplicate deliveries are no-ops.
+* A browser "success" response never confirms a booking. Confirmation requires a verified payment **and** PMS
+  availability confirmation; otherwise the booking moves to `RECONCILIATION_REQUIRED`.
+* Card data never reaches this application.
+* Direct payments recorded by staff are stored with `gateway = manual` and are never presented as Razorpay.
+
+### PMS integration
+
+* Per-hotel credentials generated on the PMS; the secret is displayed once and stored encrypted.
+* Every request is signed: `HMAC-SHA256(secret, timestamp + "\n" + nonce + "\n" + sha256(rawBody))`.
+* 300-second timestamp window, single-use nonces (`pms_nonces`), unique event ids and idempotency keys.
+* The PMS only ever makes **outbound** HTTPS calls. No inbound port, no exposed SQLite, no public PMS admin UI.
+* Revoking the connection immediately stops syncing; the website keeps all bookings.
+
+### Data protection
+
+* Secrets (Razorpay, SMTP, Google, PMS) are encrypted with AES-256-GCM using the application key and are never
+  rendered into HTML or JavaScript.
+* Booking PDFs are served through authenticated routes or signed, expiring tokens — never guessable URLs.
+* Backups are encrypted and SHA-256 verified; they live in a private folder and are downloadable only by an
+  administrator.
+* Logs deliberately exclude passwords, API secrets and card data.
+* Expired, cancelled and refunded bookings are retained for audit; nothing is silently deleted.
+
+## What the hotel must do
+
+1. **Serve the site over HTTPS only** and redirect HTTP to HTTPS at the host level.
+2. **Delete `installer/`** after installation and keep `storage/installed.lock`.
+3. Use a **dedicated database user** limited to this database.
+4. Keep `config/config.php` at `0640` and out of version control.
+5. Use **test Razorpay keys** until the live account is verified, then switch to live keys and set the webhook
+   secret to the same value configured in the Razorpay dashboard.
+6. Configure SMTP with an app password rather than the mailbox password where possible.
+7. Run the cron workers; expiry and reconciliation depend on them.
+8. Download and store backups off-server regularly, and test a restore at least once.
+9. Review **Admin → Logs → Security** after any suspicious activity.
+
+## Known limitations
+
+* There is no Web Application Firewall in the application; use your host's WAF or Cloudflare if available.
+* Shared hosting may not support Argon2id; bcrypt is used automatically.
+* The application cannot prevent a compromised hosting account from reading the database — hosting security is
+  the hotel's responsibility.
+* Email deliverability depends on the hotel's SMTP provider and DNS (SPF/DKIM/DMARC).

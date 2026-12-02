@@ -85,6 +85,7 @@ async function initApp() {
     switchTab(defaultTabForCurrentUser());
     applyDeepLink();
     startKitchenOrderPolling();
+    if (typeof startNotificationPolling === 'function') startNotificationPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (err) {
     showLoginModal();
@@ -281,6 +282,7 @@ document.getElementById('login-form')?.addEventListener('submit', async (e) => {
     hideLoginModal();
     switchTab(defaultTabForCurrentUser());
     startKitchenOrderPolling();
+    if (typeof startNotificationPolling === 'function') startNotificationPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (err) {
     errorEl.textContent = err.message;
@@ -928,13 +930,26 @@ async function loadReservationsData() {
     data.reservations.forEach(r => {
       const tr = document.createElement('tr');
       tr.className = 'hover:bg-slate-800/40';
-      const balance = Number(r.total_amount || 0) - Number(r.deposit_paid || 0);
+      // A checked-out booking is settled through its folio, not its advance. Once
+      // a final invoice exists, the invoice's paid/balance figures are the truth;
+      // otherwise the booking's own advance is all we know about.
+      const hasFinalInvoice = Boolean(r.final_invoice_number);
+      const invoiceBalance = Number(r.final_invoice_balance || 0);
+      const balance = hasFinalInvoice
+        ? invoiceBalance
+        : Number(r.total_amount || 0) - Number(r.deposit_paid || 0);
+      const paidShown = hasFinalInvoice
+        ? Number(r.final_invoice_paid || 0)
+        : Number(r.deposit_paid || 0);
+      const paymentLabel = hasFinalInvoice
+        ? (invoiceBalance <= 0.004 ? 'paid in full' : 'partially paid')
+        : String(r.payment_status || 'unpaid').replace(/_/g, ' ');
       const nights = Math.max(1, Math.round(
         (new Date(`${String(r.check_out_date).slice(0, 10)}T00:00:00Z`) -
          new Date(`${String(r.check_in_date).slice(0, 10)}T00:00:00Z`)) / 86400000
       ) || 1);
       tr.innerHTML = `
-        <td class="px-4 py-3 font-mono text-indigo-400 font-bold">${r.booking_reference}</td>
+        <td class="px-4 py-3 font-mono text-indigo-400 font-bold">${r.booking_reference}${r.booking_source === 'website' ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30" title="Created by the hotel booking website">ONLINE WEBSITE BOOKING</span></div>` : ''}</td>
         <td class="px-4 py-3 font-medium text-white">${r.guest_name}<div class="text-[10px] text-slate-400">${r.guest_phone}</div></td>
         <td class="px-4 py-3 text-slate-300">${r.room_type_name} ${r.room_number ? `(#${r.room_number})` : ''}</td>
         <td class="px-4 py-3 text-slate-400">${r.check_in_date} to ${r.check_out_date}
@@ -943,19 +958,20 @@ async function loadReservationsData() {
         <td class="px-4 py-3 font-mono">₹${Number(r.rate_per_night).toLocaleString()}
           <div class="text-[10px] text-slate-500">Total ₹${Number(r.total_amount || 0).toLocaleString()}</div>
         </td>
-        <td class="px-4 py-3 font-mono text-emerald-400">₹${Number(r.deposit_paid || 0).toLocaleString()}
-          <div class="text-[10px] text-slate-400">Advance paid</div>
+        <td class="px-4 py-3 font-mono text-emerald-400">₹${paidShown.toLocaleString()}
+          <div class="text-[10px] text-slate-400">${hasFinalInvoice ? 'Paid (invoice)' : 'Advance paid'}</div>
           <div class="text-[10px] font-sans ${balance > 0 ? 'text-amber-400' : 'text-emerald-400'}">Bal ₹${balance.toLocaleString()}</div>
         </td>
         <td class="px-4 py-3">
           <span class="px-2 py-0.5 text-[10px] font-bold rounded uppercase ${getReservationStatusBadge(r.status)}" title="Payment: ${r.payment_status || 'unpaid'}">
             ${String(r.status).replace(/_/g, ' ')}
           </span>
-          <div class="text-[10px] text-slate-500 mt-1">${(r.payment_status || 'unpaid').replace(/_/g, ' ')}</div>
+          <div class="text-[10px] text-slate-500 mt-1">${paymentLabel}</div>
+          ${r.final_invoice_number ? `<div class="text-[10px] text-emerald-300 mt-1 font-mono">${r.final_invoice_number}</div>` : ''}
         </td>
         <td class="px-4 py-3 text-center space-x-1 whitespace-nowrap">
           <button onclick="openReservationManage('${r.id}')" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[11px] font-semibold border border-slate-700">Manage</button>
-          <button onclick="downloadReservationBill('${r.id}')" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded text-[11px] font-semibold border border-slate-700">Bill</button>
+          <button onclick="downloadReservationBill('${r.id}')" title="${r.final_invoice_number ? `Final checkout invoice ${r.final_invoice_number}` : (r.stay_status === 'checked_out' ? 'Complete checkout bill for this stay' : 'Advance booking bill')}" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded text-[11px] font-semibold border border-slate-700">${r.final_invoice_number || r.stay_status === 'checked_out' ? 'Final Bill' : 'Bill'}</button>
           <button onclick="whatsappReservationBill('${r.id}')" class="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white rounded text-[11px] font-semibold border border-emerald-500/30">WhatsApp</button>
           ${r.status === 'confirmed'
             ? `<button onclick="handleCheckInReservation('${r.id}')" class="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-semibold">Check-In</button>`
@@ -2067,87 +2083,142 @@ async function updateKdsTicketStatus(kotId, status) {
 // 7. BILLING & GST FOLIOS
 // =========================================================
 let currentSelectedFolioId = '';
+let folioListCache = [];
+
+function folioEscape(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 async function loadFoliosData() {
   try {
-    const stays = (await api('/stays/in-house')).stays;
-    const groups = (await api('/groups')).groups;
-
-    const selector = document.getElementById('folio-selector');
-    selector.innerHTML = '';
-
-    stays.forEach(s => {
-      const opt = document.createElement('option');
-      opt.value = s.folio_id;
-      opt.textContent = `Room ${s.room_number}: ${s.guest_name} (${s.folio_number || 'Folio'})`;
-      // The reference numbers are searchable but stay out of the visible label.
-      opt.dataset.search = [s.stay_number, s.booking_reference, s.room_number, s.guest_name, s.folio_number]
-        .filter(Boolean).join(' ').toLowerCase();
-      selector.appendChild(opt);
-    });
-
-    groups.forEach(g => {
-      if (g.master_folio_id) {
-        const opt = document.createElement('option');
-        opt.value = g.master_folio_id;
-        opt.textContent = `[Group Master] ${g.group_name} (${g.group_booking_number})`;
-        selector.appendChild(opt);
-      }
-    });
-
-    if (currentSelectedFolioId) {
-      selector.value = currentSelectedFolioId;
-    } else if (selector.options.length) {
-      currentSelectedFolioId = selector.options[0].value;
+    // The folio list includes settled and checked-out folios, so a bill can
+    // still be searched, reopened, reprinted and invoiced after departure.
+    const data = await api('/folios');
+    folioListCache = data.folios || [];
+    if (!folioListCache.some(f => f.id === currentSelectedFolioId)) {
+      currentSelectedFolioId = folioListCache.length ? folioListCache[0].id : '';
     }
-
-    filterFolioSelector();
-    if (!(document.getElementById('folio-search')?.value || '').trim()) loadSelectedFolio();
+    renderFolioSelector();
+    if (currentSelectedFolioId) {
+      loadSelectedFolio();
+    } else {
+      renderFolioEmptyState('No folios exist for this property yet.');
+    }
   } catch (err) {
     console.error('Error loading folios:', err);
+    renderFolioEmptyState(`Unable to load folios: ${err.message}`);
   }
 }
 
-// Search folios by stay number, advance-booking reference, room or guest name.
-function filterFolioSelector() {
-  const input = document.getElementById('folio-search');
+function folioOptionLabel(folio) {
+  const where = folio.room_number
+    ? `Room ${folio.room_number}`
+    : (folio.group_name ? `Group ${folio.group_name}` : 'Direct Folio');
+  const guest = folio.guest_name || folio.group_name || 'Guest';
+  const reference = folio.booking_reference || folio.stay_number || '';
+  const suffix = folio.status === 'closed' ? ' · closed' : (folio.status === 'settled' ? ' · settled' : '');
+  return `${where}: ${guest} (${folio.folio_number})${reference ? ` · ${reference}` : ''}${suffix}`;
+}
+
+function folioSearchTerms(folio) {
+  return [
+    folio.folio_number, folio.stay_number, folio.booking_reference, folio.room_number,
+    folio.guest_name, folio.guest_phone, folio.group_name, folio.group_booking_number,
+    folio.invoice_number, folio.status, folio.stay_status
+  ].filter(Boolean).join(' ').toLowerCase();
+}
+
+function renderFolioSelector() {
   const selector = document.getElementById('folio-selector');
-  if (!input || !selector) return;
-  const term = input.value.trim().toLowerCase();
-  let firstMatch = null;
-  [...selector.options].forEach((opt) => {
-    const haystack = `${opt.textContent} ${opt.dataset.search || ''}`.toLowerCase();
-    const match = !term || haystack.includes(term);
-    opt.hidden = !match;
-    opt.disabled = !match;
-    if (match && !firstMatch) firstMatch = opt;
+  if (!selector) return 0;
+  const input = document.getElementById('folio-search');
+  const term = (input ? input.value : '').trim().toLowerCase();
+  const matches = folioListCache.filter(folio => !term || folioSearchTerms(folio).includes(term));
+
+  selector.innerHTML = '';
+  matches.forEach(folio => {
+    const opt = document.createElement('option');
+    opt.value = folio.id;
+    opt.textContent = folioOptionLabel(folio);
+    selector.appendChild(opt);
   });
-  if (term && firstMatch) {
-    selector.value = firstMatch.value;
-    loadSelectedFolio();
+
+  // A folio opened from another screen (folio, stay or group) stays visible
+  // even when it falls outside the cached list, so its detail never vanishes.
+  if (currentSelectedFolioId && !matches.some(folio => folio.id === currentSelectedFolioId)) {
+    const known = folioListCache.find(folio => folio.id === currentSelectedFolioId);
+    if (known && !term) {
+      const opt = document.createElement('option');
+      opt.value = known.id;
+      opt.textContent = folioOptionLabel(known);
+      selector.appendChild(opt);
+    } else if (matches.length) {
+      // Searching moves the selection to the first result instead of keeping
+      // a folio that does not match the typed term.
+      currentSelectedFolioId = matches[0].id;
+    }
   }
+
+  if (currentSelectedFolioId && [...selector.options].some(o => o.value === currentSelectedFolioId)) {
+    selector.value = currentSelectedFolioId;
+  } else if (selector.options.length) {
+    selector.value = selector.options[0].value;
+    currentSelectedFolioId = selector.value;
+  }
+  return matches.length;
+}
+
+// Search folios by folio/stay number, booking reference, room, guest, phone or
+// invoice number. The option list is rebuilt so the filter works in every
+// browser instead of relying on hidden <option> elements.
+function filterFolioSelector() {
+  const matches = renderFolioSelector();
+  const term = (document.getElementById('folio-search')?.value || '').trim();
+  if (!matches && term) {
+    renderFolioEmptyState(`No folio matches "${term}". Search by folio or stay number, booking reference, room, guest name, phone or invoice number.`);
+    return;
+  }
+  loadSelectedFolio();
 }
 
 async function loadSelectedFolio() {
-  const folioId = document.getElementById('folio-selector').value || currentSelectedFolioId;
+  const selector = document.getElementById('folio-selector');
+  const folioId = (selector && selector.value) || currentSelectedFolioId;
   if (!folioId) return;
   currentSelectedFolioId = folioId;
 
   try {
     const data = await api(`/folios/${folioId}`);
-    renderFolioDetails(data.folio, data.entries, data.payments);
+    renderFolioDetails(data.folio, data.entries || [], data.payments || [], data.refunds || [], data.invoice || null);
   } catch (err) {
     console.error('Error loading folio detail:', err);
+    renderFolioEmptyState(`Unable to open this folio: ${err.message}`);
   }
+}
+
+function renderFolioEmptyState(message) {
+  const container = document.getElementById('folio-detail-container');
+  if (!container) return;
+  container.innerHTML = `<div class="text-center py-10 text-slate-400 text-sm">${folioEscape(message)}</div>`;
 }
 
 function viewFolio(folioId) {
   currentSelectedFolioId = folioId;
+  // switchTab always reloads the folio list, which keeps the opened folio selected.
   switchTab('folios');
 }
 
-function renderFolioDetails(folio, entries, payments) {
+function renderFolioDetails(folio, entries, payments, refunds = [], invoice = null) {
   const container = document.getElementById('folio-detail-container');
+  const isClosed = folio.status === 'closed';
+  const statusClass = isClosed || folio.status === 'settled'
+    ? 'bg-emerald-500/20 text-emerald-300'
+    : 'bg-amber-500/20 text-amber-300';
   container.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
       <div>
@@ -2156,26 +2227,38 @@ function renderFolioDetails(folio, entries, payments) {
             ${folio.folio_type === 'group_master' ? `Group Master Folio: ${folio.group_name}` : `Room Folio: Room ${folio.room_number || 'Direct'}`}
           </h3>
           <span class="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-indigo-400 border border-slate-700">${folio.folio_number}</span>
-          <span class="px-2 py-0.5 text-xs font-bold rounded uppercase ${folio.status === 'settled' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">${folio.status}</span>
+          <span class="px-2 py-0.5 text-xs font-bold rounded uppercase ${statusClass}">${folio.status}</span>
         </div>
         <p class="text-xs text-slate-400 mt-1">
           Guest: <span class="text-white">${folio.guest_name || folio.group_name || 'Valued Guest'}</span> | 
           ${folio.guest_phone ? `Phone: <span class="text-white">${folio.guest_phone}</span> | ` : ''}
           ${folio.guest_gstin ? `GSTIN: <span class="text-white font-mono">${folio.guest_gstin}</span> | ` : ''}
           Stay: <span class="text-white font-mono">${folio.stay_number || 'Master'}</span>
+          ${folio.booking_reference ? ` | Booking: <span class="text-white font-mono">${folio.booking_reference}</span>` : ''}
+        </p>
+        <p class="text-xs text-slate-500 mt-1">
+          ${folio.check_in_time ? `Check-in: <span class="text-slate-300">${String(folio.check_in_time).slice(0, 16)}</span> | ` : ''}
+          ${folio.actual_check_out_time
+            ? `Checked out: <span class="text-slate-300">${String(folio.actual_check_out_time).slice(0, 16)}</span>`
+            : (folio.expected_check_out ? `Expected check-out: <span class="text-slate-300">${folio.expected_check_out}</span>` : '')}
         </p>
       </div>
 
-      <div class="flex flex-wrap gap-2">
-        <button onclick="openAddChargeModal('${folio.id}')" class="btn-secondary text-xs">
-          ➕ Post Charge
-        </button>
-        <button onclick="openAddPaymentModal('${folio.id}')" class="btn-primary text-xs">
-          💵 Record Payment
-        </button>
+      <div class="flex flex-wrap items-center gap-2">
+        ${isClosed
+          ? `<span class="text-[11px] text-slate-400 border border-slate-700 rounded-lg px-3 py-1.5">Folio closed — reprint from the invoice PDF</span>`
+          : `<button onclick="openAddChargeModal('${folio.id}')" class="btn-secondary text-xs">
+               ➕ Post Charge
+             </button>
+             <button onclick="openAddPaymentModal('${folio.id}')" class="btn-primary text-xs">
+               💵 Record Payment
+             </button>`}
         <button onclick="generateTaxInvoice('${folio.id}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-sm">
-          🖨️ GST Tax Invoice
+          🖨️ ${invoice ? 'View GST Invoice' : 'GST Tax Invoice'}
         </button>
+        ${invoice ? `<button onclick="downloadAuthorizedFile('/folios/${folio.id}/invoice/pdf', '${invoice.invoice_number}.pdf')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded-lg text-xs font-bold border border-slate-700 transition">
+          ⬇️ Invoice PDF
+        </button>` : ''}
       </div>
     </div>
 
@@ -2245,6 +2328,23 @@ function renderFolioDetails(folio, entries, payments) {
       </div>
     </div>
 
+    <!-- Refunds & invoice -->
+    <div class="mt-4 grid gap-3 md:grid-cols-2">
+      <div class="rounded-xl border border-slate-800 bg-slate-800/30 p-3">
+        <h4 class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Final GST Invoice</h4>
+        ${invoice
+          ? `<p class="text-xs text-white font-mono font-bold">${invoice.invoice_number}</p>
+             <p class="text-[11px] text-slate-400 mt-0.5">Issued ${invoice.invoice_date || ''} · Total ₹${Number(invoice.grand_total || 0).toLocaleString()}</p>`
+          : `<p class="text-[11px] text-slate-400">No GST invoice issued yet for this folio.</p>`}
+      </div>
+      <div class="rounded-xl border border-slate-800 bg-slate-800/30 p-3">
+        <h4 class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Refunds</h4>
+        ${refunds.length
+          ? refunds.map(r => `<p class="text-[11px] text-slate-300"><span class="font-mono text-rose-300">₹${Number(r.amount || 0).toLocaleString()}</span> · ${r.receipt_number || ''} · ${r.reason || r.refund_method || ''}</p>`).join('')
+          : `<p class="text-[11px] text-slate-400">No refunds recorded.</p>`}
+      </div>
+    </div>
+
     <!-- Summary Box -->
     <div class="mt-6 p-4 bg-slate-800/50 rounded-xl border border-slate-700/80 flex flex-wrap justify-between items-center gap-4">
       <div class="flex space-x-6 text-xs">
@@ -2275,6 +2375,8 @@ async function generateTaxInvoice(folioId) {
       alert(`Invoice ${res.invoice.invoice_number} already exists for this folio. Showing the issued invoice.`);
     }
     showInvoiceDocument(res.invoice);
+    // Reflect the issued invoice number and PDF actions in the folio view.
+    loadFoliosData();
   } catch (err) {
     alert(err.message);
   }
@@ -3060,6 +3162,7 @@ async function loadSettingsData() {
     if (typeof loadSystemHealth === 'function') await loadSystemHealth();
     if (typeof loadStaffUsers === 'function') await loadStaffUsers();
     if (typeof loadAboutApp === 'function') await loadAboutApp();
+    if (typeof loadWebsiteIntegration === 'function') await loadWebsiteIntegration();
   } catch (err) {
     console.error('Error loading settings:', err);
   }
@@ -4089,4 +4192,196 @@ function filterInHouseTable() {
   rows.forEach(r => {
     r.style.display = r.textContent.toLowerCase().includes(query) ? '' : 'none';
   });
+}
+
+// ---------------------------------------------------------------------------
+// Nexuzy Booking website integration (Settings → Integrations)
+// The PMS makes every outbound call itself; the secret is shown only once.
+// ---------------------------------------------------------------------------
+
+async function loadWebsiteIntegration() {
+  const badge = document.getElementById('website-status-badge');
+  if (!badge) return;
+  try {
+    const data = await api('/website');
+    const integration = data.integration || {};
+    const urlInput = document.getElementById('website-base-url');
+    if (urlInput) urlInput.value = integration.base_url || '';
+    const enabled = document.getElementById('website-enabled');
+    if (enabled) enabled.checked = Boolean(integration.enabled);
+    const availability = document.getElementById('website-availability');
+    if (availability) availability.checked = Boolean(integration.availability_enabled);
+    const reservations = document.getElementById('website-reservations');
+    if (reservations) reservations.checked = Boolean(integration.reservation_enabled);
+    const payments = document.getElementById('website-payments');
+    if (payments) payments.checked = Boolean(integration.payment_enabled);
+    const interval = document.getElementById('website-sync-interval');
+    if (interval) interval.value = integration.sync_interval || 10;
+    const days = document.getElementById('website-availability-days');
+    if (days) days.value = integration.availability_days || 90;
+
+    const connected = Boolean(integration.connected);
+    badge.textContent = integration.enabled
+      ? (integration.last_error ? 'Enabled · last sync failed' : 'Enabled')
+      : (connected ? 'Credentials saved · disabled' : 'Not connected');
+    badge.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold border ' + (
+      integration.enabled && !integration.last_error
+        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+        : (integration.last_error ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-slate-700 bg-slate-800 text-slate-300')
+    );
+
+    const keyEl = document.getElementById('website-key-id');
+    if (keyEl) keyEl.textContent = integration.key_id ? integration.key_id : 'No credentials generated yet';
+    const hintEl = document.getElementById('website-secret-hint');
+    if (hintEl) hintEl.textContent = integration.secret_hint || '';
+    const pendingEl = document.getElementById('website-pending');
+    if (pendingEl) pendingEl.textContent = String(integration.pending_bookings || 0);
+    const failedEl = document.getElementById('website-failed');
+    if (failedEl) failedEl.textContent = String(integration.failed_events || 0);
+    const lastEl = document.getElementById('website-last-success');
+    if (lastEl) lastEl.textContent = integration.last_success_at || 'Never';
+    const errorEl = document.getElementById('website-last-error');
+    if (errorEl) errorEl.textContent = integration.last_error || '';
+
+    const generateBtn = document.getElementById('website-generate-btn');
+    if (generateBtn) generateBtn.textContent = connected ? '🔑 Regenerate secret' : '🔑 Generate integration secret';
+    const revokeBtn = document.getElementById('website-revoke-btn');
+    if (revokeBtn) revokeBtn.style.display = connected ? '' : 'none';
+
+    const tbody = document.getElementById('website-sync-log');
+    if (tbody) {
+      const logs = data.logs || [];
+      if (!logs.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="px-3 py-4 text-center text-slate-500">No synchronisation activity yet.</td></tr>';
+      } else {
+        tbody.innerHTML = logs.slice(0, 20).map(function (row) {
+          const tone = row.status === 'ok'
+            ? 'text-emerald-300'
+            : (row.status === 'failed' ? 'text-rose-300' : 'text-amber-300');
+          return '<tr class="border-b border-slate-800/60">'
+            + '<td class="px-3 py-2 text-slate-400">' + (row.created_at || '') + '</td>'
+            + '<td class="px-3 py-2 text-slate-300">' + (row.direction || '') + '</td>'
+            + '<td class="px-3 py-2 font-mono text-[11px] text-slate-300">' + (row.event_type || '') + '</td>'
+            + '<td class="px-3 py-2 ' + tone + ' font-semibold">' + (row.status || '') + '</td>'
+            + '<td class="px-3 py-2 text-slate-500">' + (row.detail || '') + '</td>'
+            + '</tr>';
+        }).join('');
+      }
+    }
+  } catch (err) {
+    badge.textContent = 'Unavailable';
+    badge.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold border border-rose-500/40 bg-rose-500/10 text-rose-300';
+  }
+}
+
+async function handleSaveWebsiteIntegration(e) {
+  if (e) e.preventDefault();
+  try {
+    const res = await api('/website', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        base_url: (document.getElementById('website-base-url') || {}).value || '',
+        is_enabled: Boolean((document.getElementById('website-enabled') || {}).checked),
+        availability_enabled: Boolean((document.getElementById('website-availability') || {}).checked),
+        reservation_enabled: Boolean((document.getElementById('website-reservations') || {}).checked),
+        payment_enabled: Boolean((document.getElementById('website-payments') || {}).checked),
+        sync_interval: Number((document.getElementById('website-sync-interval') || {}).value || 10),
+        availability_days: Number((document.getElementById('website-availability-days') || {}).value || 90)
+      })
+    });
+    alert(res.success ? 'Website integration settings saved.' : 'Could not save the settings.');
+    await loadWebsiteIntegration();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function connectWebsiteWithApiKey() {
+  const baseUrl = ((document.getElementById('website-base-url') || {}).value || '').trim();
+  const keyId = ((document.getElementById('website-key-input') || {}).value || '').trim();
+  const secret = ((document.getElementById('website-secret-input') || {}).value || '').trim();
+  if (!baseUrl || !keyId || !secret) {
+    alert('Enter the website URL, API key and API secret from Nexuzy Booking first.');
+    return;
+  }
+  try {
+    const res = await api('/website/connect', {
+      method: 'POST',
+      body: JSON.stringify({ base_url: baseUrl, key_id: keyId, secret })
+    });
+    if (!res.success) {
+      alert(res.error || 'The website did not accept these credentials.');
+    } else {
+      const secretInput = document.getElementById('website-secret-input');
+      if (secretInput) secretInput.value = '';
+      alert('Connected. This hotel\'s details, room rates and availability are being pulled into the website now.');
+    }
+    await loadWebsiteIntegration();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function generateWebsiteSecret() {
+  const connected = document.getElementById('website-key-id') && document.getElementById('website-key-id').textContent.indexOf('nxb_') === 0;
+  if (connected && !confirm('Regenerate the secret? The website will stop syncing until you paste the new secret into Nexuzy Booking.')) return;
+  try {
+    const res = await api('/website/generate', {
+      method: 'POST',
+      body: JSON.stringify({ rotate: Boolean(connected) })
+    });
+    const credentials = res.credentials || {};
+    const panel = document.getElementById('website-secret-panel');
+    const value = document.getElementById('website-secret-value');
+    if (panel && value) {
+      value.value = credentials.secret || '';
+      const keyLabel = document.getElementById('website-secret-key');
+      if (keyLabel) keyLabel.textContent = credentials.key_id || '';
+      panel.classList.remove('hidden');
+    }
+    await loadWebsiteIntegration();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function copyWebsiteSecret() {
+  const value = document.getElementById('website-secret-value');
+  if (!value) return;
+  value.select();
+  if (navigator.clipboard) navigator.clipboard.writeText(value.value);
+  alert('Secret copied. Paste it into Nexuzy Booking → Settings → Nexuzy PMS.');
+}
+
+async function testWebsiteConnection() {
+  try {
+    const res = await api('/website/test', { method: 'POST' });
+    alert(res.success
+      ? 'Connection verified. The website accepted the signed handshake.'
+      : ('Connection failed: ' + (res.error || 'unknown error')));
+    await loadWebsiteIntegration();
+  } catch (err) {
+    alert('Connection failed: ' + err.message);
+  }
+}
+
+async function syncWebsiteNow() {
+  try {
+    const res = await api('/website/sync', { method: 'POST', body: JSON.stringify({ scope: 'all' }) });
+    alert(res.success ? 'Hotel profile, room categories and availability published.' : 'Sync finished with errors — see the log below.');
+    await loadWebsiteIntegration();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function revokeWebsiteIntegration() {
+  if (!confirm('Revoke the website connection? The PMS stops syncing. Bookings stay in both systems.')) return;
+  try {
+    const res = await api('/website/revoke', { method: 'POST' });
+    alert(res.message || 'Connection revoked.');
+    await loadWebsiteIntegration();
+  } catch (err) {
+    alert(err.message);
+  }
 }

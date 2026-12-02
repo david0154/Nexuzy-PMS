@@ -1,0 +1,3 @@
+# Storage is private: logs, backups, sessions, caches and exported files.
+# Nothing in this folder may ever be served to a browser.
+Require all denied

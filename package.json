@@ -1,6 +1,6 @@
 {
   "name": "nexuzy-pms",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Nexuzy PMS - Open-source Property, Restaurant, Bar, POS & Operations Management System",
   "main": "server/index.js",
   "scripts": {
@@ -11,11 +11,12 @@
     "build:installer": "node installer/build-installer.js",
     "build:installers": "node installer/build-installer.js && node installer/build-cross-platform.js",
     "migrate": "node server/db/migrate.js",
-    "test": "node test/run-tests.js && node test/financial-tests.js && node test/management-tests.js && node test/security-tests.js && node test/allocation-tests.js && node test/feature-tests.js && node test/role-access-tests.js && node test/lan-manager-tests.js && node test/dns-server-tests.js",
+    "test": "node test/run-tests.js && node test/financial-tests.js && node test/management-tests.js && node test/security-tests.js && node test/allocation-tests.js && node test/feature-tests.js && node test/role-access-tests.js && node test/lan-manager-tests.js && node test/dns-server-tests.js && node test/website-integration-tests.js",
     "test:features": "node test/feature-tests.js",
     "test:roles": "node test/role-access-tests.js",
     "test:lan": "node test/lan-manager-tests.js",
     "test:dns": "node test/dns-server-tests.js",
+    "test:website": "node test/website-integration-tests.js",
     "test:legacy": "node test/run-tests.js",
     "test:financial": "node test/financial-tests.js",
     "test:security": "node test/security-tests.js",

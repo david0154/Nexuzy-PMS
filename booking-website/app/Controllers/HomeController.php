@@ -1,0 +1,68 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Core\App;
+use App\Core\DB;
+use App\Core\Request;
+use App\Core\Response;
+use App\Core\Settings;
+use App\Services\AvailabilityService;
+use App\Services\PricingService;
+
+final class HomeController extends Controller
+{
+    public function index(Request $request): Response
+    {
+        $checkIn = $this->validDate((string) $request->query('check_in', '')) ?: (new \DateTimeImmutable('+1 day', App::timezone()))->format('Y-m-d');
+        $checkOut = $this->validDate((string) $request->query('check_out', '')) ?: (new \DateTimeImmutable('+3 days', App::timezone()))->format('Y-m-d');
+        if ($checkOut <= $checkIn) {
+            $checkOut = (new \DateTimeImmutable($checkIn))->modify('+2 days')->format('Y-m-d');
+        }
+
+        $roomTypes = DB::fetchAll(
+            'SELECT * FROM room_types WHERE is_active = 1 ORDER BY is_featured DESC, sort_order ASC, base_rate ASC LIMIT 6'
+        );
+        $rooms = [];
+        foreach ($roomTypes as $roomType) {
+            $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
+            $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
+            $roomType['from_price'] = PricingService::fromPrice($roomType);
+            $roomType['availability'] = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
+            $roomType['accent'] = AvailabilityService::accent((int) $roomType['id']);
+            $rooms[] = $roomType;
+        }
+
+        $gallery = DB::fetchAll('SELECT * FROM galleries WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 6');
+        $amenities = DB::fetchAll('SELECT * FROM amenities WHERE is_active = 1 ORDER BY sort_order ASC, id ASC');
+        $testimonials = DB::fetchAll('SELECT * FROM testimonials WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 6');
+        $faqs = DB::fetchAll('SELECT * FROM faqs WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 5');
+        $restaurantPage = DB::fetch('SELECT * FROM pages WHERE slug = ? AND is_published = 1', ['restaurant']);
+
+        return $this->view('home/index', [
+            'title' => (string) (Settings::get('seo_title', '') ?: (App::hotel()['name'] . ' — Book direct')),
+            'metaDescription' => (string) (Settings::get('seo_description', '') ?: (App::hotel()['tagline'] ?? '')),
+            'canonical' => url('/'),
+            'checkIn' => $checkIn,
+            'checkOut' => $checkOut,
+            'rooms' => $rooms,
+            'gallery' => $gallery,
+            'amenities' => $amenities,
+            'testimonials' => $testimonials,
+            'faqs' => $faqs,
+            'restaurant' => $restaurantPage,
+            'pmsOnline' => AvailabilityService::pmsOnline(),
+            'bodyClass' => 'page-home',
+        ]);
+    }
+
+    private function validDate(string $value): ?string
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) && strtotime($value)) {
+            return $value;
+        }
+        return null;
+    }
+}

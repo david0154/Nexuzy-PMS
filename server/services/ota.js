@@ -11,6 +11,7 @@ const { round2 } = require('./billing');
 
 const BOOKING_SOURCES = [
   { value: 'direct', label: 'Direct Booking' },
+  { value: 'website', label: 'Hotel Website (Nexuzy Booking)' },
   { value: 'makemytrip', label: 'MakeMyTrip' },
   { value: 'goibibo', label: 'Goibibo' },
   { value: 'booking_com', label: 'Booking.com' },
@@ -25,6 +26,11 @@ const BOOKING_SOURCE_VALUES = BOOKING_SOURCES.map(s => s.value);
 const SOURCE_ALIASES = {
   direct_booking: 'direct',
   direct: 'direct',
+  website_booking: 'website',
+  booking_website: 'website',
+  hotel_website: 'website',
+  nexuzy_booking: 'website',
+  online: 'website',
   mmt: 'makemytrip',
   make_my_trip: 'makemytrip',
   goibibo: 'goibibo',
@@ -75,8 +81,11 @@ function normalizeBookingSource(raw) {
   return 'direct';
 }
 
+// The hotel's own Nexuzy Booking website is a direct channel, not an OTA: it
+// never has OTA commission, prepayment or settlement fields.
 function isOtaSource(source) {
-  return normalizeBookingSource(source) !== 'direct';
+  const normalized = normalizeBookingSource(source);
+  return normalized !== 'direct' && normalized !== 'website';
 }
 
 function sourceLabel(source) {
@@ -318,7 +327,7 @@ function decorateOta(reservation) {
       ? LABELS.hotel_collection_status[reservation.hotel_collection_status] : null,
     settlement_status_label: reservation.settlement_status
       ? LABELS.settlement_status[reservation.settlement_status] : null,
-    is_ota: source !== 'direct'
+    is_ota: isOtaSource(source),
   };
 }
 

@@ -1,0 +1,387 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers\Admin;
+
+use App\Controllers\Controller;
+use App\Core\App;
+use App\Core\Auth;
+use App\Core\Crypto;
+use App\Core\DB;
+use App\Core\Logger;
+use App\Core\Request;
+use App\Core\Response;
+use App\Core\Session;
+use App\Core\Settings;
+use App\Services\GoogleService;
+use App\Services\MailService;
+use App\Services\PmsService;
+use App\Services\UploadService;
+
+final class SettingController extends Controller
+{
+    public function index(Request $request): Response
+    {
+        return $this->adminView('admin/settings/index', [
+            'title' => 'Settings — ' . App::hotel()['name'],
+            'metaDescription' => '',
+            'hotel' => App::hotel(),
+            'settings' => Settings::all(),
+            'pms' => PmsService::connectionStatus(),
+            'connection' => PmsService::connection(),
+            'connections' => PmsService::connections(),
+            'apiBaseUrl' => App::baseUrl(),
+            'detectedBaseUrl' => App::detectedBaseUrl(),
+            'policyPages' => self::policyPages(),
+            'active' => 'settings',
+        ]);
+    }
+
+    /**
+     * The legal pages edited from the Policies tab. They are stored as CMS
+     * pages so the public footer, checkout and PDFs share one source.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private static function policyPages(): array
+    {
+        $slugs = ['privacy', 'terms', 'refund', 'cancellation', 'cookie', 'payment-policy'];
+        $pages = [];
+        foreach ($slugs as $slug) {
+            $row = DB::fetch('SELECT * FROM pages WHERE slug = ?', [$slug]);
+            if ($row) {
+                $pages[$slug] = $row;
+            }
+        }
+        return $pages;
+    }
+
+    public function hotel(Request $request): Response
+    {
+        $data = [
+            'name' => mb_substr(trim((string) $request->input('name', '')), 0, 160),
+            'legal_name' => mb_substr(trim((string) $request->input('legal_name', '')), 0, 200) ?: null,
+            'tagline' => mb_substr(trim((string) $request->input('tagline', '')), 0, 240) ?: null,
+            'description' => (string) $request->input('description', ''),
+            'address_line1' => mb_substr(trim((string) $request->input('address_line1', '')), 0, 200) ?: null,
+            'address_line2' => mb_substr(trim((string) $request->input('address_line2', '')), 0, 200) ?: null,
+            'city' => mb_substr(trim((string) $request->input('city', '')), 0, 120) ?: null,
+            'state' => mb_substr(trim((string) $request->input('state', '')), 0, 120) ?: null,
+            'pincode' => mb_substr(trim((string) $request->input('pincode', '')), 0, 20) ?: null,
+            'country' => mb_substr(trim((string) $request->input('country', 'India')), 0, 80),
+            'phone' => mb_substr(trim((string) $request->input('phone', '')), 0, 40) ?: null,
+            'alternate_phone' => mb_substr(trim((string) $request->input('alternate_phone', '')), 0, 40) ?: null,
+            'email' => mb_substr(trim((string) $request->input('email', '')), 0, 160) ?: null,
+            'website' => mb_substr(trim((string) $request->input('website', '')), 0, 255) ?: null,
+            'gstin' => mb_substr(strtoupper(trim((string) $request->input('gstin', ''))), 0, 20) ?: null,
+            'checkin_time' => (string) $request->input('checkin_time', '14:00'),
+            'checkout_time' => (string) $request->input('checkout_time', '11:00'),
+            'whatsapp_number' => mb_substr(trim((string) $request->input('whatsapp_number', '')), 0, 40) ?: null,
+            'facebook_url' => mb_substr(trim((string) $request->input('facebook_url', '')), 0, 255) ?: null,
+            'instagram_url' => mb_substr(trim((string) $request->input('instagram_url', '')), 0, 255) ?: null,
+            'twitter_url' => mb_substr(trim((string) $request->input('twitter_url', '')), 0, 255) ?: null,
+            'map_embed' => (string) $request->input('map_embed', '') ?: null,
+            'latitude' => $request->input('latitude') !== '' ? (float) $request->input('latitude') : null,
+            'longitude' => $request->input('longitude') !== '' ? (float) $request->input('longitude') : null,
+            'updated_at' => gmdate('Y-m-d H:i:s'),
+        ];
+        if ($data['name'] === '') {
+            Session::flash('error', 'The hotel name is required.');
+            return Response::redirect('/admin/settings');
+        }
+
+        $hotel = App::hotel();
+        DB::update('hotels', $data, 'id = ?', [(int) $hotel['id']]);
+        Settings::setMany([
+            'hotel_name' => $data['name'],
+            'hotel_email' => (string) $data['email'],
+            'hotel_phone' => (string) $data['phone'],
+            'hotel_address' => trim(implode(', ', array_filter([$data['address_line1'], $data['address_line2'], $data['city'], $data['state'], $data['pincode']]))),
+            'admin_notification_email' => (string) $request->input('admin_notification_email', $data['email']),
+            'maintenance_mode' => $request->boolean('maintenance_mode') ? '1' : '0',
+        ]);
+        App::forgetHotel();
+        Logger::activity('settings.hotel', 'settings');
+        Session::flash('success', 'Hotel information saved.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function branding(Request $request): Response
+    {
+        $hotel = App::hotel();
+        $data = ['updated_at' => gmdate('Y-m-d H:i:s')];
+
+        foreach (['logo' => 'logo_path', 'favicon' => 'favicon_path', 'hero_image' => 'hero_image'] as $field => $column) {
+            $file = $request->file($field);
+            if ($file) {
+                $upload = UploadService::image($file, 'branding');
+                if ($upload['ok']) {
+                    if (!empty($hotel[$column])) {
+                        UploadService::delete((string) $hotel[$column]);
+                    }
+                    $data[$column] = $upload['path'];
+                } else {
+                    Session::flash('error', ucfirst($field) . ': ' . $upload['error']);
+                }
+            }
+        }
+
+        if (count($data) > 1) {
+            DB::update('hotels', $data, 'id = ?', [(int) $hotel['id']]);
+            App::forgetHotel();
+        }
+        Settings::setMany(['theme_style' => (string) $request->input('theme_style', 'classic')]);
+        Logger::activity('settings.branding', 'settings');
+        Session::flash('success', 'Branding updated.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function booking(Request $request): Response
+    {
+        $advanceType = (string) $request->input('advance_type', 'percent') === 'fixed' ? 'fixed' : 'percent';
+        $expiry = (int) $request->input('pending_expiry_hours', 72);
+        $allowed = [24, 48, 72, 96];
+        $custom = (int) $request->input('pending_expiry_custom', 0);
+        if (!in_array($expiry, $allowed, true)) {
+            $expiry = $custom >= 1 && $custom <= 720 ? $custom : 72;
+        }
+
+        Settings::setMany([
+            'advance_type' => $advanceType,
+            'advance_value' => (string) max(0, (float) $request->input('advance_value', 30)),
+            'pending_expiry_hours' => (string) $expiry,
+            'hold_enabled' => $request->boolean('hold_enabled') ? '1' : '0',
+            'hold_minutes' => (string) max(15, (int) $request->input('hold_minutes', 240)),
+            'guest_cancel_enabled' => $request->boolean('guest_cancel_enabled') ? '1' : '0',
+            'balance_payment_mode' => in_array($request->input('balance_payment_mode'), ['at_hotel', 'online', 'both'], true) ? (string) $request->input('balance_payment_mode') : 'at_hotel',
+            'round_total' => $request->boolean('round_total') ? '1' : '0',
+            'checkin_instructions' => (string) $request->input('checkin_instructions', ''),
+            'cancellation_policy_summary' => (string) $request->input('cancellation_policy_summary', ''),
+        ]);
+        Logger::activity('settings.booking', 'settings', null, ['expiry_hours' => $expiry]);
+        Session::flash('success', 'Booking rules saved.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function payments(Request $request): Response
+    {
+        Settings::setMany([
+            'razorpay_enabled' => $request->boolean('razorpay_enabled') ? '1' : '0',
+            'razorpay_mode' => (string) $request->input('razorpay_mode', 'test') === 'live' ? 'live' : 'test',
+            'razorpay_key_id' => trim((string) $request->input('razorpay_key_id', '')),
+            'currency_code' => strtoupper(substr(trim((string) $request->input('currency_code', 'INR')), 0, 3)),
+            'currency_symbol' => mb_substr(trim((string) $request->input('currency_symbol', '₹')), 0, 6),
+        ]);
+
+        $secret = trim((string) $request->input('razorpay_key_secret', ''));
+        if ($secret !== '') {
+            if (strlen($secret) < 8) {
+                Session::flash('error', 'The Razorpay key secret looks too short.');
+                return Response::redirect('/admin/settings');
+            }
+            Settings::set('razorpay_key_secret', Crypto::encrypt($secret));
+        }
+        $webhook = trim((string) $request->input('razorpay_webhook_secret', ''));
+        if ($webhook !== '') {
+            Settings::set('razorpay_webhook_secret', Crypto::encrypt($webhook));
+        }
+        Logger::activity('settings.payments', 'settings');
+        Session::flash('success', 'Payment settings saved.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function razorpay(Request $request): Response
+    {
+        return $this->payments($request);
+    }
+
+    public function smtp(Request $request): Response
+    {
+        $secure = (string) $request->input('smtp_secure', 'tls');
+        if (!in_array($secure, ['tls', 'ssl', 'none'], true)) {
+            $secure = 'tls';
+        }
+        Settings::setMany([
+            'smtp_host' => trim((string) $request->input('smtp_host', '')),
+            'smtp_port' => (string) max(1, (int) $request->input('smtp_port', 587)),
+            'smtp_secure' => $secure,
+            'smtp_username' => trim((string) $request->input('smtp_username', '')),
+            'smtp_from_email' => trim((string) $request->input('smtp_from_email', '')),
+            'smtp_from_name' => mb_substr(trim((string) $request->input('smtp_from_name', App::hotel()['name'])), 0, 120),
+        ]);
+        $password = (string) $request->input('smtp_password', '');
+        if ($password !== '') {
+            Settings::set('smtp_password', Crypto::encrypt($password));
+        }
+        Logger::activity('settings.smtp', 'settings');
+        Session::flash('success', 'Email settings saved.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function testEmail(Request $request): Response
+    {
+        $to = trim((string) $request->input('test_email', Auth::user()['email'] ?? ''));
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+            Session::flash('error', 'Enter a valid email address for the test.');
+            return Response::redirect('/admin/settings');
+        }
+        $result = MailService::sendNow('test_email', $to, [], true);
+        Session::flash($result['ok'] ? 'success' : 'error', $result['ok'] ? 'Test email sent to ' . $to . '.' : 'Test failed: ' . $result['error']);
+        return Response::redirect('/admin/settings');
+    }
+
+    public function google(Request $request): Response
+    {
+        Settings::setMany([
+            'google_login_enabled' => $request->boolean('google_login_enabled') ? '1' : '0',
+            'google_client_id' => trim((string) $request->input('google_client_id', '')),
+            'google_redirect_uri' => trim((string) $request->input('google_redirect_uri', '')),
+        ]);
+        $secret = trim((string) $request->input('google_client_secret', ''));
+        if ($secret !== '') {
+            Settings::set('google_client_secret', Crypto::encrypt($secret));
+        }
+        Logger::activity('settings.google', 'settings');
+        Session::flash('success', 'Google sign-in settings saved.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function testGoogle(Request $request): Response
+    {
+        $result = GoogleService::testCredentials();
+        Session::flash($result['ok'] ? 'success' : 'error', $result['ok'] ? 'Google credentials are valid. Add this redirect URL: ' . GoogleService::redirectUri() : 'Google test failed: ' . ($result['error'] ?? 'unknown error'));
+        return Response::redirect('/admin/settings');
+    }
+
+    public function seo(Request $request): Response
+    {
+        Settings::setMany([
+            'seo_title' => mb_substr(trim((string) $request->input('seo_title', '')), 0, 190),
+            'seo_description' => mb_substr(trim((string) $request->input('seo_description', '')), 0, 400),
+            'google_analytics_id' => mb_substr(trim((string) $request->input('google_analytics_id', '')), 0, 40),
+            'search_console_verification' => mb_substr(trim((string) $request->input('search_console_verification', '')), 0, 120),
+            'og_image' => trim((string) $request->input('og_image', '')),
+        ]);
+        Logger::activity('settings.seo', 'settings');
+        Session::flash('success', 'SEO settings saved.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function appearance(Request $request): Response
+    {
+        Settings::setMany([
+            'theme_default' => in_array($request->input('theme_default'), ['light', 'dark', 'system'], true) ? (string) $request->input('theme_default') : 'light',
+            'show_testimonials' => $request->boolean('show_testimonials') ? '1' : '0',
+            'show_restaurant' => $request->boolean('show_restaurant') ? '1' : '0',
+            'show_gallery' => $request->boolean('show_gallery') ? '1' : '0',
+        ]);
+        Session::flash('success', 'Appearance saved.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function policies(Request $request): Response
+    {
+        Settings::setMany([
+            'cancellation_policy_summary' => (string) $request->input('cancellation_policy_summary', ''),
+            'checkin_instructions' => (string) $request->input('checkin_instructions', ''),
+            'refund_policy_summary' => (string) $request->input('refund_policy_summary', ''),
+        ]);
+
+        // Long-form legal pages are edited here too, so an administrator never
+        // has to hunt through the CMS to change the privacy or refund policy.
+        $labels = [
+            'privacy' => 'Privacy Policy',
+            'terms' => 'Terms and Conditions',
+            'refund' => 'Refund Policy',
+            'cancellation' => 'Cancellation Policy',
+            'cookie' => 'Cookie Policy',
+            'payment-policy' => 'Payment Policy',
+        ];
+        foreach ($labels as $slug => $label) {
+            $content = $request->input('policy_' . str_replace('-', '_', $slug));
+            if ($content === null) {
+                continue;
+            }
+            $content = trim((string) $content);
+            $existing = DB::fetch('SELECT id FROM pages WHERE slug = ?', [$slug]);
+            $payload = [
+                'title' => $label,
+                'content' => $content,
+                'is_published' => $content !== '' ? 1 : 0,
+                'updated_at' => gmdate('Y-m-d H:i:s'),
+            ];
+            if ($existing) {
+                DB::update('pages', $payload, 'id = ?', [(int) $existing['id']]);
+            } else {
+                DB::insert('pages', array_merge($payload, [
+                    'slug' => $slug,
+                    'created_at' => gmdate('Y-m-d H:i:s'),
+                ]));
+            }
+        }
+
+        Logger::activity('settings.policies', 'settings');
+        Session::flash('success', 'Policies saved. They appear in the website footer and on booking documents.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function pms(Request $request): Response
+    {
+        $connection = PmsService::connection();
+        if (!$connection) {
+            Session::flash('error', 'Generate the integration credentials first.');
+            return Response::redirect('/admin/settings');
+        }
+        $interval = max(5, min(60, (int) $request->input('sync_interval', 10)));
+        $days = max(14, min(365, (int) $request->input('availability_days', 90)));
+        $settings = json_decode((string) $connection['settings'], true) ?: [];
+        $settings['sync_interval'] = $interval;
+        $settings['availability_days'] = $days;
+        $settings['availability_enabled'] = $request->boolean('availability_enabled');
+        $settings['reservation_enabled'] = $request->boolean('reservation_enabled');
+        $settings['payment_enabled'] = $request->boolean('payment_enabled');
+
+        DB::run('UPDATE pms_connections SET settings = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [
+            json_encode($settings), (int) $connection['id'],
+        ]);
+        Settings::setMany([
+            'pms_sync_interval' => (string) $interval,
+            'pms_availability_days' => (string) $days,
+        ]);
+        Logger::activity('settings.pms', 'settings', null, $settings);
+        Session::flash('success', 'Integration settings saved.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function generatePmsCredentials(Request $request): Response
+    {
+        // Each generated key is its own hotel/PMS connection. A hotel group can
+        // add as many as it needs, and every room category is linked to one.
+        $credentials = PmsService::createConnection(
+            (string) $request->input('label', ''),
+            (string) $request->input('hotel_name', ''),
+            (string) $request->input('hotel_email', '')
+        );
+        Session::put('pms_new_secret', $credentials);
+        Session::put('pms_secret_shown_at', time());
+        Logger::activity('settings.pms.generate', 'pms_connection', (int) $credentials['id'], ['key_id' => $credentials['key_id']]);
+        Session::flash('success', 'New API created. Copy the website URL, API key and secret into Nexuzy PMS → Settings → API & Integrations.');
+        return Response::redirect('/admin/settings');
+    }
+
+    public function revokePms(Request $request): Response
+    {
+        $id = (int) $request->input('connection_id', 0);
+        if ($id > 0) {
+            PmsService::revokeConnection($id);
+            DB::run("UPDATE sync_events SET status = 'cancelled' WHERE status = 'pending' AND connection_id = ?", [$id]);
+        } else {
+            PmsService::revokeConnection();
+            DB::run("UPDATE sync_events SET status = 'cancelled' WHERE status = 'pending'");
+        }
+        Logger::activity('settings.pms.revoke', 'pms_connection', $id > 0 ? $id : null);
+        Session::flash('success', 'The API connection has been revoked. The website keeps its bookings and stops syncing with that hotel.');
+        return Response::redirect('/admin/settings');
+    }
+}

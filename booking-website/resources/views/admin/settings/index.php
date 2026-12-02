@@ -1,0 +1,664 @@
+<?php
+/**
+ * Hotel settings. Each module posts to its own controller action so a mistake in
+ * one section never discards unsaved work in another.
+ *
+ * @var array<string, mixed> $hotel
+ * @var array<string, mixed> $settings
+ * @var array<string, mixed> $pms
+ * @var array<string, mixed>|null $connection
+ * @var string $csrf
+ * @var bool $isAdmin
+ */
+$newSecret = \App\Core\Session::get('pms_new_secret');
+$shownAt = (int) \App\Core\Session::get('pms_secret_shown_at', 0);
+if ($newSecret && (time() - $shownAt) > 900) {
+    $newSecret = null;
+}
+$val = static fn (string $key, $default = '') => $settings[$key] ?? $default;
+$pmsSettings = $connection ? (json_decode((string) $connection['settings'], true) ?: []) : [];
+$cronToken = (string) ($settings['cron_token'] ?? '');
+?>
+<div class="tabs">
+    <a href="#hotel">Hotel</a>
+    <a href="#branding">Branding</a>
+    <a href="#booking">Booking rules</a>
+    <a href="#payments">Payments</a>
+    <a href="#email">Email</a>
+    <a href="#google">Google login</a>
+    <a href="#api">API &amp; integrations</a>
+    <a href="#pms">Nexuzy PMS</a>
+    <a href="#seo">SEO</a>
+    <a href="#policies">Policies</a>
+</div>
+
+<!-- ------------------------------------------------------------- hotel -->
+<div class="a-card" id="hotel">
+    <div class="a-card__head"><h2>Hotel information</h2><span class="badge badge--outline">Shown across the website and on every PDF</span></div>
+    <form method="post" action="<?= e(url('admin/settings/hotel')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <div class="form-grid">
+                <div class="field">
+                    <label for="name">Hotel name</label>
+                    <input type="text" id="name" name="name" value="<?= e($hotel['name']) ?>" required maxlength="160">
+                </div>
+                <div class="field">
+                    <label for="legal_name">Legal entity name</label>
+                    <input type="text" id="legal_name" name="legal_name" value="<?= e((string) $hotel['legal_name']) ?>" maxlength="200">
+                </div>
+                <div class="field field--full">
+                    <label for="tagline">Tagline</label>
+                    <input type="text" id="tagline" name="tagline" value="<?= e((string) $hotel['tagline']) ?>" maxlength="240" placeholder="A quiet stay in the heart of the city">
+                </div>
+                <div class="field field--full">
+                    <label for="description">Description</label>
+                    <textarea id="description" name="description" rows="5"><?= e((string) $hotel['description']) ?></textarea>
+                </div>
+                <div class="field">
+                    <label for="address_line1">Address line 1</label>
+                    <input type="text" id="address_line1" name="address_line1" value="<?= e((string) $hotel['address_line1']) ?>" maxlength="200">
+                </div>
+                <div class="field">
+                    <label for="address_line2">Address line 2</label>
+                    <input type="text" id="address_line2" name="address_line2" value="<?= e((string) $hotel['address_line2']) ?>" maxlength="200">
+                </div>
+                <div class="field">
+                    <label for="city">City</label>
+                    <input type="text" id="city" name="city" value="<?= e((string) $hotel['city']) ?>" maxlength="120">
+                </div>
+                <div class="field">
+                    <label for="state">State</label>
+                    <input type="text" id="state" name="state" value="<?= e((string) $hotel['state']) ?>" maxlength="120">
+                </div>
+                <div class="field">
+                    <label for="pincode">PIN code</label>
+                    <input type="text" id="pincode" name="pincode" value="<?= e((string) $hotel['pincode']) ?>" maxlength="20">
+                </div>
+                <div class="field">
+                    <label for="country">Country</label>
+                    <input type="text" id="country" name="country" value="<?= e((string) $hotel['country']) ?>" maxlength="80">
+                </div>
+                <div class="field">
+                    <label for="phone">Phone</label>
+                    <input type="tel" id="phone" name="phone" value="<?= e((string) $hotel['phone']) ?>" maxlength="40">
+                </div>
+                <div class="field">
+                    <label for="alternate_phone">Alternate phone</label>
+                    <input type="tel" id="alternate_phone" name="alternate_phone" value="<?= e((string) $hotel['alternate_phone']) ?>" maxlength="40">
+                </div>
+                <div class="field">
+                    <label for="email">Reservations email</label>
+                    <input type="email" id="email" name="email" value="<?= e((string) $hotel['email']) ?>" maxlength="160">
+                </div>
+                <div class="field">
+                    <label for="admin_notification_email">Staff notification email</label>
+                    <input type="email" id="admin_notification_email" name="admin_notification_email" value="<?= e((string) $val('admin_notification_email', $hotel['email'])) ?>" maxlength="160">
+                    <span class="hint">New requests, cancellations and reconciliation alerts are sent here.</span>
+                </div>
+                <div class="field">
+                    <label for="website">Website</label>
+                    <input type="url" id="website" name="website" value="<?= e((string) $hotel['website']) ?>" maxlength="255">
+                </div>
+                <div class="field">
+                    <label for="gstin">GSTIN</label>
+                    <input type="text" id="gstin" name="gstin" value="<?= e((string) $hotel['gstin']) ?>" maxlength="20">
+                </div>
+                <div class="field">
+                    <label for="checkin_time">Check-in time</label>
+                    <input type="time" id="checkin_time" name="checkin_time" value="<?= e((string) $hotel['checkin_time']) ?>">
+                </div>
+                <div class="field">
+                    <label for="checkout_time">Check-out time</label>
+                    <input type="time" id="checkout_time" name="checkout_time" value="<?= e((string) $hotel['checkout_time']) ?>">
+                </div>
+                <div class="field">
+                    <label for="whatsapp_number">WhatsApp number</label>
+                    <input type="tel" id="whatsapp_number" name="whatsapp_number" value="<?= e((string) $hotel['whatsapp_number']) ?>" maxlength="40">
+                </div>
+                <div class="field">
+                    <label for="facebook_url">Facebook URL</label>
+                    <input type="url" id="facebook_url" name="facebook_url" value="<?= e((string) $hotel['facebook_url']) ?>">
+                </div>
+                <div class="field">
+                    <label for="instagram_url">Instagram URL</label>
+                    <input type="url" id="instagram_url" name="instagram_url" value="<?= e((string) $hotel['instagram_url']) ?>">
+                </div>
+                <div class="field">
+                    <label for="twitter_url">X / Twitter URL</label>
+                    <input type="url" id="twitter_url" name="twitter_url" value="<?= e((string) $hotel['twitter_url']) ?>">
+                </div>
+                <div class="field field--full">
+                    <label for="map_embed">Google Maps embed code</label>
+                    <textarea id="map_embed" name="map_embed" rows="3" placeholder="Paste the iframe embed from Google Maps"><?= e((string) $hotel['map_embed']) ?></textarea>
+                </div>
+                <div class="field">
+                    <label for="latitude">Latitude</label>
+                    <input type="text" id="latitude" name="latitude" value="<?= e((string) $hotel['latitude']) ?>">
+                </div>
+                <div class="field">
+                    <label for="longitude">Longitude</label>
+                    <input type="text" id="longitude" name="longitude" value="<?= e((string) $hotel['longitude']) ?>">
+                </div>
+            </div>
+            <label class="checkbox" style="margin-top:1rem">
+                <input type="checkbox" name="maintenance_mode" value="1" <?= \App\Core\Settings::bool('maintenance_mode') ? 'checked' : '' ?>>
+                <span>Maintenance mode — hide the public website from guests (staff can still sign in)</span>
+            </label>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save hotel information</button></div>
+    </form>
+</div>
+
+<!-- ---------------------------------------------------------- branding -->
+<div class="a-card" id="branding">
+    <div class="a-card__head"><h2>Branding</h2><span class="badge badge--outline">Logo, favicon and hero image</span></div>
+    <form method="post" action="<?= e(url('admin/settings/branding')) ?>" enctype="multipart/form-data">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <div class="form-grid form-grid--3">
+                <div class="field">
+                    <label for="logo">Hotel logo</label>
+                    <input type="file" id="logo" name="logo" accept="image/png,image/jpeg,image/webp,image/svg+xml">
+                    <?php if (!empty($hotel['logo_path'])): ?><img src="<?= e(media_url($hotel['logo_path'])) ?>" alt="" style="max-height:60px;margin-top:.4rem"><?php endif; ?>
+                </div>
+                <div class="field">
+                    <label for="favicon">Favicon</label>
+                    <input type="file" id="favicon" name="favicon" accept="image/png,image/x-icon,image/svg+xml">
+                    <?php if (!empty($hotel['favicon_path'])): ?><img src="<?= e(media_url($hotel['favicon_path'])) ?>" alt="" style="max-height:32px;margin-top:.4rem"><?php endif; ?>
+                </div>
+                <div class="field">
+                    <label for="hero_image">Homepage hero</label>
+                    <input type="file" id="hero_image" name="hero_image" accept="image/png,image/jpeg,image/webp">
+                    <?php if (!empty($hotel['hero_image'])): ?><img src="<?= e(media_url($hotel['hero_image'])) ?>" alt="" style="max-height:60px;margin-top:.4rem"><?php endif; ?>
+                </div>
+                <div class="field">
+                    <label for="theme_style">Theme style</label>
+                    <select id="theme_style" name="theme_style">
+                        <?php foreach (['classic' => 'Classic (serif, warm)', 'modern' => 'Modern (clean, minimal)', 'heritage' => 'Heritage (deep, formal)'] as $value => $label): ?>
+                            <option value="<?= e($value) ?>" <?= (string) $val('theme_style', 'classic') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            </div>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save branding</button></div>
+    </form>
+</div>
+
+<!-- ------------------------------------------------------------ booking -->
+<div class="a-card" id="booking">
+    <div class="a-card__head">
+        <h2>Booking rules</h2>
+        <span class="badge badge--outline">Advance amount, expiry and holds</span>
+    </div>
+    <form method="post" action="<?= e(url('admin/settings/booking')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <div class="form-section">
+                <h3>Advance payment</h3>
+                <div class="form-grid form-grid--3">
+                    <div class="field">
+                        <label for="advance_type">Advance type</label>
+                        <select id="advance_type" name="advance_type">
+                            <option value="percent" <?= (string) $val('advance_type', 'percent') === 'percent' ? 'selected' : '' ?>>Percentage of total</option>
+                            <option value="fixed" <?= (string) $val('advance_type') === 'fixed' ? 'selected' : '' ?>>Fixed amount</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="advance_value">Advance value</label>
+                        <input type="number" id="advance_value" name="advance_value" step="0.01" min="0" value="<?= e((string) $val('advance_value', '30')) ?>">
+                        <span class="hint">Percent (10–50 typical) or a fixed amount in <?= e((string) $val('currency_code', 'INR')) ?>.</span>
+                    </div>
+                    <div class="field">
+                        <label for="balance_payment_mode">Balance collection</label>
+                        <select id="balance_payment_mode" name="balance_payment_mode">
+                            <?php foreach (['at_hotel' => 'At the hotel', 'online' => 'Online, later', 'both' => 'Either online or at the hotel'] as $value => $label): ?>
+                                <option value="<?= e($value) ?>" <?= (string) $val('balance_payment_mode', 'at_hotel') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="form-section">
+                <h3>Unpaid request expiry</h3>
+                <div class="form-grid form-grid--3">
+                    <div class="field">
+                        <label for="pending_expiry_hours">Expire unconfirmed requests after</label>
+                        <select id="pending_expiry_hours" name="pending_expiry_hours">
+                            <?php foreach ([24, 48, 72, 96] as $hours): ?>
+                                <option value="<?= e((string) $hours) ?>" <?= (int) $val('pending_expiry_hours', 72) === $hours ? 'selected' : '' ?>><?= e((string) $hours) ?> hours</option>
+                            <?php endforeach; ?>
+                            <?php if (!in_array((int) $val('pending_expiry_hours', 72), [24, 48, 72, 96], true)): ?>
+                                <option value="<?= e((string) (int) $val('pending_expiry_hours')) ?>" selected><?= e((string) (int) $val('pending_expiry_hours')) ?> hours (custom)</option>
+                            <?php endif; ?>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="pending_expiry_custom">Custom duration (hours)</label>
+                        <input type="number" id="pending_expiry_custom" name="pending_expiry_custom" min="1" max="720" placeholder="Leave blank to use the option above">
+                    </div>
+                    <div class="field">
+                        <label for="hold_minutes">Temporary hold length (minutes)</label>
+                        <input type="number" id="hold_minutes" name="hold_minutes" min="15" max="1440" value="<?= e((string) $val('hold_minutes', 240)) ?>">
+                    </div>
+                </div>
+                <div class="field-row" style="margin-top:.8rem;gap:1.4rem">
+                    <label class="checkbox"><input type="checkbox" name="hold_enabled" value="1" <?= (string) $val('hold_enabled', '1') === '1' ? 'checked' : '' ?>> <span>Hold inventory while a request waits for confirmation</span></label>
+                    <label class="checkbox"><input type="checkbox" name="guest_cancel_enabled" value="1" <?= (string) $val('guest_cancel_enabled', '1') === '1' ? 'checked' : '' ?>> <span>Let guests request cancellation online</span></label>
+                    <label class="checkbox"><input type="checkbox" name="round_total" value="1" <?= (string) $val('round_total', '0') === '1' ? 'checked' : '' ?>> <span>Round the total to the nearest rupee</span></label>
+                </div>
+                <p class="hint" style="margin-top:.5rem">
+                    Confirmed full-payment and advance-paid bookings are <strong>never</strong> expired by this worker.
+                    Paid but unconfirmed bookings move to reconciliation instead of expiring silently.
+                </p>
+            </div>
+
+            <div class="form-section">
+                <h3>Guest instructions</h3>
+                <div class="form-grid form-grid--full">
+                    <div class="field">
+                        <label for="checkin_instructions">Check-in instructions (shown on vouchers)</label>
+                        <textarea id="checkin_instructions" name="checkin_instructions" rows="3"><?= e((string) $val('checkin_instructions')) ?></textarea>
+                    </div>
+                    <div class="field">
+                        <label for="cancellation_policy_summary">Cancellation policy summary</label>
+                        <textarea id="cancellation_policy_summary" name="cancellation_policy_summary" rows="3"><?= e((string) $val('cancellation_policy_summary')) ?></textarea>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save booking rules</button></div>
+    </form>
+</div>
+
+<!-- ----------------------------------------------------------- payments -->
+<div class="a-card" id="payments">
+    <div class="a-card__head">
+        <h2>Payments &amp; Razorpay</h2>
+        <span class="badge badge--<?= \App\Core\Settings::bool('razorpay_enabled') ? 'success' : 'muted' ?>"><?= \App\Core\Settings::bool('razorpay_enabled') ? 'Gateway enabled' : 'Disabled' ?></span>
+    </div>
+    <form method="post" action="<?= e(url('admin/settings/payments')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <div class="alert alert--info">
+                <p>Use the hotel's own Razorpay account. Keys are stored encrypted; the key secret is never shown again or sent to the browser.</p>
+            </div>
+            <div class="form-grid">
+                <div class="field">
+                    <label for="currency_code">Currency code</label>
+                    <input type="text" id="currency_code" name="currency_code" value="<?= e((string) $val('currency_code', 'INR')) ?>" maxlength="3" style="text-transform:uppercase">
+                </div>
+                <div class="field">
+                    <label for="currency_symbol">Currency symbol</label>
+                    <input type="text" id="currency_symbol" name="currency_symbol" value="<?= e((string) $val('currency_symbol', '₹')) ?>" maxlength="6">
+                </div>
+                <div class="field">
+                    <label for="razorpay_mode">Mode</label>
+                    <select id="razorpay_mode" name="razorpay_mode">
+                        <option value="test" <?= (string) $val('razorpay_mode', 'test') === 'test' ? 'selected' : '' ?>>Test</option>
+                        <option value="live" <?= (string) $val('razorpay_mode') === 'live' ? 'selected' : '' ?>>Live</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="razorpay_key_id">Key ID</label>
+                    <input type="text" id="razorpay_key_id" name="razorpay_key_id" value="<?= e((string) $val('razorpay_key_id')) ?>" maxlength="80" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="razorpay_key_secret">Key secret</label>
+                    <input type="password" id="razorpay_key_secret" name="razorpay_key_secret" autocomplete="new-password" placeholder="<?= $val('razorpay_key_secret') ? 'Saved — leave blank to keep' : 'Enter key secret' ?>">
+                </div>
+                <div class="field">
+                    <label for="razorpay_webhook_secret">Webhook secret</label>
+                    <input type="password" id="razorpay_webhook_secret" name="razorpay_webhook_secret" autocomplete="new-password" placeholder="<?= $val('razorpay_webhook_secret') ? 'Saved — leave blank to keep' : 'Enter webhook secret' ?>">
+                    <span class="hint">Webhook URL: <?= e(url('webhooks/razorpay')) ?></span>
+                </div>
+            </div>
+            <label class="checkbox" style="margin-top:.9rem">
+                <input type="checkbox" name="razorpay_enabled" value="1" <?= \App\Core\Settings::bool('razorpay_enabled') ? 'checked' : '' ?>>
+                <span>Accept online payments through Razorpay</span>
+            </label>
+            <p class="hint" style="margin-top:.5rem">A booking is confirmed only after the server verifies the signature <em>and</em> Nexuzy PMS confirms availability.</p>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save payment settings</button></div>
+    </form>
+</div>
+
+<!-- -------------------------------------------------------------- email -->
+<div class="a-card" id="email">
+    <div class="a-card__head"><h2>Email (SMTP)</h2><span class="badge badge--outline">PHPMailer</span></div>
+    <div class="a-card__body">
+        <form method="post" action="<?= e(url('admin/settings/smtp')) ?>">
+            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+            <div class="form-grid form-grid--3">
+                <div class="field">
+                    <label for="smtp_host">SMTP host</label>
+                    <input type="text" id="smtp_host" name="smtp_host" value="<?= e((string) $val('smtp_host')) ?>" maxlength="190" placeholder="mail.yourhotel.com">
+                </div>
+                <div class="field">
+                    <label for="smtp_port">Port</label>
+                    <input type="number" id="smtp_port" name="smtp_port" value="<?= e((string) $val('smtp_port', '587')) ?>" min="1" max="65535">
+                </div>
+                <div class="field">
+                    <label for="smtp_secure">Encryption</label>
+                    <select id="smtp_secure" name="smtp_secure">
+                        <option value="tls" <?= (string) $val('smtp_secure', 'tls') === 'tls' ? 'selected' : '' ?>>STARTTLS (587)</option>
+                        <option value="ssl" <?= (string) $val('smtp_secure') === 'ssl' ? 'selected' : '' ?>>SSL (465)</option>
+                        <option value="none" <?= (string) $val('smtp_secure') === 'none' ? 'selected' : '' ?>>None</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="smtp_username">Username</label>
+                    <input type="text" id="smtp_username" name="smtp_username" value="<?= e((string) $val('smtp_username')) ?>" maxlength="190" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="smtp_password">Password</label>
+                    <input type="password" id="smtp_password" name="smtp_password" autocomplete="new-password" placeholder="<?= $val('smtp_password') ? 'Saved — leave blank to keep' : 'Enter SMTP password' ?>">
+                </div>
+                <div class="field">
+                    <label for="smtp_from_email">From email</label>
+                    <input type="email" id="smtp_from_email" name="smtp_from_email" value="<?= e((string) $val('smtp_from_email', (string) $hotel['email'])) ?>">
+                </div>
+                <div class="field">
+                    <label for="smtp_from_name">From name</label>
+                    <input type="text" id="smtp_from_name" name="smtp_from_name" value="<?= e((string) $val('smtp_from_name', (string) $hotel['name'])) ?>" maxlength="120">
+                </div>
+            </div>
+            <div class="form-actions"><button class="btn btn--primary" type="submit">Save email settings</button></div>
+        </form>
+        <hr>
+        <form method="post" action="<?= e(url('admin/settings/smtp/test')) ?>" class="filters">
+            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+            <div class="field field--grow">
+                <label for="test_email">Send a test email to</label>
+                <input type="email" id="test_email" name="test_email" value="<?= e((string) ($user['email'] ?? '')) ?>">
+            </div>
+            <button class="btn btn--ghost" type="submit">Send test email</button>
+        </form>
+    </div>
+</div>
+
+<!-- ------------------------------------------------------------- google -->
+<div class="a-card" id="google">
+    <div class="a-card__head"><h2>Google sign-in</h2><span class="badge badge--<?= \App\Core\Settings::bool('google_login_enabled') ? 'success' : 'muted' ?>"><?= \App\Core\Settings::bool('google_login_enabled') ? 'Enabled' : 'Disabled' ?></span></div>
+    <form method="post" action="<?= e(url('admin/settings/google')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <div class="form-grid">
+                <div class="field">
+                    <label for="google_client_id">Client ID</label>
+                    <input type="text" id="google_client_id" name="google_client_id" value="<?= e((string) $val('google_client_id')) ?>" maxlength="190" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="google_client_secret">Client secret</label>
+                    <input type="password" id="google_client_secret" name="google_client_secret" autocomplete="new-password" placeholder="<?= $val('google_client_secret') ? 'Saved — leave blank to keep' : 'Enter client secret' ?>">
+                </div>
+                <div class="field field--full">
+                    <label for="google_redirect_uri">Authorised redirect URI</label>
+                    <input type="url" id="google_redirect_uri" name="google_redirect_uri" value="<?= e((string) $val('google_redirect_uri', url('auth/google/callback'))) ?>">
+                    <span class="hint">Add exactly this URI in Google Cloud Console. Google sign-in can never grant staff access.</span>
+                </div>
+            </div>
+            <label class="checkbox" style="margin-top:.9rem">
+                <input type="checkbox" name="google_login_enabled" value="1" <?= \App\Core\Settings::bool('google_login_enabled') ? 'checked' : '' ?>>
+                <span>Offer “Continue with Google” to guests</span>
+            </label>
+        </div>
+        <div class="a-card__foot">
+            <div class="row-actions">
+                <button class="btn btn--primary" type="submit">Save Google settings</button>
+            </div>
+        </div>
+    </form>
+    <div class="a-card__body" style="border-top:1px solid var(--line)">
+        <form method="post" action="<?= e(url('admin/settings/google/test')) ?>">
+            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+            <button class="btn btn--ghost" type="submit">Test Google credentials</button>
+        </form>
+    </div>
+</div>
+
+<!-- ---------------------------------------------------------------- pms -->
+<!-- --------------------------------------------------------------- api -->
+<div class="a-card" id="api">
+    <div class="a-card__head">
+        <h2>API &amp; integrations</h2>
+        <span class="badge badge--outline"><?= count($connections) ?> API key<?= count($connections) === 1 ? '' : 's' ?></span>
+    </div>
+    <div class="a-card__body">
+        <p>Create one API for each hotel or Nexuzy PMS installation. Any number of hotels can be added; each room category is linked to the hotel that owns it, and a booking is sent only to that hotel's PMS.</p>
+
+        <div class="field">
+            <label for="nxb-base-url">Website API base URL (detected automatically)</label>
+            <div class="secret-box">
+                <input type="text" id="nxb-base-url" value="<?= e($apiBaseUrl) ?>" readonly onclick="this.select()">
+                <button class="btn btn--ghost btn--sm" type="button" data-copy="#nxb-base-url">Copy URL</button>
+            </div>
+            <span class="hint">Detected from this request: <?= e($detectedBaseUrl) ?>. Set <code>app.url</code> in <code>config/config.php</code> if the site runs behind a proxy.</span>
+        </div>
+
+        <?php if ($connections): ?>
+            <div class="table-wrap" style="margin-top:1rem">
+                <table class="a-table">
+                    <thead><tr><th>Hotel</th><th>API key</th><th>Last sync</th><th></th></tr></thead>
+                    <tbody>
+                    <?php foreach ($connections as $row): ?>
+                        <tr>
+                            <td>
+                                <strong><?= e((string) ($row['hotel_name'] ?: $row['label'])) ?></strong><br>
+                                <span class="hint"><?= e((string) ($row['hotel_email'] ?? '')) ?></span>
+                            </td>
+                            <td><span class="mono"><?= e((string) $row['key_id']) ?></span></td>
+                            <td><?= !empty($row['last_sync_at']) ? e(dt_local((string) $row['last_sync_at'])) : 'Never' ?></td>
+                            <td>
+                                <form method="post" action="<?= e(url('admin/settings/pms/revoke')) ?>" data-confirm="Revoke this API? The PMS will stop syncing until a new key is pasted.">
+                                    <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                                    <input type="hidden" name="connection_id" value="<?= (int) $row['id'] ?>">
+                                    <button class="btn btn--ghost btn--sm" type="submit">Revoke</button>
+                                </form>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+
+        <form method="post" action="<?= e(url('admin/settings/pms/generate')) ?>" style="margin-top:1.2rem">
+            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+            <div class="form-grid form-grid--3">
+                <div class="field">
+                    <label for="api-label">Connection label</label>
+                    <input type="text" id="api-label" name="label" maxlength="120" placeholder="Nexuzy PMS">
+                </div>
+                <div class="field">
+                    <label for="api-hotel-name">Hotel name</label>
+                    <input type="text" id="api-hotel-name" name="hotel_name" maxlength="160" placeholder="<?= e((string) $hotel['name']) ?>">
+                </div>
+                <div class="field">
+                    <label for="api-hotel-email">Hotel confirmation email</label>
+                    <input type="email" id="api-hotel-email" name="hotel_email" maxlength="160" placeholder="reservations@hotel.com">
+                    <span class="hint">Reservation and confirmation notifications for this hotel are sent here.</span>
+                </div>
+            </div>
+            <button class="btn btn--primary" type="submit" style="margin-top:.8rem">Add Nexuzy PMS</button>
+        </form>
+        <p class="hint" style="margin-top:.7rem">API keys stay visible. The secret is stored encrypted and shown once, at creation. Link each room category to its hotel under <a href="<?= e(url('admin/rooms')) ?>">Rooms</a>.</p>
+    </div>
+</div>
+
+<div class="a-card" id="pms">
+    <div class="a-card__head">
+        <h2>Nexuzy PMS sync preferences</h2>
+        <span class="badge badge--<?= !empty($pms['online']) ? 'success' : (!empty($pms['connected']) ? 'warning' : 'muted') ?>"><?= e((string) ($pms['label'] ?? 'Not connected')) ?></span>
+    </div>
+    <div class="a-card__body">
+        <?php if ($newSecret): ?>
+            <div class="alert alert--warning">
+                <div>
+                    <p><strong>Copy these values now — the secret is shown only once.</strong></p>
+                    <div class="secret-box">
+                        <input type="text" id="pms-secret" value="<?= e((string) $newSecret['secret']) ?>" readonly onclick="this.select()">
+                        <button class="btn btn--ghost btn--sm" type="button" data-copy="#pms-secret">Copy secret</button>
+                    </div>
+                    <div class="secret-box" style="margin-top:.4rem">
+                        <input type="text" id="pms-key-id" value="<?= e((string) $newSecret['key_id']) ?>" readonly onclick="this.select()">
+                        <button class="btn btn--ghost btn--sm" type="button" data-copy="#pms-key-id">Copy API key</button>
+                    </div>
+                    <div class="secret-box" style="margin-top:.4rem">
+                        <input type="text" id="pms-base-url" value="<?= e($apiBaseUrl) ?>" readonly onclick="this.select()">
+                        <button class="btn btn--ghost btn--sm" type="button" data-copy="#pms-base-url">Copy URL</button>
+                    </div>
+                    <p class="hint" style="margin-top:.5rem">
+                        Hotel: <strong><?= e((string) ($newSecret['hotel_name'] ?? '')) ?></strong>
+                        <?= !empty($newSecret['hotel_email']) ? '· ' . e((string) $newSecret['hotel_email']) : '' ?><br>
+                        In Nexuzy PMS open <strong>Settings → API &amp; Integrations</strong>, paste the website URL, API key and secret, then save.
+                    </p>
+                </div>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!$connection): ?>
+            <p>The website is not connected to Nexuzy PMS yet. Generate credentials, then paste them into the hotel's PMS installation. The PMS makes all outbound HTTPS calls, so no router port is opened.</p>
+            <form method="post" action="<?= e(url('admin/settings/pms/generate')) ?>">
+                <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                <button class="btn btn--primary" type="submit">Generate integration credentials</button>
+            </form>
+        <?php else: ?>
+            <dl class="kv kv--tight">
+                <div><dt>Key ID</dt><dd class="mono"><?= e((string) $connection['key_id']) ?></dd></div>
+                <div><dt>Secret hint</dt><dd>••••<?= e((string) $connection['secret_hint']) ?></dd></div>
+                <div><dt>Status</dt><dd><?= e((string) ($pms['label'] ?? '')) ?></dd></div>
+                <div><dt>Last sync</dt><dd><?= !empty($pms['last_sync']) ? e(dt_local((string) $pms['last_sync'])) : 'Never' ?></dd></div>
+                <div><dt>Connected since</dt><dd><?= e(dt_local((string) $connection['created_at'])) ?></dd></div>
+                <?php if (!empty($pms['last_error'])): ?>
+                    <div><dt>Last error</dt><dd><span class="badge badge--danger"><?= e(mb_substr((string) $pms['last_error'], 0, 120)) ?></span></dd></div>
+                <?php endif; ?>
+            </dl>
+
+            <form method="post" action="<?= e(url('admin/settings/pms')) ?>" style="margin-top:1rem">
+                <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                <div class="form-grid form-grid--3">
+                    <div class="field">
+                        <label for="sync_interval">PMS poll interval (seconds)</label>
+                        <input type="number" id="sync_interval" name="sync_interval" min="5" max="60" value="<?= e((string) (int) ($pmsSettings['sync_interval'] ?? 10)) ?>">
+                    </div>
+                    <div class="field">
+                        <label for="availability_days">Publish availability (days ahead)</label>
+                        <input type="number" id="availability_days" name="availability_days" min="14" max="365" value="<?= e((string) (int) ($pmsSettings['availability_days'] ?? 90)) ?>">
+                    </div>
+                </div>
+                <div class="field-row" style="margin-top:.8rem;gap:1.4rem">
+                    <label class="checkbox"><input type="checkbox" name="availability_enabled" value="1" <?= ($pmsSettings['availability_enabled'] ?? true) ? 'checked' : '' ?>> <span>Publish availability</span></label>
+                    <label class="checkbox"><input type="checkbox" name="reservation_enabled" value="1" <?= ($pmsSettings['reservation_enabled'] ?? true) ? 'checked' : '' ?>> <span>Receive reservations</span></label>
+                    <label class="checkbox"><input type="checkbox" name="payment_enabled" value="1" <?= ($pmsSettings['payment_enabled'] ?? true) ? 'checked' : '' ?>> <span>Receive payment updates</span></label>
+                </div>
+                <div class="form-actions"><button class="btn btn--primary" type="submit">Save integration settings</button></div>
+            </form>
+
+            <div class="row-actions" style="margin-top:.6rem">
+                <form method="post" action="<?= e(url('admin/settings/pms/generate')) ?>" data-confirm="Regenerate the secret? The PMS stops syncing until you paste the new secret.">
+                    <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                    <input type="hidden" name="rotate" value="1">
+                    <button class="btn btn--ghost btn--sm" type="submit">Regenerate secret</button>
+                </form>
+                <form method="post" action="<?= e(url('admin/settings/pms/revoke')) ?>" data-confirm="Revoke the PMS connection? The website keeps every booking and stops syncing.">
+                    <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                    <button class="btn btn--danger btn--sm" type="submit">Revoke connection</button>
+                </form>
+                <a class="btn btn--ghost btn--sm" href="<?= e(url('admin/logs?tab=sync')) ?>">View sync log</a>
+            </div>
+        <?php endif; ?>
+
+        <hr>
+        <h3>Cron token</h3>
+        <p class="hint">Cron scripts accept this token in the query string so they can be triggered from cPanel without a login:</p>
+        <div class="secret-box" style="max-width:520px">
+            <input type="text" id="cron-token" value="<?= e($cronToken) ?>" readonly onclick="this.select()">
+            <button class="btn btn--ghost btn--sm" type="button" data-copy="#cron-token">Copy</button>
+        </div>
+        <p class="url-preview" style="margin-top:.5rem">
+            Example: <?= e(url('cron/expire-bookings.php')) ?>?token=<?= e(substr($cronToken, 0, 8)) ?>…
+        </p>
+    </div>
+</div>
+
+<!-- ---------------------------------------------------------------- seo -->
+<div class="a-card" id="seo">
+    <div class="a-card__head"><h2>SEO &amp; analytics</h2></div>
+    <form method="post" action="<?= e(url('admin/settings/seo')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <div class="form-grid">
+                <div class="field field--full">
+                    <label for="seo_title">Default page title</label>
+                    <input type="text" id="seo_title" name="seo_title" value="<?= e((string) $val('seo_title', (string) $hotel['name'])) ?>" maxlength="190">
+                </div>
+                <div class="field field--full">
+                    <label for="seo_description">Meta description</label>
+                    <textarea id="seo_description" name="seo_description" rows="3" maxlength="400"><?= e((string) $val('seo_description')) ?></textarea>
+                </div>
+                <div class="field">
+                    <label for="google_analytics_id">Google Analytics measurement ID</label>
+                    <input type="text" id="google_analytics_id" name="google_analytics_id" value="<?= e((string) $val('google_analytics_id')) ?>" maxlength="40" placeholder="G-XXXXXXXXXX">
+                </div>
+                <div class="field">
+                    <label for="search_console_verification">Search Console verification</label>
+                    <input type="text" id="search_console_verification" name="search_console_verification" value="<?= e((string) $val('search_console_verification')) ?>" maxlength="120">
+                </div>
+                <div class="field field--full">
+                    <label for="og_image">Social sharing image URL</label>
+                    <input type="url" id="og_image" name="og_image" value="<?= e((string) $val('og_image')) ?>">
+                </div>
+            </div>
+            <p class="hint" style="margin-top:.7rem">Sitemap: <span class="inline-code"><?= e(url('sitemap.xml')) ?></span> · Robots: <span class="inline-code"><?= e(url('robots.txt')) ?></span></p>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save SEO settings</button></div>
+    </form>
+</div>
+
+<!-- ----------------------------------------------------------- policies -->
+<div class="a-card" id="policies">
+    <div class="a-card__head"><h2>Booking &amp; refund policies</h2><span class="badge badge--outline">Shown to guests and on documents</span></div>
+    <form method="post" action="<?= e(url('admin/settings/policies')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <div class="form-grid form-grid--full">
+                <div class="field">
+                    <label for="cancellation_policy_summary">Cancellation policy</label>
+                    <textarea id="cancellation_policy_summary" name="cancellation_policy_summary" rows="4"><?= e((string) $val('cancellation_policy_summary')) ?></textarea>
+                </div>
+                <div class="field">
+                    <label for="refund_policy_summary">Refund policy</label>
+                    <textarea id="refund_policy_summary" name="refund_policy_summary" rows="4"><?= e((string) $val('refund_policy_summary')) ?></textarea>
+                </div>
+                <div class="field">
+                    <label for="checkin_instructions">Check-in instructions</label>
+                    <textarea id="checkin_instructions" name="checkin_instructions" rows="3"><?= e((string) $val('checkin_instructions')) ?></textarea>
+                </div>
+            </div>
+            <div class="form-section">
+                <h3>Legal pages</h3>
+                <p class="hint">These pages are linked from the website footer and shown to guests. Leave a field empty to hide that page.</p>
+                <div class="form-grid form-grid--full">
+                    <?php foreach ([
+                        'privacy' => ['policy_privacy', 'Privacy policy'],
+                        'terms' => ['policy_terms', 'Terms &amp; conditions'],
+                        'refund' => ['policy_refund', 'Refund policy'],
+                        'cancellation' => ['policy_cancellation', 'Cancellation policy'],
+                        'cookie' => ['policy_cookie', 'Cookie policy'],
+                        'payment-policy' => ['policy_payment_policy', 'Payment policy'],
+                    ] as $slug => [$fieldName, $label]): ?>
+                        <div class="field">
+                            <label for="<?= e($fieldName) ?>"><?= $label ?></label>
+                            <textarea id="<?= e($fieldName) ?>" name="<?= e($fieldName) ?>" rows="6"><?= e((string) ($policyPages[$slug]['content'] ?? '')) ?></textarea>
+                            <span class="hint">Basic HTML is allowed (headings, paragraphs, lists). Public address: /p/<?= e($slug) ?></span>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save policies</button></div>
+    </form>
+</div>

@@ -36,60 +36,6 @@ const COLUMNS = {
     ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],
     ['require_inspected_for_checkin', 'INTEGER DEFAULT 1']
   ],
-  reservations: [
-    ['confirmation_required', 'INTEGER DEFAULT 0'],
-    ['total_amount', 'REAL DEFAULT 0'],
-    ['advance_required', 'REAL DEFAULT 0'],
-    ['advance_due_date', 'TEXT'],
-    ['payment_status', "TEXT DEFAULT 'unpaid'"],
-    ['rate_plan', "TEXT DEFAULT 'standard'"],
-    ['cancellation_reason', 'TEXT'],
-    ['cancelled_at', 'DATETIME'],
-    ['cancelled_by', 'TEXT'],
-    ['refunded_amount', 'REAL DEFAULT 0'],
-    ['confirmed_at', 'DATETIME'],
-    ['confirmed_by', 'TEXT'],
-    ['updated_at', 'DATETIME'],
-    ['version', 'INTEGER DEFAULT 1'],
-    ['bed_preference', 'TEXT'],
-    ['ac_preference', "TEXT DEFAULT 'any'"],
-    ['floor_preference', 'TEXT'],
-    ['accessibility_required', 'INTEGER DEFAULT 0'],
-    ['smoking_preference', "TEXT DEFAULT 'any'"],
-    ['amenities_preference', 'TEXT'],
-    ['assignment_mode', "TEXT DEFAULT 'manual'"],
-    ['assignment_reason', 'TEXT'],
-    ['preference_notes', 'TEXT'],
-    ['room_count', 'INTEGER DEFAULT 1'],
-    ['ota_platform_name', 'TEXT'],
-    ['ota_reference', 'TEXT'],
-    ['ota_booking_status', 'TEXT'],
-    ['ota_booking_date', 'TEXT'],
-    ['ota_payment_status', 'TEXT'],
-    ['ota_paid_amount', 'REAL DEFAULT 0'],
-    ['ota_total_amount', 'REAL DEFAULT 0'],
-    ['ota_additional_charges', 'REAL DEFAULT 0'],
-    ['ota_discount', 'REAL DEFAULT 0'],
-    ['hotel_received_amount', 'REAL DEFAULT 0'],
-    ['ota_commission_type', 'TEXT'],
-    ['ota_commission_rate', 'REAL DEFAULT 0'],
-    ['ota_commission_amount', 'REAL DEFAULT 0'],
-    ['expected_settlement', 'REAL DEFAULT 0'],
-    ['actual_settlement', 'REAL DEFAULT 0'],
-    ['settlement_status', "TEXT DEFAULT 'not_settled'"],
-    ['settlement_date', 'TEXT'],
-    ['settlement_reference', 'TEXT'],
-    ['settlement_notes', 'TEXT'],
-    ['ota_booking_notes', 'TEXT'],
-    ['ota_payment_method', 'TEXT'],
-    ['ota_payment_reference', 'TEXT'],
-    ['ota_payment_date', 'TEXT'],
-    ['hotel_collection_status', "TEXT DEFAULT 'not_received'"],
-    ['internal_notes', 'TEXT'],
-    ['ota_modified_at', 'DATETIME'],
-    ['local_tax_estimate', 'REAL DEFAULT 0'],
-    ['tax_snapshot', 'TEXT']
-  ],
   payment_refunds: [
     ['restaurant_booking_id', 'TEXT']
   ],
@@ -98,15 +44,6 @@ const COLUMNS = {
   ],
   restaurant_tables: [
     ['is_active', 'INTEGER DEFAULT 1']
-  ],
-  payments: [
-    ['restaurant_order_id', 'TEXT'],
-    ['restaurant_booking_id', 'TEXT'],
-    ['status', "TEXT DEFAULT 'posted'"],
-    ['idempotency_key', 'TEXT'],
-    ['reversed_at', 'DATETIME'],
-    ['reversal_reason', 'TEXT'],
-    ['device', 'TEXT']
   ],
   stays: [
     ['checked_in_by', 'TEXT'],
@@ -181,6 +118,73 @@ const COLUMNS = {
     ['accessible', 'INTEGER DEFAULT 0'],
     ['view_type', 'TEXT'],
     ['max_occupancy', 'INTEGER']
+  ],
+  reservations: [
+    ['confirmation_required', 'INTEGER DEFAULT 0'],
+    ['total_amount', 'REAL DEFAULT 0'],
+    ['advance_required', 'REAL DEFAULT 0'],
+    ['advance_due_date', 'TEXT'],
+    ['payment_status', "TEXT DEFAULT 'unpaid'"],
+    ['rate_plan', "TEXT DEFAULT 'standard'"],
+    ['cancellation_reason', 'TEXT'],
+    ['cancelled_at', 'DATETIME'],
+    ['cancelled_by', 'TEXT'],
+    ['refunded_amount', 'REAL DEFAULT 0'],
+    ['confirmed_at', 'DATETIME'],
+    ['confirmed_by', 'TEXT'],
+    ['updated_at', 'DATETIME'],
+    ['version', 'INTEGER DEFAULT 1'],
+    ['bed_preference', 'TEXT'],
+    ['ac_preference', "TEXT DEFAULT 'any'"],
+    ['floor_preference', 'TEXT'],
+    ['accessibility_required', 'INTEGER DEFAULT 0'],
+    ['smoking_preference', "TEXT DEFAULT 'any'"],
+    ['amenities_preference', 'TEXT'],
+    ['assignment_mode', "TEXT DEFAULT 'manual'"],
+    ['assignment_reason', 'TEXT'],
+    ['preference_notes', 'TEXT'],
+    ['room_count', 'INTEGER DEFAULT 1'],
+    ['ota_platform_name', 'TEXT'],
+    ['ota_reference', 'TEXT'],
+    ['ota_booking_status', 'TEXT'],
+    ['ota_booking_date', 'TEXT'],
+    ['ota_payment_status', 'TEXT'],
+    ['ota_paid_amount', 'REAL DEFAULT 0'],
+    ['ota_total_amount', 'REAL DEFAULT 0'],
+    ['ota_additional_charges', 'REAL DEFAULT 0'],
+    ['ota_discount', 'REAL DEFAULT 0'],
+    ['hotel_received_amount', 'REAL DEFAULT 0'],
+    ['ota_commission_type', 'TEXT'],
+    ['ota_commission_rate', 'REAL DEFAULT 0'],
+    ['ota_commission_amount', 'REAL DEFAULT 0'],
+    ['expected_settlement', 'REAL DEFAULT 0'],
+    ['actual_settlement', 'REAL DEFAULT 0'],
+    ['settlement_status', "TEXT DEFAULT 'not_settled'"],
+    ['settlement_date', 'TEXT'],
+    ['settlement_reference', 'TEXT'],
+    ['settlement_notes', 'TEXT'],
+    ['ota_booking_notes', 'TEXT'],
+    ['ota_payment_method', 'TEXT'],
+    ['ota_payment_reference', 'TEXT'],
+    ['ota_payment_date', 'TEXT'],
+    ['hotel_collection_status', "TEXT DEFAULT 'not_received'"],
+    ['internal_notes', 'TEXT'],
+    ['ota_modified_at', 'DATETIME'],
+    ['local_tax_estimate', 'REAL DEFAULT 0'],
+    ['tax_snapshot', 'TEXT'],
+    ['website_booking_id', 'TEXT'],
+    ['website_reference', 'TEXT'],
+    ['website_method', 'TEXT'],
+    ['website_sync_status', 'TEXT']
+  ],
+  payments: [
+    ['restaurant_order_id', 'TEXT'],
+    ['restaurant_booking_id', 'TEXT'],
+    ['status', "TEXT DEFAULT 'posted'"],
+    ['idempotency_key', 'TEXT'],
+    ['reversed_at', 'DATETIME'],
+    ['reversal_reason', 'TEXT'],
+    ['device', 'TEXT']
   ]
 };
 
@@ -231,6 +235,8 @@ const INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_reservations_ota_settlement ON reservations(property_id, settlement_status)',
   'CREATE INDEX IF NOT EXISTS idx_ota_settlements_reservation ON ota_settlements(reservation_id)',
   'CREATE INDEX IF NOT EXISTS idx_ota_settlements_property ON ota_settlements(property_id, settlement_date)',
+  'CREATE INDEX IF NOT EXISTS idx_notifications_property ON notifications(property_id, is_read, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_notifications_entity ON notifications(property_id, entity_type, entity_id)',
   'CREATE INDEX IF NOT EXISTS idx_kitchen_tickets_orders ON kitchen_tickets(order_id, round_number)'
 ];
 
@@ -346,6 +352,41 @@ async function applyMigrations() {
     upstream TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
+  // Nexuzy Booking website integration (new in 1.3.0). One row per property.
+  // The integration is inert until an administrator enables it.
+  await db.exec(`CREATE TABLE IF NOT EXISTS website_integration (
+    property_id TEXT PRIMARY KEY,
+    is_enabled INTEGER DEFAULT 0,
+    base_url TEXT,
+    key_id TEXT,
+    secret_enc TEXT,
+    secret_hash TEXT,
+    secret_hint TEXT,
+    permissions TEXT,
+    sync_interval INTEGER DEFAULT 10,
+    availability_days INTEGER DEFAULT 90,
+    availability_enabled INTEGER DEFAULT 1,
+    reservation_enabled INTEGER DEFAULT 1,
+    payment_enabled INTEGER DEFAULT 1,
+    last_success_at DATETIME,
+    last_error TEXT,
+    last_error_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS website_sync_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    property_id TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    event_id TEXT,
+    status TEXT NOT NULL DEFAULT 'ok',
+    detail TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.run('CREATE INDEX IF NOT EXISTS idx_website_sync_log_property ON website_sync_log(property_id, created_at)');
+
   const applied = [];
   for (const [table, columns] of Object.entries(COLUMNS)) {
     if (!(await tableExists(table))) continue;
@@ -376,6 +417,23 @@ async function applyMigrations() {
     reference TEXT,
     notes TEXT,
     created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  // Staff notification inbox. Additive: existing alerts are never rewritten.
+  await db.exec(`CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT,
+    severity TEXT DEFAULT 'info',
+    entity_type TEXT,
+    entity_id TEXT,
+    link TEXT,
+    metadata TEXT,
+    is_read INTEGER DEFAULT 0,
+    read_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
 

@@ -1,0 +1,352 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\DB;
+use App\Core\Logger;
+use App\Core\Settings;
+use App\Models\Booking;
+use App\Support\BookingStatus;
+use App\Support\ValidationException;
+
+/**
+ * Payments: Razorpay orders and server-side verification, plus hotel-recorded
+ * cash/UPI/bank/card-terminal payments. A manual payment is never presented as
+ * a Razorpay payment anywhere in the system.
+ */
+final class PaymentService
+{
+    /**
+     * Creates a Razorpay order for the amount still due.
+     *
+     * @return array<string, mixed>
+     */
+    public static function createOnlineOrder(int $bookingId, string $kind = 'full'): array
+    {
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            throw new ValidationException('Booking not found.');
+        }
+        if (!in_array($booking['status'], [
+            BookingStatus::AWAITING_FULL_PAYMENT,
+            BookingStatus::AWAITING_ADVANCE_PAYMENT,
+            BookingStatus::CONFIRMED,
+            BookingStatus::PARTIALLY_PAID,
+            BookingStatus::BALANCE_DUE,
+            BookingStatus::PAYMENT_PROCESSING,
+        ], true)) {
+            throw new ValidationException('This booking is not awaiting an online payment.');
+        }
+        if (!RazorpayService::enabled()) {
+            throw new ValidationException('Online payment is not available. Please choose pay at hotel or contact the hotel.');
+        }
+
+        $due = (float) $booking['balance_amount'];
+        if ($booking['status'] === BookingStatus::AWAITING_ADVANCE_PAYMENT) {
+            $due = (float) $booking['advance_amount'];
+        }
+        $due = min($due, (float) $booking['total_amount'] - (float) $booking['paid_amount']);
+        if ($due <= 0) {
+            throw new ValidationException('Nothing is payable on this booking.');
+        }
+
+        $existing = DB::fetch(
+            "SELECT * FROM payments WHERE booking_id = ? AND status = 'created' AND razorpay_order_id IS NOT NULL
+             AND amount = ? AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 20 MINUTE)
+             ORDER BY id DESC LIMIT 1",
+            [$bookingId, $due]
+        );
+        if ($existing) {
+            return self::checkoutPayload($booking, $existing);
+        }
+
+        $receipt = ($booking['booking_number'] ?: $booking['request_reference']) . '-' . time();
+        $order = RazorpayService::createOrder($due, $receipt, [
+            'booking_reference' => $booking['booking_number'] ?: $booking['request_reference'],
+            'guest' => $booking['guest_name'],
+        ]);
+
+        $paymentId = DB::insert('payments', [
+            'booking_id' => $bookingId,
+            'gateway' => 'razorpay',
+            'method' => 'razorpay',
+            'amount' => $due,
+            'currency' => $booking['currency'],
+            'status' => 'created',
+            'razorpay_order_id' => $order['id'] ?? null,
+            'payment_kind' => $kind === 'advance' ? 'advance' : ($kind === 'balance' ? 'balance' : 'full'),
+            'notes' => 'Razorpay order created',
+        ]);
+        Logger::activity('payment.order_created', 'booking', $bookingId, ['amount' => $due]);
+
+        $payment = DB::fetch('SELECT * FROM payments WHERE id = ?', [$paymentId]);
+        return self::checkoutPayload($booking, $payment);
+    }
+
+    private static function checkoutPayload(array $booking, array $payment): array
+    {
+        return [
+            'key_id' => RazorpayService::keyId(),
+            'order_id' => $payment['razorpay_order_id'],
+            'amount' => (int) round((float) $payment['amount'] * 100),
+            'currency' => $payment['currency'],
+            'name' => \App\Core\App::hotel()['name'] ?? 'Hotel',
+            'description' => 'Booking ' . ($booking['booking_number'] ?: $booking['request_reference']),
+            'prefill' => [
+                'name' => $booking['guest_name'],
+                'email' => $booking['guest_email'],
+                'contact' => $booking['guest_phone'],
+            ],
+            'notes' => [
+                'booking_reference' => $booking['booking_number'] ?: $booking['request_reference'],
+            ],
+            'payment_id' => (int) $payment['id'],
+        ];
+    }
+
+    /**
+     * Verifies a Razorpay checkout result server-side. Idempotent: replaying the
+     * same payment returns the already-recorded receipt.
+     *
+     * @return array{ok: bool, booking?: array<string, mixed>, error?: string}
+     */
+    public static function verifyOnlinePayment(int $bookingId, string $orderId, string $paymentId, string $signature): array
+    {
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            return ['ok' => false, 'error' => 'Booking not found.'];
+        }
+        $payment = DB::fetch(
+            'SELECT * FROM payments WHERE booking_id = ? AND razorpay_order_id = ? ORDER BY id DESC LIMIT 1',
+            [$bookingId, $orderId]
+        );
+        if (!$payment) {
+            return ['ok' => false, 'error' => 'Payment order not found for this booking.'];
+        }
+        if ($payment['status'] === 'paid') {
+            return ['ok' => true, 'booking' => $booking];
+        }
+        if (!RazorpayService::verifyCheckoutSignature($orderId, $paymentId, $signature)) {
+            Logger::security('razorpay_bad_signature', $booking['guest_email'], (new \App\Core\Request())->ip(), 'order ' . $orderId);
+            self::markFailed((int) $payment['id'], 'Signature verification failed');
+            return ['ok' => false, 'error' => 'Payment could not be verified.'];
+        }
+
+        $details = RazorpayService::verifyPaymentForBooking($payment, $booking);
+        if (!$details['ok']) {
+            self::markFailed((int) $payment['id'], $details['error'] ?? 'Verification failed');
+            return ['ok' => false, 'error' => 'Payment verification failed. Please contact the hotel with your payment reference.'];
+        }
+
+        $receipt = self::receiptNumber();
+        DB::transaction(function () use ($payment, $paymentId, $signature, $receipt) {
+            DB::run(
+                "UPDATE payments SET status = 'paid', razorpay_payment_id = ?, razorpay_signature = ?,
+                 receipt_number = COALESCE(receipt_number, ?), paid_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
+                 WHERE id = ? AND status <> 'paid'",
+                [$paymentId, $signature, $receipt, $payment['id']]
+            );
+        });
+
+        $booking = BookingService::applySuccessfulPayment($bookingId, $paymentId, 'gateway');
+        return ['ok' => true, 'booking' => $booking];
+    }
+
+    public static function markFailed(int $paymentId, string $error): void
+    {
+        DB::run("UPDATE payments SET status = 'failed', notes = ? WHERE id = ? AND status = 'created'", [mb_substr($error, 0, 400), $paymentId]);
+        Logger::warning('Payment marked failed', ['payment' => $paymentId, 'error' => $error]);
+    }
+
+    public static function receiptNumber(): string
+    {
+        $year = gmdate('Y');
+        DB::run(
+            'INSERT INTO number_sequences (scope, period, last_number) VALUES (?, ?, 0) ON DUPLICATE KEY UPDATE last_number = last_number',
+            ['receipt', $year]
+        );
+        DB::run(
+            'UPDATE number_sequences SET last_number = LAST_INSERT_ID(last_number + 1) WHERE scope = ? AND period = ?',
+            ['receipt', $year]
+        );
+        $next = (int) DB::value('SELECT LAST_INSERT_ID()');
+        return sprintf('NXR-%s-%06d', $year, max(1, $next));
+    }
+
+    /**
+     * Records a payment taken by hotel staff outside the gateway.
+     */
+    public static function recordManual(int $bookingId, array $input, string $actor): array
+    {
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            throw new ValidationException('Booking not found.');
+        }
+        $amount = round((float) ($input['amount'] ?? 0), 2);
+        $method = (string) ($input['method'] ?? 'cash');
+        $allowed = ['cash', 'upi', 'bank_transfer', 'card_terminal', 'cheque', 'other'];
+        if ($amount <= 0) {
+            throw new ValidationException('Enter the amount received.');
+        }
+        if (!in_array($method, $allowed, true)) {
+            throw new ValidationException('Choose a valid payment method.');
+        }
+        $reference = trim((string) ($input['transaction_ref'] ?? ''));
+        if (in_array($method, ['upi', 'bank_transfer', 'card_terminal', 'cheque'], true) && $reference === '') {
+            throw new ValidationException('A transaction reference is required for ' . str_replace('_', ' ', $method) . ' payments.');
+        }
+        if ($reference !== '') {
+            $duplicate = DB::value(
+                "SELECT id FROM payments WHERE booking_id = ? AND transaction_ref = ? AND status = 'paid'",
+                [$bookingId, $reference]
+            );
+            if ($duplicate) {
+                throw new ValidationException('That transaction reference is already recorded for this booking.');
+            }
+        }
+        $paidAt = trim((string) ($input['paid_at'] ?? ''));
+        $paidAtUtc = $paidAt !== ''
+            ? \App\Core\App::toUtc(date('Y-m-d H:i:s', strtotime($paidAt)))
+            : gmdate('Y-m-d H:i:s');
+
+        $receipt = self::receiptNumber();
+        $paymentId = DB::insert('payments', [
+            'booking_id' => $bookingId,
+            'receipt_number' => $receipt,
+            'gateway' => 'manual',
+            'method' => $method,
+            'amount' => $amount,
+            'currency' => $booking['currency'],
+            'status' => 'paid',
+            'transaction_ref' => $reference !== '' ? mb_substr($reference, 0, 190) : null,
+            'payment_kind' => (float) $booking['paid_amount'] <= 0 ? 'advance' : 'balance',
+            'notes' => trim((string) ($input['notes'] ?? '')) ?: null,
+            'recorded_by' => mb_substr($actor, 0, 120),
+            'paid_at' => $paidAtUtc,
+        ]);
+
+        $booking = BookingService::recalculatePayments($bookingId);
+        $status = (string) $booking['status'];
+
+        if (BookingStatus::isConfirmed($status)) {
+            $target = (float) $booking['balance_amount'] <= 0.009 ? BookingStatus::PAID : BookingStatus::PARTIALLY_PAID;
+            $booking = BookingService::transition($booking, $target, 'staff', $actor, 'Direct ' . $method . ' payment recorded.');
+        } elseif ($status === BookingStatus::PENDING_HOTEL_CONFIRMATION && (float) $booking['paid_amount'] > 0) {
+            // Staff recording an advance on a request is an instruction to move
+            // the request forward; the PMS still owns final confirmation.
+            $booking = BookingService::transition($booking, BookingStatus::PENDING_PMS, 'staff', $actor, 'Advance recorded at the hotel.');
+            PmsService::queueReservationRequest($booking);
+        }
+
+        PmsService::queue('payment.record', [
+            'booking_id' => $bookingId,
+            'booking_number' => $booking['booking_number'],
+            'pms_reservation_id' => $booking['pms_reservation_id'],
+            'amount' => $amount,
+            'method' => $method,
+            'reference' => $reference,
+            'paid_at' => $paidAtUtc,
+            'paid_amount' => (float) $booking['paid_amount'],
+            'total_amount' => (float) $booking['total_amount'],
+            'balance_amount' => (float) $booking['balance_amount'],
+        ], 'booking', $bookingId, 'payment.record:' . $paymentId);
+
+        Logger::activity('payment.manual_recorded', 'booking', $bookingId, [
+            'amount' => $amount,
+            'method' => $method,
+            'receipt' => $receipt,
+        ]);
+
+        MailService::queue('payment_received_manual', $booking['guest_email'], ['booking_id' => $bookingId, 'payment_id' => $paymentId]);
+
+        return ['booking' => $booking, 'payment_id' => $paymentId, 'receipt' => $receipt];
+    }
+
+    /**
+     * Applies a payment recorded inside the PMS (the hotel's system of record).
+     */
+    public static function recordPmsPayment(int $bookingId, array $payload): void
+    {
+        $existing = DB::value(
+            "SELECT id FROM payments WHERE booking_id = ? AND transaction_ref = ? AND gateway = 'manual'",
+            [$bookingId, (string) ($payload['reference'] ?? $payload['receipt_number'] ?? 'pms')]
+        );
+        if ($existing) {
+            return;
+        }
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            return;
+        }
+        $amount = round((float) ($payload['amount'] ?? 0), 2);
+        if ($amount <= 0) {
+            return;
+        }
+        DB::insert('payments', [
+            'booking_id' => $bookingId,
+            'receipt_number' => $payload['receipt_number'] ?? self::receiptNumber(),
+            'gateway' => 'manual',
+            'method' => (string) ($payload['method'] ?? 'cash'),
+            'amount' => $amount,
+            'currency' => $booking['currency'],
+            'status' => 'paid',
+            'transaction_ref' => mb_substr((string) ($payload['reference'] ?? $payload['receipt_number'] ?? 'pms'), 0, 190),
+            'payment_kind' => (float) $booking['paid_amount'] <= 0 ? 'advance' : 'balance',
+            'notes' => 'Recorded in Nexuzy PMS',
+            'recorded_by' => 'nexuzy-pms',
+            'paid_at' => isset($payload['paid_at']) ? BookingService::utcFromIso((string) $payload['paid_at']) : gmdate('Y-m-d H:i:s'),
+        ]);
+
+        $booking = BookingService::recalculatePayments($bookingId);
+        if (BookingStatus::isConfirmed((string) $booking['status'])) {
+            $target = (float) $booking['balance_amount'] <= 0.009 ? BookingStatus::PAID : BookingStatus::PARTIALLY_PAID;
+            BookingService::transition($booking, $target, 'pms', $payload['pms_reservation_id'] ?? null, 'Payment recorded in Nexuzy PMS.');
+        }
+        MailService::queue('payment_received_manual', $booking['guest_email'], ['booking_id' => $bookingId]);
+    }
+
+    /** @return array<string, mixed>|null */
+    public static function forBooking(int $bookingId): ?array
+    {
+        return DB::fetch('SELECT * FROM payments WHERE booking_id = ? ORDER BY id DESC LIMIT 1', [$bookingId]);
+    }
+
+    /**
+     * Reconciles created payments against Razorpay. Run by cron.
+     */
+    public static function reconcile(int $limit = 25): int
+    {
+        if (!RazorpayService::enabled()) {
+            return 0;
+        }
+        $rows = DB::fetchAll(
+            "SELECT p.*, b.id AS b_id FROM payments p JOIN bookings b ON b.id = p.booking_id
+             WHERE p.status = 'created' AND p.razorpay_order_id IS NOT NULL
+               AND p.created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 2 DAY)
+             ORDER BY p.id ASC LIMIT " . max(1, min(50, $limit))
+        );
+        $reconciled = 0;
+        foreach ($rows as $payment) {
+            try {
+                $orderPayments = RazorpayService::request('GET', '/orders/' . rawurlencode((string) $payment['razorpay_order_id']) . '/payments');
+                foreach ((array) ($orderPayments['items'] ?? []) as $item) {
+                    if (($item['status'] ?? '') === 'captured' && (int) ($item['amount'] ?? 0) === (int) round((float) $payment['amount'] * 100)) {
+                        DB::run(
+                            "UPDATE payments SET status = 'paid', razorpay_payment_id = ?, receipt_number = COALESCE(receipt_number, ?),
+                             paid_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'created'",
+                            [$item['id'], self::receiptNumber(), $payment['id']]
+                        );
+                        BookingService::applySuccessfulPayment((int) $payment['booking_id'], (string) $item['id'], 'reconciliation');
+                        $reconciled++;
+                        break;
+                    }
+                }
+            } catch (\Throwable $e) {
+                Logger::warning('Payment reconciliation failed', ['payment' => $payment['id'], 'error' => $e->getMessage()]);
+            }
+        }
+        return $reconciled;
+    }
+}

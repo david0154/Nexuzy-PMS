@@ -50,6 +50,8 @@ async function runTests() {
   await runSeed({ force: true });
 
   server = app.listen(0);
+
+  await new Promise((resolve) => server.once('listening', resolve));
   const port = server.address().port;
   baseUrl = `http://localhost:${port}`;
 

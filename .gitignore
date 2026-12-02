@@ -8,6 +8,8 @@ backups/original-app-backup-*
 backups/*.db-wal
 backups/*.db-shm
 dist/
+releases/
+booking-website/releases/
 installer/build/
 installer/build-cross/
 installer/vendor/

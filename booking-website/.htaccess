@@ -1,0 +1,24 @@
+# Nexuzy Booking — root protection.
+#
+# Use public/ as the document root whenever your host allows it. Some cPanel
+# accounts only expose public_html; in that case this file blocks direct access
+# to private application folders.
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Serve everything through public/ so a single front controller handles all
+    # routing, uploads and assets.
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+
+<IfModule mod_alias.c>
+    RedirectMatch 403 ^/(app|config|database|storage|resources|vendor|integrations|cron|installer)/.*$
+</IfModule>
+
+<FilesMatch "^(composer\.(json|lock)|\.env.*|.*\.sql|.*\.log|.*\.md)$">
+    Require all denied
+</FilesMatch>

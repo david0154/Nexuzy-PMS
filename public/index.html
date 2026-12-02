@@ -10,7 +10,7 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.2.2-dns">
+  <link rel="stylesheet" href="styles.css?v=1.2.3">
 </head>
 <body class="bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -229,6 +229,19 @@
         <div class="text-right hidden sm:block">
           <div id="header-user-name" class="text-xs font-semibold text-white">Administrator</div>
           <div id="header-user-role" class="text-[10px] uppercase tracking-wider text-indigo-400 font-bold">admin</div>
+        </div>
+        <div class="relative">
+          <button type="button" onclick="toggleNotificationPanel(event)" id="notification-bell" aria-haspopup="true" aria-expanded="false" class="relative px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-sm rounded-lg transition duration-150" title="Booking notifications">
+            🔔
+            <span id="notification-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold leading-[17px] text-center">0</span>
+          </button>
+          <div id="notification-panel" class="hidden absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] max-h-96 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl z-[150]">
+            <div class="sticky top-0 flex items-center justify-between px-3 py-2 border-b border-slate-800 bg-slate-900">
+              <span class="text-xs font-bold text-white">Booking notifications</span>
+              <button type="button" onclick="markAllNotificationsRead()" class="text-[10px] text-indigo-300 hover:text-indigo-200 font-semibold">Mark all read</button>
+            </div>
+            <div id="notification-list" class="divide-y divide-slate-800"></div>
+          </div>
         </div>
         <button onclick="toggleTheme()" id="theme-toggle" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium rounded-lg transition duration-150" title="Switch light/dark theme">🌙 Dark</button>
         <button onclick="handleLogout()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium rounded-lg transition duration-150">
@@ -932,7 +945,7 @@
             <p class="text-xs text-slate-400">Complete transaction ledger, payments, folio transfers & India GST Tax Invoices</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <input type="search" id="folio-search" oninput="filterFolioSelector()" placeholder="Search stay no / booking ref / room / guest" class="px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-xs w-64">
+            <input type="search" id="folio-search" oninput="filterFolioSelector()" placeholder="Search folio / stay / booking / room / guest / invoice" class="px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-xs w-64">
             <select id="folio-selector" onchange="loadSelectedFolio()" class="px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-xs">
             </select>
           </div>
@@ -1432,6 +1445,126 @@
                 <button type="button" onclick="handleSendTestEmail()" class="btn-primary text-xs">Send Test Email</button>
               </div>
             </form>
+          </div>
+
+          <!-- 3b. Nexuzy Booking website integration (optional, hotel-owned) -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center space-x-2">
+                <span class="text-xl">🌐</span>
+                <div>
+                  <h3 class="font-bold text-white text-base">Nexuzy Booking Website</h3>
+                  <p class="text-xs text-slate-400">Connect this PMS to your own hotel booking website. Outbound HTTPS only — no router port, no Nexuzy account.</p>
+                </div>
+              </div>
+              <span id="website-status-badge" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-700 bg-slate-800 text-slate-300">Not connected</span>
+            </div>
+
+            <form id="form-website-integration" onsubmit="handleSaveWebsiteIntegration(event)" class="space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="sm:col-span-2">
+                  <label class="input-label">Website URL *</label>
+                  <input type="url" id="website-base-url" class="input-field font-mono text-xs" placeholder="https://www.yourhotel.com">
+                  <p class="text-[10px] text-slate-500 pt-1">Copy this from Nexuzy Booking → Settings → API &amp; Integrations. HTTPS is required except on localhost.</p>
+                </div>
+                <div>
+                  <label class="input-label">Synchronisation interval (seconds)</label>
+                  <input type="number" id="website-sync-interval" min="5" max="60" value="10" class="input-field">
+                </div>
+                <div>
+                  <label class="input-label">Publish availability (days ahead)</label>
+                  <input type="number" id="website-availability-days" min="14" max="365" value="90" class="input-field">
+                </div>
+                <div class="sm:col-span-2 flex flex-wrap items-center gap-4 pt-4">
+                  <label class="flex items-center space-x-2 text-xs text-slate-300">
+                    <input type="checkbox" id="website-enabled" class="rounded bg-slate-800 border-slate-700">
+                    <span>Enable integration</span>
+                  </label>
+                  <label class="flex items-center space-x-2 text-xs text-slate-300">
+                    <input type="checkbox" id="website-availability" class="rounded bg-slate-800 border-slate-700">
+                    <span>Publish availability</span>
+                  </label>
+                  <label class="flex items-center space-x-2 text-xs text-slate-300">
+                    <input type="checkbox" id="website-reservations" class="rounded bg-slate-800 border-slate-700">
+                    <span>Receive reservations</span>
+                  </label>
+                  <label class="flex items-center space-x-2 text-xs text-slate-300">
+                    <input type="checkbox" id="website-payments" class="rounded bg-slate-800 border-slate-700">
+                    <span>Receive payment updates</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-800">
+                <div>
+                  <label class="input-label">API key from Nexuzy Booking</label>
+                  <input type="text" id="website-key-input" class="input-field font-mono text-xs" placeholder="nxb_…" autocomplete="off">
+                </div>
+                <div>
+                  <label class="input-label">API secret from Nexuzy Booking</label>
+                  <input type="password" id="website-secret-input" class="input-field font-mono text-xs" placeholder="Paste the secret shown once" autocomplete="new-password">
+                </div>
+                <p class="sm:col-span-2 text-[10px] text-slate-500">In Nexuzy Booking open <strong>Settings → API &amp; Integrations</strong>, click <strong>Add Nexuzy PMS</strong> for this hotel and copy the website URL, API key and secret. Saving connects the two systems and pulls this hotel's details, room rates and availability into the website.</p>
+              </div>
+
+              <div class="flex flex-wrap gap-2 pt-1">
+                <button type="submit" class="btn-secondary text-xs">💾 Save integration</button>
+                <button type="button" onclick="connectWebsiteWithApiKey()" class="btn-primary text-xs">🔗 Connect with API key</button>
+                <button type="button" id="website-generate-btn" onclick="generateWebsiteSecret()" class="btn-secondary text-xs">🔑 Generate PMS-side secret</button>
+                <button type="button" onclick="testWebsiteConnection()" class="btn-secondary text-xs">🔌 Test connection</button>
+                <button type="button" onclick="syncWebsiteNow()" class="btn-secondary text-xs">🔄 Sync now</button>
+                <button type="button" id="website-revoke-btn" onclick="revokeWebsiteIntegration()" style="display:none" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition">Revoke</button>
+              </div>
+            </form>
+
+            <div id="website-secret-panel" class="hidden p-4 bg-amber-500/10 border border-amber-500/40 rounded-xl space-y-2">
+              <p class="text-xs font-bold text-amber-200">Copy this secret now — it is shown only once.</p>
+              <div class="flex flex-wrap gap-2">
+                <input type="text" id="website-secret-value" readonly onclick="this.select()" class="flex-1 min-w-[240px] px-3 py-2 rounded-lg bg-slate-950 border border-amber-500/40 font-mono text-[11px] text-amber-100">
+                <button type="button" onclick="copyWebsiteSecret()" class="btn-secondary text-xs">📋 Copy secret</button>
+              </div>
+              <p class="text-[11px] text-amber-200/80">Key ID: <span id="website-secret-key" class="font-mono"></span></p>
+              <p class="text-[11px] text-slate-400">Paste both values into Nexuzy Booking → Admin → Settings → Nexuzy PMS.</p>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+                <div class="uppercase tracking-wider text-slate-500 text-[9px]">Pending website bookings</div>
+                <div id="website-pending" class="text-base font-bold text-white">0</div>
+              </div>
+              <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+                <div class="uppercase tracking-wider text-slate-500 text-[9px]">Failed events (24h)</div>
+                <div id="website-failed" class="text-base font-bold text-white">0</div>
+              </div>
+              <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl sm:col-span-2">
+                <div class="uppercase tracking-wider text-slate-500 text-[9px]">Credentials / last success</div>
+                <div id="website-key-id" class="font-mono text-[10px] text-slate-300 break-all">No credentials generated yet</div>
+                <div id="website-last-success" class="text-[10px] text-slate-500">Never</div>
+                <div id="website-secret-hint" class="text-[10px] text-slate-500"></div>
+              </div>
+            </div>
+            <p id="website-last-error" class="text-[11px] text-rose-300"></p>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-[11px]">
+                <thead>
+                  <tr class="text-slate-500 uppercase tracking-wider text-[9px]">
+                    <th class="px-3 py-2 text-left">When</th>
+                    <th class="px-3 py-2 text-left">Direction</th>
+                    <th class="px-3 py-2 text-left">Event</th>
+                    <th class="px-3 py-2 text-left">Status</th>
+                    <th class="px-3 py-2 text-left">Detail</th>
+                  </tr>
+                </thead>
+                <tbody id="website-sync-log">
+                  <tr><td colspan="5" class="px-3 py-4 text-center text-slate-500">No synchronisation activity yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="text-[10px] text-slate-500">
+              The PMS makes every outbound call to your website. Room allocation, inventory and final confirmation stay authoritative here.
+              Online reservations appear in Reception marked <strong class="text-slate-300">ONLINE WEBSITE BOOKING</strong>.
+            </p>
           </div>
 
           <!-- 4. Local Network & Connected Devices -->
@@ -2867,9 +3000,10 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.2.2-dns"></script>
-  <script src="connection-monitor.js?v=1.2.2-dns"></script>
-  <script src="p0-ui.js?v=1.2.2-qr"></script>
+  <script src="app.js?v=1.2.3"></script>
+  <script src="notifications.js?v=1.2.3"></script>
+  <script src="connection-monitor.js?v=1.2.3"></script>
+  <script src="p0-ui.js?v=1.2.3"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
@@ -3009,10 +3143,10 @@
     </div>
   </div>
 
-  <script src="admin-ui.js?v=1.2.2-dns"></script>
-  <script src="roomqr-ui.js?v=1.2.2-dns"></script>
-  <script src="inventory-ui.js?v=1.2.2-dns"></script>
-  <script src="allocation-ui.js?v=1.2.2-dns"></script>
+  <script src="admin-ui.js?v=1.2.3"></script>
+  <script src="roomqr-ui.js?v=1.2.3"></script>
+  <script src="inventory-ui.js?v=1.2.3"></script>
+  <script src="allocation-ui.js?v=1.2.3"></script>
   <script>
   (function () {
     var termsCache = null;

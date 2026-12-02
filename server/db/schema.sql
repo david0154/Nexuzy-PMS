@@ -1055,3 +1055,21 @@ CREATE TABLE IF NOT EXISTS ota_settlements (
 -- Indexes that depend on columns added by migrations are created by
 -- server/config/migrations.js after the columns exist.
 
+-- Staff notification inbox (new bookings, including unpaid website requests).
+CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT,
+    severity TEXT DEFAULT 'info',
+    entity_type TEXT,
+    entity_id TEXT,
+    link TEXT,
+    metadata TEXT,
+    is_read INTEGER DEFAULT 0,
+    read_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+);
+

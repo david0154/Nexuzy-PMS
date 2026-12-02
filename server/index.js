@@ -82,6 +82,15 @@ async function bootstrap() {
     }
     const status = await network.status();
 
+    // 4. Optional outbound Nexuzy Booking website synchronisation. It is inert
+    //    until an administrator enables it in Settings → Integrations, and it
+    //    only ever makes outbound HTTPS calls to the hotel's own website.
+    try {
+      require('./services/website-sync').start();
+    } catch (err) {
+      console.warn(`Website synchronisation did not start: ${err.message}`);
+    }
+
     // Keep the saved guest portal address in step with this computer's live
     // private IP and the guest port, so no QR poster is ever printed for a
     // stale address or for the staff port.

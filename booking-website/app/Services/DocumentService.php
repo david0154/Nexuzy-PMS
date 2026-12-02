@@ -1,0 +1,473 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\App;
+use App\Core\Config;
+use App\Core\Crypto;
+use App\Core\Settings;
+use App\Models\Booking;
+use App\Support\BookingStatus;
+
+/**
+ * Builds the hotel's branded PDF documents: request acknowledgement, confirmed
+ * voucher, payment receipts, cancellation and refund receipts.
+ */
+final class DocumentService
+{
+    private const TYPE_REQUEST = 'request';
+    private const TYPE_VOUCHER = 'voucher';
+    private const TYPE_INVOICE = 'invoice';
+    private const TYPE_RECEIPT = 'receipt';
+    private const TYPE_CANCELLATION = 'cancellation';
+    private const TYPE_REFUND = 'refund';
+
+    /** @return array{filename: string, bytes: string} */
+    public static function requestAcknowledgement(array $booking): array
+    {
+        return self::build($booking, self::TYPE_REQUEST);
+    }
+
+    /**
+     * Booking invoice. Issued once a payment has been verified: the full-payment
+     * and advance cases show the amount paid and the balance due.
+     *
+     * @return array{filename: string, bytes: string}
+     */
+    public static function invoice(array $booking): array
+    {
+        return self::build($booking, self::TYPE_INVOICE);
+    }
+
+    /** @return array{filename: string, bytes: string} */
+    public static function voucher(array $booking): array
+    {
+        if (!BookingStatus::isConfirmed((string) $booking['status'])) {
+            // A confirmation voucher must never be issued for a pending booking.
+            return self::build($booking, self::TYPE_REQUEST);
+        }
+        return self::build($booking, self::TYPE_VOUCHER);
+    }
+
+    /** @return array<int, array{filename: string, bytes: string}> */
+    public static function receipts(array $booking): array
+    {
+        $receipts = [];
+        try {
+            $payments = Booking::payments((int) $booking['id']);
+        } catch (\Throwable $e) {
+            $payments = [];
+        }
+        foreach ($payments as $payment) {
+            if ($payment['status'] !== 'paid') {
+                continue;
+            }
+            $receipts[] = self::build($booking, self::TYPE_RECEIPT, ['payment' => $payment]);
+        }
+        return $receipts;
+    }
+
+    /** @return array{filename: string, bytes: string} */
+    public static function receipt(array $booking, array $payment): array
+    {
+        return self::build($booking, self::TYPE_RECEIPT, ['payment' => $payment]);
+    }
+
+    /** @return array{filename: string, bytes: string} */
+    public static function cancellation(array $booking): array
+    {
+        return self::build($booking, self::TYPE_CANCELLATION);
+    }
+
+    /** @return array{filename: string, bytes: string} */
+    public static function refundReceipt(array $booking, array $refund): array
+    {
+        return self::build($booking, self::TYPE_REFUND, ['refund' => $refund]);
+    }
+
+    /**
+     * Secure, expiring document link for email and WhatsApp sharing. Never a
+     * guessable public URL.
+     */
+    public static function signedLink(int $bookingId, string $type = self::TYPE_VOUCHER, int $ttl = 604800): string
+    {
+        $expires = time() + $ttl;
+        $payload = $bookingId . '|' . $type . '|' . $expires;
+        $signature = substr(hash_hmac('sha256', $payload, Crypto::key()), 0, 32);
+        $token = rtrim(strtr(base64_encode($payload . '|' . $signature), '+/', '-_'), '=');
+        return url('documents/' . $token);
+    }
+
+    /** @return array{booking_id: int, type: string}|null */
+    public static function verifyLink(string $token): ?array
+    {
+        $padded = strtr($token, '-_', '+/');
+        $padded .= str_repeat('=', (4 - strlen($padded) % 4) % 4);
+        $raw = base64_decode($padded, true);
+        if ($raw === false) {
+            return null;
+        }
+        $parts = explode('|', $raw);
+        if (count($parts) !== 4) {
+            return null;
+        }
+        [$bookingId, $type, $expires, $signature] = $parts;
+        $expected = substr(hash_hmac('sha256', $bookingId . '|' . $type . '|' . $expires, Crypto::key()), 0, 32);
+        if (!hash_equals($expected, $signature) || (int) $expires < time()) {
+            return null;
+        }
+        return ['booking_id' => (int) $bookingId, 'type' => $type];
+    }
+
+    public static function byType(int $bookingId, string $type): array
+    {
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            throw new \RuntimeException('Booking not found.');
+        }
+        return match ($type) {
+            self::TYPE_REQUEST => self::requestAcknowledgement($booking),
+            self::TYPE_VOUCHER => self::voucher($booking),
+            self::TYPE_INVOICE => self::invoice($booking),
+            self::TYPE_CANCELLATION => self::cancellation($booking),
+            self::TYPE_RECEIPT => self::latestReceipt($booking),
+            default => self::voucher($booking),
+        };
+    }
+
+    private static function latestReceipt(array $booking): array
+    {
+        $payments = array_values(array_filter(
+            Booking::payments((int) $booking['id']),
+            static fn ($p) => $p['status'] === 'paid'
+        ));
+        if (!$payments) {
+            return self::build($booking, self::TYPE_REQUEST);
+        }
+        return self::receipt($booking, end($payments));
+    }
+
+    private static function build(array $booking, string $type, array $extra = []): array
+    {
+        $hotel = App::hotel();
+        $pdf = new PdfBuilder();
+        $left = 48.0;
+        $pageWidth = $pdf->pageWidth();
+        $right = $pageWidth - 48.0;
+        $width = $right - $left;
+
+        // ---------- Header ----------
+        $pdf->rect(0, 0, $pageWidth, 6, [0.06, 0.36, 0.34]);
+        $logoDrawn = false;
+        $logoPath = self::logoFile($hotel);
+        if ($logoPath !== null) {
+            $logoDrawn = $pdf->imageJpeg($logoPath, $left, 30, 58, 58);
+        }
+        $textX = $logoDrawn ? $left + 70 : $left;
+        $pdf->text($textX, 46, mb_strtoupper((string) ($hotel['name'] ?? 'Hotel')), 18, 'bold', [0.08, 0.16, 0.18]);
+        $pdf->setFont('regular', 9);
+        $address = trim(implode(', ', array_filter([
+            $hotel['address_line1'] ?? '',
+            $hotel['address_line2'] ?? '',
+            $hotel['city'] ?? '',
+        ])));
+        $y = 62;
+        if ($address !== '') {
+            $pdf->text($textX, $y, $address . (($hotel['pincode'] ?? '') ? ' - ' . $hotel['pincode'] : ''), 9, 'regular', [0.36, 0.40, 0.44]);
+            $y += 13;
+        }
+        $contact = trim(implode('  ·  ', array_filter([
+            $hotel['phone'] ?? '',
+            $hotel['email'] ?? '',
+            $hotel['website'] ?? '',
+        ])));
+        if ($contact !== '') {
+            $pdf->text($textX, $y, $contact, 9, 'regular', [0.36, 0.40, 0.44]);
+            $y += 13;
+        }
+        if (!empty($hotel['gstin'])) {
+            $pdf->text($textX, $y, 'GSTIN: ' . $hotel['gstin'], 9, 'regular', [0.36, 0.40, 0.44]);
+        }
+
+        // ---------- Document title ----------
+        $titles = [
+            self::TYPE_REQUEST => ['BOOKING REQUEST', 'Not confirmed — pending hotel confirmation'],
+            self::TYPE_VOUCHER => ['CONFIRMED BOOKING VOUCHER', 'Confirmed by Nexuzy PMS'],
+            self::TYPE_INVOICE => ['BOOKING INVOICE', 'Verified payment summary'],
+            self::TYPE_RECEIPT => ['PAYMENT RECEIPT', 'Hotel copy and guest copy'],
+            self::TYPE_CANCELLATION => ['CANCELLATION CONFIRMATION', 'Booking cancelled'],
+            self::TYPE_REFUND => ['REFUND RECEIPT', 'Refund processed'],
+        ];
+        [$title, $subtitle] = $titles[$type] ?? $titles[self::TYPE_REQUEST];
+
+        $pdf->line($left, $y + 16, $right, $y + 16, 0.8, [0.85, 0.87, 0.89]);
+        $titleY = $y + 44;
+        $pdf->text($left, $titleY, $title, 15, 'bold', [0.06, 0.36, 0.34]);
+        $pdf->text($left, $titleY + 16, $subtitle, 9, 'regular', [0.42, 0.46, 0.50]);
+
+        $reference = (string) ($booking['booking_number'] ?: $booking['request_reference']);
+        $pdf->textRight($right, $titleY, $reference, 13, 'bold', [0.09, 0.13, 0.16]);
+        $pdf->textRight($right, $titleY + 16, 'Status: ' . BookingStatus::label((string) $booking['status']), 9, 'bold', self::statusColor((string) $booking['status']));
+
+        $y = $titleY + 42;
+
+        if ($type === self::TYPE_REQUEST) {
+            $pdf->rect($left, $y, $width, 26, [1.0, 0.96, 0.85]);
+            $pdf->text($left + 10, $y + 17, 'NOT CONFIRMED — the hotel will contact you to confirm availability.', 9.5, 'bold', [0.55, 0.35, 0.02]);
+            $y += 40;
+        }
+
+        // ---------- Stay summary ----------
+        $pdf->rect($left, $y, $width, 4, [0.90, 0.94, 0.93]);
+        $y += 20;
+        $half = $width / 2;
+        $colLeft = $left;
+        $colRight = $left + $half + 8;
+
+        $pdf->text($colLeft, $y, 'GUEST', 8.5, 'bold', [0.45, 0.49, 0.53]);
+        $pdf->text($colRight, $y, 'STAY', 8.5, 'bold', [0.45, 0.49, 0.53]);
+        $y += 15;
+
+        $guestLines = [
+            $booking['guest_name'],
+            $booking['guest_phone'],
+            $booking['guest_email'],
+        ];
+        if (!empty($booking['guest_gstin'])) {
+            $guestLines[] = 'GSTIN: ' . $booking['guest_gstin'];
+        }
+        $stayLines = [
+            (string) $booking['room_type_name'] . ' × ' . (int) $booking['rooms'] . ' room(s)',
+            'Check-in: ' . date('D, d M Y', strtotime((string) $booking['check_in'])) . ' after ' . ($hotel['checkin_time'] ?? '14:00'),
+            'Check-out: ' . date('D, d M Y', strtotime((string) $booking['check_out'])) . ' before ' . ($hotel['checkout_time'] ?? '11:00'),
+            (int) $booking['nights'] . ' night(s) · ' . (int) $booking['adults'] . ' adult(s)'
+                . ((int) $booking['children'] > 0 ? ' · ' . (int) $booking['children'] . ' child(ren)' : ''),
+        ];
+        if (!empty($booking['pms_assigned_room'])) {
+            $stayLines[] = 'Room: ' . $booking['pms_assigned_room'];
+        }
+        $lineY = $y;
+        foreach ($guestLines as $i => $line) {
+            $pdf->text($colLeft, $lineY, (string) $line, $i === 0 ? 10 : 9, $i === 0 ? 'bold' : 'regular', [0.16, 0.20, 0.23]);
+            $lineY += 13;
+        }
+        $lineY = $y;
+        foreach ($stayLines as $i => $line) {
+            $pdf->text($colRight, $lineY, (string) $line, 9, $i === 0 ? 'bold' : 'regular', [0.16, 0.20, 0.23]);
+            $lineY += 13;
+        }
+        $y = max($lineY, $y + count($guestLines) * 13) + 14;
+
+        // ---------- Charges ----------
+        $rows = self::chargeRows($booking, $type, $extra);
+        $pdf->rect($left, $y, $width, 20, [0.10, 0.14, 0.17]);
+        $pdf->text($left + 10, $y + 14, 'DESCRIPTION', 8.5, 'bold', [1, 1, 1]);
+        $pdf->textRight($right - 10, $y + 14, 'AMOUNT', 8.5, 'bold', [1, 1, 1]);
+        $y += 20;
+
+        foreach ($rows as $row) {
+            [$label, $value, $isTotal] = $row;
+            if ($isTotal) {
+                $pdf->rect($left, $y, $width, 22, [0.94, 0.97, 0.96]);
+                $pdf->text($left + 10, $y + 15, $label, 9.5, 'bold', [0.06, 0.30, 0.28]);
+                $pdf->textRight($right - 10, $y + 15, $value, 10.5, 'bold', [0.06, 0.30, 0.28]);
+                $y += 22;
+            } else {
+                $pdf->text($left + 10, $y + 14, $label, 9, 'regular', [0.22, 0.26, 0.30]);
+                $pdf->textRight($right - 10, $y + 14, $value, 9, 'regular', [0.22, 0.26, 0.30]);
+                $pdf->line($left, $y + 20, $right, $y + 20, 0.4, [0.91, 0.93, 0.94]);
+                $y += 20;
+            }
+        }
+
+        // ---------- Payments ----------
+        try {
+            $payments = Booking::payments((int) $booking['id']);
+        } catch (\Throwable $e) {
+            $payments = [];
+        }
+        if ($payments) {
+            $y += 14;
+            $pdf->text($left, $y, 'PAYMENT HISTORY', 8.5, 'bold', [0.45, 0.49, 0.53]);
+            $y += 14;
+            foreach ($payments as $payment) {
+                if ($payment['status'] === 'created') {
+                    continue;
+                }
+                $method = ucwords(str_replace('_', ' ', (string) ($payment['method'] ?: $payment['gateway'])));
+                $reference = $payment['razorpay_payment_id'] ?: ($payment['transaction_ref'] ?: $payment['receipt_number']);
+                $label = date('d M Y', strtotime((string) ($payment['paid_at'] ?: $payment['created_at'])))
+                    . ' · ' . $method
+                    . ($payment['gateway'] === 'manual' ? ' (recorded by hotel)' : ' (online)')
+                    . ($reference ? ' · Ref ' . $reference : '');
+                $pdf->text($left + 10, $y + 12, $label, 8.5, 'regular', [0.30, 0.34, 0.38]);
+                $pdf->textRight($right - 10, $y + 12, money((float) $payment['amount']), 9, 'bold', [0.16, 0.20, 0.23]);
+                $y += 18;
+            }
+        }
+
+        // ---------- QR and verification ----------
+        $y += 16;
+        if ($y > 660) {
+            $pdf->addPage();
+            $y = 70;
+        }
+        $qrSize = 78;
+        $verifyUrl = self::elinkForBooking($booking, $type);
+        $drawn = $pdf->qr($verifyUrl, $left, $y, $qrSize);
+        if ($drawn) {
+            $pdf->text($left, $y + $qrSize + 14, 'Scan to verify this booking', 8, 'regular', [0.40, 0.44, 0.48]);
+        }
+        $infoX = $left + ($drawn ? $qrSize + 18 : 0);
+        $infoWidth = $right - $infoX;
+        $infoY = $y + 8;
+        $pdf->text($infoX, $infoY, 'Verification code', 8, 'bold', [0.45, 0.49, 0.53]);
+        $pdf->text($infoX, $infoY + 14, strtoupper(substr(hash('sha256', $reference . '|' . $booking['request_reference']), 0, 16)), 10, 'bold', [0.10, 0.14, 0.17]);
+        $infoY += 32;
+        $instructions = (string) (Settings::get('checkin_instructions', '') ?: 'Please carry a government-issued photo ID for every adult guest. Check-in opens at ' . ($hotel['checkin_time'] ?? '14:00') . '.');
+        $pdf->paragraph($infoX, $infoY, 'Check-in instructions: ' . $instructions, 8.5, 12, 'regular', $infoWidth, [0.35, 0.39, 0.43]);
+
+        // ---------- Policy ----------
+        $policy = (string) Settings::get('cancellation_policy_summary', 'Cancellations more than 72 hours before check-in are refundable as per the hotel refund policy. No-shows may be charged the first night.');
+        $y = $y + $qrSize + 34;
+        $pdf->line($left, $y, $right, $y, 0.5, [0.88, 0.90, 0.92]);
+        $y += 14;
+        $pdf->text($left, $y, 'CANCELLATION POLICY', 8.5, 'bold', [0.45, 0.49, 0.53]);
+        $y = $pdf->paragraph($left, $y + 13, $policy, 8.5, 12, 'regular', $width, [0.35, 0.39, 0.43]);
+
+        // ---------- Footer ----------
+        $pdf->line($left, 770, $right, 770, 0.5, [0.88, 0.90, 0.92]);
+        $pdf->textCenter($pageWidth / 2, 786, 'Generated by Nexuzy Booking  ·  Powered by Nexuzy PMS', 8, 'bold', [0.36, 0.40, 0.44]);
+        $pdf->textCenter($pageWidth / 2, 798, 'Developed by Nexuzy Lab  ·  https://nexuzy.in', 8, 'regular', [0.48, 0.52, 0.56]);
+        $pdf->textCenter($pageWidth / 2, 812, 'This document was generated on ' . dt_local(gmdate('Y-m-d H:i:s')) . ' (' . ($hotel['timezone'] ?? 'Asia/Kolkata') . ')', 7.5, 'regular', [0.55, 0.58, 0.62]);
+
+        $label = match ($type) {
+            self::TYPE_VOUCHER => 'voucher',
+            self::TYPE_INVOICE => 'invoice',
+            self::TYPE_RECEIPT => 'receipt',
+            self::TYPE_CANCELLATION => 'cancellation',
+            self::TYPE_REFUND => 'refund',
+            default => 'booking-request',
+        };
+        $filename = $reference . '-' . $label . '.pdf';
+        $bytes = $pdf->output($title . ' ' . $reference, (string) ($hotel['name'] ?? 'Nexuzy Booking'));
+        return ['filename' => $filename, 'bytes' => $bytes];
+    }
+
+    private static function elinkForBooking(array $booking, string $type): string
+    {
+        $allowed = [self::TYPE_REQUEST, self::TYPE_VOUCHER, self::TYPE_CANCELLATION, self::TYPE_REFUND];
+        $linkType = in_array($type, $allowed, true) ? $type : self::TYPE_VOUCHER;
+        return self::signedLink((int) $booking['id'], $linkType, 90 * 86400);
+    }
+
+    /**
+     * @return array<int, array{0: string, 1: string, 2: bool}>
+     */
+    private static function chargeRows(array $booking, string $type, array $extra): array
+    {
+        $rows = [];
+        $nights = max(1, (int) $booking['nights']);
+        $rooms = max(1, (int) $booking['rooms']);
+        $rate = (float) $booking['rate_per_night'];
+        $roomTotal = (float) $booking['room_total'];
+
+        $rows[] = [
+            sprintf('Room charges — %s, %d night(s) × %d room(s)', (string) $booking['room_type_name'], $nights, $rooms),
+            money($roomTotal),
+            false,
+        ];
+        if ((float) $booking['discount_total'] > 0) {
+            $rows[] = ['Discount' . (!empty($booking['coupon_code']) ? ' (' . $booking['coupon_code'] . ')' : ''), '− ' . money((float) $booking['discount_total']), false];
+        }
+        $taxRate = (float) ($booking['tax_rate'] ?? 0);
+        if ((float) $booking['tax_total'] > 0) {
+            $rows[] = ['GST on rooms @ ' . rtrim(rtrim(number_format($taxRate, 2), '0'), '.') . '%', money((float) $booking['tax_total']), false];
+        }
+        $rows[] = ['Total booking value', money((float) $booking['total_amount']), true];
+
+        if ($type === self::TYPE_RECEIPT && isset($extra['payment'])) {
+            $payment = $extra['payment'];
+            $rows[] = ['Amount received', money((float) $payment['amount']), true];
+            $rows[] = ['Payment method', ucwords(str_replace('_', ' ', (string) ($payment['method'] ?: $payment['gateway']))), false];
+            if ($payment['razorpay_payment_id']) {
+                $rows[] = ['Razorpay payment ID', (string) $payment['razorpay_payment_id'], false];
+            }
+            if ($payment['transaction_ref']) {
+                $rows[] = ['Transaction reference', (string) $payment['transaction_ref'], false];
+            }
+            $rows[] = ['Receipt number', (string) ($payment['receipt_number'] ?: '—'), false];
+        } elseif ($type === self::TYPE_REFUND && isset($extra['refund'])) {
+            $refund = $extra['refund'];
+            $rows[] = ['Refund amount', money((float) $refund['amount']), true];
+            $rows[] = ['Refund status', ucfirst((string) $refund['status']), false];
+            if (!empty($refund['gateway_refund_id'])) {
+                $rows[] = ['Gateway refund ID', (string) $refund['gateway_refund_id'], false];
+            }
+        } else {
+            $rows[] = ['Paid to date', money((float) $booking['paid_amount']), false];
+            $rows[] = [(BookingStatus::isConfirmed((string) $booking['status']) ? 'Balance due' : 'Balance after payment'), money((float) $booking['balance_amount']), true];
+        }
+        return $rows;
+    }
+
+    private static function statusColor(string $status): array
+    {
+        return match (BookingStatus::tone($status)) {
+            'success' => [0.05, 0.45, 0.27],
+            'warning' => [0.62, 0.42, 0.02],
+            'danger' => [0.66, 0.14, 0.16],
+            'info' => [0.09, 0.36, 0.62],
+            default => [0.35, 0.38, 0.42],
+        };
+    }
+
+    /** Returns a JPEG byte string for the hotel logo when one can be embedded. */
+    private static function logoFile(array $hotel): ?string
+    {
+        $path = trim((string) ($hotel['logo_path'] ?? ''));
+        if ($path === '') {
+            // Temporary default branding until the hotel uploads its own logo.
+            $path = 'assets/img/logo-default.png';
+        }
+        $file = strpos($path, 'uploads/') === 0 ? NXB_PUBLIC . '/' . $path : NXB_ROOT . '/' . ltrim($path, '/');
+        if (!is_file($file)) {
+            $file = NXB_PUBLIC . '/assets/img/' . basename($path);
+        }
+        if (!is_file($file) || filesize($file) > 3 * 1024 * 1024) {
+            return null;
+        }
+        $info = @getimagesize($file);
+        if (!$info) {
+            return null;
+        }
+        if ($info[2] === IMAGETYPE_JPEG) {
+            return (string) file_get_contents($file);
+        }
+        if (function_exists('imagecreatefromstring')) {
+            $image = @imagecreatefromstring((string) file_get_contents($file));
+            if ($image === false) {
+                return null;
+            }
+            $width = imagesx($image);
+            $height = imagesy($image);
+            $max = 360;
+            if ($width > $max || $height > $max) {
+                $ratio = min($max / $width, $max / $height);
+                $image = imagescale($image, (int) ($width * $ratio), (int) ($height * $ratio));
+            }
+            $canvas = imagecreatetruecolor((int) imagesx($image), (int) imagesy($image));
+            $white = imagecolorallocate($canvas, 255, 255, 255);
+            imagefill($canvas, 0, 0, $white);
+            imagecopy($canvas, $image, 0, 0, 0, 0, (int) imagesx($image), (int) imagesy($image));
+            ob_start();
+            imagejpeg($canvas, null, 88);
+            $jpeg = (string) ob_get_clean();
+            imagedestroy($canvas);
+            return $jpeg;
+        }
+        return null;
+    }
+}

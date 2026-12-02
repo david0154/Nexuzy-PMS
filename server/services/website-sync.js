@@ -1,0 +1,1116 @@
+/**
+ * Nexuzy Booking website synchronisation.
+ *
+ * The PMS always initiates the outbound HTTPS connection to the hotel's own
+ * booking website. No router port is opened, SQLite is never exposed and the
+ * PMS administrative interface stays on the local network.
+ *
+ * Security:
+ *  - Per-website HMAC-SHA256 credentials generated here, shown once.
+ *  - Every request signed with timestamp + nonce + SHA-256 of the raw body.
+ *  - The secret is stored encrypted (AES-256-GCM) with a SHA-256 fingerprint,
+ *    because the PMS must sign every outbound request.
+ *  - Durable, idempotent event handling: the website assigns event ids and the
+ *    PMS records the resulting reservation against the website booking id.
+ *
+ * The PMS remains authoritative for inventory, allocation and confirmation.
+ */
+
+const crypto = require('crypto');
+const https = require('https');
+const http = require('http');
+const { URL } = require('url');
+const { v4: uuidv4 } = require('uuid');
+const db = require('../config/database');
+const allocation = require('./allocation');
+const notifications = require('./notifications');
+
+const PERMISSIONS = [
+  'hotel.profile',
+  'roomtype.sync',
+  'availability.sync',
+  'reservation.sync',
+  'payment.sync',
+  'cancellation.sync'
+];
+
+const ACTIVE_RESERVATION_STATUSES = (allocation && allocation.ACTIVE_RESERVATION_STATUSES) || [
+  'tentative', 'awaiting_advance', 'confirmed', 'partially_paid', 'fully_prepaid', 'checked_in'
+];
+
+// --------------------------------------------------------------------------
+// Credential storage
+// --------------------------------------------------------------------------
+
+function encryptionKey() {
+  const base = process.env.NXB_INTEGRATION_KEY || process.env.JWT_SECRET || 'nexuzy-pms-secret-key-2026';
+  return crypto.createHash('sha256').update('nexuzy-booking-integration:' + base).digest();
+}
+
+function encryptSecret(plain) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return ['v1', iv.toString('base64'), tag.toString('base64'), encrypted.toString('base64')].join(':');
+}
+
+function decryptSecret(stored) {
+  if (!stored) return null;
+  const parts = String(stored).split(':');
+  if (parts.length !== 4 || parts[0] !== 'v1') return null;
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(parts[1], 'base64'));
+    decipher.setAuthTag(Buffer.from(parts[2], 'base64'));
+    return Buffer.concat([decipher.update(Buffer.from(parts[3], 'base64')), decipher.final()]).toString('utf8');
+  } catch (err) {
+    console.error('Website secret could not be decrypted:', err.message);
+    return null;
+  }
+}
+
+function hashSecret(secret) {
+  return crypto.createHash('sha256').update(String(secret)).digest('hex');
+}
+
+function maskUrl(value) {
+  return String(value || '').replace(/\/+$/, '');
+}
+
+// --------------------------------------------------------------------------
+// Configuration access
+// --------------------------------------------------------------------------
+
+async function getConfig(propertyId) {
+  const row = await db.get('SELECT * FROM website_integration WHERE property_id = ?', [propertyId]);
+  return row || null;
+}
+
+async function ensureConfig(propertyId) {
+  const existing = await getConfig(propertyId);
+  if (existing) return existing;
+  await db.run('INSERT INTO website_integration (property_id) VALUES (?)', [propertyId]);
+  return getConfig(propertyId);
+}
+
+async function saveConfig(propertyId, patch) {
+  await ensureConfig(propertyId);
+  const allowed = [
+    'is_enabled', 'base_url', 'key_id', 'secret_enc', 'secret_hash', 'secret_hint',
+    'permissions', 'sync_interval', 'availability_days', 'availability_enabled',
+    'reservation_enabled', 'payment_enabled', 'last_success_at', 'last_error', 'last_error_at'
+  ];
+  const fields = [];
+  const params = [];
+  for (const [key, value] of Object.entries(patch)) {
+    if (!allowed.includes(key)) continue;
+    fields.push(`${key} = ?`);
+    params.push(value);
+  }
+  if (!fields.length) return getConfig(propertyId);
+  fields.push('updated_at = CURRENT_TIMESTAMP');
+  params.push(propertyId);
+  await db.run(`UPDATE website_integration SET ${fields.join(', ')} WHERE property_id = ?`, params);
+  return getConfig(propertyId);
+}
+
+async function publicConfig(propertyId) {
+  const row = await getConfig(propertyId);
+  if (!row) {
+    return {
+      enabled: false,
+      connected: false,
+      base_url: '',
+      key_id: '',
+      secret_hint: '',
+      permissions: PERMISSIONS,
+      sync_interval: 10,
+      availability_days: 90,
+      availability_enabled: true,
+      reservation_enabled: true,
+      payment_enabled: true,
+      last_success_at: null,
+      last_error: null
+    };
+  }
+  return {
+    enabled: Boolean(row.is_enabled),
+    connected: Boolean(row.key_id && row.secret_enc),
+    base_url: row.base_url || '',
+    key_id: row.key_id || '',
+    secret_hint: row.secret_hint ? `••••${row.secret_hint}` : '',
+    permissions: safeJson(row.permissions, PERMISSIONS),
+    sync_interval: row.sync_interval || 10,
+    availability_days: row.availability_days || 90,
+    availability_enabled: Boolean(row.availability_enabled),
+    reservation_enabled: Boolean(row.reservation_enabled),
+    payment_enabled: Boolean(row.payment_enabled),
+    last_success_at: row.last_success_at || null,
+    last_error: row.last_error || null,
+    last_error_at: row.last_error_at || null
+  };
+}
+
+function safeJson(value, fallback) {
+  if (!value) return fallback;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed || fallback;
+  } catch (err) {
+    return fallback;
+  }
+}
+
+async function generateCredentials(propertyId, { rotate = false } = {}) {
+  const existing = await ensureConfig(propertyId);
+  if (existing.key_id && existing.secret_enc && !rotate) {
+    throw new Error('A website connection already exists. Regenerate to rotate the secret.');
+  }
+  const secret = crypto.randomBytes(24).toString('base64url');
+  const keyId = 'nxb_' + crypto.randomBytes(12).toString('hex');
+  await saveConfig(propertyId, {
+    key_id: keyId,
+    secret_enc: encryptSecret(secret),
+    secret_hash: hashSecret(secret),
+    secret_hint: secret.slice(-4),
+    permissions: JSON.stringify(PERMISSIONS),
+    is_enabled: 1,
+    last_error: null
+  });
+  await logSync(propertyId, 'outbound', 'credentials.generated', 'ok', rotate ? 'Secret rotated' : 'Credentials created');
+  // The plaintext secret is returned exactly once and never stored.
+  return { key_id: keyId, secret, permissions: PERMISSIONS };
+}
+
+/**
+ * Connects using credentials generated by Nexuzy Booking (the normal flow).
+ * The administrator pastes the website URL, API key and secret shown in the
+ * booking admin panel; the PMS stores them, verifies the signed handshake and
+ * then pushes the hotel profile, room types and availability immediately.
+ */
+async function connectWithCredentials(propertyId, { base_url, key_id, secret } = {}) {
+  const url = String(base_url || '').trim().replace(/\/+$/, '');
+  const key = String(key_id || '').trim();
+  const sec = String(secret || '').trim();
+
+  if (!url) throw new Error('Enter the website URL shown in Nexuzy Booking.');
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (err) {
+    throw new Error('Enter the full website URL, including https://');
+  }
+  const loopback = ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname);
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
+    throw new Error('The website URL must use HTTPS.');
+  }
+  if (!/^nxb_[A-Za-z0-9]+$/.test(key)) {
+    throw new Error('The API key should start with nxb_ — copy it from Nexuzy Booking.');
+  }
+  if (sec.length < 24) {
+    throw new Error('The API secret looks too short. Copy the full secret from Nexuzy Booking.');
+  }
+
+  await saveConfig(propertyId, {
+    base_url: url,
+    key_id: key,
+    secret_enc: encryptSecret(sec),
+    secret_hash: hashSecret(sec),
+    secret_hint: sec.slice(-4),
+    permissions: JSON.stringify(PERMISSIONS),
+    is_enabled: 1,
+    last_error: null
+  });
+  await logSync(propertyId, 'outbound', 'credentials.connected', 'ok', `Connected to ${url}`);
+
+  const test = await testConnection(propertyId);
+  if (!test.ok) {
+    return { ok: false, error: test.error || 'The website did not accept the credentials.', website: test.data || null };
+  }
+
+  // Pull the hotel's own data into the website straight away.
+  const sync = await syncNow(propertyId, 'all');
+  return { ok: true, website: test.data || null, result: sync };
+}
+
+async function revokeCredentials(propertyId) {
+  const row = await getConfig(propertyId);
+  if (row) {
+    await saveConfig(propertyId, {
+      is_enabled: 0,
+      key_id: row.key_id,
+      secret_enc: null,
+      secret_hash: null,
+      secret_hint: null
+    });
+  }
+  await logSync(propertyId, 'outbound', 'credentials.revoked', 'ok', 'Integration revoked');
+}
+
+// --------------------------------------------------------------------------
+// HTTP + HMAC
+// --------------------------------------------------------------------------
+
+function signature(secret, timestamp, nonce, body) {
+  const bodyHash = crypto.createHash('sha256').update(body).digest('hex');
+  return crypto.createHmac('sha256', secret).update(`${timestamp}\n${nonce}\n${bodyHash}`).digest('hex');
+}
+
+function endpointUrl(baseUrl, endpoint) {
+  const base = maskUrl(baseUrl);
+  return `${base}/api/pms/${endpoint}`;
+}
+
+function postJson(baseUrl, endpoint, payload, secret, keyId) {
+  return new Promise((resolve) => {
+    let url;
+    try {
+      url = new URL(endpointUrl(baseUrl, endpoint));
+    } catch (err) {
+      resolve({ ok: false, error: 'invalid_base_url' });
+      return;
+    }
+    const isLoopback = ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback)) {
+      resolve({ ok: false, error: 'https_required' });
+      return;
+    }
+
+    const body = JSON.stringify(payload || {});
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const transport = url.protocol === 'https:' ? https : http;
+
+    const req = transport.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || (url.protocol === 'https:' ? 443 : 80),
+        path: url.pathname + url.search,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          Accept: 'application/json',
+          'User-Agent': 'Nexuzy-PMS-WebsiteSync/1.0',
+          'x-nxb-key': keyId,
+          'x-nxb-timestamp': timestamp,
+          'x-nxb-nonce': nonce,
+          'x-nxb-signature': signature(secret, timestamp, nonce, body)
+        }
+      },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          raw += chunk;
+          if (raw.length > 5 * 1024 * 1024) req.destroy();
+        });
+        res.on('end', () => {
+          let data = null;
+          try {
+            data = raw ? JSON.parse(raw) : null;
+          } catch (err) {
+            data = null;
+          }
+          const ok = res.statusCode >= 200 && res.statusCode < 300;
+          resolve({
+            ok,
+            status: res.statusCode,
+            data,
+            error: ok ? null : ((data && (data.error || data.message)) || `HTTP ${res.statusCode}`)
+          });
+        });
+      }
+    );
+
+    req.setTimeout(20000, () => req.destroy(new Error('timeout')));
+    req.on('error', (err) => resolve({ ok: false, error: err.message }));
+    req.write(body);
+    req.end();
+  });
+}
+
+/**
+ * Sends one signed request, retrying once on a clock-skew rejection.
+ */
+async function callWebsite(row, endpoint, payload) {
+  const secret = decryptSecret(row.secret_enc);
+  if (!secret) return { ok: false, error: 'secret_unavailable' };
+  if (!row.base_url) return { ok: false, error: 'base_url_missing' };
+  if (!row.key_id) return { ok: false, error: 'key_missing' };
+
+  let result = await postJson(row.base_url, endpoint, payload, secret, row.key_id);
+  if (!result.ok && (result.status === 409 || result.error === 'stale_timestamp')) {
+    result = await postJson(row.base_url, endpoint, payload, secret, row.key_id);
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Log
+// --------------------------------------------------------------------------
+
+async function logSync(propertyId, direction, eventType, status, detail, eventId = null) {
+  try {
+    await db.run(
+      'INSERT INTO website_sync_log (property_id, direction, event_type, event_id, status, detail) VALUES (?, ?, ?, ?, ?, ?)',
+      [propertyId, direction, eventType, eventId, status, detail ? String(detail).slice(0, 500) : null]
+    );
+    await db.run(
+      'DELETE FROM website_sync_log WHERE property_id = ? AND id NOT IN (SELECT id FROM website_sync_log WHERE property_id = ? ORDER BY id DESC LIMIT 400)',
+      [propertyId, propertyId]
+    );
+  } catch (err) {
+    console.error('Website sync log error:', err.message);
+  }
+}
+
+async function listLog(propertyId, limit = 100) {
+  return db.all(
+    'SELECT * FROM website_sync_log WHERE property_id = ? ORDER BY id DESC LIMIT ?',
+    [propertyId, Math.max(1, Math.min(200, Number(limit) || 100))]
+  );
+}
+
+async function markSuccess(propertyId) {
+  await db.run(
+    'UPDATE website_integration SET last_success_at = CURRENT_TIMESTAMP, last_error = NULL, last_error_at = NULL WHERE property_id = ?',
+    [propertyId]
+  );
+}
+
+async function markError(propertyId, message) {
+  await db.run(
+    'UPDATE website_integration SET last_error = ?, last_error_at = CURRENT_TIMESTAMP WHERE property_id = ?',
+    [String(message || 'unknown error').slice(0, 500), propertyId]
+  );
+}
+
+// --------------------------------------------------------------------------
+// Publishing: hotel profile, room types, availability
+// --------------------------------------------------------------------------
+
+function isoDay(offset = 0) {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+}
+
+async function pushHotelProfile(propertyId) {
+  const row = await getConfig(propertyId);
+  if (!row) return { ok: false, error: 'not_configured' };
+  const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+  if (!property) return { ok: false, error: 'property_missing' };
+
+  const payload = {
+    name: property.name,
+    tagline: property.tagline || null,
+    description: property.description || null,
+    address_line1: property.address || null,
+    city: property.city || null,
+    state: property.state || null,
+    pincode: property.pincode || null,
+    phone: property.phone || null,
+    email: property.email || null,
+    gstin: property.gstin || null,
+    checkin_time: property.checkin_time || '14:00',
+    checkout_time: property.checkout_time || '11:00',
+    currency: property.currency || 'INR',
+    currency_symbol: property.currency_symbol || '₹',
+    timezone: property.timezone || 'Asia/Kolkata'
+  };
+
+  const result = await callWebsite(row, 'push', [{
+    event_id: uuidv4(),
+    type: 'hotel.profile',
+    payload
+  }]);
+  await logSync(propertyId, 'outbound', 'hotel.profile', result.ok ? 'ok' : 'failed', result.error);
+  return result;
+}
+
+async function pushRoomTypes(propertyId) {
+  const row = await getConfig(propertyId);
+  if (!row) return { ok: false, error: 'not_configured' };
+  const types = await db.all('SELECT * FROM room_types WHERE property_id = ?', [propertyId]);
+  const roomCounts = await db.all(
+    'SELECT room_type_id, COUNT(*) AS total FROM rooms WHERE property_id = ? GROUP BY room_type_id',
+    [propertyId]
+  );
+  const counts = new Map(roomCounts.map((r) => [r.room_type_id, r.total]));
+
+  const roomTypes = types.map((type) => ({
+    pms_room_type_id: type.id,
+    name: type.name,
+    code: type.code,
+    base_rate: Number(type.base_rate) || 0,
+    max_occupancy: Number(type.max_occupancy) || 2,
+    adult_capacity: Number(type.max_occupancy) || 2,
+    child_capacity: 1,
+    extra_adult_rate: Number(type.extra_adult_rate) || 0,
+    tax_rate: Number(type.tax_rate) || 0,
+    total_rooms: counts.get(type.id) || 0,
+    description: type.description || null,
+    amenities: safeJson(type.amenities, [])
+  }));
+
+  const result = await callWebsite(row, 'push', [{
+    event_id: uuidv4(),
+    type: 'roomtype.sync',
+    payload: { room_types: roomTypes }
+  }]);
+  await logSync(propertyId, 'outbound', 'roomtype.sync', result.ok ? 'ok' : 'failed', `${roomTypes.length} categories`);
+  return result;
+}
+
+async function pushAvailability(propertyId) {
+  const row = await getConfig(propertyId);
+  if (!row) return { ok: false, error: 'not_configured' };
+  if (!row.availability_enabled) return { ok: true, skipped: true };
+
+  const days = Math.max(14, Math.min(365, Number(row.availability_days) || 90));
+  const types = await db.all('SELECT id, base_rate FROM room_types WHERE property_id = ?', [propertyId]);
+  const roomTotals = await db.all(
+    "SELECT room_type_id, COUNT(*) AS total FROM rooms WHERE property_id = ? AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked') GROUP BY room_type_id",
+    [propertyId]
+  );
+  const totals = new Map(roomTotals.map((r) => [r.room_type_id, r.total]));
+
+  const placeholders = ACTIVE_RESERVATION_STATUSES.map(() => '?').join(', ');
+  const snapshot = [];
+  for (let offset = 0; offset < days; offset += 1) {
+    const date = isoDay(offset);
+    const used = await db.all(
+      `SELECT room_type_id, COUNT(*) AS used FROM reservations
+       WHERE property_id = ? AND check_in_date <= ? AND check_out_date > ?
+         AND status IN (${placeholders})
+       GROUP BY room_type_id`,
+      [propertyId, date, date, ...ACTIVE_RESERVATION_STATUSES]
+    );
+    const usedMap = new Map(used.map((r) => [r.room_type_id, r.used]));
+    snapshot.push({
+      date,
+      rooms: types.map((type) => ({
+        pms_room_type_id: type.id,
+        available: Math.max(0, (totals.get(type.id) || 0) - (usedMap.get(type.id) || 0)),
+        rate: Number(type.base_rate) || 0
+      }))
+    });
+  }
+
+  const result = await callWebsite(row, 'push', [{
+    event_id: uuidv4(),
+    type: 'availability.snapshot',
+    payload: { days: snapshot }
+  }]);
+  await logSync(propertyId, 'outbound', 'availability.snapshot', result.ok ? 'ok' : 'failed', `${days} day(s)`);
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Reservations
+// --------------------------------------------------------------------------
+
+function splitName(fullName) {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return { first: 'Website', last: 'Guest' };
+  if (parts.length === 1) return { first: parts[0], last: null };
+  return { first: parts[0], last: parts.slice(1).join(' ') };
+}
+
+async function findOrCreateGuest(propertyId, guest) {
+  const email = guest && guest.email ? String(guest.email).trim().toLowerCase() : null;
+  const phone = guest && guest.phone ? String(guest.phone).trim() : null;
+  if (email) {
+    const existing = await db.get(
+      'SELECT * FROM guests WHERE property_id = ? AND lower(email) = ? ORDER BY created_at DESC LIMIT 1',
+      [propertyId, email]
+    );
+    if (existing) return existing;
+  }
+  if (phone) {
+    const existing = await db.get(
+      'SELECT * FROM guests WHERE property_id = ? AND phone = ? ORDER BY created_at DESC LIMIT 1',
+      [propertyId, phone]
+    );
+    if (existing) return existing;
+  }
+
+  const { first, last } = splitName(guest && guest.name);
+  const id = uuidv4();
+  await db.run(
+    `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, address, city, country, gstin, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id, propertyId, first, last,
+      phone || 'Not provided',
+      email,
+      guest && guest.address ? String(guest.address) : null,
+      guest && guest.city ? String(guest.city) : null,
+      (guest && guest.country) || 'India',
+      guest && guest.gstin ? String(guest.gstin) : null,
+      'Created by a Nexuzy Booking website reservation.'
+    ]
+  );
+  return db.get('SELECT * FROM guests WHERE id = ?', [id]);
+}
+
+async function findReservation(propertyId, payload) {
+  if (payload && payload.website_booking_id) {
+    const byId = await db.get(
+      'SELECT * FROM reservations WHERE property_id = ? AND website_booking_id = ?',
+      [propertyId, String(payload.website_booking_id)]
+    );
+    if (byId) return byId;
+  }
+  const references = [payload && payload.booking_number, payload && payload.request_reference]
+    .filter(Boolean)
+    .map(String);
+  for (const reference of references) {
+    const row = await db.get(
+      'SELECT * FROM reservations WHERE property_id = ? AND booking_reference = ?',
+      [propertyId, reference]
+    );
+    if (row) return row;
+  }
+  if (payload && payload.pms_reservation_id) {
+    return db.get('SELECT * FROM reservations WHERE property_id = ? AND id = ?', [propertyId, String(payload.pms_reservation_id)]);
+  }
+  return null;
+}
+
+async function nightsBetween(checkIn, checkOut) {
+  const from = Date.parse(`${checkIn}T00:00:00Z`);
+  const to = Date.parse(`${checkOut}T00:00:00Z`);
+  if (Number.isNaN(from) || Number.isNaN(to) || to <= from) return 0;
+  return Math.round((to - from) / 86400000);
+}
+
+async function handleReservationRequest(propertyId, payload) {
+  const config = await getConfig(propertyId);
+  if (!config || !config.reservation_enabled) {
+    return { accepted: false, error: 'reservations_disabled' };
+  }
+
+  const existing = await findReservation(propertyId, payload);
+  if (existing) {
+    // Idempotent: acknowledge the same request without duplicating the stay.
+    await pushBookingEvent(propertyId, 'booking.confirmed', existing, 'Already recorded');
+    return { accepted: true, duplicate: true, reservationId: existing.id };
+  }
+
+  const checkIn = String(payload.check_in || '');
+  const checkOut = String(payload.check_out || '');
+  const nights = await nightsBetween(checkIn, checkOut);
+  if (!nights) {
+    return { accepted: false, error: 'invalid_dates' };
+  }
+
+  let roomType = null;
+  if (payload.pms_room_type_id) {
+    roomType = await db.get(
+      'SELECT * FROM room_types WHERE property_id = ? AND id = ?',
+      [propertyId, String(payload.pms_room_type_id)]
+    );
+  }
+  if (!roomType && payload.room_type_name) {
+    roomType = await db.get(
+      'SELECT * FROM room_types WHERE property_id = ? AND lower(name) = lower(?)',
+      [propertyId, String(payload.room_type_name)]
+    );
+  }
+  if (!roomType) {
+    return { accepted: false, error: 'unknown_room_type' };
+  }
+
+  // Availability is re-checked here, inside the PMS, before anything is written.
+  const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+  if (!property) return { accepted: false, error: 'property_missing' };
+
+  const roomsTotal = await db.get(
+    "SELECT COUNT(*) AS total FROM rooms WHERE property_id = ? AND room_type_id = ? AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked')",
+    [propertyId, roomType.id]
+  );
+  const placeholders = ACTIVE_RESERVATION_STATUSES.map(() => '?').join(', ');
+  const booked = await db.get(
+    `SELECT COUNT(*) AS used FROM reservations
+     WHERE property_id = ? AND room_type_id = ? AND check_in_date < ? AND check_out_date > ?
+       AND status IN (${placeholders})`,
+    [propertyId, roomType.id, checkOut, checkIn, ...ACTIVE_RESERVATION_STATUSES]
+  );
+  const roomsRequested = Math.max(1, Number(payload.rooms) || 1);
+  const available = Math.max(0, (Number(roomsTotal?.total) || 0) - (Number(booked?.used) || 0));
+  if (available < roomsRequested) {
+    await pushBookingEvent(propertyId, 'booking.rejected', {
+      id: null,
+      booking_reference: payload.booking_number || payload.request_reference || null,
+      website_booking_id: payload.website_booking_id || null,
+      pms_reservation_id: null,
+      pms_assigned_room: null
+    }, 'No rooms available for the requested dates');
+    await notifications.create(propertyId, {
+      type: notifications.TYPES.BOOKING_WEBSITE_REJECTED,
+      title: `Website booking rejected - ${payload.booking_number || payload.request_reference || 'no reference'}`,
+      message: `No ${roomType.name} room was available for ${checkIn} → ${checkOut}. The website has been told the request was rejected.`,
+      severity: 'critical',
+      entityType: 'reservation',
+      metadata: {
+        source: 'website',
+        booking_reference: payload.booking_number || payload.request_reference || null,
+        website_booking_id: payload.website_booking_id || null,
+        check_in: checkIn,
+        check_out: checkOut,
+        room_type: roomType.name
+      }
+    });
+    await logSync(propertyId, 'inbound', 'reservation.request', 'rejected', `No availability for ${roomType.name}`, null);
+    return { accepted: false, error: 'no_availability' };
+  }
+
+  const guest = await findOrCreateGuest(propertyId, payload.guest || {});
+  const reservationId = uuidv4();
+  const mode = String(payload.mode || 'guest');
+  const paid = Number(payload.paid_amount) || 0;
+  const total = Number(payload.total_amount) || 0;
+  const advance = Number(payload.advance_amount) || 0;
+  const confirmed = mode === 'staff_confirm' || paid > 0;
+  const status = confirmed ? 'confirmed' : 'tentative';
+  const paymentStatus = paid <= 0 ? 'unpaid' : (paid + 0.009 >= total ? 'fully_prepaid' : 'partially_paid');
+  const reference = String(payload.booking_number || payload.request_reference || `WEB-${Date.now()}`);
+
+  const collision = await db.get('SELECT id FROM reservations WHERE booking_reference = ?', [reference]);
+  const bookingReference = collision ? `${reference}-WEB` : reference;
+
+  const note = [
+    'ONLINE WEBSITE BOOKING',
+    `Website booking: ${payload.booking_number || '(request only)'}`,
+    `Website reference: ${payload.request_reference || '—'}`,
+    `Website booking id: ${payload.website_booking_id || '—'}`,
+    `Method: ${payload.booking_method || 'reserve'}`,
+    payload.hold_until ? `Temporary hold until: ${payload.hold_until}` : null,
+    payload.special_requests ? `Guest requests: ${payload.special_requests}` : null
+  ].filter(Boolean).join('\n');
+
+  await db.run(
+    `INSERT INTO reservations (
+      id, booking_reference, property_id, guest_id, check_in_date, check_out_date,
+      room_type_id, adult_count, child_count, rate_per_night, deposit_required, deposit_paid,
+      status, booking_source, special_requests, room_count, internal_notes,
+      total_amount, advance_required, payment_status, confirmed_at, confirmed_by,
+      website_booking_id, website_reference, website_method, website_sync_status, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+    [
+      reservationId, bookingReference, propertyId, guest.id, checkIn, checkOut,
+      roomType.id,
+      Math.max(1, Number(payload.adults) || 1),
+      Math.max(0, Number(payload.children) || 0),
+      Number(payload.rate_per_night) || Number(roomType.base_rate) || 0,
+      advance, paid,
+      status, 'website',
+      payload.special_requests ? String(payload.special_requests).slice(0, 1000) : null,
+      roomsRequested, note,
+      total, advance, paymentStatus,
+      confirmed ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null,
+      confirmed ? 'website-sync' : null,
+      payload.website_booking_id ? String(payload.website_booking_id) : null,
+      payload.request_reference ? String(payload.request_reference) : null,
+      payload.booking_method || 'reserve',
+      'synced'
+    ]
+  );
+
+  // Record any payments already verified by the website.
+  const payments = Array.isArray(payload.payments) ? payload.payments : [];
+  for (const payment of payments) {
+    await recordWebsitePayment(propertyId, reservationId, payment, payload);
+  }
+
+  // Use the existing smart allocation engine when the property asks for it.
+  let assignedRoom = null;
+  try {
+    if (Number(property.auto_assign_on_booking) === 1) {
+      await allocation.assignReservationRoom(db, {
+        propertyId,
+        reservationId,
+        userId: null,
+        mode: 'auto',
+        reason: 'Automatic allocation for an online website booking'
+      });
+      const refreshed = await db.get('SELECT assigned_room_id FROM reservations WHERE id = ?', [reservationId]);
+      if (refreshed && refreshed.assigned_room_id) {
+        const room = await db.get('SELECT room_number FROM rooms WHERE id = ?', [refreshed.assigned_room_id]);
+        assignedRoom = room ? room.room_number : null;
+      }
+    }
+  } catch (err) {
+    // Allocation is an optimisation; a booking is never rejected because the
+    // front desk must choose the room manually.
+    await logSync(propertyId, 'inbound', 'reservation.request', 'warning', `Auto-allocation skipped: ${err.message}`);
+  }
+
+  const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [reservationId]);
+
+  // Every online request lands in the staff notification inbox, paid or not,
+  // so reception can approve an unpaid "pending hotel confirmation" booking
+  // without waiting for someone to open the reservations screen.
+  await notifications.bookingCreated(propertyId, {
+    ...reservation,
+    guest_name: [guest.first_name, guest.last_name].filter(Boolean).join(' ')
+  }, { source: 'website', unpaid: paymentStatus === 'unpaid' });
+
+  if (confirmed) {
+    await pushBookingEvent(propertyId, 'booking.confirmed', reservation, 'Website reservation confirmed', assignedRoom);
+  } else {
+    await pushBookingEvent(propertyId, 'booking.held', reservation, 'Website request held pending hotel approval', assignedRoom);
+  }
+  await logSync(propertyId, 'inbound', 'reservation.request', 'ok', `${bookingReference} · ${roomType.name} · ${nights} night(s)`);
+  return { accepted: true, reservationId, bookingReference, status };
+}
+
+async function pushBookingEvent(propertyId, type, reservation, reason, assignedRoom = null, extra = {}) {
+  const row = await getConfig(propertyId);
+  if (!row) return { ok: false, error: 'not_configured' };
+  const payload = {
+    ...extra,
+    website_booking_id: reservation && reservation.website_booking_id ? reservation.website_booking_id : null,
+    request_reference: reservation && reservation.website_reference ? reservation.website_reference : null,
+    booking_number: reservation ? reservation.booking_reference : null,
+    pms_reservation_id: reservation ? reservation.id : null,
+    pms_booking_reference: reservation ? reservation.booking_reference : null,
+    pms_assigned_room: assignedRoom,
+    reason: reason || null
+  };
+  const result = await callWebsite(row, 'push', [{ event_id: uuidv4(), type, payload }]);
+  await logSync(propertyId, 'outbound', type, result.ok ? 'ok' : 'failed', reason);
+  return result;
+}
+
+async function nextReceiptNumber(propertyId) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const candidate = `WEB-${Date.now().toString(36).toUpperCase()}${attempt ? '-' + attempt : ''}`;
+    const existing = await db.get('SELECT id FROM payments WHERE receipt_number = ?', [candidate]);
+    if (!existing) return candidate;
+  }
+  return `WEB-${uuidv4().slice(0, 12).toUpperCase()}`;
+}
+
+async function recordWebsitePayment(propertyId, reservationId, payment, payload) {
+  const amount = Number(payment.amount) || 0;
+  if (amount <= 0) return null;
+  const reference = payment.reference ? String(payment.reference) : null;
+  const idempotencyKey = reference
+    ? `website-payment:${reservationId}:${reference}`
+    : `website-payment:${reservationId}:${amount}:${payment.paid_at || ''}`;
+
+  const existing = await db.get(
+    'SELECT * FROM payments WHERE idempotency_key = ? AND property_id = ?',
+    [idempotencyKey, propertyId]
+  );
+  if (existing) return existing;
+
+  const methodRaw = String(payment.method || payment.gateway || 'other').toLowerCase();
+  const method = ['cash', 'card', 'upi', 'bank_transfer'].includes(methodRaw)
+    ? methodRaw
+    : (methodRaw === 'netbanking' ? 'bank_transfer' : (methodRaw === 'razorpay' ? 'upi' : 'other'));
+
+  const receipt = await nextReceiptNumber(propertyId);
+  const id = uuidv4();
+  await db.run(
+    `INSERT INTO payments (id, receipt_number, property_id, reservation_id, amount, payment_method,
+      payment_type, transaction_ref, notes, status, idempotency_key, device, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, 'website', ?)`,
+    [
+      id, receipt, propertyId, reservationId, amount, method, 'advance_deposit',
+      reference,
+      `Verified online payment from the hotel website${payload && payload.booking_number ? ` (${payload.booking_number})` : ''}`,
+      idempotencyKey,
+      (payment.paid_at ? String(payment.paid_at).slice(0, 19).replace('T', ' ') : new Date().toISOString().slice(0, 19).replace('T', ' '))
+    ]
+  );
+  return db.get('SELECT * FROM payments WHERE id = ?', [id]);
+}
+
+async function handlePaymentRecord(propertyId, payload) {
+  const config = await getConfig(propertyId);
+  if (!config || !config.payment_enabled) return { accepted: false, error: 'payments_disabled' };
+
+  const reservation = await findReservation(propertyId, payload);
+  if (!reservation) return { accepted: false, error: 'reservation_not_found' };
+
+  const payment = await recordWebsitePayment(propertyId, reservation.id, {
+    amount: payload.amount,
+    method: payload.method,
+    reference: payload.reference,
+    gateway: 'website',
+    paid_at: payload.paid_at
+  }, payload);
+
+  if (payment) {
+    const paid = Number(payload.paid_amount) || Number(reservation.deposit_paid) || 0;
+    const total = Number(payload.total_amount) || Number(reservation.total_amount) || 0;
+    const paymentStatus = total > 0 && paid + 0.009 >= total
+      ? 'fully_prepaid'
+      : (paid > 0 ? 'partially_paid' : 'unpaid');
+    const nextStatus = ['tentative', 'awaiting_advance'].includes(reservation.status) && paid > 0
+      ? 'confirmed'
+      : reservation.status;
+    await db.run(
+      'UPDATE reservations SET deposit_paid = ?, payment_status = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [paid, paymentStatus, nextStatus, reservation.id]
+    );
+    await pushBookingEvent(propertyId, 'payment.recorded', reservation, 'Payment recorded from the website', null, {
+      amount: Number(payload.amount) || 0,
+      method: payment.payment_method,
+      gateway: 'website',
+      reference: payment.transaction_ref || payment.receipt_number,
+      receipt_number: payment.receipt_number,
+      paid_at: payment.created_at,
+      paid_amount: paid,
+      total_amount: total,
+      balance_amount: Math.max(0, total - paid)
+    });
+    await logSync(propertyId, 'inbound', 'payment.record', 'ok', `${payment.receipt_number} · ${formatAmount(payload.amount)}`);
+  }
+  return { accepted: true, paymentId: payment ? payment.id : null };
+}
+
+function formatAmount(value) {
+  return `₹${(Number(value) || 0).toFixed(2)}`;
+}
+
+async function handleCancellation(propertyId, payload) {
+  const reservation = await findReservation(propertyId, payload);
+  if (!reservation) return { accepted: false, error: 'reservation_not_found' };
+  if (['cancelled', 'checked_out', 'no_show'].includes(reservation.status)) {
+    return { accepted: true, duplicate: true };
+  }
+  const reason = payload.reason ? String(payload.reason).slice(0, 500) : 'Cancelled on the hotel website';
+  await db.run(
+    `UPDATE reservations SET status = 'cancelled', cancellation_reason = ?, cancelled_at = CURRENT_TIMESTAMP,
+       cancelled_by = 'website', website_sync_status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    [reason, reservation.id]
+  );
+  try {
+    await allocation.closeActiveAllocation(db, {
+      propertyId,
+      reservationId: reservation.id,
+      userId: null,
+      status: 'released',
+      reason: 'Website cancellation'
+    });
+  } catch (err) {
+    // No allocation to release.
+  }
+  await pushBookingEvent(propertyId, 'booking.cancelled', reservation, reason);
+  await logSync(propertyId, 'inbound', 'booking.cancel', 'ok', reason);
+  return { accepted: true };
+}
+
+async function handleEvent(propertyId, event) {
+  const type = String(event.type || '');
+  const payload = event.payload || {};
+  switch (type) {
+    case 'reservation.request':
+      return handleReservationRequest(propertyId, payload);
+    case 'booking.cancel':
+      return handleCancellation(propertyId, payload);
+    case 'payment.record':
+      return handlePaymentRecord(propertyId, payload);
+    case 'sync.request': {
+      const scope = String(payload.scope || 'all');
+      if (scope === 'availability' || scope === 'all') await pushAvailability(propertyId);
+      if (scope === 'room_types' || scope === 'all') await pushRoomTypes(propertyId);
+      if (scope === 'all' || scope === 'profile') await pushHotelProfile(propertyId);
+      return { accepted: true };
+    }
+    default:
+      await logSync(propertyId, 'inbound', type || 'unknown', 'failed', 'Unsupported event type', event.event_id);
+      return { accepted: false, error: 'unsupported_event' };
+  }
+}
+
+// --------------------------------------------------------------------------
+// Polling worker
+// --------------------------------------------------------------------------
+
+const runtime = {
+  timer: null,
+  running: false,
+  failures: new Map(),
+  lastAvailability: new Map(),
+  lastCatalogue: new Map()
+};
+
+async function processProperty(row) {
+  const propertyId = row.property_id;
+  const failures = runtime.failures.get(propertyId) || 0;
+  const interval = Math.max(5, Math.min(60, Number(row.sync_interval) || 10)) * 1000;
+  const backoffUntil = runtime.lastAvailability.get(`${propertyId}:backoff`) || 0;
+  if (Date.now() < backoffUntil) return;
+
+  const pull = await callWebsite(row, 'pull', { limit: 25 });
+  if (!pull.ok) {
+    runtime.failures.set(propertyId, Math.min(failures + 1, 5));
+    const wait = Math.min(300, Math.pow(2, failures + 1) * 10) * 1000;
+    runtime.lastAvailability.set(`${propertyId}:backoff`, Date.now() + wait);
+    await markError(propertyId, pull.error || 'Pull failed');
+    await logSync(propertyId, 'outbound', 'pull', 'failed', pull.error);
+    return;
+  }
+
+  await markSuccess(propertyId);
+  runtime.failures.set(propertyId, 0);
+
+  const events = (pull.data && Array.isArray(pull.data.events)) ? pull.data.events : [];
+  const accepted = [];
+  for (const event of events) {
+    try {
+      const result = await handleEvent(propertyId, event);
+      if (result && result.accepted) accepted.push(event.event_id);
+      else if (event && event.event_id) {
+        // A permanently invalid event is acknowledged so it cannot spin forever;
+        // the failure is preserved in the sync log.
+        accepted.push(event.event_id);
+      }
+    } catch (err) {
+      await markError(propertyId, err.message);
+      await logSync(propertyId, 'inbound', event.type || 'unknown', 'failed', err.message, event.event_id);
+    }
+  }
+
+  if (accepted.length) {
+    const ack = await callWebsite(row, 'ack', { event_ids: accepted });
+    if (!ack.ok) await logSync(propertyId, 'outbound', 'ack', 'failed', ack.error);
+  }
+
+  const now = Date.now();
+  if (now - (runtime.lastCatalogue.get(propertyId) || 0) > 10 * 60 * 1000) {
+    runtime.lastCatalogue.set(propertyId, now);
+    await pushHotelProfile(propertyId);
+    await pushRoomTypes(propertyId);
+  }
+  if (now - (runtime.lastAvailability.get(propertyId) || 0) > Math.max(60000, interval)) {
+    runtime.lastAvailability.set(propertyId, now);
+    await pushAvailability(propertyId);
+  }
+}
+
+async function tick() {
+  if (runtime.running) return;
+  runtime.running = true;
+  try {
+    const rows = await db.all('SELECT * FROM website_integration WHERE is_enabled = 1');
+    for (const row of rows) {
+      if (!row.key_id || !row.secret_enc) continue;
+      try {
+        await processProperty(row);
+      } catch (err) {
+        console.error('Website sync error:', err.message);
+        await markError(row.property_id, err.message);
+      }
+    }
+  } catch (err) {
+    // The database may still be starting; the next tick retries.
+  } finally {
+    runtime.running = false;
+  }
+}
+
+function schedule() {
+  if (runtime.timer) return;
+  runtime.timer = setTimeout(async () => {
+    runtime.timer = null;
+    await tick();
+    schedule();
+  }, 10000);
+  if (runtime.timer.unref) runtime.timer.unref();
+}
+
+function start() {
+  if (process.env.NXB_DISABLE_WEBSITE_SYNC === '1') return;
+  schedule();
+}
+
+function stop() {
+  if (runtime.timer) {
+    clearTimeout(runtime.timer);
+    runtime.timer = null;
+  }
+}
+
+async function testConnection(propertyId) {
+  const row = await getConfig(propertyId);
+  if (!row || !row.key_id || !row.secret_enc) {
+    return { ok: false, error: 'Generate the integration credentials first.' };
+  }
+  const result = await callWebsite(row, 'handshake', {});
+  if (result.ok) {
+    await markSuccess(propertyId);
+    await logSync(propertyId, 'outbound', 'handshake', 'ok', 'Connection verified');
+  } else {
+    await markError(propertyId, result.error);
+    await logSync(propertyId, 'outbound', 'handshake', 'failed', result.error);
+  }
+  return result;
+}
+
+async function syncNow(propertyId, scope = 'all') {
+  const row = await getConfig(propertyId);
+  if (!row || !row.key_id || !row.secret_enc) {
+    return { ok: false, error: 'not_configured' };
+  }
+  const results = {};
+  if (scope === 'all' || scope === 'profile') results.profile = await pushHotelProfile(propertyId);
+  if (scope === 'all' || scope === 'room_types') results.room_types = await pushRoomTypes(propertyId);
+  if (scope === 'all' || scope === 'availability') results.availability = await pushAvailability(propertyId);
+  if (scope === 'all') {
+    const pull = await callWebsite(row, 'pull', { limit: 25 });
+    results.pull = { ok: pull.ok, error: pull.error || null, events: pull.data && pull.data.events ? pull.data.events.length : 0 };
+  }
+  return { ok: Object.values(results).every((r) => r.ok), results };
+}
+
+async function counts(propertyId) {
+  const row = await getConfig(propertyId);
+  const connected = Boolean(row && row.key_id && row.secret_enc && row.is_enabled);
+  const pendingWebsite = await db.get(
+    "SELECT COUNT(*) AS total FROM reservations WHERE property_id = ? AND booking_source = 'website' AND status IN ('tentative','awaiting_advance')",
+    [propertyId]
+  );
+  const failed = await db.get(
+    "SELECT COUNT(*) AS total FROM website_sync_log WHERE property_id = ? AND status = 'failed' AND created_at > datetime('now','-1 day')",
+    [propertyId]
+  );
+  return {
+    connected,
+    pending_bookings: Number(pendingWebsite?.total) || 0,
+    failed_events: Number(failed?.total) || 0
+  };
+}
+
+module.exports = {
+  PERMISSIONS,
+  getConfig,
+  ensureConfig,
+  saveConfig,
+  publicConfig,
+  generateCredentials,
+  connectWithCredentials,
+  revokeCredentials,
+  listLog,
+  testConnection,
+  syncNow,
+  counts,
+  pushHotelProfile,
+  pushRoomTypes,
+  pushAvailability,
+  pushBookingStatus: (propertyId, reservation, type, reason = null, assignedRoom = null) =>
+    pushBookingEvent(propertyId, type, reservation, reason, assignedRoom),
+  handleEvent,
+  start,
+  stop,
+  tick
+};

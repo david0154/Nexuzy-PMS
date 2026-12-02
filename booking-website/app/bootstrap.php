@@ -1,0 +1,190 @@
+<?php
+/**
+ * Nexuzy Booking — application bootstrap.
+ *
+ * Loads configuration, registers the PSR-4 style autoloader, prepares the
+ * database connection and starts a hardened session for web requests.
+ *
+ * Developed by Nexuzy Lab · Powered by Nexuzy PMS · https://nexuzy.in
+ */
+
+declare(strict_types=1);
+
+define('NXB_VERSION', '1.0.0');
+define('NXB_START', microtime(true));
+define('NXB_ROOT', dirname(__DIR__));
+define('NXB_APP', NXB_ROOT . '/app');
+define('NXB_STORAGE', NXB_ROOT . '/storage');
+define('NXB_PUBLIC', NXB_ROOT . '/public');
+
+// The website can be installed with public_html as the document root. Private
+// files must never be served directly in that layout.
+if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME'])) {
+    $script = str_replace('\\', '/', (string) $_SERVER['SCRIPT_FILENAME']);
+    $privateDirs = ['/app/', '/config/', '/database/', '/storage/', '/resources/', '/vendor/', '/integrations/', '/cron/'];
+    foreach ($privateDirs as $dir) {
+        if (strpos($script . '/', $dir) !== false) {
+            http_response_code(403);
+            exit('Forbidden');
+        }
+    }
+}
+
+spl_autoload_register(static function (string $class): void {
+    $prefix = 'App\\';
+    if (strncmp($class, $prefix, strlen($prefix)) !== 0) {
+        return;
+    }
+    $relative = substr($class, strlen($prefix));
+    $file = NXB_APP . '/' . str_replace('\\', '/', $relative) . '.php';
+    if (is_file($file)) {
+        require_once $file;
+    }
+});
+
+// Bundled third-party libraries (PHPMailer ships inside vendor/ in the release
+// ZIP, so shared hosting never needs Composer).
+$composer = NXB_ROOT . '/vendor/autoload.php';
+if (is_file($composer)) {
+    require_once $composer;
+}
+
+// The installer runs before config/config.php exists, so a missing file is not
+// fatal here: the front controller already redirects to /install/.
+if (is_file(NXB_ROOT . '/config/config.php')) {
+    App\Core\Config::load(NXB_ROOT . '/config/config.php');
+}
+
+date_default_timezone_set(App\Core\Config::get('app.timezone', 'Asia/Kolkata'));
+
+if (App\Core\Config::get('app.debug', false)) {
+    error_reporting(E_ALL);
+    ini_set('display_errors', '1');
+} else {
+    error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
+    ini_set('display_errors', '0');
+    ini_set('log_errors', '1');
+    ini_set('error_log', NXB_STORAGE . '/logs/php-error.log');
+}
+
+foreach (['logs', 'cache', 'backups', 'private', 'sessions', 'uploads'] as $dir) {
+    $path = NXB_STORAGE . '/' . $dir;
+    if (!is_dir($path)) {
+        @mkdir($path, 0755, true);
+    }
+}
+
+set_exception_handler(static function (Throwable $e): void {
+    App\Core\Logger::error('Unhandled exception: ' . $e->getMessage(), [
+        'file' => $e->getFile(),
+        'line' => $e->getLine(),
+        'trace' => $e->getTraceAsString(),
+    ]);
+    if (PHP_SAPI === 'cli') {
+        fwrite(STDERR, 'Error: ' . $e->getMessage() . PHP_EOL);
+        exit(1);
+    }
+    if (App\Core\Config::get('app.debug', false)) {
+        http_response_code(500);
+        echo '<h1>Application error</h1><pre>' . htmlspecialchars($e->getMessage() . "\n" . $e->getTraceAsString(), ENT_QUOTES) . '</pre>';
+    } else {
+        http_response_code(500);
+        echo '<!doctype html><html><head><meta charset="utf-8"><title>Something went wrong</title></head><body style="font-family:system-ui;padding:48px;color:#1f2937">'
+            . '<h1 style="font-size:22px">Something went wrong</h1>'
+            . '<p>The request could not be completed. The hotel has been notified. Please try again in a moment.</p>'
+            . '<p><a href="/" style="color:#0f766e">Return to the hotel website</a></p></body></html>';
+    }
+    exit;
+});
+
+set_error_handler(static function (int $severity, string $message, string $file = '', int $line = 0): bool {
+    if (!(error_reporting() & $severity)) {
+        return false;
+    }
+    throw new ErrorException($message, 0, $severity, $file, $line);
+});
+
+if (PHP_SAPI !== 'cli') {
+    App\Core\Session::start();
+}
+
+/**
+ * HTML-escape helper used by every view.
+ */
+function e($value): string
+{
+    return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+/**
+ * Absolute URL for a site path.
+ */
+function url(string $path = '/'): string
+{
+    return rtrim(App\Core\Config::get('app.url', ''), '/') . '/' . ltrim($path, '/');
+}
+
+/**
+ * Absolute URL for a public asset.
+ */
+function asset(string $path): string
+{
+    return url('assets/' . ltrim($path, '/')) . '?v=' . NXB_VERSION;
+}
+
+function media_url(?string $path, string $fallback = 'img/room-deluxe.jpg'): string
+{
+    $path = trim((string) $path);
+    if ($path === '') {
+        return asset($fallback);
+    }
+    if (strpos($path, 'uploads/') === 0 || strpos($path, 'assets/') === 0) {
+        return url($path);
+    }
+    if (preg_match('#^https?://#i', $path)) {
+        return $path;
+    }
+    return asset($path);
+}
+
+function money($amount, ?string $symbol = null): string
+{
+    $symbol = $symbol ?? App\Core\Settings::get('currency_symbol', '₹');
+    return $symbol . number_format((float) $amount, 2);
+}
+
+function setting(string $key, $default = null)
+{
+    return App\Core\Settings::get($key, $default);
+}
+
+function status_label(string $status): string
+{
+    return App\Support\BookingStatus::label($status);
+}
+
+function status_tone(string $status): string
+{
+    return App\Support\BookingStatus::tone($status);
+}
+
+function initals_of(string $name): string
+{
+    $parts = preg_split('/\s+/', trim($name)) ?: [];
+    $first = mb_substr($parts[0] ?? '', 0, 1);
+    $last = count($parts) > 1 ? mb_substr((string) end($parts), 0, 1) : '';
+    return mb_strtoupper($first . $last) ?: '?';
+}
+
+function dt_local(?string $utc, string $format = 'd M Y, h:i A'): string
+{
+    if (!$utc) {
+        return '—';
+    }
+    try {
+        $date = new DateTimeImmutable($utc, new DateTimeZone('UTC'));
+        return $date->setTimezone(App\Core\App::timezone())->format($format);
+    } catch (Throwable $e) {
+        return (string) $utc;
+    }
+}

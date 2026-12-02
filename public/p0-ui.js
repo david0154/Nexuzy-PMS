@@ -33,6 +33,11 @@ function renderReservationManage(data) {
   const payments = data.payments || [];
   const refunds = data.refunds || [];
   const canEdit = !['checked_out', 'cancelled', 'no_show', 'checked_in'].includes(r.status);
+  const inv = data.final_invoice;
+  const settledBalance = inv ? Number(inv.balance_due || 0) : null;
+  const paymentBadge = inv
+    ? (settledBalance <= 0.004 ? 'paid in full' : 'partially paid')
+    : String(r.payment_status || 'unpaid').replace(/_/g, ' ');
   const container = document.getElementById('reservation-manage-content');
 
   container.innerHTML = `
@@ -42,7 +47,7 @@ function renderReservationManage(data) {
           <h4 class="text-lg font-black text-white">${r.guest_name || 'Guest'}</h4>
           <span class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-indigo-300 font-mono text-[11px]">${r.booking_reference}</span>
           <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${getReservationStatusBadge(r.status)}">${String(r.status).replace(/_/g, ' ')}</span>
-          <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] uppercase">${(r.payment_status || 'unpaid').replace(/_/g, ' ')}</span>
+          <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] uppercase">${paymentBadge}</span>
         </div>
         <p class="text-xs text-slate-400 mt-1">
           ${r.guest_phone || ''} ${r.guest_email ? '· ' + r.guest_email : ''} · ${r.room_type_name}
@@ -50,9 +55,11 @@ function renderReservationManage(data) {
         </p>
       </div>
       <div class="text-right">
-        <div class="text-[10px] text-slate-500 uppercase font-bold">Booking total</div>
-        <div class="text-xl font-mono font-black text-white">${money(t.total_amount)}</div>
-        <div class="text-[11px] text-slate-400">Advance ${money(t.net_advance)} · Balance ${money(t.balance_due)}</div>
+        <div class="text-[10px] text-slate-500 uppercase font-bold">${inv ? 'Invoice total' : 'Booking total'}</div>
+        <div class="text-xl font-mono font-black text-white">${money(inv ? inv.grand_total : t.total_amount)}</div>
+        <div class="text-[11px] text-slate-400">${inv
+          ? `${inv.invoice_number} · Paid ${money(inv.paid_amount)} · Balance ${money(inv.balance_due)}`
+          : `Advance ${money(t.net_advance)} · Balance ${money(t.balance_due)}`}</div>
       </div>
     </div>
 

@@ -25,8 +25,9 @@ function idempotencyKey(req) {
 async function loadFolioContext(folioId, propertyId) {
   return db.get(
     `SELECT f.*,
-            s.stay_number, s.check_in_time, s.expected_check_out, s.primary_guest_id,
-            r.room_number,
+            s.stay_number, s.check_in_time, s.expected_check_out, s.actual_check_out_time,
+            s.primary_guest_id, s.status AS stay_status,
+            r.room_number, res.booking_reference,
             g.first_name || ' ' || COALESCE(g.last_name, '') as guest_name,
             g.phone as guest_phone, g.email as guest_email, g.address as guest_address,
             g.gstin as guest_gstin, g.company_name as guest_company,
@@ -36,10 +37,63 @@ async function loadFolioContext(folioId, propertyId) {
      LEFT JOIN rooms r ON s.room_id = r.id
      LEFT JOIN guests g ON s.primary_guest_id = g.id
      LEFT JOIN group_reservations grp ON f.group_reservation_id = grp.id
+     LEFT JOIN reservations res ON s.reservation_id = res.id
      WHERE f.id = ? AND f.property_id = ?`,
     [folioId, propertyId]
   );
 }
+
+// ---------------------------------------------------------------
+// List every folio (open, settled and closed) with a server-side search
+// ---------------------------------------------------------------
+router.get('/', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (req, res) => {
+  try {
+    const term = String(req.query.search || '').trim();
+    const where = ['f.property_id = ?'];
+    const params = [req.user.property_id];
+    if (req.query.status === 'open') {
+      where.push("f.status != 'closed'");
+    } else if (req.query.status) {
+      where.push('f.status = ?');
+      params.push(String(req.query.status));
+    }
+    if (term) {
+      const like = `%${term}%`;
+      where.push(`(f.folio_number LIKE ? OR s.stay_number LIKE ? OR res.booking_reference LIKE ?
+        OR r.room_number LIKE ? OR g.first_name LIKE ?
+        OR (g.first_name || ' ' || COALESCE(g.last_name, '')) LIKE ?
+        OR g.phone LIKE ? OR grp.group_name LIKE ? OR grp.group_booking_number LIKE ?
+        OR i.invoice_number LIKE ?)`);
+      params.push(like, like, like, like, like, like, like, like, like, like);
+    }
+
+    const folios = await db.all(
+      `SELECT f.id, f.folio_number, f.folio_type, f.status, f.total_charges,
+              f.total_payments, f.balance, f.created_at, f.closed_at, f.invoice_id,
+              s.stay_number, s.status AS stay_status, s.check_in_time,
+              s.expected_check_out, s.actual_check_out_time,
+              r.room_number, res.booking_reference, i.invoice_number,
+              g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name,
+              g.phone AS guest_phone,
+              grp.group_name, grp.group_booking_number
+       FROM folios f
+       LEFT JOIN stays s ON f.stay_id = s.id
+       LEFT JOIN rooms r ON s.room_id = r.id
+       LEFT JOIN reservations res ON s.reservation_id = res.id
+       LEFT JOIN guests g ON s.primary_guest_id = g.id
+       LEFT JOIN group_reservations grp ON f.group_reservation_id = grp.id
+       LEFT JOIN invoices i ON i.id = f.invoice_id
+       WHERE ${where.join(' AND ')}
+       ORDER BY COALESCE(f.closed_at, f.created_at) DESC, f.created_at DESC
+       LIMIT 300`,
+      params
+    );
+
+    res.json({ success: true, folios });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 
 // ---------------------------------------------------------------
 // Read folio ledger
@@ -71,7 +125,14 @@ router.get('/:id', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (
       [req.params.id]
     );
 
-    res.json({ success: true, folio, entries, payments, refunds, documents });
+    const invoice = await db.get(
+      `SELECT id, invoice_number, invoice_date, grand_total, paid_amount, balance_due, status
+       FROM invoices WHERE folio_id = ? AND status != 'cancelled'
+       ORDER BY created_at DESC LIMIT 1`,
+      [req.params.id]
+    ).catch(() => null);
+
+    res.json({ success: true, folio, entries, payments, refunds, documents, invoice: invoice || null });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
