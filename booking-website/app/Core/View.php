@@ -19,6 +19,12 @@ final class View
         if ($layout === null) {
             return Response::html($content);
         }
+        $layoutFile = NXB_ROOT . '/resources/views/' . str_replace('.', '/', $layout) . '.php';
+        if (!is_file($layoutFile)) {
+            // A missing layout must never turn a successful view render into a
+            // fatal error; fall back to the bare content instead.
+            return Response::html($content);
+        }
         return Response::html(self::capture($layout, array_merge($data, ['content' => $content])));
     }
 

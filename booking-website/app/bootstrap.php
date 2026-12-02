@@ -77,14 +77,18 @@ foreach (['logs', 'cache', 'backups', 'private', 'sessions', 'uploads'] as $dir)
 set_exception_handler(static function (Throwable $e): void {
     $reference = 'ERR-' . strtoupper(bin2hex(random_bytes(6)));
     $logDir = NXB_STORAGE . '/logs';
-    App\Core\Logger::error('Unhandled exception [' . $reference . ']: ' . $e->getMessage(), [
-        'reference' => $reference,
-        'exception' => get_class($e),
-        'file' => $e->getFile(),
-        'line' => $e->getLine(),
-        'path' => (string) ($_SERVER['REQUEST_URI'] ?? ''),
-        'trace' => $e->getTraceAsString(),
-    ]);
+    try {
+        App\Core\Logger::error('Unhandled exception [' . $reference . ']: ' . $e->getMessage(), [
+            'reference' => $reference,
+            'exception' => get_class($e),
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
+            'path' => (string) ($_SERVER['REQUEST_URI'] ?? ''),
+            'trace' => $e->getTraceAsString(),
+        ]);
+    } catch (\Throwable $logError) {
+        error_log('Nexuzy Booking [' . $reference . '] logger failed: ' . $logError->getMessage());
+    }
     if (!is_dir($logDir) || !is_writable($logDir)) {
         error_log('Nexuzy Booking [' . $reference . '] log directory not writable: ' . $logDir);
     }

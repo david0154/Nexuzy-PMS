@@ -31,14 +31,25 @@ final class Logger
         if (!is_dir($dir)) {
             @mkdir($dir, 0755, true);
         }
+        $encoded = '';
+        if ($context) {
+            $json = json_encode(self::scrub($context), JSON_UNESCAPED_SLASHES);
+            if ($json !== false) {
+                $encoded = ' ' . $json;
+            }
+        }
         $line = sprintf(
             "[%s] %s: %s%s\n",
             gmdate('Y-m-d H:i:s'),
             $level,
             $message,
-            $context ? ' ' . json_encode(self::scrub($context), JSON_UNESCAPED_SLASHES) : ''
+            $encoded
         );
-        @file_put_contents($dir . '/app-' . gmdate('Y-m-d') . '.log', $line, FILE_APPEND | LOCK_EX);
+        try {
+            @file_put_contents($dir . '/app-' . gmdate('Y-m-d') . '.log', $line, FILE_APPEND | LOCK_EX);
+        } catch (\Throwable $e) {
+            error_log('Nexuzy Booking logger write failed: ' . $e->getMessage());
+        }
     }
 
     private static function scrub(array $context): array

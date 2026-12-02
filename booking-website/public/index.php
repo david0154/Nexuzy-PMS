@@ -103,8 +103,14 @@ $middleware = [
     },
     'maintenance' => static function (Request $request): ?Response {
         if (Settings::bool('maintenance_mode', false) && !Auth::isStaff()) {
+            $maintenanceBody = '<!doctype html><html><head><meta charset="utf-8"><title>Maintenance</title></head><body style="font-family:system-ui;padding:48px;color:#1f2937"><h1 style="font-size:22px">We will be right back</h1><p>The hotel website is temporarily undergoing maintenance. Please try again shortly.</p></body></html>';
+            try {
+                $maintenanceBody = View::render('errors/maintenance', ['hotel' => App::hotel()], 'layouts/blank')->body();
+            } catch (\Throwable $e) {
+                Logger::warning('maintenance view render failed: ' . $e->getMessage());
+            }
             return new Response(
-                View::render('errors/maintenance', ['hotel' => App::hotel()], 'layouts/blank')->body(),
+                $maintenanceBody,
                 503,
                 ['Content-Type' => 'text/html; charset=UTF-8', 'Retry-After' => '3600']
             );
@@ -120,13 +126,23 @@ $router = new Router($middleware);
 (require NXB_ROOT . '/routes/api.php')($router);
 
 $router->fallback(static function (Request $request): Response {
-    $content = View::render('errors/404', [
-        'hotel' => App::hotel(),
-        'title' => 'Page not found',
-        'metaDescription' => '',
-        'currentPath' => $request->path(),
-    ], 'layouts/public');
-    return new Response($content->body(), 404, ['Content-Type' => 'text/html; charset=UTF-8']);
+    try {
+        $content = View::render('errors/404', [
+            'hotel' => App::hotel(),
+            'title' => 'Page not found',
+            'metaDescription' => '',
+            'currentPath' => $request->path(),
+        ], 'layouts/public');
+        return new Response($content->body(), 404, ['Content-Type' => 'text/html; charset=UTF-8']);
+    } catch (\Throwable $viewError) {
+        Logger::warning('404 view render failed: ' . $viewError->getMessage());
+        $html = '<!doctype html><html><head><meta charset="utf-8"><title>Page not found</title></head>'
+            . '<body style="font-family:system-ui;padding:48px;color:#1f2937">'
+            . '<h1 style="font-size:22px">Page not found</h1>'
+            . '<p>The page you requested does not exist.</p>'
+            . '<p><a href="/" style="color:#0f766e">Return to the hotel website</a></p></body></html>';
+        return new Response($html, 404, ['Content-Type' => 'text/html; charset=UTF-8']);
+    }
 });
 
 try {
@@ -148,11 +164,23 @@ try {
         Response::json(['success' => false, 'error' => $message], 500)->send();
         return;
     }
-    $content = View::render('errors/500', [
-        'hotel' => App::hotel(),
-        'message' => $message,
-        'title' => 'Something went wrong',
-        'metaDescription' => '',
-    ], 'layouts/public');
-    (new Response($content->body(), 500, ['Content-Type' => 'text/html; charset=UTF-8']))->send();
+    try {
+        $content = View::render('errors/500', [
+            'hotel' => App::hotel(),
+            'message' => $message,
+            'title' => 'Something went wrong',
+            'metaDescription' => '',
+        ], 'layouts/public');
+        (new Response($content->body(), 500, ['Content-Type' => 'text/html; charset=UTF-8']))->send();
+    } catch (\Throwable $viewError) {
+        Logger::warning('500 view render failed: ' . $viewError->getMessage());
+        $html = '<!doctype html><html><head><meta charset="utf-8"><title>Something went wrong</title></head>'
+            . '<body style="font-family:system-ui;padding:48px;color:#1f2937">'
+            . '<h1 style="font-size:22px">Something went wrong</h1>'
+            . '<p>The request could not be completed. The hotel has been notified. Please try again in a moment.</p>'
+            . '<p style="font-family:ui-monospace,monospace;font-size:.85rem;color:#64726f">Reference: ' . htmlspecialchars($reference, ENT_QUOTES) . '</p>'
+            . '<p><a href="/" style="color:#0f766e">Return to the hotel website</a> · <a href="/contact" style="color:#0f766e">Contact the hotel</a></p></body></html>';
+        http_response_code(500);
+        echo $html;
+    }
 }
