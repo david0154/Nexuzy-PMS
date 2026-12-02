@@ -28,8 +28,17 @@ function Copy-Project([string]$destination) {
     # /E copies subdirectories, /XD and /XF prune runtime state and VCS metadata.
     robocopy $source $destination /E /NFL /NDL /NJH /NJS /NP `
         /XD '.git' 'node_modules' 'releases' 'dist' '.idea' '.vscode' `
-        /XF 'config.php' 'installed.lock' '*.log' | Out-Null
+        /XF 'installed.lock' '*.log' | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with code $LASTEXITCODE" }
+
+    # Only the live configuration file is removed. Never filter on the bare name
+    # 'config.php': that would also delete app/Core/Config.php, which the
+    # application cannot boot without.
+    $liveConfig = Join-Path $destination 'config\config.php'
+    if (Test-Path $liveConfig) { Remove-Item $liveConfig -Force }
+    if (-not (Test-Path (Join-Path $destination 'app\Core\Config.php'))) {
+        throw 'app/Core/Config.php is missing from the package.'
+    }
 
     # Runtime folders must exist but stay empty in a release.
     foreach ($folder in @('logs', 'cache', 'backups', 'private', 'sessions', 'uploads')) {
