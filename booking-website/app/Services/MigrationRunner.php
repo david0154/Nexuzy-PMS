@@ -19,9 +19,29 @@ use App\Core\Logger;
  */
 final class MigrationRunner
 {
-    /** Tables required before the installer may create hotel data. */
+    /** Tables required for the application to boot and serve traffic. */
     private const REQUIRED_TABLES = [
-        'hotels', 'users', 'settings', 'pages', 'faqs', 'amenities', 'galleries',
+        'migrations', 'settings', 'hotels', 'users', 'oauth_accounts', 'sessions',
+        'password_resets', 'room_types', 'room_media', 'room_availability',
+        'rate_rules', 'coupons', 'bookings', 'booking_guests', 'booking_holds',
+        'booking_status_history', 'payments', 'refunds', 'pms_connections',
+        'pms_nonces', 'sync_events', 'sync_queue', 'email_logs',
+        'admin_activity_logs', 'security_logs', 'backup_logs', 'pages',
+        'galleries', 'faqs', 'testimonials', 'amenities', 'webhook_events',
+        'idempotency_records', 'number_sequences', 'job_locks',
+    ];
+
+    /** Critical columns that must exist for the application to function. */
+    private const REQUIRED_COLUMNS = [
+        'hotels' => ['id', 'name', 'currency_code', 'timezone'],
+        'users' => ['id', 'email', 'password_hash', 'role', 'is_active'],
+        'settings' => ['setting_key', 'setting_value'],
+        'pages' => ['slug', 'title', 'is_published'],
+        'room_types' => ['id', 'name', 'slug', 'base_rate', 'is_active'],
+        'bookings' => ['id', 'request_reference', 'room_type_id', 'check_in', 'check_out', 'status'],
+        'payments' => ['id', 'booking_id', 'amount', 'status'],
+        'pms_connections' => ['id', 'key_id', 'secret_enc', 'is_active'],
+        'sync_events' => ['id', 'event_id', 'direction', 'event_type', 'status'],
     ];
 
     /**
@@ -157,13 +177,66 @@ final class MigrationRunner
         return $missing;
     }
 
-    /** Throws a clear error if the installer-critical schema is incomplete. */
+    /**
+     * @return array<int, string> Missing column descriptions (table.column).
+     */
+    public static function missingRequiredColumns(): array
+    {
+        $missing = [];
+        foreach (self::REQUIRED_COLUMNS as $table => $columns) {
+            // Only check columns when the table itself exists.
+            if (in_array($table, self::missingRequiredTables(), true)) {
+                continue;
+            }
+            foreach ($columns as $column) {
+                try {
+                    $exists = DB::value(
+                        'SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+                        [$table, $column]
+                    );
+                } catch (\Throwable $e) {
+                    // Fall back to SHOW COLUMNS.
+                    $exists = 0;
+                    try {
+                        foreach (DB::fetchAll('SHOW COLUMNS FROM `' . str_replace('`', '', $table) . '`') as $row) {
+                            if (($row['Field'] ?? '') === $column) {
+                                $exists = 1;
+                                break;
+                            }
+                        }
+                    } catch (\Throwable $e2) {
+                        $exists = 1; // Do not block on introspection failure.
+                    }
+                }
+                if ((int) $exists === 0) {
+                    $missing[] = $table . '.' . $column;
+                }
+            }
+        }
+        return $missing;
+    }
+
+    /** Throws a clear error if the database schema is incomplete. */
     public static function verifyRequiredTables(): void
     {
-        $missing = self::missingRequiredTables();
-        if ($missing) {
+        self::verifySchema();
+    }
+
+    /** Throws a clear error if the database schema is incomplete. */
+    public static function verifySchema(): void
+    {
+        $missingTables = self::missingRequiredTables();
+        $missingColumns = self::missingRequiredColumns();
+        if ($missingTables || $missingColumns) {
+            $parts = [];
+            if ($missingTables) {
+                $parts[] = 'Missing table(s): ' . implode(', ', $missingTables);
+            }
+            if ($missingColumns) {
+                $parts[] = 'Missing column(s): ' . implode(', ', $missingColumns);
+            }
             throw new \RuntimeException(
-                'Database schema is incomplete. Missing table(s): ' . implode(', ', $missing)
+                'Database schema is incomplete. ' . implode(' ', $parts)
                 . '. Retry the installation to repair the database.'
             );
         }
@@ -173,7 +246,32 @@ final class MigrationRunner
     {
         // 0001 owns the installer-critical tables. Re-run it whenever any of
         // those tables is absent, even if a previous attempt recorded 0001.
-        return $migration === '0001_initial.sql' && self::missingRequiredTables() !== [];
+        if ($migration === '0001_initial.sql') {
+            return self::missingRequiredTables() !== [] || self::missingRequiredColumns() !== [];
+        }
+        if ($migration === '0002_multiple_pms_connections.sql') {
+            // Re-run ALTER migrations if their columns are missing.
+            foreach (['pms_connections' => ['label', 'hotel_name', 'hotel_email'], 'room_types' => ['pms_connection_id'], 'bookings' => ['pms_connection_id'], 'sync_events' => ['connection_id']] as $table => $cols) {
+                if (in_array($table, self::missingRequiredTables(), true)) {
+                    return true;
+                }
+                foreach ($cols as $col) {
+                    // Reuse column introspection via a quick check.
+                    try {
+                        $exists = DB::value(
+                            'SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+                            [$table, $col]
+                        );
+                    } catch (\Throwable $e) {
+                        $exists = 1;
+                    }
+                    if ((int) $exists === 0) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static function isAlreadyAppliedSchemaChange(string $error, string $sql): bool

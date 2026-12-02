@@ -62,6 +62,12 @@ function Copy-Project([string]$destination) {
     if (-not (Test-Path (Join-Path $destination 'config\config.sample.php'))) {
         throw 'config/config.sample.php is missing from the package.'
     }
+    if (-not (Test-Path (Join-Path $destination 'database\migrations\0001_initial.sql'))) {
+        throw 'database/migrations/0001_initial.sql is missing from the package.'
+    }
+    if (-not (Test-Path (Join-Path $destination 'app\Services\MigrationRunner.php'))) {
+        throw 'MigrationRunner is missing from the package.'
+    }
     if (Test-Path (Join-Path $destination 'config\config.php')) {
         throw 'A live config/config.php must never be shipped.'
     }

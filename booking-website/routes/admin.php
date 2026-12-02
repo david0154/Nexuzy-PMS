@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Controllers\Admin\BackupController;
 use App\Controllers\Admin\ContentController;
 use App\Controllers\Admin\CustomerController;
+use App\Controllers\Admin\DiagnosticController;
 use App\Controllers\Admin\DashboardController;
 use App\Controllers\Admin\LogController;
 use App\Controllers\Admin\PaymentController;
@@ -69,6 +70,7 @@ return static function (Router $router): void {
     $router->post('/admin/refunds/{id}/processed', [PaymentController::class, 'markRefundProcessed'], ['csrf', 'admin']);
 
     // Settings modules
+    $router->get('/admin/diagnostics', [DiagnosticController::class, 'index'], ['admin']);
     $router->get('/admin/settings', [SettingController::class, 'index'], ['admin']);
     $router->post('/admin/settings/hotel', [SettingController::class, 'hotel'], ['csrf', 'admin']);
     $router->post('/admin/settings/booking', [SettingController::class, 'booking'], ['csrf', 'admin']);

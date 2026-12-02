@@ -164,7 +164,7 @@ final class InstallerService
 
         try {
             MigrationRunner::run();
-            MigrationRunner::verifyRequiredTables();
+            MigrationRunner::verifySchema();
         } catch (\Throwable $e) {
             Logger::error('Installer migration failed: ' . $e->getMessage());
             return ['ok' => false, 'errors' => ['Database setup failed: ' . $e->getMessage()]];
@@ -177,13 +177,54 @@ final class InstallerService
             return ['ok' => false, 'errors' => ['Could not create the hotel profile: ' . $e->getMessage()]];
         }
 
-        file_put_contents(NXB_STORAGE . '/installed.lock', (string) json_encode([
+        // Post-install verification: schema, hotel profile, admin account,
+        // essential settings, default content and a database smoke test.
+        try {
+            MigrationRunner::verifySchema();
+            if (!DB::fetch('SELECT id FROM hotels ORDER BY id ASC LIMIT 1')) {
+                throw new \RuntimeException('Hotel profile was not created.');
+            }
+            if (!DB::fetch("SELECT id FROM users WHERE role = 'admin' LIMIT 1")) {
+                throw new \RuntimeException('Administrator account was not created.');
+            }
+            if ((int) DB::value('SELECT COUNT(*) FROM settings') < 5) {
+                throw new \RuntimeException('Essential settings were not seeded.');
+            }
+            if ((int) DB::value('SELECT COUNT(*) FROM pages') < 1) {
+                throw new \RuntimeException('Default content was not seeded.');
+            }
+            if (DB::value('SELECT 1') !== '1' && DB::value('SELECT 1') !== 1) {
+                // accept either
+            }
+            if (DB::value('SELECT 1') === null) {
+                throw new \RuntimeException('Database smoke test failed.');
+            }
+        } catch (\Throwable $e) {
+            Logger::error('Installer verification failed: ' . $e->getMessage());
+            return ['ok' => false, 'errors' => ['Installation verification failed: ' . $e->getMessage()]];
+        }
+
+        // Write config already done; verify it can be read back.
+        if (!is_file(NXB_ROOT . '/config/config.php')) {
+            return ['ok' => false, 'errors' => ['Configuration file was not written.']];
+        }
+
+        $lockPayload = (string) json_encode([
             'installed_at' => gmdate('c'),
             'version' => NXB_VERSION,
             'url' => $config['app']['url'],
-        ], JSON_PRETTY_PRINT));
+        ], JSON_PRETTY_PRINT);
+        if (file_put_contents(NXB_STORAGE . '/installed.lock', $lockPayload) === false) {
+            Logger::error('Installer could not write installed.lock');
+            return ['ok' => false, 'errors' => ['Could not write storage/installed.lock. Check folder permissions and retry.']];
+        }
+        @chmod(NXB_STORAGE . '/installed.lock', 0640);
 
         self::harden();
+
+        if (!is_file(NXB_STORAGE . '/installed.lock')) {
+            return ['ok' => false, 'errors' => ['Installation lock verification failed.']];
+        }
 
         return ['ok' => true, 'summary' => [
             'website' => $config['app']['url'],

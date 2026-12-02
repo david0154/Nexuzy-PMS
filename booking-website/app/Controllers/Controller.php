@@ -50,7 +50,14 @@ abstract class Controller
             'old' => Session::allOld(),
             'csrf' => \App\Core\Csrf::token(),
             'currentPath' => (new Request())->path(),
-            'pmsStatus' => \App\Services\PmsService::connectionStatus(),
+            'pmsStatus' => (function () {
+                try {
+                    return \App\Services\PmsService::connectionStatus();
+                } catch (\Throwable $e) {
+                    \App\Core\Logger::warning('PMS status check failed: ' . $e->getMessage());
+                    return ['connected' => false, 'online' => false, 'label' => 'Unavailable', 'detail' => 'Integration status could not be loaded.', 'last_sync' => null];
+                }
+            })(),
             'settings' => Settings::all(),
             'isStaff' => Auth::isStaff(),
             'isAdmin' => Auth::isAdmin(),
@@ -169,10 +176,22 @@ abstract class Controller
      */
     protected function commonData(): array
     {
+        $navRooms = [];
+        $footerPages = [];
+        try {
+            $navRooms = DB::fetchAll('SELECT name, slug FROM room_types WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 6');
+        } catch (\Throwable $e) {
+            \App\Core\Logger::warning('navRooms query failed: ' . $e->getMessage());
+        }
+        try {
+            $footerPages = DB::fetchAll('SELECT slug, title FROM pages WHERE is_published = 1 AND show_in_footer = 1 ORDER BY sort_order ASC');
+        } catch (\Throwable $e) {
+            \App\Core\Logger::warning('footerPages query failed: ' . $e->getMessage());
+        }
         return [
             'hotel' => App::hotel(),
-            'navRooms' => DB::fetchAll('SELECT name, slug FROM room_types WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 6'),
-            'footerPages' => DB::fetchAll('SELECT slug, title FROM pages WHERE is_published = 1 AND show_in_footer = 1 ORDER BY sort_order ASC'),
+            'navRooms' => $navRooms,
+            'footerPages' => $footerPages,
             'pmsConnected' => (bool) Settings::get('app_url', '') || false,
         ];
     }

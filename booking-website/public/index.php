@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 use App\Core\App;
 use App\Core\Auth;
+use App\Core\DB;
 use App\Core\Config;
 use App\Core\Csrf;
 use App\Core\Logger;
@@ -42,7 +43,7 @@ $request = new Request();
 if ($request->path() === '/api/health') {
     $healthy = true;
     try {
-        App\Core\DB::value('SELECT 1');
+        DB::value('SELECT 1');
     } catch (Throwable $e) {
         $healthy = false;
     }
@@ -131,10 +132,18 @@ $router->fallback(static function (Request $request): Response {
 try {
     $router->dispatch($request);
 } catch (Throwable $e) {
-    Logger::error('Request failed: ' . $e->getMessage(), ['path' => $request->path()]);
+    $reference = 'ERR-' . strtoupper(bin2hex(random_bytes(6)));
+    Logger::error('Request failed [' . $reference . ']: ' . $e->getMessage(), [
+        'reference' => $reference,
+        'exception' => get_class($e),
+        'file' => $e->getFile(),
+        'line' => $e->getLine(),
+        'path' => $request->path(),
+        'trace' => $e->getTraceAsString(),
+    ]);
     $message = Config::get('app.debug', false)
         ? $e->getMessage()
-        : 'We could not complete that request. Please try again.';
+        : 'We could not complete that request. Please try again. Reference: ' . $reference;
     if ($request->wantsJson()) {
         Response::json(['success' => false, 'error' => $message], 500)->send();
         return;
