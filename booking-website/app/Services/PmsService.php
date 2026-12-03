@@ -165,7 +165,10 @@ final class PmsService
         $keyId = 'nxb_' . bin2hex(random_bytes(12));
         $secret = Crypto::randomToken(32);
         $label = mb_substr(trim($label), 0, 120) ?: 'Nexuzy PMS';
-        $hotelName = mb_substr(trim($hotelName), 0, 160) ?: (string) (App::hotel()['name'] ?? '');
+        // Left empty on purpose: the PMS pushes its own hotel name and mailbox
+        // on the first profile sync, so the administrator only pastes
+        // credentials. A label is still stored so the panel has something to show.
+        $hotelName = mb_substr(trim($hotelName), 0, 160) ?: null;
         $hotelEmail = filter_var(trim($hotelEmail), FILTER_VALIDATE_EMAIL) ? trim($hotelEmail) : null;
         DB::insert('pms_connections', [
             'label' => $label,
@@ -519,7 +522,7 @@ final class PmsService
                 // their room categories and bookings.
                 $primary = self::connection();
                 if ($connection === null || $primary === null || (int) $connection['id'] === (int) $primary['id']) {
-                    self::applyHotelProfile($payload);
+                    self::applyHotelProfile($payload, $connection);
                 }
                 return true;
 
@@ -619,7 +622,7 @@ final class PmsService
         return null;
     }
 
-    private static function applyHotelProfile(array $payload): void
+    private static function applyHotelProfile(array $payload, ?array $connection = null): void
     {
         if (empty($payload['name'])) {
             return;
@@ -651,6 +654,24 @@ final class PmsService
         App::forgetHotel();
         Settings::set('currency_symbol', $fields['currency_symbol'] ?? '₹');
         Settings::set('currency_code', $fields['currency_code'] ?? 'INR');
+
+        // The administrator only has to paste the three credentials: the hotel
+        // name and confirmation mailbox are completed from the PMS profile when
+        // they were left blank on the website.
+        if ($connection !== null) {
+            $patch = [];
+            if (trim((string) ($connection['hotel_name'] ?? '')) === '') {
+                $patch['hotel_name'] = $fields['name'];
+            }
+            $email = (string) ($payload['email'] ?? '');
+            if (trim((string) ($connection['hotel_email'] ?? '')) === '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $patch['hotel_email'] = $email;
+            }
+            if ($patch) {
+                DB::update('pms_connections', $patch, 'id = ?', [(int) $connection['id']]);
+                self::$connectionCache = [];
+            }
+        }
     }
 
     private static function applyRoomTypes(array $payload, ?array $connection = null): void

@@ -20,8 +20,9 @@ API port and the PMS is never exposed to the internet.
 ## Connect
 
 1. In the website: **Admin → Settings → API & Integrations**.
-2. Choose **Add Nexuzy PMS** and enter the hotel name and the e-mail that should
-   receive booking confirmations for that hotel.
+2. Choose **Add Nexuzy PMS**. A connection label is enough: the hotel name and
+   the confirmation mailbox are filled from the PMS profile on the first sync
+   (you may type them ahead of time if you prefer).
 3. Copy the three values the panel shows:
    * **API base URL** — detected automatically (`https://your-hotel.com`), with a
      copy button. Set `app.url` in `config/config.php` if your site sits behind a

@@ -473,18 +473,19 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                     <input type="text" id="api-label" name="label" maxlength="120" placeholder="Nexuzy PMS">
                 </div>
                 <div class="field">
-                    <label for="api-hotel-name">Hotel name</label>
+                    <label for="api-hotel-name">Hotel name (optional)</label>
                     <input type="text" id="api-hotel-name" name="hotel_name" maxlength="160" placeholder="<?= e((string) $hotel['name']) ?>">
+                    <span class="hint">Filled from Nexuzy PMS when it connects.</span>
                 </div>
                 <div class="field">
-                    <label for="api-hotel-email">Hotel confirmation email</label>
+                    <label for="api-hotel-email">Hotel confirmation email (optional)</label>
                     <input type="email" id="api-hotel-email" name="hotel_email" maxlength="160" placeholder="reservations@hotel.com">
-                    <span class="hint">Reservation and confirmation notifications for this hotel are sent here.</span>
+                    <span class="hint">Filled from the PMS profile; used for this hotel's reservation and confirmation emails.</span>
                 </div>
             </div>
             <button class="btn btn--primary" type="submit" style="margin-top:.8rem">Add Nexuzy PMS</button>
         </form>
-        <p class="hint" style="margin-top:.7rem">API keys stay visible. The secret is stored encrypted and shown once, at creation. Link each room category to its hotel under <a href="<?= e(url('admin/rooms')) ?>">Rooms</a>.</p>
+        <p class="hint" style="margin-top:.7rem">Only a connection label is required — the hotel name, address, room categories, rates and availability are pushed by Nexuzy PMS once it connects. API keys stay visible; the secret is stored encrypted and shown once, at creation. Link each room category to its hotel under <a href="<?= e(url('admin/rooms')) ?>">Rooms</a>.</p>
     </div>
 </div>
 

@@ -342,7 +342,10 @@ final class SettingController extends Controller
         $settings['reservation_enabled'] = $request->boolean('reservation_enabled');
         $settings['payment_enabled'] = $request->boolean('payment_enabled');
 
-        DB::run('UPDATE pms_connections SET settings = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [
+        // pms_connections tracks its own timestamps (created_at, last_sync_at,
+        // last_heartbeat_at); it has no updated_at column, so the save must not
+        // write one or the request fails with a SQL error.
+        DB::run('UPDATE pms_connections SET settings = ? WHERE id = ?', [
             json_encode($settings), (int) $connection['id'],
         ]);
         Settings::setMany([

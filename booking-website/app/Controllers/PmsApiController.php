@@ -68,7 +68,14 @@ final class PmsApiController extends Controller
         if ($connection instanceof Response) {
             return $connection;
         }
-        $events = $request->input('events', []);
+        // The PMS sends either {"events": [...]} or a bare JSON array of
+        // events. Accept both: a bare array used to be silently dropped, which
+        // reported success while nothing was ever stored or applied.
+        $events = $request->input('events', null);
+        if (!is_array($events)) {
+            $decoded = json_decode((string) ($request->rawBody() ?? ''), true);
+            $events = is_array($decoded) && array_is_list($decoded) ? $decoded : null;
+        }
         if (!is_array($events)) {
             return $this->json(['success' => false, 'error' => 'events must be an array'], 422);
         }
