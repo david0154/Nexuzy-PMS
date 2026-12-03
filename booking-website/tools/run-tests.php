@@ -291,12 +291,16 @@ test('UpdateService rejects a downgrade', static function (): void {
 });
 
 test('UpdateService accepts a compatible newer package', static function (): void {
+    // Derived from the manifest so the test keeps working after every version bump.
+    $installed = App\Core\Version::current();
+    $parts = explode('.', $installed);
+    $newer = ((int) $parts[0] + 1) . '.0.0';
     $result = App\Services\UpdateService::compatibility([
         'product' => 'Nexuzy Booking',
-        'version' => '1.0.1',
+        'version' => $newer,
         'minimum_php' => '8.2',
     ]);
-    ok($result['ok'], 'a compatible package must be accepted: ' . $result['message']);
+    ok($result['ok'], 'a compatible package (' . $newer . ' over ' . $installed . ') must be accepted: ' . $result['message']);
 });
 
 test('UpdateService rejects a package for another product', static function (): void {

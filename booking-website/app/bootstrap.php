@@ -32,7 +32,7 @@ define(
     'NXB_VERSION',
     isset($nxbManifest['version']) && is_scalar($nxbManifest['version']) && (string) $nxbManifest['version'] !== ''
         ? (string) $nxbManifest['version']
-        : '1.0.0'
+        : '1.1.0'
 );
 define('NXB_COMMIT', isset($nxbManifest['commit']) && is_scalar($nxbManifest['commit']) ? (string) $nxbManifest['commit'] : '');
 unset($nxbManifest, $nxbManifestPath, $nxbManifestRaw, $nxbManifestDecoded);

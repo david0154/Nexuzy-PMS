@@ -3,7 +3,7 @@
  * Nexuzy Booking — cross-platform release packager.
  *
  * Usage:
- *   php tools/build-release.php [--version=1.0.0] [--channel=stable] [--commit=SHA] [--output=releases]
+ *   php tools/build-release.php [--version=<version.json>] [--channel=stable] [--commit=SHA] [--output=releases]
  *
  * Produces:
  *   releases/Nexuzy-Booking-v<version>-cpanel.zip   drop-in package for cPanel
@@ -34,7 +34,18 @@ if (!class_exists('ZipArchive')) {
 
 $root = dirname(__DIR__);
 
-$options = ['version' => '1.0.0', 'channel' => 'stable', 'commit' => '', 'output' => $root . '/releases'];
+// The version comes from version.json unless one is given, so a build can
+// never silently ship an older number than the manifest advertises.
+$manifestVersion = '1.1.0';
+$manifestRaw = @file_get_contents($root . '/version.json');
+if (is_string($manifestRaw) && $manifestRaw !== '') {
+    $manifestData = json_decode($manifestRaw, true);
+    if (is_array($manifestData) && isset($manifestData['version']) && is_scalar($manifestData['version'])) {
+        $manifestVersion = (string) $manifestData['version'];
+    }
+}
+
+$options = ['version' => $manifestVersion, 'channel' => 'stable', 'commit' => '', 'output' => $root . '/releases'];
 foreach (array_slice($argv, 1) as $argument) {
     if (preg_match('/^--([a-z]+)=(.*)$/', $argument, $m) !== 1) {
         fwrite(STDERR, "Unknown argument: $argument\n");

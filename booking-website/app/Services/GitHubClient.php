@@ -32,9 +32,22 @@ final class GitHubClient
 
     private string $repository;
 
+    /** Seconds a successful API response may be reused. */
+    private const CACHE_TTL = 60;
+
     public function __construct(?string $repository = null)
     {
         $this->repository = $repository ?? Version::repository();
+    }
+
+    /**
+     * HTTP status of the most recent request, so a caller can tell "there is no
+     * release yet" (404 / empty list) from "GitHub could not be reached" (0 or
+     * an error status).
+     */
+    public function lastStatus(): int
+    {
+        return $this->lastStatus;
     }
 
     public function repository(): string
@@ -118,6 +131,7 @@ final class GitHubClient
     }
 
     private ?string $lastError = null;
+    private int $lastStatus = 0;
 
     /**
      * Downloads an official release asset to $destination.
@@ -221,6 +235,20 @@ final class GitHubClient
     private function http(string $url, ?string $body = null, int $maxBytes = 2000000): array
     {
         $this->lastError = null;
+        $this->lastStatus = 0;
+
+        // Reuse a very recent answer: the unauthenticated GitHub quota is 60
+        // requests an hour, and a few clicks on "Check for Updates" would
+        // otherwise exhaust it and look like a broken updater.
+        $cacheFile = $body === null ? $this->cacheFile($url) : null;
+        if ($cacheFile !== null) {
+            $cached = $this->readCache($cacheFile);
+            if ($cached !== null) {
+                $this->lastStatus = (int) $cached['status'];
+                return $cached;
+            }
+        }
+
         $headers = [
             'User-Agent: ' . self::userAgent(),
             'Accept: application/vnd.github+json',
@@ -299,6 +327,7 @@ final class GitHubClient
         $remaining = isset($responseHeaders['x-ratelimit-remaining']) ? (int) $responseHeaders['x-ratelimit-remaining'] : null;
         $reset = isset($responseHeaders['x-ratelimit-reset']) ? (int) $responseHeaders['x-ratelimit-reset'] : null;
         $rate = ['remaining' => $remaining, 'reset' => $reset];
+        $this->lastStatus = $status;
 
         if ($status === 403 || $status === 429) {
             if ($remaining === 0) {
@@ -319,7 +348,7 @@ final class GitHubClient
             return $this->failure((string) $this->lastError, $status, $responseHeaders, $rate);
         }
 
-        return [
+        $result = [
             'ok' => true,
             'status' => $status,
             'data' => $decoded,
@@ -327,6 +356,46 @@ final class GitHubClient
             'headers' => $responseHeaders,
             'rate' => $rate,
         ];
+        if ($cacheFile !== null) {
+            $this->writeCache($cacheFile, $result);
+        }
+
+        return $result;
+    }
+
+    private function cacheFile(string $url): ?string
+    {
+        $dir = (defined('NXB_ROOT') ? NXB_ROOT : dirname(__DIR__, 2)) . '/storage/cache';
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            return null;
+        }
+        if (!is_writable($dir)) {
+            return null;
+        }
+        return $dir . '/github-' . sha1($url) . '.json';
+    }
+
+    /** @return array<string, mixed>|null */
+    private function readCache(string $file): ?array
+    {
+        if (!is_file($file)) {
+            return null;
+        }
+        if ((int) @filemtime($file) + self::CACHE_TTL < time()) {
+            return null;
+        }
+        $raw = @file_get_contents($file);
+        if ($raw === false || $raw === '') {
+            return null;
+        }
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) && isset($decoded['status'], $decoded['data']) ? $decoded : null;
+    }
+
+    /** @param array<string, mixed> $result */
+    private function writeCache(string $file, array $result): void
+    {
+        @file_put_contents($file, json_encode($result), LOCK_EX);
     }
 
     /**
@@ -347,6 +416,34 @@ final class GitHubClient
         $configured = trim((string) \App\Core\Config::get('update.ca_bundle', ''));
         if ($configured !== '' && is_file($configured)) {
             return $configured;
+        }
+
+        // Most shared hosts configure one of these globally; a bare PHP build
+        // without any of them reports "unable to get local issuer certificate"
+        // for every GitHub call, which used to read as a failed update check.
+        $candidates = [
+            (string) ini_get('curl.cainfo'),
+            (string) ini_get('openssl.cafile'),
+            (string) getenv('CURL_CA_BUNDLE'),
+            (string) getenv('SSL_CERT_FILE'),
+        ];
+        if (function_exists('openssl_get_cert_locations')) {
+            $locations = openssl_get_cert_locations();
+            if (is_array($locations)) {
+                $candidates[] = (string) ($locations['default_cert_file'] ?? '');
+                $candidates[] = (string) ($locations['ca_file'] ?? '');
+            }
+        }
+        $candidates[] = '/etc/ssl/certs/ca-certificates.crt';
+        $candidates[] = '/etc/pki/tls/certs/ca-bundle.crt';
+        $candidates[] = '/etc/ssl/cert.pem';
+        $candidates[] = '/usr/local/share/ca-certificates/cacert.pem';
+
+        foreach ($candidates as $candidate) {
+            $candidate = trim($candidate);
+            if ($candidate !== '' && is_file($candidate) && is_readable($candidate)) {
+                return $candidate;
+            }
         }
         return '';
     }

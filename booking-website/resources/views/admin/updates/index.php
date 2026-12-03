@@ -72,7 +72,7 @@ $formatWhen = static function (string $utc): string {
                     <tr><th scope="row">Installed commit</th><td><span class="inline-code"><?= e($status['installed_commit'] !== '' ? substr((string) $status['installed_commit'], 0, 12) : 'not recorded') ?></span></td></tr>
                     <tr><th scope="row">Latest available version</th><td><?= e((string) ($status['latest_version'] !== '' ? $status['latest_version'] : '—')) ?></td></tr>
                     <tr><th scope="row">Latest commit (main)</th><td><span class="inline-code"><?= e((string) ($status['latest_commit'] !== '' ? substr((string) $status['latest_commit'], 0, 12) : '—')) ?></span></td></tr>
-                    <tr><th scope="row">Commits behind</th><td><?= (int) $status['commits_behind'] ?></td></tr>
+                    <tr><th scope="row">Commits behind</th><td><?= $status['commits_behind'] === null ? '— (not compared)' : (int) $status['commits_behind'] ?></td></tr>
                     <tr><th scope="row">Release date</th><td><?= e($formatWhen((string) $status['release_date'])) ?></td></tr>
                     <tr><th scope="row">Update channel</th><td><?= e(ucfirst($channel)) ?><?= $channel === 'stable' ? ' (recommended)' : '' ?></td></tr>
                     <tr><th scope="row">Last update check</th><td><?= e($formatWhen($checked)) ?></td></tr>
@@ -81,6 +81,14 @@ $formatWhen = static function (string $utc): string {
                 </tbody>
             </table>
         </div>
+
+        <?php if ($state === 'check_failed' && (string) ($status['last_error'] ?? '') !== ''): ?>
+            <div class="alert alert--danger" style="margin-top:1rem">
+                <p><strong>GitHub could not be read on the last check.</strong></p>
+                <p class="hint"><?= e((string) $status['last_error']) ?></p>
+                <p class="hint">The values above are from the last check that worked; nothing on your site was changed. Press <em>Check for Updates</em> again in a minute — an unauthenticated GitHub API allows 60 requests an hour.</p>
+            </div>
+        <?php endif; ?>
 
         <div class="row-actions" style="margin-top:1rem;display:flex;flex-wrap:wrap;gap:.5rem">
             <form method="post" action="<?= e(url('admin/updates/check')) ?>">
@@ -91,7 +99,7 @@ $formatWhen = static function (string $utc): string {
             <form method="post" action="<?= e(url('admin/updates/download')) ?>">
                 <input type="hidden" name="_token" value="<?= e($csrf) ?>">
                 <button class="btn btn--primary" type="submit"
-                    <?= empty($status['available']) ? 'disabled' : '' ?>
+                    <?= empty($status['available']) || empty($status['verifiable']) ? 'disabled' : '' ?>
                     data-confirm="Download and verify the latest update package? Nothing is installed yet.">Download Update</button>
             </form>
 
@@ -161,9 +169,10 @@ $formatWhen = static function (string $utc): string {
                     <option value="stable" <?= $channel === 'stable' ? 'selected' : '' ?>>Stable — official GitHub releases (recommended)</option>
                     <option value="latest" <?= $channel === 'latest' ? 'selected' : '' ?>>Latest — verified build of the main branch</option>
                 </select>
-                <span class="hint">Stable is the default. The latest channel installs a rolling build published from the exact main-branch commit.</span>
+                <span class="hint">Stable is the default. The latest channel installs a rolling build published from the exact main-branch commit. Saving a channel installs nothing and never changes your version — an update happens only when you press <em>Install Update</em>.</span>
             </div>
-            <button class="btn btn--ghost btn--sm" type="submit" style="margin-top:.5rem">Save channel</button>
+            <button class="btn btn--ghost btn--sm" type="submit" style="margin-top:.5rem"
+                data-confirm="Change the update channel? Nothing is installed and your version stays the same.">Save channel</button>
         </form>
     </div>
 </div>

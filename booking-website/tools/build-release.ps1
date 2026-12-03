@@ -23,7 +23,7 @@
 #   * the archive really extracts to nested directories.
 
 param(
-    [string]$Version = '1.0.0',
+    [string]$Version = '',
     [string]$Channel = 'stable',
     [string]$Commit = ''
 )
@@ -32,6 +32,12 @@ $ErrorActionPreference = 'Stop'
 
 Add-Type -AssemblyName System.IO.Compression | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $manifest = Get-Content -Raw (Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'version.json') | ConvertFrom-Json
+    $Version = [string]$manifest.version
+    if ([string]::IsNullOrWhiteSpace($Version)) { $Version = '1.1.0' }
+}
 
 $version = $Version.TrimStart('v', 'V')
 $channel = if ($Channel -eq 'latest') { 'latest' } else { 'stable' }

@@ -91,10 +91,12 @@ final class UpdateService
             'latest_version' => $latestVersion,
             'latest_commit' => $latestCommit,
             'available' => $available,
+            'verifiable' => (bool) Settings::get('update_verifiable', false),
             'release_date' => (string) Settings::get('update_release_date', ''),
             'release_notes' => (string) Settings::get('update_release_notes', ''),
             'release_url' => (string) Settings::get('update_release_url', ''),
-            'commits_behind' => (int) Settings::get('update_commits_behind', 0),
+            'commits_behind' => Settings::get('update_commits_behind', null),
+            'last_error' => (string) Settings::get('update_last_error', ''),
             'checked_at' => (string) Settings::get('update_checked_at', ''),
             'last_success_at' => (string) Settings::get('update_last_success_at', ''),
             'last_success_version' => (string) Settings::get('update_last_success_version', ''),
@@ -179,26 +181,37 @@ final class UpdateService
 
         $commitData = $client->latestCommit('main');
         $latestCommit = is_array($commitData) ? (string) ($commitData['sha'] ?? '') : '';
+        $commitError = $latestCommit === '' ? ($client->lastError() ?? 'GitHub did not return the main branch.') : null;
 
+        // A 404 or an empty release list means "nothing published yet"; there is
+        // no release to read but the check itself worked.
         $release = null;
+        $releaseError = null;
         if ($channel === self::CHANNEL_STABLE) {
             $release = $client->latestRelease();
-        } else {
-            foreach ($client->releases(20) as $candidate) {
-                $tag = (string) ($candidate['tag_name'] ?? '');
-                $name = strtolower((string) ($candidate['name'] ?? ''));
-                if ($tag === 'latest' || str_starts_with($tag, 'latest-') || str_contains($name, 'latest build')) {
-                    $release = $candidate;
-                    break;
-                }
+            if (!is_array($release) && $client->lastStatus() !== 404 && $client->lastError() !== null) {
+                $releaseError = $client->lastError();
             }
+        } else {
+            $release = self::findLatestChannelRelease($client);
+            if (!is_array($release) && !in_array($client->lastStatus(), [200, 404], true) && $client->lastError() !== null) {
+                $releaseError = $client->lastError();
+            }
+        }
+
+        if ($latestCommit === '' && $release === null) {
+            return self::checkFailed((string) ($commitError ?? $releaseError ?? 'GitHub is unreachable from this server.'), $channel, $installed);
+        }
+        if ($releaseError !== null) {
+            // The branch answered but the release list did not: keep the values
+            // that are already stored instead of overwriting them with blanks.
+            return self::checkFailed($releaseError, $channel, $installed);
         }
 
         $latestVersion = $installed;
         $releaseDate = '';
         $notes = '';
         $releaseUrl = '';
-        $asset = null;
 
         if (is_array($release)) {
             $tag = (string) ($release['tag_name'] ?? '');
@@ -211,18 +224,16 @@ final class UpdateService
             $releaseUrl = (string) ($release['html_url'] ?? '');
         }
 
-        $commitsBehind = $installedCommit !== '' && $latestCommit !== ''
-            ? $client->commitsBehind($installedCommit, 'main')
-            : null;
-
-        $available = false;
-        if ($channel === self::CHANNEL_STABLE) {
-            $available = $release !== null && Version::isNewer($latestVersion, $installed);
-        } else {
-            // Latest channel: a new commit, or a newer rolling build.
-            $available = ($latestCommit !== '' && $installedCommit !== '' && !hash_equals($installedCommit, $latestCommit))
-                || ($release !== null && Version::isNewer($latestVersion, $installed));
+        $commitsBehind = null;
+        if ($installedCommit !== '' && $latestCommit !== '') {
+            $commitsBehind = hash_equals($installedCommit, $latestCommit)
+                ? 0
+                : $client->commitsBehind($installedCommit, 'main');
         }
+
+        $commitAhead = $installedCommit !== '' && $latestCommit !== '' && !hash_equals($installedCommit, $latestCommit);
+        $newerRelease = is_array($release) && Version::isNewer($latestVersion, $installed);
+        $available = $channel === self::CHANNEL_STABLE ? $newerRelease : ($commitAhead || $newerRelease);
 
         // A verifiable package is required to install. Without a checksum asset
         // the UI must say so instead of offering an install.
@@ -230,18 +241,24 @@ final class UpdateService
         $checksumAsset = is_array($release) ? self::pickChecksumAsset($release) : null;
         $verifiable = $installableAsset !== null && $checksumAsset !== null;
 
-        Settings::setMany([
-            'update_latest_version' => $latestVersion,
+        $writes = [
             'update_latest_commit' => $latestCommit,
             'update_release_date' => $releaseDate,
             'update_release_notes' => mb_substr($notes, 0, 20000),
             'update_release_url' => $releaseUrl,
             'update_checked_at' => gmdate('Y-m-d H:i:s'),
-            'update_commits_behind' => $commitsBehind ?? 0,
             'update_available' => $available,
             'update_verifiable' => $verifiable,
             'update_state' => $available ? ($verifiable ? 'available' : 'unverified') : 'uptodate',
-        ]);
+            'update_last_error' => '',
+        ];
+        if (is_array($release)) {
+            $writes['update_latest_version'] = $latestVersion;
+        }
+        if ($commitsBehind !== null) {
+            $writes['update_commits_behind'] = $commitsBehind;
+        }
+        Settings::setMany($writes);
 
         if ($available) {
             Settings::set('update_notified_at', gmdate('Y-m-d H:i:s'));
@@ -251,19 +268,23 @@ final class UpdateService
             'channel' => $channel,
             'installed' => $installed,
             'latest' => $latestVersion,
+            'release' => is_array($release) ? (string) ($release['tag_name'] ?? '') : null,
             'available' => $available,
             'verifiable' => $verifiable,
             'error' => $client->lastError(),
         ]);
 
-        if ($release === null && $client->lastError() !== null) {
-            Settings::set('update_state', 'check_failed');
-            return ['ok' => false, 'message' => (string) $client->lastError()];
+        if ($available && !$verifiable) {
+            $message = $commitsBehind === null
+                ? 'New commits are on main, but no package with a checksum is published yet, so there is nothing safe to install.'
+                : 'New code is on main (' . $commitsBehind . ' commit(s) ahead) but no package with a checksum is published yet, so there is nothing safe to install.';
+        } elseif ($available) {
+            $message = 'Update available: ' . $latestVersion . '.';
+        } elseif (!is_array($release) && $channel === self::CHANNEL_LATEST) {
+            $message = 'You are on the newest main-branch commit. No rolling build is published.';
+        } else {
+            $message = 'You are running the latest ' . $channel . ' version.';
         }
-
-        $message = $available
-            ? 'Update available: ' . $latestVersion . ($verifiable ? '.' : ' (release has no checksum asset, installation is blocked).')
-            : 'You are running the latest ' . $channel . ' version.';
 
         return [
             'ok' => true,
@@ -279,6 +300,29 @@ final class UpdateService
                 'verifiable' => $verifiable,
             ],
         ];
+    }
+
+    /**
+     * Records a check that could not read GitHub. The last known-good result is
+     * left in place so the screen does not show "commits behind 0" for a check
+     * that never happened.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    private static function checkFailed(string $reason, string $channel, string $installed): array
+    {
+        Settings::setMany([
+            'update_checked_at' => gmdate('Y-m-d H:i:s'),
+            'update_state' => 'check_failed',
+            'update_last_error' => $reason,
+        ]);
+        UpdatePackage::log('Update check failed', [
+            'channel' => $channel,
+            'installed' => $installed,
+            'error' => $reason,
+        ]);
+
+        return ['ok' => false, 'message' => $reason];
     }
 
     // --------------------------------------------------------------- download
