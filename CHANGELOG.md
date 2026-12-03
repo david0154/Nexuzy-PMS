@@ -4,6 +4,19 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.2.4] — 2026-12-03
+
+### Fixed — Website integration settings no longer look lost
+
+- Settings → Integrations → Nexuzy Booking Website now shows **where the
+  settings are stored** (the database file in use) and **when they were last
+  saved**. Anyone reopening the app can see the connection details really are on
+  disk, and a `DB_PATH` or working-directory change between launches shows up as
+  a different file instead of looking like the data vanished.
+- `GET /api/v1/website` returns `database` with the resolved database path, and
+  the integration record now includes `saved_at` and `created_at`.
+- Version is now **1.2.4**. This file and `package.json` must stay in step.
+
 ## [1.2.3] — 2026-12-02
 
 ### Added — Booking notification inbox
