@@ -129,6 +129,9 @@ $views = [
     'resources/views/content/contact.php',
     'resources/views/content/track.php',
     'resources/views/emails/layout.php',
+    'resources/views/admin/updates/index.php',
+    'resources/views/admin/updates/history.php',
+    'resources/views/admin/updates/release-notes.php',
     'resources/views/partials/flash.php',
     'resources/views/partials/room-card.php',
     'resources/views/partials/search-form.php',
@@ -140,6 +143,41 @@ foreach ($views as $v) {
 // 2. Installer files.
 foreach (['installer/index.php', 'public/install/index.php'] as $f) {
     $check($f);
+}
+
+// 2b. Application core files, including the software update subsystem.
+foreach ([
+    'app/bootstrap.php',
+    'app/Core/View.php',
+    'app/Core/Version.php',
+    'app/Core/Config.php',
+    'app/Services/UpdateService.php',
+    'app/Services/UpdatePackage.php',
+    'app/Services/GitHubClient.php',
+    'app/Controllers/Admin/UpdateController.php',
+    'cron/check-updates.php',
+    'database/migrations/0003_software_updates.sql',
+    'tools/build-release.php',
+    'tools/run-tests.php',
+    'version.json',
+] as $f) {
+    $check($f);
+}
+
+// 2c. version.json must describe this product with a usable version.
+$manifestPath = $base . '/version.json';
+if (is_file($manifestPath)) {
+    $manifest = json_decode((string) file_get_contents($manifestPath), true);
+    if (!is_array($manifest)) {
+        $errors[] = 'version.json is not valid JSON';
+    } else {
+        if (($manifest['product'] ?? '') !== 'Nexuzy Booking') {
+            $errors[] = 'version.json does not name the product Nexuzy Booking';
+        }
+        if (preg_match('/^[0-9]+(\.[0-9]+)+$/', (string) ($manifest['version'] ?? '')) !== 1) {
+            $errors[] = 'version.json has no usable version number';
+        }
+    }
 }
 
 // 3. Case-sensitive path check: verify the canonical casing exists on disk.
@@ -227,8 +265,14 @@ $syntaxFiles = [
     'app/Core/View.php',
     'app/Core/Request.php',
     'app/Core/Router.php',
+    'app/Core/Version.php',
     'app/Services/InstallerService.php',
     'app/Services/MigrationRunner.php',
+    'app/Services/UpdateService.php',
+    'app/Services/UpdatePackage.php',
+    'app/Services/GitHubClient.php',
+    'app/Controllers/Admin/UpdateController.php',
+    'cron/check-updates.php',
 ];
 foreach ($syntaxFiles as $f) {
     $path = $base . '/' . str_replace('/', DIRECTORY_SEPARATOR, $f);

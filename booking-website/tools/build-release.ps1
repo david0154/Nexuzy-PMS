@@ -22,13 +22,32 @@
 #   * every required deployment path is present,
 #   * the archive really extracts to nested directories.
 
+param(
+    [string]$Version = '1.0.0',
+    [string]$Channel = 'stable',
+    [string]$Commit = ''
+)
+
 $ErrorActionPreference = 'Stop'
 
 Add-Type -AssemblyName System.IO.Compression | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
 
-$version = '1.0.0'
+$version = $Version.TrimStart('v', 'V')
+$channel = if ($Channel -eq 'latest') { 'latest' } else { 'stable' }
 $projectRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+
+# The packaged commit is recorded in version.json so the updater can compare it
+# with GitHub. Falls back to 'dev' outside a git checkout.
+$gitCommit = $Commit.Trim()
+if ($gitCommit -eq '') {
+    $gitCommit = (& git -C $projectRoot rev-parse HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $gitCommit) { $gitCommit = 'dev' }
+    $gitCommit = ([string]$gitCommit).Trim()
+}
+If ($gitCommit -notmatch '^[0-9a-fA-F]{7,40}$') { $gitCommit = 'dev' }
+
+Write-Host "Commit: $gitCommit" -ForegroundColor DarkGray
 $source = $projectRoot
 # Nexuzy Booking is its own repository: its releases stay inside it and are
 # never mixed with Nexuzy PMS artefacts.
@@ -71,7 +90,7 @@ New-Item -ItemType Directory -Path $staging -Force | Out-Null
 function Copy-Project([string]$destination) {
     # /E copies subdirectories, /XD and /XF prune runtime state and VCS metadata.
     robocopy $source $destination /E /NFL /NDL /NJH /NJS /NP `
-        /XD '.git' 'node_modules' 'releases' 'dist' '.idea' '.vscode' `
+        /XD '.git' 'node_modules' 'releases' 'dist' '.idea' '.vscode' 'tests' `
         /XF 'installed.lock' '*.log' | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with code $LASTEXITCODE" }
 
@@ -102,6 +121,18 @@ function Copy-Project([string]$destination) {
     # Top-level documentation required by the release notes.
     Copy-Item (Join-Path $destination 'docs\INSTALLATION.md') (Join-Path $destination 'INSTALLATION.md') -Force
     Copy-Item (Join-Path $destination 'docs\API_DOCUMENTATION.md') (Join-Path $destination 'API_DOCUMENTATION.md') -Force
+
+    # Record the exact build in the manifest the updater reads.
+    $manifest = [ordered]@{
+        product      = 'Nexuzy Booking'
+        version      = $version
+        channel      = $channel
+        commit       = $gitCommit
+        minimum_php  = '8.2'
+        repository   = 'david0154/nexuzy-booking'
+        built_at     = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    } | ConvertTo-Json
+    Set-Content -Path (Join-Path $destination 'version.json') -Value $manifest -NoNewline
 
     # Every required path must exist before the archive is written.
     foreach ($file in $requiredFiles) {

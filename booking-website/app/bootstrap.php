@@ -10,9 +10,33 @@
 
 declare(strict_types=1);
 
-define('NXB_VERSION', '1.0.0');
 define('NXB_START', microtime(true));
 define('NXB_ROOT', dirname(__DIR__));
+
+// Installed version and build commit come from version.json, which the release
+// packaging writes from the exact source commit. The literal below is only a
+// fallback for a tree whose manifest was stripped: the updater must never rely
+// on a hardcoded string alone.
+$nxbManifest = [];
+$nxbManifestPath = NXB_ROOT . '/version.json';
+if (is_file($nxbManifestPath)) {
+    $nxbManifestRaw = @file_get_contents($nxbManifestPath);
+    if (is_string($nxbManifestRaw) && $nxbManifestRaw !== '') {
+        $nxbManifestDecoded = json_decode($nxbManifestRaw, true);
+        if (is_array($nxbManifestDecoded)) {
+            $nxbManifest = $nxbManifestDecoded;
+        }
+    }
+}
+define(
+    'NXB_VERSION',
+    isset($nxbManifest['version']) && is_scalar($nxbManifest['version']) && (string) $nxbManifest['version'] !== ''
+        ? (string) $nxbManifest['version']
+        : '1.0.0'
+);
+define('NXB_COMMIT', isset($nxbManifest['commit']) && is_scalar($nxbManifest['commit']) ? (string) $nxbManifest['commit'] : '');
+unset($nxbManifest, $nxbManifestPath, $nxbManifestRaw, $nxbManifestDecoded);
+
 define('NXB_APP', NXB_ROOT . '/app');
 define('NXB_STORAGE', NXB_ROOT . '/storage');
 define('NXB_PUBLIC', NXB_ROOT . '/public');

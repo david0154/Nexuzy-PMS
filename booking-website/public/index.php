@@ -22,6 +22,39 @@ use App\Core\Session;
 use App\Core\Settings;
 use App\Core\View;
 
+// Maintenance gate for software updates.
+//
+// UpdateService::install() writes storage/maintenance.lock before it replaces a
+// single live file, so this marker is checked before the framework boots: a
+// half-installed application is never served to a visitor. A lock older than
+// one hour is treated as abandoned (a shared host can kill a long request) and
+// logged rather than keeping the site offline forever.
+if (PHP_SAPI !== 'cli') {
+    $maintenanceFile = dirname(__DIR__) . '/storage/maintenance.lock';
+    if (is_file($maintenanceFile)) {
+        $maintenanceAge = time() - (int) @filemtime($maintenanceFile);
+        if ($maintenanceAge <= 3600) {
+            http_response_code(503);
+            header('Retry-After: 300');
+            if (strpos((string) ($_SERVER['REQUEST_URI'] ?? ''), '/api/health') === 0) {
+                header('Content-Type: application/json; charset=UTF-8');
+                echo '{"status":"maintenance","product":"Nexuzy Booking"}';
+                exit;
+            }
+            header('Content-Type: text/html; charset=UTF-8');
+            echo '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                . '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                . '<meta name="robots" content="noindex, nofollow"><title>We will be right back</title></head>'
+                . '<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:48px;color:#1f2937">'
+                . '<h1 style="font-size:22px">We will be right back</h1>'
+                . '<p>The hotel website is being updated. Please try again in a few minutes.</p>'
+                . '</body></html>';
+            exit;
+        }
+        error_log('[MAINTENANCE] Ignoring a maintenance lock older than one hour at ' . $maintenanceFile);
+    }
+}
+
 if (!is_file(dirname(__DIR__) . '/config/config.php')) {
     $base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
     header('Location: ' . $base . '/install/');

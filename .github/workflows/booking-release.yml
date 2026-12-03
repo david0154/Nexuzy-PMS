@@ -1,0 +1,221 @@
+name: Nexuzy Booking — validate and package
+
+# Builds the cPanel release archive and publishes it with its SHA-256 checksum.
+#
+# The built-in updater only installs a package whose checksum asset matches, so
+# a release must always carry BOTH the zip and SHA256SUMS.txt.
+#
+# Triggers
+#   release: published  -> attach the (re)built assets to that release
+#   workflow_dispatch   -> build assets for inspection, attach nothing
+#   push to main        -> validate only
+#
+# The project may live at the repository root or in a booking-website folder;
+# the first step resolves it, so the same workflow works in both layouts.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to package (defaults to the release tag or 1.0.0)
+        required: false
+  push:
+    branches: [main]
+    paths:
+      - 'booking-website/**'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve project directory
+        id: layout
+        run: |
+          if [ -f booking-website/app/bootstrap.php ]; then
+            echo "project=booking-website" >> "$GITHUB_OUTPUT"
+          else
+            echo "project=." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_mysql, openssl, zip, curl, zlib
+
+      - name: PHP syntax check
+        working-directory: ${{ steps.layout.outputs.project }}
+        run: |
+          fail=0
+          while IFS= read -r file; do
+            php -l "$file" > /dev/null || { echo "::error file=$file::PHP syntax error"; fail=1; }
+          done < <(find app config database installer public routes cron tools -name '*.php' -type f 2>/dev/null)
+          exit $fail
+
+      - name: Validate required project structure
+        working-directory: ${{ steps.layout.outputs.project }}
+        run: |
+          for path in app/Core/View.php app/Core/Version.php resources/views/home/index.php \
+                      resources/views/admin/login.php resources/views/errors/404.php \
+                      resources/views/errors/500.php resources/views/layouts/public.php \
+                      installer/index.php public/index.php version.json; do
+            test -f "$path" || { echo "::error::$path is missing"; exit 1; }
+          done
+
+      - name: Validate migrations
+        working-directory: ${{ steps.layout.outputs.project }}
+        run: |
+          test -f database/migrations/0001_initial.sql
+          for file in database/migrations/*.sql; do
+            test -s "$file" || { echo "::error::$file is empty"; exit 1; }
+            grep -qiE '^[[:space:]]*(CREATE|ALTER|INSERT|SET)' "$file" || { echo "::error::$file has no SQL statements"; exit 1; }
+            if grep -qiE 'DROP[[:space:]]+DATABASE' "$file"; then
+              echo "::error::$file drops a database"
+              exit 1
+            fi
+          done
+
+      - name: Validate deployment rules
+        working-directory: ${{ steps.layout.outputs.project }}
+        run: php tools/validate-deployment.php
+
+      - name: Run the test suite
+        working-directory: ${{ steps.layout.outputs.project }}
+        run: php tools/run-tests.php
+
+  package:
+    name: Build cPanel package
+    needs: validate
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve project directory
+        id: layout
+        run: |
+          if [ -f booking-website/app/bootstrap.php ]; then
+            echo "project=booking-website" >> "$GITHUB_OUTPUT"
+          else
+            echo "project=." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_mysql, openssl, zip, curl, zlib
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            VERSION="${{ github.event.release.tag_name }}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="1.0.0"
+          fi
+          VERSION="${VERSION#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build archives
+        working-directory: ${{ steps.layout.outputs.project }}
+        run: |
+          php tools/build-release.php \
+            --version="${{ steps.ver.outputs.version }}" \
+            --channel=stable \
+            --commit="${{ github.sha }}" \
+            --output="$GITHUB_WORKSPACE/dist"
+
+      - name: Validate the built archive
+        working-directory: ${{ steps.layout.outputs.project }}
+        run: |
+          php tools/validate-deployment.php "" "$GITHUB_WORKSPACE/dist/Nexuzy-Booking-v${{ steps.ver.outputs.version }}-cpanel.zip"
+
+      - name: Show checksums
+        run: cat "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt"
+
+      - name: Upload build artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexuzy-booking-v${{ steps.ver.outputs.version }}
+          path: |
+            dist/Nexuzy-Booking-v${{ steps.ver.outputs.version }}-cpanel.zip
+            dist/Nexuzy-Booking-v${{ steps.ver.outputs.version }}-source.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      # A release is only useful when its assets are verifiable: the updater
+      # refuses any package that has no SHA256SUMS entry.
+      - name: Attach assets to the GitHub release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Nexuzy-Booking-v${{ steps.ver.outputs.version }}-cpanel.zip
+            dist/Nexuzy-Booking-v${{ steps.ver.outputs.version }}-source.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  latest-channel:
+    name: Publish rolling latest build
+    needs: validate
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve project directory
+        id: layout
+        run: |
+          if [ -f booking-website/app/bootstrap.php ]; then
+            echo "project=booking-website" >> "$GITHUB_OUTPUT"
+          else
+            echo "project=." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_mysql, openssl, zip, curl, zlib
+
+      - name: Build the rolling latest package from this commit
+        id: build
+        working-directory: ${{ steps.layout.outputs.project }}
+        run: |
+          VERSION=$(php -r '$j=json_decode(file_get_contents("version.json"),true); echo $j["version"];')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          php tools/build-release.php \
+            --version="$VERSION" \
+            --channel=latest \
+            --commit="${{ github.sha }}" \
+            --output="$GITHUB_WORKSPACE/dist-latest"
+
+      - name: Move the rolling "latest" release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.build.outputs.version }}"
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest \
+            "$GITHUB_WORKSPACE/dist-latest/Nexuzy-Booking-v${VERSION}-cpanel.zip" \
+            "$GITHUB_WORKSPACE/dist-latest/Nexuzy-Booking-v${VERSION}-source.zip" \
+            "$GITHUB_WORKSPACE/dist-latest/SHA256SUMS.txt" \
+            --prerelease \
+            --title "Latest build" \
+            --notes "Rolling build from commit ${{ github.sha }}. Delivered to installations on the Latest update channel only."

@@ -14,6 +14,7 @@ use App\Controllers\Admin\ReservationController;
 use App\Controllers\Admin\RoomController;
 use App\Controllers\Admin\SettingController;
 use App\Controllers\Admin\StaffController;
+use App\Controllers\Admin\UpdateController;
 use App\Core\Router;
 
 return static function (Router $router): void {
@@ -68,6 +69,19 @@ return static function (Router $router): void {
     $router->post('/admin/payments/reconcile', [PaymentController::class, 'reconcile'], ['csrf', 'admin']);
     $router->get('/admin/refunds', [PaymentController::class, 'refunds'], ['staff']);
     $router->post('/admin/refunds/{id}/processed', [PaymentController::class, 'markRefundProcessed'], ['csrf', 'admin']);
+
+    // Software updates (administrator only). Every POST is CSRF-protected and
+    // re-checks the admin role inside the controller.
+    $router->get('/admin/updates', [UpdateController::class, 'index'], ['admin']);
+    $router->post('/admin/updates/check', [UpdateController::class, 'check'], ['csrf', 'admin']);
+    $router->post('/admin/updates/download', [UpdateController::class, 'download'], ['csrf', 'admin']);
+    $router->post('/admin/updates/install', [UpdateController::class, 'install'], ['csrf', 'admin']);
+    $router->post('/admin/updates/backup', [UpdateController::class, 'backup'], ['csrf', 'admin']);
+    $router->post('/admin/updates/channel', [UpdateController::class, 'channel'], ['csrf', 'admin']);
+    $router->post('/admin/updates/discard', [UpdateController::class, 'discard'], ['csrf', 'admin']);
+    $router->post('/admin/updates/maintenance', [UpdateController::class, 'maintenanceOff'], ['csrf', 'admin']);
+    $router->get('/admin/updates/release-notes', [UpdateController::class, 'releaseNotes'], ['admin']);
+    $router->get('/admin/updates/history', [UpdateController::class, 'history'], ['admin']);
 
     // Settings modules
     $router->get('/admin/diagnostics', [DiagnosticController::class, 'index'], ['admin']);

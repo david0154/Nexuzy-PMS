@@ -1,0 +1,344 @@
+<?php
+/**
+ * Nexuzy Booking — dependency-free test runner.
+ *
+ * Usage: php tools/run-tests.php [filter]
+ *
+ * No Composer or PHPUnit on the production server, so the suite is a small
+ * assertion harness. Exit code 0 = every test passed.
+ */
+
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    header('Content-Type: text/plain; charset=UTF-8');
+    exit('Forbidden');
+}
+
+require dirname(__DIR__) . '/app/bootstrap.php';
+
+$filter = $argv[1] ?? '';
+$tests = [];
+$failures = 0;
+$passes = 0;
+$current = '';
+
+function test(string $name, callable $body): void
+{
+    $GLOBALS['tests'][$name] = $body;
+}
+
+function ok(bool $condition, string $message): void
+{
+    if (!$condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+function same($expected, $actual, string $message): void
+{
+    if ($expected !== $actual) {
+        throw new RuntimeException($message . ' (expected ' . var_export($expected, true) . ', got ' . var_export($actual, true) . ')');
+    }
+}
+
+/** Builds a throwaway ZIP, returning its path. */
+function make_zip(array $entries, ?string $manifest = null): string
+{
+    $path = sys_get_temp_dir() . '/nxb-test-' . bin2hex(random_bytes(4)) . '.zip';
+    $zip = new ZipArchive();
+    $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    if ($manifest !== null) {
+        $entries['version.json'] = $manifest;
+    }
+    foreach ($entries as $name => $content) {
+        $zip->addFromString($name, $content);
+    }
+    $zip->close();
+    return $path;
+}
+
+function valid_manifest(array $overrides = []): string
+{
+    return (string) json_encode(array_merge([
+        'product' => 'Nexuzy Booking',
+        'version' => '1.0.1',
+        'channel' => 'stable',
+        'commit' => 'abcdef1234567890',
+        'minimum_php' => '8.2',
+        'repository' => 'david0154/nexuzy-booking',
+    ], $overrides));
+}
+
+$requiredPack = static function (): array {
+    $entries = [];
+    foreach (App\Services\UpdatePackage::REQUIRED_FILES as $file) {
+        $entries[$file] = '<?php // placeholder';
+    }
+    return $entries;
+};
+
+// --------------------------------------------------------------------- version
+
+test('Version::isNewer compares semantic versions', static function (): void {
+    ok(App\Core\Version::isNewer('1.0.1', '1.0.0'), '1.0.1 should be newer than 1.0.0');
+    ok(App\Core\Version::isNewer('v1.2.0', '1.1.9'), 'v1.2.0 should be newer than 1.1.9');
+    ok(!App\Core\Version::isNewer('1.0.0', '1.0.0'), 'equal versions are not newer');
+    ok(!App\Core\Version::isNewer('1.0.0', '1.0.1'), 'older versions are not newer');
+    ok(!App\Core\Version::isNewer('', '1.0.0'), 'an empty version is never newer');
+});
+
+test('Version manifest is readable and names the product', static function (): void {
+    $all = App\Core\Version::all();
+    same('Nexuzy Booking', $all['product'], 'manifest product');
+    ok(App\Core\Version::current() !== '', 'installed version is not empty');
+    ok(preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', App\Core\Version::repository()) === 1, 'repository must be owner/name');
+});
+
+// --------------------------------------------------------------- path handling
+
+test('UpdatePackage rejects directory traversal entries', static function (): void {
+    foreach (['../../etc/passwd', 'app/../../evil.php', '/etc/passwd', 'C:/windows/system32.php', "app/\0evil.php"] as $bad) {
+        ok(App\Services\UpdatePackage::pathProblem($bad) !== null, 'should reject: ' . $bad);
+    }
+    foreach (['app/Core/View.php', 'resources/views/home/index.php', 'version.json'] as $good) {
+        same(null, App\Services\UpdatePackage::pathProblem($good), 'should accept: ' . $good);
+    }
+});
+
+test('UpdatePackage flags backslash archives', static function (): void {
+    ok(App\Services\UpdatePackage::pathProblem('app\\Core\\View.php') !== null, 'backslash separators must be rejected');
+});
+
+test('UpdatePackage protects configuration, storage and uploads', static function (): void {
+    foreach (['config/config.php', 'storage/installed.lock', 'storage/backups/x.sql', 'public/uploads/photo.jpg', 'storage/logs/app.log'] as $path) {
+        ok(App\Services\UpdatePackage::isProtected($path), 'must be protected: ' . $path);
+        ok(!App\Services\UpdatePackage::isInstallable($path), 'must not be installable: ' . $path);
+    }
+    foreach (['app/Core/View.php', 'public/assets/css/site.css', 'version.json', 'database/migrations/0003_software_updates.sql'] as $path) {
+        ok(!App\Services\UpdatePackage::isProtected($path), 'must not be protected: ' . $path);
+        ok(App\Services\UpdatePackage::isInstallable($path), 'must be installable: ' . $path);
+    }
+});
+
+test('UpdatePackage refuses arbitrary root files', static function (): void {
+    ok(!App\Services\UpdatePackage::isInstallable('evil.php'), 'a new root PHP file must not be installable');
+    ok(App\Services\UpdatePackage::isInstallable('.htaccess'), 'the root .htaccess is a known file');
+});
+
+test('UpdatePackage detects the archive wrapper folder', static function (): void {
+    same('', App\Services\UpdatePackage::detectRootPrefix(['version.json', 'app/bootstrap.php']), 'root archive');
+    same('Nexuzy-Booking', App\Services\UpdatePackage::detectRootPrefix(['Nexuzy-Booking/version.json', 'Nexuzy-Booking/app/bootstrap.php']), 'wrapped archive');
+    same(null, App\Services\UpdatePackage::detectRootPrefix(['a/version.json', 'b/version.json']), 'ambiguous archive');
+    same('app/Core/View.php', App\Services\UpdatePackage::relativeName('Nexuzy-Booking/app/Core/View.php', 'Nexuzy-Booking'), 'wrapped relative path');
+    same(null, App\Services\UpdatePackage::relativeName('Other/app/Core/View.php', 'Nexuzy-Booking'), 'entry outside the wrapper');
+});
+
+test('UpdatePackage parses SHA256SUMS entries', static function (): void {
+    $sums = str_repeat('a', 64) . "  Nexuzy-Booking-v1.0.1-cpanel.zip\n"
+        . str_repeat('b', 64) . " *Nexuzy-Booking-v1.0.1-source.zip\n";
+    same(str_repeat('a', 64), App\Services\UpdateService::checksumFor($sums, 'Nexuzy-Booking-v1.0.1-cpanel.zip'), 'checksum lookup');
+    same(str_repeat('b', 64), App\Services\UpdateService::checksumFor($sums, 'Nexuzy-Booking-v1.0.1-source.zip'), 'checksum lookup with star');
+    same(null, App\Services\UpdateService::checksumFor($sums, 'other.zip'), 'unknown asset has no checksum');
+});
+
+// ------------------------------------------------------------------ inspection
+
+test('UpdatePackage accepts a complete, verified package', static function () use ($requiredPack): void {
+    $zip = make_zip($requiredPack() + ['app/Core/Extra.php' => '<?php'], valid_manifest());
+    try {
+        $result = App\Services\UpdatePackage::inspect($zip);
+        ok($result['ok'], 'valid package rejected: ' . ($result['error'] ?? ''));
+        same('1.0.1', $result['meta']['version'], 'manifest version');
+        ok(in_array('app/Core/Extra.php', $result['files'], true), 'payload file listed');
+        ok(!in_array('version.json', $result['skipped'], true), 'version.json is installable');
+    } finally {
+        @unlink($zip);
+    }
+});
+
+test('UpdatePackage accepts a package wrapped in one folder', static function () use ($requiredPack): void {
+    $entries = [];
+    foreach ($requiredPack() as $name => $content) {
+        $entries['Nexuzy-Booking/' . $name] = $content;
+    }
+    $zip = make_zip(['Nexuzy-Booking/version.json' => valid_manifest()] + $entries);
+    try {
+        $result = App\Services\UpdatePackage::inspect($zip);
+        ok($result['ok'], 'wrapped package rejected: ' . ($result['error'] ?? ''));
+        same('Nexuzy-Booking', $result['top_folder'], 'wrapper detected');
+    } finally {
+        @unlink($zip);
+    }
+});
+
+test('UpdatePackage rejects a package with no manifest', static function () use ($requiredPack): void {
+    $zip = make_zip($requiredPack());
+    try {
+        $result = App\Services\UpdatePackage::inspect($zip);
+        ok(!$result['ok'], 'a package without version.json must be rejected');
+    } finally {
+        @unlink($zip);
+    }
+});
+
+test('UpdatePackage rejects a foreign product manifest', static function () use ($requiredPack): void {
+    $zip = make_zip($requiredPack(), valid_manifest(['product' => 'Something Else']));
+    try {
+        ok(!App\Services\UpdatePackage::inspect($zip)['ok'], 'foreign product must be rejected');
+    } finally {
+        @unlink($zip);
+    }
+});
+
+test('UpdatePackage rejects traversal inside a real archive', static function () use ($requiredPack): void {
+    $zip = make_zip(['../../evil.php' => '<?php'] + $requiredPack(), valid_manifest());
+    try {
+        $result = App\Services\UpdatePackage::inspect($zip);
+        ok(!$result['ok'], 'traversal entry must be rejected');
+    } finally {
+        @unlink($zip);
+    }
+});
+
+test('UpdatePackage rejects an incomplete package', static function (): void {
+    $zip = make_zip(['app/bootstrap.php' => '<?php'], valid_manifest());
+    try {
+        $result = App\Services\UpdatePackage::inspect($zip);
+        ok(!$result['ok'], 'a package missing required files must be rejected');
+        ok(str_contains((string) ($result['error'] ?? ''), 'incomplete'), 'error should mention incompleteness');
+    } finally {
+        @unlink($zip);
+    }
+});
+
+test('UpdatePackage skips protected paths while keeping the rest', static function () use ($requiredPack): void {
+    $zip = make_zip([
+        'config/config.php' => '<?php return [];',
+        'public/uploads/hotel.jpg' => 'x',
+        'storage/logs/app.log' => 'x',
+    ] + $requiredPack(), valid_manifest());
+    try {
+        $result = App\Services\UpdatePackage::inspect($zip);
+        ok($result['ok'], 'package with protected entries should still be accepted');
+        foreach (['config/config.php', 'public/uploads/hotel.jpg', 'storage/logs/app.log'] as $protected) {
+            ok(!in_array($protected, $result['files'], true), 'protected file must not be installable: ' . $protected);
+            ok(in_array($protected, $result['skipped'], true), 'protected file must be reported as skipped: ' . $protected);
+        }
+    } finally {
+        @unlink($zip);
+    }
+});
+
+test('UpdatePackage extraction never writes protected paths', static function () use ($requiredPack): void {
+    $zip = make_zip([
+        'app/Core/New.php' => '<?php // new',
+        'config/config.php' => '<?php return ["app" => ["key" => "hacked"]];',
+    ] + $requiredPack(), valid_manifest());
+    $dir = sys_get_temp_dir() . '/nxb-extract-' . bin2hex(random_bytes(4));
+    try {
+        $inspection = App\Services\UpdatePackage::inspect($zip);
+        ok($inspection['ok'], 'package should validate');
+        $result = App\Services\UpdatePackage::extract($zip, $dir, $inspection['files'], (string) ($inspection['top_folder'] ?? ''));
+        ok($result['ok'], 'extraction failed: ' . ($result['error'] ?? ''));
+        ok(is_file($dir . '/app/Core/New.php'), 'installable file extracted');
+        ok(!is_file($dir . '/config/config.php'), 'protected config must never be extracted');
+    } finally {
+        @unlink($zip);
+        App\Services\UpdateService::removeDirectory($dir);
+    }
+});
+
+// ---------------------------------------------------------------- download URLs
+
+test('GitHubClient refuses non-HTTPS and non-GitHub download URLs', static function (): void {
+    $client = new App\Services\GitHubClient();
+    $target = sys_get_temp_dir() . '/nxb-dl-' . bin2hex(random_bytes(4)) . '.zip';
+
+    $http = $client->download('http://github.com/david0154/nexuzy-booking/releases/download/v1/x.zip', $target);
+    ok(!$http['ok'], 'plain HTTP must be refused');
+
+    $foreign = $client->download('https://evil.example.com/payload.zip', $target);
+    ok(!$foreign['ok'], 'a non-GitHub host must be refused');
+
+    $schemeRelative = $client->download('//evil.example.com/x.zip', $target);
+    ok(!$schemeRelative['ok'], 'a scheme-relative URL must be refused');
+    @unlink($target);
+});
+
+// -------------------------------------------------------------- compatibility
+
+test('UpdateService rejects a package that requires a newer PHP', static function (): void {
+    $result = App\Services\UpdateService::compatibility([
+        'product' => 'Nexuzy Booking',
+        'version' => '99.0.0',
+        'minimum_php' => '99.0',
+    ]);
+    ok(!$result['ok'], 'a package requiring a newer PHP must be rejected');
+});
+
+test('UpdateService rejects a downgrade', static function (): void {
+    $installed = App\Core\Version::current();
+    $result = App\Services\UpdateService::compatibility([
+        'product' => 'Nexuzy Booking',
+        'version' => '0.0.1',
+        'minimum_php' => '8.2',
+    ]);
+    ok(!$result['ok'], 'a downgrade from ' . $installed . ' must be rejected');
+});
+
+test('UpdateService accepts a compatible newer package', static function (): void {
+    $result = App\Services\UpdateService::compatibility([
+        'product' => 'Nexuzy Booking',
+        'version' => '1.0.1',
+        'minimum_php' => '8.2',
+    ]);
+    ok($result['ok'], 'a compatible package must be accepted: ' . $result['message']);
+});
+
+test('UpdateService rejects a package for another product', static function (): void {
+    $result = App\Services\UpdateService::compatibility([
+        'product' => 'Nexuzy PMS',
+        'version' => '1.0.1',
+        'minimum_php' => '8.2',
+    ]);
+    ok(!$result['ok'], 'another product must be rejected');
+});
+
+// -------------------------------------------------------------- global safety
+
+test('Updater state directory stays inside storage', static function (): void {
+    $dir = App\Services\UpdateService::dir();
+    $root = rtrim(str_replace('\\', '/', NXB_STORAGE), '/') . '/';
+    ok(str_starts_with(str_replace('\\', '/', $dir) . '/', $root), 'updates must live under storage/');
+    same(NXB_STORAGE . '/maintenance.lock', App\Services\UpdateService::maintenanceFile(), 'maintenance marker path');
+});
+
+test('Release builder refuses to package a live configuration', static function (): void {
+    $script = (string) file_get_contents(NXB_ROOT . '/tools/build-release.php');
+    ok(str_contains($script, "'config/config.php'"), 'the packager must explicitly exclude config/config.php');
+    ok(str_contains($script, "strpos(\$n, '\\\\') !== false"), 'the packager must reject backslash entries');
+});
+
+// ------------------------------------------------------------------ run them
+
+echo "Nexuzy Booking test suite\n";
+echo "=========================\n";
+
+foreach ($tests as $name => $body) {
+    if ($filter !== '' && stripos($name, $filter) === false) {
+        continue;
+    }
+    try {
+        $body();
+        $passes++;
+        echo "  PASS  $name\n";
+    } catch (Throwable $e) {
+        $failures++;
+        echo "  FAIL  $name\n        " . $e->getMessage() . "\n";
+    }
+}
+
+printf("\n%d passed, %d failed\n", $passes, $failures);
+exit($failures === 0 ? 0 : 1);

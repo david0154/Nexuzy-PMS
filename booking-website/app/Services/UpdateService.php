@@ -1,0 +1,1350 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\Auth;
+use App\Core\DB;
+use App\Core\Logger;
+use App\Core\Settings;
+use App\Core\Version;
+use App\Core\View;
+
+/**
+ * Software updates from the official public GitHub repository.
+ *
+ * Design constraints (cPanel shared hosting, no SSH, no Composer, no workers):
+ *  - every network call is server-side and only ever targets the configured
+ *    repository; a browser can never influence the download URL;
+ *  - download and install are separate administrator actions;
+ *  - a package is only installed when its SHA-256 matches the checksum file
+ *    published with the release;
+ *  - customer data (config, storage, uploads, database rows) is never touched
+ *    except by forward migrations, which are recorded and reversible by the
+ *    update's own database snapshot.
+ */
+final class UpdateService
+{
+    public const CHANNEL_STABLE = 'stable';
+    public const CHANNEL_LATEST = 'latest';
+    public const KEEP_FILE_BACKUPS = 2;
+
+    public const STAGE_DOWNLOADED = 'downloaded';
+    public const STAGE_INSTALLING = 'installing';
+    public const STAGE_INSTALLED = 'installed';
+    public const STAGE_FAILED = 'failed';
+    public const STAGE_ROLLED_BACK = 'rolled_back';
+
+    // ------------------------------------------------------------------ paths
+
+    public static function dir(): string
+    {
+        $dir = NXB_STORAGE . '/updates';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+        return $dir;
+    }
+
+    public static function maintenanceFile(): string
+    {
+        return NXB_STORAGE . '/maintenance.lock';
+    }
+
+    public static function isMaintenance(): bool
+    {
+        return is_file(self::maintenanceFile());
+    }
+
+    private static function jobFile(): string
+    {
+        return self::dir() . '/job.json';
+    }
+
+    private static function lockPath(): string
+    {
+        return self::dir() . '/update.lock';
+    }
+
+    // ------------------------------------------------------------- read model
+
+    /**
+     * Everything the admin screen needs, without contacting GitHub.
+     *
+     * @return array<string, mixed>
+     */
+    public static function status(): array
+    {
+        $installed = Version::current();
+        $commit = Version::commit();
+        $channel = self::channel();
+        $latestVersion = (string) Settings::get('update_latest_version', '');
+        $latestCommit = (string) Settings::get('update_latest_commit', '');
+        $job = self::currentJob();
+        $available = (bool) Settings::get('update_available', false);
+
+        return [
+            'installed_version' => $installed,
+            'installed_commit' => $commit,
+            'channel' => $channel,
+            'latest_version' => $latestVersion,
+            'latest_commit' => $latestCommit,
+            'available' => $available,
+            'release_date' => (string) Settings::get('update_release_date', ''),
+            'release_notes' => (string) Settings::get('update_release_notes', ''),
+            'release_url' => (string) Settings::get('update_release_url', ''),
+            'commits_behind' => (int) Settings::get('update_commits_behind', 0),
+            'checked_at' => (string) Settings::get('update_checked_at', ''),
+            'last_success_at' => (string) Settings::get('update_last_success_at', ''),
+            'last_success_version' => (string) Settings::get('update_last_success_version', ''),
+            'last_result' => Settings::get('update_last_result', null),
+            'state' => (string) Settings::get('update_state', $available ? 'available' : 'idle'),
+            'maintenance' => self::isMaintenance(),
+            'job' => $job,
+            'repository' => Version::repository(),
+            'php_ok' => version_compare(PHP_VERSION, Version::minimumPhp(), '>='),
+            'php_version' => PHP_VERSION,
+            'zip' => class_exists('ZipArchive'),
+            'curl' => function_exists('curl_init'),
+            'disk_free' => self::diskFree(),
+            'can_install' => $job !== null && ($job['stage'] ?? '') === self::STAGE_DOWNLOADED,
+        ];
+    }
+
+    public static function channel(): string
+    {
+        $channel = (string) Settings::get('update_channel', self::CHANNEL_STABLE);
+        return $channel === self::CHANNEL_LATEST ? self::CHANNEL_LATEST : self::CHANNEL_STABLE;
+    }
+
+    public static function setChannel(string $channel): void
+    {
+        $channel = $channel === self::CHANNEL_LATEST ? self::CHANNEL_LATEST : self::CHANNEL_STABLE;
+        Settings::set('update_channel', $channel);
+    }
+
+    /** @return array<string, mixed>|null */
+    public static function currentJob(): ?array
+    {
+        $file = self::jobFile();
+        if (!is_file($file)) {
+            return null;
+        }
+        $raw = @file_get_contents($file);
+        if ($raw === false || $raw === '') {
+            return null;
+        }
+        $job = json_decode($raw, true);
+        return is_array($job) ? $job : null;
+    }
+
+    public static function discardJob(): void
+    {
+        $job = self::currentJob();
+        if ($job !== null && isset($job['id'])) {
+            self::removeDirectory(self::dir() . '/' . (string) $job['id']);
+        }
+        @unlink(self::jobFile());
+        Settings::set('update_state', 'idle');
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public static function history(int $limit = 50): array
+    {
+        self::ensureHistoryTable();
+        try {
+            return DB::fetchAll(
+                'SELECT * FROM update_history ORDER BY id DESC LIMIT ' . max(1, min(200, $limit))
+            );
+        } catch (\Throwable $e) {
+            Logger::warning('Update history could not be read: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    // ------------------------------------------------------------------ check
+
+    /**
+     * Contacts GitHub and stores the result. Never installs anything.
+     *
+     * @return array{ok: bool, message: string, available?: bool, detail?: array<string, mixed>}
+     */
+    public static function check(): array
+    {
+        $channel = self::channel();
+        $client = new GitHubClient();
+        $installed = Version::current();
+        $installedCommit = Version::commit();
+
+        $commitData = $client->latestCommit('main');
+        $latestCommit = is_array($commitData) ? (string) ($commitData['sha'] ?? '') : '';
+
+        $release = null;
+        if ($channel === self::CHANNEL_STABLE) {
+            $release = $client->latestRelease();
+        } else {
+            foreach ($client->releases(20) as $candidate) {
+                $tag = (string) ($candidate['tag_name'] ?? '');
+                $name = strtolower((string) ($candidate['name'] ?? ''));
+                if ($tag === 'latest' || str_starts_with($tag, 'latest-') || str_contains($name, 'latest build')) {
+                    $release = $candidate;
+                    break;
+                }
+            }
+        }
+
+        $latestVersion = $installed;
+        $releaseDate = '';
+        $notes = '';
+        $releaseUrl = '';
+        $asset = null;
+
+        if (is_array($release)) {
+            $tag = (string) ($release['tag_name'] ?? '');
+            $latestVersion = ltrim($tag, 'vV');
+            if (preg_match('/^[0-9]+(\.[0-9]+)+$/', $latestVersion) !== 1) {
+                $latestVersion = $installed;
+            }
+            $releaseDate = (string) ($release['published_at'] ?? '');
+            $notes = (string) ($release['body'] ?? '');
+            $releaseUrl = (string) ($release['html_url'] ?? '');
+        }
+
+        $commitsBehind = $installedCommit !== '' && $latestCommit !== ''
+            ? $client->commitsBehind($installedCommit, 'main')
+            : null;
+
+        $available = false;
+        if ($channel === self::CHANNEL_STABLE) {
+            $available = $release !== null && Version::isNewer($latestVersion, $installed);
+        } else {
+            // Latest channel: a new commit, or a newer rolling build.
+            $available = ($latestCommit !== '' && $installedCommit !== '' && !hash_equals($installedCommit, $latestCommit))
+                || ($release !== null && Version::isNewer($latestVersion, $installed));
+        }
+
+        // A verifiable package is required to install. Without a checksum asset
+        // the UI must say so instead of offering an install.
+        $installableAsset = is_array($release) ? self::pickAsset($release, $latestVersion) : null;
+        $checksumAsset = is_array($release) ? self::pickChecksumAsset($release) : null;
+        $verifiable = $installableAsset !== null && $checksumAsset !== null;
+
+        Settings::setMany([
+            'update_latest_version' => $latestVersion,
+            'update_latest_commit' => $latestCommit,
+            'update_release_date' => $releaseDate,
+            'update_release_notes' => mb_substr($notes, 0, 20000),
+            'update_release_url' => $releaseUrl,
+            'update_checked_at' => gmdate('Y-m-d H:i:s'),
+            'update_commits_behind' => $commitsBehind ?? 0,
+            'update_available' => $available,
+            'update_verifiable' => $verifiable,
+            'update_state' => $available ? ($verifiable ? 'available' : 'unverified') : 'uptodate',
+        ]);
+
+        if ($available) {
+            Settings::set('update_notified_at', gmdate('Y-m-d H:i:s'));
+        }
+
+        UpdatePackage::log('Update check completed', [
+            'channel' => $channel,
+            'installed' => $installed,
+            'latest' => $latestVersion,
+            'available' => $available,
+            'verifiable' => $verifiable,
+            'error' => $client->lastError(),
+        ]);
+
+        if ($release === null && $client->lastError() !== null) {
+            Settings::set('update_state', 'check_failed');
+            return ['ok' => false, 'message' => (string) $client->lastError()];
+        }
+
+        $message = $available
+            ? 'Update available: ' . $latestVersion . ($verifiable ? '.' : ' (release has no checksum asset, installation is blocked).')
+            : 'You are running the latest ' . $channel . ' version.';
+
+        return [
+            'ok' => true,
+            'message' => $message,
+            'available' => $available,
+            'detail' => [
+                'channel' => $channel,
+                'installed_version' => $installed,
+                'latest_version' => $latestVersion,
+                'installed_commit' => $installedCommit,
+                'latest_commit' => $latestCommit,
+                'commits_behind' => $commitsBehind,
+                'verifiable' => $verifiable,
+            ],
+        ];
+    }
+
+    // --------------------------------------------------------------- download
+
+    /**
+     * Downloads and verifies the release package. Nothing is installed here.
+     *
+     * @return array{ok: bool, message: string, stage?: string}
+     */
+    public static function download(int $userId, string $email): array
+    {
+        if (!Auth::isAdmin()) {
+            return ['ok' => false, 'message' => 'Only a hotel administrator can download software updates.'];
+        }
+        if (self::isMaintenance()) {
+            return ['ok' => false, 'message' => 'The site is in maintenance mode. Clear the maintenance lock first.'];
+        }
+        if (!class_exists('ZipArchive')) {
+            return ['ok' => false, 'message' => 'The PHP zip extension is required. Ask your host to enable it.'];
+        }
+        $lock = self::acquireLock();
+        if ($lock === null) {
+            return ['ok' => false, 'message' => 'Another update operation is already running.'];
+        }
+
+        @set_time_limit(300);
+        ignore_user_abort(true);
+
+        try {
+            // Metadata is always re-read from GitHub: the browser never supplies
+            // a version, asset name or URL.
+            $channel = self::channel();
+            $client = new GitHubClient();
+            $release = $channel === self::CHANNEL_STABLE
+                ? $client->latestRelease()
+                : self::findLatestChannelRelease($client);
+
+            if (!is_array($release)) {
+                return ['ok' => false, 'message' => $client->lastError() ?? 'No release is published for the ' . $channel . ' channel.'];
+            }
+
+            $tagVersion = ltrim((string) ($release['tag_name'] ?? ''), 'vV');
+            $asset = self::pickAsset($release, $tagVersion);
+            if ($asset === null) {
+                return ['ok' => false, 'message' => 'This release does not publish a cPanel package asset.'];
+            }
+            $checksumAsset = self::pickChecksumAsset($release);
+            if ($checksumAsset === null) {
+                return ['ok' => false, 'message' => 'This release has no SHA256SUMS asset, so the package cannot be verified. Installation is blocked.'];
+            }
+
+            $id = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
+            $jobDir = self::dir() . '/' . $id;
+            if (!is_dir($jobDir) && !@mkdir($jobDir, 0755, true) && !is_dir($jobDir)) {
+                return ['ok' => false, 'message' => 'Unable to create the update working directory.'];
+            }
+
+            $packagePath = $jobDir . '/package.zip';
+            $download = $client->download((string) ($asset['browser_download_url'] ?? ''), $packagePath);
+            if (!$download['ok']) {
+                self::removeDirectory($jobDir);
+                return ['ok' => false, 'message' => (string) ($download['error'] ?? 'The package could not be downloaded.')];
+            }
+
+            $sumsPath = $jobDir . '/SHA256SUMS.txt';
+            $sums = $client->download((string) ($checksumAsset['browser_download_url'] ?? ''), $sumsPath, 262144);
+            if (!$sums['ok']) {
+                self::removeDirectory($jobDir);
+                return ['ok' => false, 'message' => 'The checksum file could not be downloaded, so the package cannot be verified.'];
+            }
+
+            $expected = self::checksumFor((string) file_get_contents($sumsPath), (string) ($asset['name'] ?? ''));
+            if ($expected === null) {
+                self::removeDirectory($jobDir);
+                return ['ok' => false, 'message' => 'The checksum file does not list this package. Installation is blocked.'];
+            }
+            $actual = (string) hash_file('sha256', $packagePath);
+            if (!hash_equals($expected, $actual)) {
+                self::removeDirectory($jobDir);
+                Logger::error('Update package checksum mismatch', ['expected' => $expected, 'actual' => $actual]);
+                return ['ok' => false, 'message' => 'The package failed SHA-256 verification and was rejected.'];
+            }
+
+            $inspection = UpdatePackage::inspect($packagePath);
+            if (!$inspection['ok']) {
+                self::removeDirectory($jobDir);
+                return ['ok' => false, 'message' => (string) ($inspection['error'] ?? 'The package is not valid.')];
+            }
+
+            /** @var array<string, mixed> $meta */
+            $meta = $inspection['meta'];
+            $compat = self::compatibility($meta);
+            if (!$compat['ok']) {
+                self::removeDirectory($jobDir);
+                return ['ok' => false, 'message' => $compat['message']];
+            }
+
+            $packageCommit = (string) ($meta['commit'] ?? '');
+            $expectedCommit = $channel === self::CHANNEL_LATEST
+                ? self::mainCommit($client)
+                : '';
+            if ($expectedCommit !== '' && $packageCommit !== '' && $packageCommit !== 'dev'
+                && !hash_equals($expectedCommit, $packageCommit)) {
+                self::removeDirectory($jobDir);
+                return ['ok' => false, 'message' => 'The package was built from a different commit than the current main branch and was rejected.'];
+            }
+
+            $job = [
+                'id' => $id,
+                'stage' => self::STAGE_DOWNLOADED,
+                'channel' => $channel,
+                'from_version' => Version::current(),
+                'from_commit' => Version::commit(),
+                'to_version' => (string) ($meta['version'] ?? $tagVersion),
+                'to_commit' => $packageCommit,
+                'asset_name' => (string) ($asset['name'] ?? ''),
+                'sha256' => $actual,
+                'package' => $packagePath,
+                'bytes' => (int) ($download['bytes'] ?? 0),
+                'top_folder' => (string) ($inspection['top_folder'] ?? ''),
+                'files' => $inspection['files'],
+                'skipped' => $inspection['skipped'],
+                'created_at' => gmdate('Y-m-d H:i:s'),
+                'created_by' => $email,
+                'history_id' => 0,
+            ];
+            file_put_contents(self::jobFile(), json_encode($job, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+            Settings::set('update_state', 'downloaded');
+            Logger::activity('update.downloaded', 'update', $id, [
+                'from' => $job['from_version'],
+                'to' => $job['to_version'],
+                'sha256' => $actual,
+            ]);
+
+            return [
+                'ok' => true,
+                'stage' => self::STAGE_DOWNLOADED,
+                'message' => 'Package ' . $job['to_version'] . ' downloaded and verified (' . count($job['files']) . ' files). Ready to install.',
+            ];
+        } catch (\Throwable $e) {
+            Logger::error('Update download failed: ' . $e->getMessage());
+            return ['ok' => false, 'message' => 'The download failed: ' . $e->getMessage()];
+        } finally {
+            self::releaseLock($lock);
+        }
+    }
+
+    // ---------------------------------------------------------------- install
+
+    /**
+     * Installs the previously downloaded and verified package.
+     *
+     * @return array{ok: bool, message: string, stage?: string, history_id?: int}
+     */
+    public static function install(int $userId, string $email): array
+    {
+        if (!Auth::isAdmin()) {
+            return ['ok' => false, 'message' => 'Only a hotel administrator can install software updates.'];
+        }
+
+        // Concurrency is checked before the job state: while a job holds the
+        // lock, a second request must be told the update is already running
+        // rather than that the staged package is in the wrong stage.
+        $lock = self::acquireLock();
+        if ($lock === null) {
+            return ['ok' => false, 'message' => 'Another update operation is already running.'];
+        }
+
+        $job = self::currentJob();
+        if ($job === null) {
+            self::releaseLock($lock);
+            return ['ok' => false, 'message' => 'Download an update before installing.'];
+        }
+        if (($job['stage'] ?? '') !== self::STAGE_DOWNLOADED) {
+            self::releaseLock($lock);
+            return ['ok' => false, 'message' => 'This update is not in a downloadable state (stage: ' . (string) ($job['stage'] ?? 'unknown') . ').'];
+        }
+
+        @set_time_limit(600);
+        ignore_user_abort(true);
+
+        $env = self::environmentCheck();
+        if (!$env['ok']) {
+            self::releaseLock($lock);
+            return ['ok' => false, 'message' => $env['message']];
+        }
+
+        $packagePath = (string) ($job['package'] ?? '');
+        if (!is_file($packagePath)) {
+            self::releaseLock($lock);
+            return ['ok' => false, 'message' => 'The downloaded package is no longer on disk. Download it again.'];
+        }
+        if (!hash_equals((string) ($job['sha256'] ?? ''), (string) hash_file('sha256', $packagePath))) {
+            self::releaseLock($lock);
+            return ['ok' => false, 'message' => 'The package changed on disk and failed verification. Download it again.'];
+        }
+
+        $historyId = self::startHistory($job, $userId, $email);
+        $migrationsApplied = [];
+        $state = [
+            'backup_dir' => null,
+            'db_dump' => null,
+            'created_files' => [],
+            'migrations' => [],
+            'tables_before' => [],
+            'applied' => false,
+            'maintenance' => false,
+        ];
+
+        try {
+            // 1. Full backup: database dump + every file the update will replace.
+            $created = self::backupDatabaseForUpdate($job);
+            if (!$created['ok']) {
+                throw new \RuntimeException($created['error'] ?? 'The database backup failed.');
+            }
+            $state['db_dump'] = $created['file'] ?? null;
+
+            $fileBackup = self::backupFilesForUpdate($job);
+            if (!$fileBackup['ok']) {
+                throw new \RuntimeException($fileBackup['error'] ?? 'The file backup failed.');
+            }
+            $state['backup_dir'] = $fileBackup['dir'] ?? null;
+
+            self::updateHistory($historyId, ['step' => 'backed_up', 'backup_ref' => (string) $state['backup_dir']]);
+            Settings::set('update_state', 'backup_complete');
+
+            // 2. Maintenance mode before any live file is touched.
+            self::enableMaintenance($historyId, $job);
+            $state['maintenance'] = true;
+
+            // 3. Extract into the private staging directory.
+            $extractDir = self::dir() . '/' . (string) $job['id'] . '/extract';
+            self::removeDirectory($extractDir);
+            $extraction = UpdatePackage::extract(
+                $packagePath,
+                $extractDir,
+                is_array($job['files'] ?? null) ? $job['files'] : [],
+                (string) ($job['top_folder'] ?? '')
+            );
+            if (!$extraction['ok']) {
+                throw new \RuntimeException($extraction['error'] ?? 'The package could not be extracted.');
+            }
+            self::updateHistory($historyId, ['step' => 'extracted']);
+            Settings::set('update_state', 'extracted');
+
+            // 4. Replace application files, never a protected path.
+            $apply = self::applyFiles($extractDir, is_array($extraction['files'] ?? null) ? $extraction['files'] : []);
+            if (!$apply['ok']) {
+                throw new \RuntimeException($apply['error'] ?? 'The update files could not be installed.');
+            }
+            $state['created_files'] = $apply['created'] ?? [];
+            $state['applied'] = true;
+            self::updateHistory($historyId, ['step' => 'files_installed']);
+            Settings::set('update_state', 'installing');
+
+            // 5. Pending migrations only. The table list is captured first so a
+            // rollback can drop tables this update created (a SQL dump can only
+            // recreate tables that already existed when it was taken).
+            $state['tables_before'] = self::tableList();
+            $migration = self::runMigrations();
+            $migrationsApplied = $migration['applied'];
+            // Recorded so a rollback knows whether the schema was changed and
+            // which migration rows belong to this update.
+            $state['migrations'] = $migrationsApplied;
+            self::updateHistory($historyId, [
+                'step' => 'migrated',
+                'migration_status' => $migration['ok'] ? 'completed' : 'failed',
+                'migration_log' => json_encode($migration, JSON_UNESCAPED_SLASHES),
+            ]);
+            if (!$migration['ok']) {
+                throw new \RuntimeException($migration['message']);
+            }
+            Settings::set('update_state', 'migrated');
+
+            // 6. Caches and OPcache.
+            self::clearCaches();
+
+            // 7. Verify the application can boot before declaring success.
+            $verify = self::verifyStartup();
+            if (!$verify['ok']) {
+                throw new \RuntimeException('Post-update verification failed: ' . $verify['message']);
+            }
+
+            self::disableMaintenance();
+            $state['maintenance'] = false;
+
+            $job['stage'] = self::STAGE_INSTALLED;
+            $job['installed_at'] = gmdate('Y-m-d H:i:s');
+            $job['history_id'] = $historyId;
+            file_put_contents(self::jobFile(), json_encode($job, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+            self::updateHistory($historyId, [
+                'status' => 'completed',
+                'step' => 'completed',
+                'completed_at' => gmdate('Y-m-d H:i:s'),
+                'maintenance_active' => 0,
+                'migration_status' => $migration['ok'] ? 'completed' : 'failed',
+            ]);
+
+            Settings::setMany([
+                'update_last_success_at' => gmdate('Y-m-d H:i:s'),
+                'update_last_success_version' => (string) ($job['to_version'] ?? ''),
+                'update_last_result' => ['status' => 'completed', 'version' => (string) ($job['to_version'] ?? ''), 'at' => gmdate('Y-m-d H:i:s')],
+                'update_available' => false,
+                'update_state' => 'completed',
+            ]);
+
+            Version::refresh();
+            self::pruneFileBackups();
+            Logger::activity('update.installed', 'update', $historyId, [
+                'from' => (string) ($job['from_version'] ?? ''),
+                'to' => (string) ($job['to_version'] ?? ''),
+            ]);
+
+            return [
+                'ok' => true,
+                'stage' => self::STAGE_INSTALLED,
+                'history_id' => $historyId,
+                'message' => 'Update ' . (string) ($job['to_version'] ?? '') . ' installed and verified.',
+            ];
+        } catch (\Throwable $e) {
+            Logger::error('Update installation failed: ' . $e->getMessage(), [
+                'history' => $historyId,
+                'stage' => (string) Settings::get('update_state', ''),
+            ]);
+
+            $rollback = self::rollback($state, $historyId, $e->getMessage());
+
+            Settings::setMany([
+                'update_last_result' => [
+                    'status' => $rollback['ok'] ? 'rolled_back' : 'failed',
+                    'error' => mb_substr($e->getMessage(), 0, 400),
+                    'at' => gmdate('Y-m-d H:i:s'),
+                ],
+                'update_state' => $rollback['ok'] ? 'rolled_back' : 'failed',
+            ]);
+
+            $job['stage'] = self::STAGE_FAILED;
+            $job['failed_at'] = gmdate('Y-m-d H:i:s');
+            $job['failure'] = mb_substr($e->getMessage(), 0, 400);
+            file_put_contents(self::jobFile(), json_encode($job, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+            Logger::activity('update.failed', 'update', $historyId, [
+                'error' => mb_substr($e->getMessage(), 0, 400),
+                'rollback' => $rollback['message'],
+            ]);
+
+            return [
+                'ok' => false,
+                'stage' => $rollback['ok'] ? self::STAGE_ROLLED_BACK : self::STAGE_FAILED,
+                'history_id' => $historyId,
+                'message' => $rollback['ok']
+                    ? 'The update failed and was rolled back: ' . $e->getMessage()
+                    : 'The update failed and automatic rollback also reported a problem: ' . $rollback['message'] . ' — original error: ' . $e->getMessage(),
+            ];
+        } finally {
+            self::disableMaintenance();
+            self::releaseLock($lock);
+        }
+    }
+
+    // --------------------------------------------------------------- rollback
+
+    /**
+     * Restores the files and (only when migrations ran) the database snapshot.
+     *
+     * @param array<string, mixed> $state
+     * @return array{ok: bool, message: string}
+     */
+    public static function rollback(array $state, int $historyId, string $reason): array
+    {
+        $problems = [];
+        // Nothing was replaced when the failure happened before the file copy:
+        // there is no file backup to complain about in that case.
+        $applied = (bool) ($state['applied'] ?? false);
+        $backupDir = (string) ($state['backup_dir'] ?? '');
+        $createdFiles = is_array($state['created_files'] ?? null) ? $state['created_files'] : [];
+        $migrations = is_array($state['migrations'] ?? null) ? $state['migrations'] : [];
+        $dbDump = (string) ($state['db_dump'] ?? '');
+
+        // 1. Remove files the update added (they did not exist before).
+        foreach ($createdFiles as $relative) {
+            $target = NXB_ROOT . '/' . ltrim((string) $relative, '/');
+            if (is_file($target) && self::isSafeTarget($target)) {
+                @unlink($target);
+            }
+        }
+
+        // 2. Restore every replaced file from the file backup.
+        if ($backupDir !== '' && is_dir($backupDir)) {
+            $indexFile = $backupDir . '/index.json';
+            $index = is_file($indexFile) ? json_decode((string) file_get_contents($indexFile), true) : null;
+            if (is_array($index)) {
+                foreach ($index as $relative) {
+                    $source = $backupDir . '/files/' . $relative;
+                    $target = NXB_ROOT . '/' . $relative;
+                    if (!is_file($source) || !self::isSafeTarget($target)) {
+                        continue;
+                    }
+                    $dir = dirname($target);
+                    if (!is_dir($dir)) {
+                        @mkdir($dir, 0755, true);
+                    }
+                    if (!@copy($source, $target)) {
+                        $problems[] = 'could not restore ' . $relative;
+                    }
+                }
+            }
+        } elseif ($applied) {
+            $problems[] = 'no file backup was available';
+        }
+
+        // 3. Database: only when this update actually applied migrations.
+        $dbRestored = false;
+        if ($migrations !== [] && $dbDump !== '' && is_file($dbDump)) {
+            $restore = self::restoreDatabaseFromDump($dbDump);
+            $dbRestored = $restore['ok'];
+            if (!$restore['ok']) {
+                $problems[] = 'database restore failed: ' . ($restore['error'] ?? 'unknown error');
+            }
+        }
+        // A dump only recreates tables that existed when it was taken, so drop
+        // any table this update created. Only tables that are new are dropped.
+        $before = is_array($state['tables_before'] ?? null) ? $state['tables_before'] : [];
+        if ($before !== []) {
+            foreach (self::tableList() as $table) {
+                if (!in_array($table, $before, true)) {
+                    try {
+                        DB::pdo()->exec('DROP TABLE IF EXISTS `' . str_replace('`', '', $table) . '`');
+                        Logger::warning('Update rollback dropped a table created by the update', ['table' => $table]);
+                    } catch (\Throwable $e) {
+                        $problems[] = 'could not drop table ' . $table;
+                    }
+                }
+            }
+        }
+
+        // The migrations table is excluded from dumps, so undo the rows added by
+        // this update; otherwise the schema and the ledger disagree.
+        foreach ($migrations as $name) {
+            try {
+                DB::run('DELETE FROM migrations WHERE migration = ?', [(string) $name]);
+            } catch (\Throwable $e) {
+                $problems[] = 'could not clear migration record ' . $name;
+            }
+        }
+
+        self::clearCaches();
+        // Files were rolled back, so the cached manifest must be re-read or the
+        // process would report the version that was just rolled back.
+        Version::refresh();
+        self::disableMaintenance();
+
+        $ok = $problems === [];
+        self::updateHistory($historyId, [
+            'status' => $ok ? 'rolled_back' : 'failed',
+            'rollback_status' => $ok ? 'completed' : 'incomplete',
+            'rollback_reason' => mb_substr(implode('; ', $problems) ?: 'Restored previous application files' . ($dbRestored ? ' and database snapshot' : ''), 0, 490),
+            'failure_reason' => mb_substr($reason, 0, 490),
+            'maintenance_active' => 0,
+            'completed_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+
+        Logger::warning('Update rollback ' . ($ok ? 'completed' : 'incomplete'), [
+            'history' => $historyId,
+            'problems' => $problems,
+            'database_restored' => $dbRestored,
+        ]);
+
+        return [
+            'ok' => $ok,
+            'message' => $ok
+                ? 'Previous application files restored' . ($dbRestored ? ' and the database snapshot was restored' : '') . '.'
+                : implode('; ', $problems),
+        ];
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /** @return array{ok: bool, message: string} */
+    public static function environmentCheck(): array
+    {
+        if (version_compare(PHP_VERSION, Version::minimumPhp(), '<')) {
+            return ['ok' => false, 'message' => 'This update requires PHP ' . Version::minimumPhp() . ' or newer; this server runs ' . PHP_VERSION . '.'];
+        }
+        foreach (['pdo_mysql', 'openssl', 'mbstring', 'zip'] as $extension) {
+            if (!extension_loaded($extension)) {
+                return ['ok' => false, 'message' => 'The PHP ' . $extension . ' extension is required to install updates.'];
+            }
+        }
+        $free = self::diskFree();
+        if ($free !== null && $free < 64 * 1024 * 1024) {
+            return ['ok' => false, 'message' => 'Not enough free disk space (at least 64 MB is required).'];
+        }
+        if (!is_writable(NXB_ROOT)) {
+            return ['ok' => false, 'message' => 'The project directory is not writable, so files cannot be replaced. Set it to 755 (or 775) and retry.'];
+        }
+        if (!is_dir(NXB_STORAGE . '/backups') || !is_writable(NXB_STORAGE . '/backups')) {
+            return ['ok' => false, 'message' => 'storage/backups is not writable, so no backup can be taken.'];
+        }
+        return ['ok' => true, 'message' => 'Ready'];
+    }
+
+    /**
+     * @param array<string, mixed> $meta
+     * @return array{ok: bool, message: string}
+     */
+    public static function compatibility(array $meta): array
+    {
+        if (($meta['product'] ?? '') !== Version::PRODUCT) {
+            return ['ok' => false, 'message' => 'The package is not a ' . Version::PRODUCT . ' release.'];
+        }
+        $minimum = (string) ($meta['minimum_php'] ?? '8.2');
+        if (version_compare(PHP_VERSION, $minimum, '<')) {
+            return ['ok' => false, 'message' => 'The package requires PHP ' . $minimum . '; this server runs ' . PHP_VERSION . '.'];
+        }
+        $target = (string) ($meta['version'] ?? '');
+        if ($target === '') {
+            return ['ok' => false, 'message' => 'The package has no version number.'];
+        }
+        if (version_compare(ltrim($target, 'vV'), Version::current(), '<')) {
+            return ['ok' => false, 'message' => 'The package (' . $target . ') is older than the installed version (' . Version::current() . '). Downgrades are not supported.'];
+        }
+        return ['ok' => true, 'message' => 'Compatible'];
+    }
+
+    /**
+     * @param array<string, mixed> $release
+     * @return array<string, mixed>|null
+     */
+    private static function pickAsset(array $release, string $version): ?array
+    {
+        $assets = is_array($release['assets'] ?? null) ? $release['assets'] : [];
+        $candidates = [];
+        foreach ($assets as $asset) {
+            if (!is_array($asset) || !isset($asset['name'], $asset['browser_download_url'])) {
+                continue;
+            }
+            $name = (string) $asset['name'];
+            if (preg_match('/^sha256sums/i', $name) === 1 || str_ends_with(strtolower($name), '.sha256') || str_ends_with(strtolower($name), '.sig')) {
+                continue;
+            }
+            if (!str_ends_with(strtolower($name), '.zip')) {
+                continue;
+            }
+            $score = 0;
+            if ($version !== '' && str_contains($name, 'v' . $version)) {
+                $score += 40;
+            }
+            if (stripos($name, 'cpanel') !== false) {
+                $score += 30;
+            }
+            if (stripos($name, 'nexuzy') !== false) {
+                $score += 10;
+            }
+            if (stripos($name, 'source') !== false) {
+                $score -= 25;
+            }
+            $candidates[] = ['score' => $score] + $asset;
+        }
+        if ($candidates === []) {
+            return null;
+        }
+        usort($candidates, static fn (array $a, array $b): int => $b['score'] <=> $a['score']);
+        return $candidates[0];
+    }
+
+    /** @param array<string, mixed> $release */
+    private static function pickChecksumAsset(array $release): ?array
+    {
+        $assets = is_array($release['assets'] ?? null) ? $release['assets'] : [];
+        foreach ($assets as $asset) {
+            if (!is_array($asset) || !isset($asset['name'], $asset['browser_download_url'])) {
+                continue;
+            }
+            $name = (string) $asset['name'];
+            if (preg_match('/^sha256sums(\.txt)?$/i', $name) === 1) {
+                return $asset;
+            }
+        }
+        foreach ($assets as $asset) {
+            if (!is_array($asset) || !isset($asset['name'], $asset['browser_download_url'])) {
+                continue;
+            }
+            if (str_ends_with(strtolower((string) $asset['name']), '.sha256')) {
+                return $asset;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Finds the digest for $assetName in a SHA256SUMS file ("<hash>  <name>").
+     */
+    public static function checksumFor(string $sums, string $assetName): ?string
+    {
+        $assetName = basename($assetName);
+        foreach (preg_split('/\r\n|\r|\n/', $sums) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            if (preg_match('/^([0-9a-f]{64})\s+\*?(.+)$/i', $line, $m) !== 1) {
+                continue;
+            }
+            $name = basename(trim($m[2]));
+            if ($name === $assetName) {
+                return strtolower($m[1]);
+            }
+        }
+        return null;
+    }
+
+    /** @param array<string, mixed>|null $state */
+    private static function updateHistory(int $historyId, array $fields): void
+    {
+        if ($historyId <= 0 || $fields === []) {
+            return;
+        }
+        try {
+            DB::update('update_history', $fields, 'id = ?', [$historyId]);
+        } catch (\Throwable $e) {
+            Logger::warning('Update history could not be updated: ' . $e->getMessage());
+        }
+    }
+
+    /** @param array<string, mixed> $job */
+    private static function startHistory(array $job, int $userId, string $email): int
+    {
+        self::ensureHistoryTable();
+        try {
+            return DB::insert('update_history', [
+                'channel' => (string) ($job['channel'] ?? self::CHANNEL_STABLE),
+                'from_version' => (string) ($job['from_version'] ?? ''),
+                'to_version' => (string) ($job['to_version'] ?? ''),
+                'from_commit' => (string) ($job['from_commit'] ?? ''),
+                'to_commit' => (string) ($job['to_commit'] ?? ''),
+                'package_sha256' => (string) ($job['sha256'] ?? ''),
+                'asset_name' => (string) ($job['asset_name'] ?? ''),
+                'status' => 'running',
+                'step' => 'starting',
+                'initiated_by' => $userId > 0 ? $userId : null,
+                'initiated_by_email' => $email !== '' ? $email : null,
+            ]);
+        } catch (\Throwable $e) {
+            Logger::warning('Update history row could not be created: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * Creates update_history when the migration has not run yet (an install that
+     * was upgraded by an earlier package).
+     */
+    public static function ensureHistoryTable(): void
+    {
+        try {
+            DB::pdo()->exec(
+                'CREATE TABLE IF NOT EXISTS update_history (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    channel VARCHAR(20) NOT NULL DEFAULT \'stable\',
+                    from_version VARCHAR(40) NULL,
+                    to_version VARCHAR(40) NULL,
+                    from_commit VARCHAR(64) NULL,
+                    to_commit VARCHAR(64) NULL,
+                    package_sha256 CHAR(64) NULL,
+                    asset_name VARCHAR(255) NULL,
+                    status VARCHAR(40) NOT NULL DEFAULT \'running\',
+                    step VARCHAR(60) NULL,
+                    migration_status VARCHAR(40) NULL,
+                    migration_log LONGTEXT NULL,
+                    backup_ref VARCHAR(255) NULL,
+                    rollback_status VARCHAR(40) NULL,
+                    rollback_reason VARCHAR(500) NULL,
+                    failure_reason VARCHAR(500) NULL,
+                    maintenance_active TINYINT(1) NOT NULL DEFAULT 0,
+                    initiated_by INT UNSIGNED NULL,
+                    initiated_by_email VARCHAR(190) NULL,
+                    started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    completed_at DATETIME NULL,
+                    PRIMARY KEY (id),
+                    KEY idx_update_history_started (started_at),
+                    KEY idx_update_history_status (status)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+            );
+        } catch (\Throwable $e) {
+            Logger::warning('update_history table could not be created: ' . $e->getMessage());
+        }
+    }
+
+    /** @return array{ok: bool, file?: string, error?: string} */
+    private static function backupDatabaseForUpdate(array $job): array
+    {
+        $jobDir = self::dir() . '/' . (string) $job['id'];
+        if (!is_dir($jobDir) && !@mkdir($jobDir, 0755, true) && !is_dir($jobDir)) {
+            return ['ok' => false, 'error' => 'The update working directory could not be created.'];
+        }
+        $file = $jobDir . '/database-before-update.sql';
+        try {
+            $sql = BackupService::dumpSql();
+            if ($sql === '' || file_put_contents($file, $sql) === false) {
+                return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+            }
+            // Keep a copy with the other backups so the administrator can find it.
+            $copy = BackupService::directory() . '/update-' . (string) $job['id'] . '-db.sql';
+            @copy($file, $copy);
+            return ['ok' => true, 'file' => $file];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => 'The database snapshot failed: ' . $e->getMessage()];
+        }
+    }
+
+    /** @return array{ok: bool, dir?: string, error?: string} */
+    private static function backupFilesForUpdate(array $job): array
+    {
+        $dir = BackupService::directory() . '/update-' . (string) $job['id'] . '-files';
+        $filesDir = $dir . '/files';
+        if (!is_dir($filesDir) && !@mkdir($filesDir, 0755, true) && !is_dir($filesDir)) {
+            return ['ok' => false, 'error' => 'The file backup directory could not be created.'];
+        }
+
+        $index = [];
+        foreach ((array) ($job['files'] ?? []) as $relative) {
+            $relative = (string) $relative;
+            if ($relative === '' || strpos($relative, '..') !== false) {
+                continue;
+            }
+            $source = NXB_ROOT . '/' . $relative;
+            if (!is_file($source)) {
+                continue; // a new file: nothing to restore later
+            }
+            $target = $filesDir . '/' . $relative;
+            $targetDir = dirname($target);
+            if (!is_dir($targetDir) && !@mkdir($targetDir, 0755, true) && !is_dir($targetDir)) {
+                return ['ok' => false, 'error' => 'The file backup could not be written: ' . $relative];
+            }
+            if (!@copy($source, $target)) {
+                return ['ok' => false, 'error' => 'The file backup could not be written: ' . $relative];
+            }
+            $index[] = $relative;
+        }
+
+        if (file_put_contents($dir . '/index.json', json_encode($index, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) {
+            return ['ok' => false, 'error' => 'The file backup index could not be written.'];
+        }
+
+        return ['ok' => true, 'dir' => $dir];
+    }
+
+    /**
+     * @param array<int, string> $files
+     * @return array{ok: bool, created?: array<int, string>, error?: string}
+     */
+    private static function applyFiles(string $extractDir, array $files): array
+    {
+        $created = [];
+        foreach ($files as $relative) {
+            $relative = (string) $relative;
+            $source = $extractDir . '/' . $relative;
+            if (!is_file($source)) {
+                continue;
+            }
+            if (!UpdatePackage::isInstallable($relative)) {
+                return ['ok' => false, 'error' => 'Refusing to install a protected path: ' . $relative];
+            }
+            $target = NXB_ROOT . '/' . $relative;
+            if (!self::isSafeTarget($target)) {
+                return ['ok' => false, 'error' => 'Refusing to write outside the project directory: ' . $relative];
+            }
+            $dir = dirname($target);
+            if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                return ['ok' => false, 'error' => 'Unable to create the folder for: ' . $relative];
+            }
+            $existed = is_file($target);
+            $tmp = $target . '.nxb-new';
+            if (!@copy($source, $tmp)) {
+                @unlink($tmp);
+                return ['ok' => false, 'error' => 'Unable to write: ' . $relative];
+            }
+            @chmod($tmp, 0644);
+            if (!@rename($tmp, $target)) {
+                // Some shared hosts refuse to replace an open file; fall back.
+                if (!@copy($tmp, $target)) {
+                    @unlink($tmp);
+                    return ['ok' => false, 'error' => 'Unable to replace: ' . $relative];
+                }
+                @unlink($tmp);
+            }
+            if (!$existed) {
+                $created[] = $relative;
+            }
+        }
+        return ['ok' => true, 'created' => $created];
+    }
+
+    /** @return array{ok: bool, applied: array<int, string>, message: string, skipped: array<int, string>, failed: array<int, string>} */
+    private static function runMigrations(): array
+    {
+        try {
+            $result = MigrationRunner::run();
+            $applied = [];
+            foreach ($result['applied'] as $name) {
+                $applied[] = preg_replace('/\s+\(repaired\)$/', '', (string) $name) ?? (string) $name;
+            }
+            $checksums = [];
+            foreach (glob(NXB_ROOT . '/database/migrations/*.sql') ?: [] as $file) {
+                $checksums[basename($file)] = (string) hash_file('sha256', $file);
+            }
+            UpdatePackage::log('Migrations executed during update', [
+                'applied' => $applied,
+                'skipped' => count($result['skipped']),
+                'checksums' => $checksums,
+            ]);
+            return ['ok' => true, 'applied' => $applied, 'skipped' => $result['skipped'], 'failed' => [], 'message' => 'Migrations completed'];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'applied' => [], 'skipped' => [], 'failed' => [$e->getMessage()], 'message' => 'Migration failed: ' . $e->getMessage()];
+        }
+    }
+
+    public static function clearCaches(): void
+    {
+        foreach (glob(NXB_STORAGE . '/cache/*') ?: [] as $file) {
+            if (is_file($file)) {
+                @unlink($file);
+            } elseif (is_dir($file) && basename($file) !== '.' && basename($file) !== '..') {
+                self::removeDirectory($file);
+            }
+        }
+        if (function_exists('opcache_reset')) {
+            @opcache_reset();
+        }
+        Settings::forget();
+    }
+
+    /** @return array{ok: bool, message: string} */
+    public static function verifyStartup(): array
+    {
+        $missing = [];
+        foreach (UpdatePackage::REQUIRED_FILES as $relative) {
+            if (!is_file(NXB_ROOT . '/' . $relative)) {
+                $missing[] = $relative;
+            }
+        }
+        if ($missing !== []) {
+            return ['ok' => false, 'message' => 'Missing application files: ' . implode(', ', $missing)];
+        }
+
+        Version::refresh();
+        if (Version::all()['product'] !== Version::PRODUCT) {
+            return ['ok' => false, 'message' => 'version.json does not describe a ' . Version::PRODUCT . ' build.'];
+        }
+
+        foreach (['home/index', 'admin/login', 'errors/404', 'errors/500', 'layouts/public'] as $view) {
+            if (!View::exists($view)) {
+                return ['ok' => false, 'message' => 'A required template is missing after the update: ' . $view];
+            }
+        }
+
+        foreach (['routes/web.php', 'routes/admin.php', 'routes/api.php'] as $routeFile) {
+            $path = NXB_ROOT . '/' . $routeFile;
+            if (!is_file($path)) {
+                return ['ok' => false, 'message' => 'A route file is missing after the update: ' . $routeFile];
+            }
+            $loader = @include $path;
+            if (!is_callable($loader)) {
+                return ['ok' => false, 'message' => 'A route file is not loadable after the update: ' . $routeFile];
+            }
+        }
+
+        try {
+            if ((int) DB::value('SELECT 1') !== 1) {
+                return ['ok' => false, 'message' => 'The database connection is not usable after the update.'];
+            }
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'message' => 'The database is unreachable after the update: ' . $e->getMessage()];
+        }
+
+        return ['ok' => true, 'message' => 'Application verified'];
+    }
+
+    public static function backupNow(): array
+    {
+        if (!Auth::isAdmin()) {
+            return ['ok' => false, 'message' => 'Only an administrator can create an update backup.'];
+        }
+        $db = BackupService::backupDatabase();
+        if (!$db['ok']) {
+            return ['ok' => false, 'message' => 'The database backup failed: ' . ($db['error'] ?? 'unknown error')];
+        }
+        Logger::activity('update.backup', 'backup', null, ['file' => $db['file'] ?? '']);
+        return ['ok' => true, 'message' => 'Backup created: ' . (string) ($db['file'] ?? '')];
+    }
+
+    public static function enableMaintenance(int $historyId, array $job): void
+    {
+        @file_put_contents(self::maintenanceFile(), json_encode([
+            'reason' => 'software-update',
+            'version' => (string) ($job['to_version'] ?? ''),
+            'history_id' => $historyId,
+            'started_at' => gmdate('c'),
+            'by' => (string) ($job['created_by'] ?? ''),
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        @chmod(self::maintenanceFile(), 0644);
+    }
+
+    public static function disableMaintenance(): void
+    {
+        if (is_file(self::maintenanceFile())) {
+            @unlink(self::maintenanceFile());
+        }
+    }
+
+    /** @return resource|null */
+    private static function acquireLock()
+    {
+        $path = self::lockPath();
+        $handle = @fopen($path, 'c');
+        if ($handle === false) {
+            return null;
+        }
+        if (!flock($handle, LOCK_EX | LOCK_NB)) {
+            fclose($handle);
+            return null;
+        }
+        ftruncate($handle, 0);
+        fwrite($handle, json_encode([
+            'pid' => getmypid(),
+            'at' => gmdate('c'),
+            'by' => Auth::id(),
+        ]) ?: '');
+        fflush($handle);
+        return $handle;
+    }
+
+    /** @param resource|null $handle */
+    private static function releaseLock($handle): void
+    {
+        if (is_resource($handle)) {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    public static function isLocked(): bool
+    {
+        $path = self::lockPath();
+        if (!is_file($path)) {
+            return false;
+        }
+        $handle = @fopen($path, 'c');
+        if ($handle === false) {
+            return true;
+        }
+        $free = flock($handle, LOCK_EX | LOCK_NB);
+        if ($free) {
+            flock($handle, LOCK_UN);
+        }
+        fclose($handle);
+        return !$free;
+    }
+
+    private static function isSafeTarget(string $target): bool
+    {
+        $root = rtrim(str_replace('\\', '/', NXB_ROOT), '/') . '/';
+        $normalised = str_replace('\\', '/', $target);
+        return str_starts_with($normalised, $root) && strpos($normalised, '..') === false;
+    }
+
+    private static function diskFree(): ?int
+    {
+        if (!function_exists('disk_free_space')) {
+            return null;
+        }
+        $free = @disk_free_space(NXB_ROOT);
+        return $free === false ? null : (int) $free;
+    }
+
+    /** @return array{ok: bool, error?: string} */
+    private static function restoreDatabaseFromDump(string $file): array
+    {
+        try {
+            $sql = (string) file_get_contents($file);
+            if (trim($sql) === '') {
+                return ['ok' => false, 'error' => 'the snapshot is empty'];
+            }
+            $pdo = DB::pdo();
+            $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
+            foreach (BackupService::splitStatements($sql) as $statement) {
+                $statement = trim($statement);
+                if ($statement === '') {
+                    continue;
+                }
+                $pdo->exec($statement);
+            }
+            $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
+            return ['ok' => true];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /** @return array<int, string> */
+    private static function tableList(): array
+    {
+        try {
+            $tables = [];
+            foreach (DB::fetchAll('SHOW TABLES') as $row) {
+                $tables[] = (string) array_values($row)[0];
+            }
+            return $tables;
+        } catch (\Throwable $e) {
+            Logger::warning('Could not list database tables: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    private static function pruneFileBackups(): void
+    {
+        $dirs = glob(NXB_STORAGE . '/backups/update-*-files') ?: [];
+        usort($dirs, static fn (string $a, string $b): int => filemtime($b) <=> filemtime($a));
+        foreach (array_slice($dirs, self::KEEP_FILE_BACKUPS) as $old) {
+            self::removeDirectory($old);
+        }
+    }
+
+    public static function removeDirectory(string $dir): void
+    {
+        if ($dir === '' || !is_dir($dir)) {
+            return;
+        }
+        $root = rtrim(str_replace('\\', '/', NXB_ROOT), '/') . '/';
+        $normalised = rtrim(str_replace('\\', '/', $dir), '/');
+        if (!str_starts_with($normalised . '/', $root)) {
+            return; // never delete outside the project
+        }
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($iterator as $entry) {
+            if ($entry->isDir() && !$entry->isLink()) {
+                @rmdir($entry->getPathname());
+            } else {
+                @unlink($entry->getPathname());
+            }
+        }
+        @rmdir($dir);
+    }
+
+    /** @return array<string, mixed>|null */
+    private static function findLatestChannelRelease(GitHubClient $client): ?array
+    {
+        foreach ($client->releases(20) as $candidate) {
+            $tag = (string) ($candidate['tag_name'] ?? '');
+            $name = strtolower((string) ($candidate['name'] ?? ''));
+            if ($tag === 'latest' || str_starts_with($tag, 'latest-') || str_contains($name, 'latest build')) {
+                return $candidate;
+            }
+        }
+        return null;
+    }
+
+    private static function mainCommit(GitHubClient $client): string
+    {
+        $commit = $client->latestCommit('main');
+        return is_array($commit) ? (string) ($commit['sha'] ?? '') : '';
+    }
+}
