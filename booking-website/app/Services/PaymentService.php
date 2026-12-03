@@ -307,9 +307,10 @@ final class PaymentService
      */
     public static function recordPmsPayment(int $bookingId, array $payload): void
     {
+        $pmsReference = (string) ($payload['reference'] ?? $payload['receipt_number'] ?? 'pms');
         $existing = DB::value(
             "SELECT id FROM payments WHERE booking_id = ? AND transaction_ref = ? AND gateway = 'manual'",
-            [$bookingId, (string) ($payload['reference'] ?? $payload['receipt_number'] ?? 'pms')]
+            [$bookingId, $pmsReference]
         );
         if ($existing) {
             return;
@@ -324,13 +325,13 @@ final class PaymentService
         }
         DB::insert('payments', [
             'booking_id' => $bookingId,
-            'receipt_number' => $payload['receipt_number'] ?? self::receiptNumber(),
+            'receipt_number' => self::receiptNumber(),
             'gateway' => 'manual',
             'method' => (string) ($payload['method'] ?? 'cash'),
             'amount' => $amount,
             'currency' => $booking['currency'],
             'status' => 'paid',
-            'transaction_ref' => mb_substr((string) ($payload['reference'] ?? $payload['receipt_number'] ?? 'pms'), 0, 190),
+            'transaction_ref' => mb_substr($pmsReference, 0, 190),
             'payment_kind' => (float) $booking['paid_amount'] <= 0 ? 'advance' : 'balance',
             'notes' => 'Recorded in Nexuzy PMS',
             'recorded_by' => 'nexuzy-pms',

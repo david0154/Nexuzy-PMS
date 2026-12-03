@@ -345,7 +345,11 @@ final class BookingController extends Controller
         }
         if ((float) $booking['paid_amount'] > 0) {
             $types['invoice'] = 'Booking invoice';
-            $types['receipt'] = 'Payment receipt';
+            foreach (Booking::payments((int) $booking['id']) as $payment) {
+                if (($payment['status'] ?? '') === 'paid') {
+                    $types['receipt-' . (int) $payment['id']] = 'Payment receipt ' . ($payment['receipt_number'] ?? '');
+                }
+            }
         }
         if (in_array($booking['status'], [BookingStatus::CANCELLED, BookingStatus::EXPIRED], true)) {
             $types['cancellation'] = 'Cancellation document';

@@ -379,6 +379,20 @@ final class BookingService
      */
     public static function confirmFromPms(int $bookingId, array $payload): array
     {
+        $bookingBefore = Booking::find($bookingId);
+        if ($bookingBefore) {
+            $reportedPaid = round((float) ($payload['advance_received'] ?? $payload['paid_amount'] ?? 0), 2);
+            $missingPaid = round($reportedPaid - (float) $bookingBefore['paid_amount'], 2);
+            if ($missingPaid > 0.009) {
+                PaymentService::recordPmsPayment($bookingId, [
+                    'amount' => $missingPaid,
+                    'method' => 'cash',
+                    'reference' => 'PMS-SYNC:' . (string) ($payload['pms_reservation_id'] ?? $bookingId) . ':advance-total',
+                    'paid_at' => gmdate('Y-m-d H:i:s'),
+                    'pms_reservation_id' => $payload['pms_reservation_id'] ?? null,
+                ]);
+            }
+        }
         $booking = DB::transaction(function () use ($bookingId, $payload) {
             $booking = DB::fetch('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [$bookingId]);
             if (!$booking) {
@@ -413,6 +427,9 @@ final class BookingService
                     $extra['balance_amount'] = max(0, round($pmsTotal - $paid, 2));
                     $extra['tax_total'] = isset($payload['tax_total']) ? (float) $payload['tax_total'] : $booking['tax_total'];
                 }
+            }
+            if (!empty($payload['room_count']) && is_numeric($payload['room_count'])) {
+                $extra['rooms'] = max(1, min(50, (int) $payload['room_count']));
             }
             if (!empty($payload['assigned_room_number'])) {
                 $extra['pms_assigned_room'] = (string) $payload['assigned_room_number'];

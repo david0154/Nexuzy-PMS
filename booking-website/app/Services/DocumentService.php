@@ -133,8 +133,20 @@ final class DocumentService
             self::TYPE_INVOICE => self::invoice($booking),
             self::TYPE_CANCELLATION => self::cancellation($booking),
             self::TYPE_RECEIPT => self::latestReceipt($booking),
-            default => self::voucher($booking),
+            default => preg_match('/^receipt-(\d+)$/', $type, $matches)
+                ? self::receiptForPaymentId($booking, (int) $matches[1])
+                : self::receiptByType($booking, $type),
         };
+    }
+
+    private static function receiptForPaymentId(array $booking, int $paymentId): array
+    {
+        foreach (Booking::payments((int) $booking['id']) as $payment) {
+            if ((int) $payment['id'] === $paymentId && ($payment['status'] ?? '') === 'paid') {
+                return self::receipt($booking, $payment);
+            }
+        }
+        throw new \RuntimeException('Payment receipt not found.');
     }
 
     private static function latestReceipt(array $booking): array

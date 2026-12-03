@@ -784,6 +784,10 @@ async function pushBookingEvent(propertyId, type, reservation, reason, assignedR
     pms_reservation_id: reservation ? reservation.id : null,
     pms_booking_reference: reservation ? reservation.booking_reference : null,
     pms_assigned_room: assignedRoom,
+    room_count: Number(reservation && reservation.room_count) || 1,
+    total_amount: Number(reservation && reservation.total_amount) || 0,
+    advance_received: Number(reservation && reservation.deposit_paid) || 0,
+    balance_amount: Math.max(0, (Number(reservation && reservation.total_amount) || 0) - (Number(reservation && reservation.deposit_paid) || 0)),
     reason: reason || null
   };
   const result = await callWebsite(row, 'push', [{ event_id: uuidv4(), type, payload }]);

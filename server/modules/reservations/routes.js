@@ -374,9 +374,9 @@ router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, r
       params.push(s, s, s);
     }
     if (search) {
-      where.push("(res.booking_reference LIKE ? OR res.ota_reference LIKE ? OR g.first_name LIKE ? OR g.last_name LIKE ? OR g.phone LIKE ?)");
+      where.push("(res.booking_reference LIKE ? OR res.ota_reference LIKE ? OR res.website_reference LIKE ? OR res.website_booking_id LIKE ? OR g.first_name LIKE ? OR g.last_name LIKE ? OR g.phone LIKE ?)");
       const s = `%${search}%`;
-      params.push(s, s, s, s, s);
+      params.push(s, s, s, s, s, s, s);
     }
 
     const reservations = await db.all(
@@ -1190,7 +1190,9 @@ router.post('/:id/confirm', authenticateToken, requireRoles(...BOOKING_ROLES), a
           req.user.property_id,
           result.updated,
           'booking.confirmed',
-          'Confirmed by the hotel'
+          'Confirmed by the hotel',
+          null,
+          { advance_received: Number(result.updated.deposit_paid) || 0 }
         );
       } catch (pushErr) {
         console.warn(`Website confirmation push failed: ${pushErr.message}`);
