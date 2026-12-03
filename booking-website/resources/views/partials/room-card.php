@@ -15,7 +15,16 @@ $query = array_filter([
     'rooms' => ($roomCount ?? 1) > 1 ? $roomCount : null,
 ], static fn ($value) => $value !== null && $value !== '');
 $href = url('rooms/' . $room['slug']) . ($query ? '?' . http_build_query($query) : '');
-$available = $room['available'] ?? null;
+// Availability comes from the PMS snapshot. A room the PMS has no snapshot for
+// yet is neither "available" nor "sold out" — it is simply unconfirmed.
+$availability = is_array($room['availability'] ?? null) ? $room['availability'] : null;
+$available = null;
+if ($availability !== null && !empty($availability['known'])) {
+    $available = (int) $availability['available'];
+} elseif (($room['available'] ?? null) !== null) {
+    $available = (int) $room['available'];
+}
+$unconfirmed = $availability !== null && empty($availability['known']);
 $amenities = [];
 if (!empty($room['amenities'])) {
     $decoded = json_decode((string) $room['amenities'], true);
@@ -27,17 +36,27 @@ if (!empty($room['amenities'])) {
         <img src="<?= e(media_url($room['cover_image'] ?? null)) ?>" alt="<?= e($room['name']) ?>" loading="lazy" width="640" height="420">
         <?php if (!empty($room['is_featured'])): ?><span class="badge badge--gold">Guest favourite</span><?php endif; ?>
         <?php if ($available !== null): ?>
-            <span class="badge badge--<?= (int) $available > 0 ? 'success' : 'muted' ?>">
-                <?= (int) $available > 0 ? e((int) $available) . ' left for your dates' : 'Sold out for these dates' ?>
+            <span class="badge badge--<?= $available > 0 ? 'success' : 'muted' ?>">
+                <?= $available > 0 ? e((string) $available) . ' left for your dates' : 'Sold out for these dates' ?>
             </span>
+        <?php elseif ($unconfirmed): ?>
+            <span class="badge badge--muted">Ask us about these dates</span>
         <?php endif; ?>
     </a>
     <div class="room-card__body">
         <div class="room-card__head">
             <h3><a href="<?= e($href) ?>"><?= e($room['name']) ?></a></h3>
+            <?php
+            // Prefer the live rate for the searched dates (PMS snapshot and
+            // seasonal rules); fall back to the category's base rate.
+            $nightlyRate = (float) ($room['quote']['average_rate'] ?? 0);
+            if ($nightlyRate <= 0) {
+                $nightlyRate = (float) ($room['from_price'] ?? $room['base_rate']);
+            }
+            ?>
             <p class="room-card__price">
                 <span class="muted">from</span>
-                <strong><?= e(money($room['base_rate'])) ?></strong>
+                <strong><?= e(money($nightlyRate)) ?></strong>
                 <span class="muted">/ night</span>
             </p>
         </div>

@@ -12,6 +12,7 @@ use App\Controllers\Admin\PaymentController;
 use App\Controllers\Admin\RateController;
 use App\Controllers\Admin\ReservationController;
 use App\Controllers\Admin\RoomController;
+use App\Controllers\Admin\SecurityController;
 use App\Controllers\Admin\SettingController;
 use App\Controllers\Admin\StaffController;
 use App\Controllers\Admin\UpdateController;
@@ -20,9 +21,19 @@ use App\Core\Router;
 return static function (Router $router): void {
     $router->get('/admin/login', [DashboardController::class, 'loginForm']);
     $router->post('/admin/login', [DashboardController::class, 'login'], ['csrf']);
+    // Second step for accounts that enabled an authenticator app.
+    $router->get('/admin/login/2fa', [DashboardController::class, 'twoFactorForm']);
+    $router->post('/admin/login/2fa', [DashboardController::class, 'verifyTwoFactor'], ['csrf']);
 
     $router->get('/admin', [DashboardController::class, 'index'], ['staff']);
     $router->post('/admin/logout', [DashboardController::class, 'logout'], ['csrf']);
+
+    // Per-account sign-in security (authenticator app).
+    $router->get('/admin/security', [SecurityController::class, 'index'], ['staff']);
+    $router->post('/admin/security/setup', [SecurityController::class, 'beginSetup'], ['csrf', 'staff']);
+    $router->post('/admin/security/enable', [SecurityController::class, 'enable'], ['csrf', 'staff']);
+    $router->post('/admin/security/disable', [SecurityController::class, 'disable'], ['csrf', 'staff']);
+    $router->post('/admin/security/recovery', [SecurityController::class, 'regenerateRecovery'], ['csrf', 'staff']);
 
     // Reservations
     $router->get('/admin/reservations', [ReservationController::class, 'index'], ['staff']);

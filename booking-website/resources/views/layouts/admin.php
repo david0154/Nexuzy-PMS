@@ -44,6 +44,7 @@ if ($isAdmin) {
 }
 $navGroups['System'] = [
     ['key' => 'logs', 'label' => 'Synchronisation logs', 'href' => '/admin/logs', 'icon' => '≡'],
+    ['key' => 'security', 'label' => 'Sign-in security', 'href' => '/admin/security', 'icon' => '⌘'],
 ];
 if ($isAdmin) {
     $navGroups['System'][] = ['key' => 'updates', 'label' => 'Software updates', 'href' => '/admin/updates', 'icon' => '⇧'];

@@ -10,6 +10,8 @@
 
 declare(strict_types=1);
 
+use App\Core\Totp;
+
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     header('Content-Type: text/plain; charset=UTF-8');
@@ -322,6 +324,41 @@ test('Release builder refuses to package a live configuration', static function 
 });
 
 // ------------------------------------------------------------------ run them
+
+test('Totp matches the RFC 6238 test vectors', static function (): void {
+    $secret = App\Core\Totp::base32Encode('12345678901234567890');
+    same('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', $secret, 'SHA1 test key should encode to the RFC base32 form');
+    same('94287082', App\Core\Totp::code($secret, 1, 8), 'RFC vector at 59s');
+    same('07081804', App\Core\Totp::code($secret, 37037036, 8), 'RFC vector at 1111111109s');
+    same('89005924', App\Core\Totp::code($secret, 41152263, 8), 'RFC vector at 1234567890s');
+});
+
+test('Totp verifies the current code and rejects wrong ones', static function (): void {
+    $secret = App\Core\Totp::generateSecret();
+    $now = time();
+    ok(Totp::verify($secret, App\Core\Totp::code($secret, intdiv($now, 30)), $now), 'current code must verify');
+    ok(Totp::verify($secret, App\Core\Totp::code($secret, intdiv($now, 30) - 1), $now), 'one step of clock drift is tolerated');
+    ok(!Totp::verify($secret, '000000', $now) || App\Core\Totp::code($secret, intdiv($now, 30)) === '000000', 'a wrong code must not verify');
+    ok(!Totp::verify($secret, '12345', $now), 'short codes are rejected');
+    ok(!Totp::verify($secret, '', $now), 'empty codes are rejected');
+    $formatted = implode(' ', str_split(Totp::code($secret, intdiv($now, 30)), 3));
+    ok(Totp::verify($secret, $formatted, $now), 'codes typed with spaces are accepted');
+});
+
+test('Totp secrets round-trip through base32', static function (): void {
+    $raw = random_bytes(20);
+    same($raw, App\Core\Totp::base32Decode(Totp::base32Encode($raw)), 'base32 must be lossless');
+    same('', App\Core\Totp::base32Decode('!!!!'), 'invalid base32 decodes to nothing');
+    ok(preg_match('/^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/', App\Core\Totp::recoveryCodes(1)[0]) === 1, 'recovery codes look like XXXX-XXXX-XXXX-XXXX');
+});
+
+test('Recovery codes are hashed case- and separator-insensitively', static function (): void {
+    same(Totp::hashRecoveryCode('abcd-ef01-2345'), App\Core\Totp::hashRecoveryCode('ABCD EF01 2345'), 'the same code typed differently must hash alike');
+    ok(Totp::hashRecoveryCode('aaaa-bbbb') !== App\Core\Totp::hashRecoveryCode('aaaa-bbbc'), 'different codes must differ');
+    $codes = App\Core\Totp::recoveryCodes(8);
+    same(8, count($codes), 'eight recovery codes are generated');
+    same(count($codes), count(array_unique($codes)), 'recovery codes must be unique');
+});
 
 echo "Nexuzy Booking test suite\n";
 echo "=========================\n";
