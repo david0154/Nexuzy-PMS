@@ -327,7 +327,11 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
 
 <!-- -------------------------------------------------------------- email -->
 <div class="a-card" id="email">
-    <div class="a-card__head"><h2>Email (SMTP)</h2><span class="badge badge--outline">PHPMailer</span></div>
+    <?php $smtpHost = trim((string) $val('smtp_host')); $mailSummary = $mailSummary ?? []; $mailFailure = $mailFailure ?? null; ?>
+    <div class="a-card__head">
+        <h2>Email (SMTP)</h2>
+        <span class="badge badge--<?= $smtpHost !== '' ? 'success' : 'muted' ?>"><?= $smtpHost !== '' ? 'Configured' : 'Not configured' ?></span>
+    </div>
     <div class="a-card__body">
         <form method="post" action="<?= e(url('admin/settings/smtp')) ?>">
             <input type="hidden" name="_token" value="<?= e($csrf) ?>">
@@ -376,6 +380,27 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
             </div>
             <button class="btn btn--ghost" type="submit">Send test email</button>
         </form>
+        <form method="post" action="<?= e(url('admin/settings/smtp/check')) ?>" class="filters">
+            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+            <div class="field field--grow">
+                <span class="hint">Connects to the saved mail server and reports what the provider said. Nothing is sent.</span>
+            </div>
+            <button class="btn btn--ghost" type="submit">Check mail server</button>
+        </form>
+        <dl class="kv kv--tight" style="margin-top:1rem">
+            <div><dt>Sent (7 days)</dt><dd><?= (int) ($mailSummary['sent'] ?? 0) ?></dd></div>
+            <div><dt>Waiting in queue</dt><dd><?= (int) ($mailSummary['queued'] ?? 0) ?></dd></div>
+            <div><dt>Failed</dt><dd><?= (int) ($mailSummary['failed'] ?? 0) ?></dd></div>
+        </dl>
+        <?php if ($mailFailure): ?>
+            <div class="alert alert--warning" style="margin-top:.8rem">
+                <div>
+                    <p><strong>Last delivery failed</strong> — <?= e((string) $mailFailure['created_at']) ?> to <?= e((string) $mailFailure['to_email']) ?></p>
+                    <p class="hint"><?= e(mb_substr((string) $mailFailure['error'], 0, 300)) ?></p>
+                    <p class="hint">Queued mail is delivered by <span class="inline-code">cron/send-booking-emails.php</span>. If that cron is not scheduled, queued emails stay in the queue.</p>
+                </div>
+            </div>
+        <?php endif; ?>
     </div>
 </div>
 

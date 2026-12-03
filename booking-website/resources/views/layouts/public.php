@@ -137,8 +137,8 @@ $hotelJson = [
 <?php if (!empty($pmsStatus['connected']) && empty($pmsStatus['online'])): ?>
     <div class="notice-bar" role="status">
         <div class="container">
-            <strong>Live availability is paused.</strong>
-            The hotel system is offline, so new reservations need hotel confirmation before payment. Please contact us for immediate help.
+            <strong>You can still book right now.</strong>
+            The hotel system is reconnecting, so live availability is being refreshed. Send a reservation request — our team confirms it, and no online payment is taken until then.
         </div>
     </div>
 <?php endif; ?>

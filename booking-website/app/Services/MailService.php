@@ -191,8 +191,10 @@ final class MailService
             if ($secure !== 'none') {
                 $mailer->SMTPSecure = $secure === 'ssl' ? 'ssl' : 'tls';
             }
-            $mailer->SMTPAuth = true;
+            // A relay on the same server often accepts mail without a login;
+            // sending it empty credentials makes PHPMailer fail the handshake.
             $mailer->Username = (string) Settings::get('smtp_username', '');
+            $mailer->SMTPAuth = $mailer->Username !== '';
             $encrypted = (string) Settings::get('smtp_password', '');
             $mailer->Password = $encrypted !== '' ? (Crypto::decrypt($encrypted) ?? '') : '';
             $mailer->CharSet = 'UTF-8';
@@ -328,6 +330,96 @@ final class MailService
         return $attachments;
     }
 
+    /**
+     * Checks the saved SMTP settings without sending a message, so an
+     * administrator can tell a wrong host or password apart from a problem at
+     * the mail provider.
+     *
+     * @return array{ok: bool, error: string, hint?: string}
+     */
+    public static function testSaved(): array
+    {
+        $host = trim((string) Settings::get('smtp_host', ''));
+        if ($host === '') {
+            return ['ok' => false, 'error' => 'No mail server is saved yet.', 'hint' => 'Fill in the SMTP host, port and username, then save the email settings.'];
+        }
+        $port = (int) Settings::get('smtp_port', 587);
+
+        // Probe the socket first: PHPMailer reports every socket failure as one
+        // generic "could not connect", which tells an administrator nothing.
+        $errno = 0;
+        $errstr = '';
+        $probe = @fsockopen($host, $port, $errno, $errstr, 6);
+        if (!$probe) {
+            $reason = $errstr !== '' ? $errstr : 'connection failed';
+            $unknownHost = stripos($reason, 'getaddrinfo') !== false
+                || stripos($reason, 'name or service') !== false
+                || stripos($reason, 'php_network_getaddresses') !== false;
+            return [
+                'ok' => false,
+                'error' => 'Could not connect to ' . $host . ':' . $port . ' (' . $reason . ')',
+                'hint' => $unknownHost
+                    ? 'That host name could not be resolved. Check the spelling of the SMTP host.'
+                    : 'Nothing is listening on that host and port. Check the port (587 = STARTTLS, 465 = SSL); your host may also block outbound SMTP.',
+            ];
+        }
+        fclose($probe);
+
+        $encrypted = (string) Settings::get('smtp_password', '');
+        $result = self::testConnection([
+            'host' => $host,
+            'port' => $port,
+            'secure' => (string) Settings::get('smtp_secure', 'tls'),
+            'username' => (string) Settings::get('smtp_username', ''),
+            'password' => $encrypted !== '' ? (string) (Crypto::decrypt($encrypted) ?? '') : '',
+        ]);
+        if (!$result['ok']) {
+            $result['hint'] = self::smtpHint((string) $result['error']);
+        }
+        return $result;
+    }
+
+    /** Turns a provider error into something an administrator can act on. */
+    public static function smtpHint(string $error): string
+    {
+        $e = strtolower($error);
+        if (strpos($e, 'authenticate') !== false || strpos($e, '535') !== false || strpos($e, 'auth ') !== false) {
+            return 'The server rejected the username or password. Most providers need an app password, not your normal sign-in password.';
+        }
+        if (strpos($e, 'refused') !== false || strpos($e, '111') !== false) {
+            return 'Nothing is listening on that host and port. Check the host name, and try 587 (STARTTLS) or 465 (SSL).';
+        }
+        if (strpos($e, 'timed out') !== false || strpos($e, 'timeout') !== false) {
+            return 'The connection timed out. Your host may block outbound SMTP — ask them to allow it or to give you their mail relay.';
+        }
+        if (strpos($e, 'certificate') !== false || strpos($e, 'ssl') !== false || strpos($e, 'tls') !== false) {
+            return 'The secure handshake failed. Match the encryption to the port: 587 uses STARTTLS, 465 uses SSL.';
+        }
+        if (strpos($e, 'could not connect') !== false || strpos($e, 'connect() failed') !== false) {
+            return 'The mail server could not be reached. Check the host and port, and that your hosting allows outbound SMTP.';
+        }
+        if (strpos($e, 'getaddrinfo') !== false || strpos($e, 'unknown host') !== false || strpos($e, 'name or service') !== false) {
+            return 'That host name could not be resolved. Check the spelling of the SMTP host.';
+        }
+        return 'Check the host, port, encryption and credentials, then try again.';
+    }
+
+    /** @return array<string, mixed>|null */
+    public static function lastFailure(): ?array
+    {
+        return DB::fetch("SELECT to_email, subject, error, created_at FROM email_logs WHERE status = 'failed' ORDER BY id DESC LIMIT 1");
+    }
+
+    /** @return array{queued: int, failed: int, sent: int} */
+    public static function deliverySummary(): array
+    {
+        return [
+            'queued' => (int) DB::value("SELECT COUNT(*) FROM email_logs WHERE status = 'queued'"),
+            'failed' => (int) DB::value("SELECT COUNT(*) FROM email_logs WHERE status = 'failed'"),
+            'sent' => (int) DB::value("SELECT COUNT(*) FROM email_logs WHERE status = 'sent' AND sent_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)"),
+        ];
+    }
+
     public static function testConnection(array $config): array
     {
         $class = 'PHPMailer\\PHPMailer\\PHPMailer';
@@ -342,15 +434,22 @@ final class MailService
             if (($config['secure'] ?? 'tls') !== 'none') {
                 $mailer->SMTPSecure = ($config['secure'] ?? 'tls') === 'ssl' ? 'ssl' : 'tls';
             }
-            $mailer->SMTPAuth = true;
             $mailer->Username = (string) $config['username'];
+            $mailer->SMTPAuth = $mailer->Username !== '';
             $mailer->Password = (string) $config['password'];
             $mailer->Timeout = 15;
             $mailer->smtpConnect();
             $mailer->smtpClose();
             return ['ok' => true, 'error' => ''];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'error' => $e->getMessage()];
+            // PHPMailer hides the reason behind a generic connect error; its
+            // ErrorInfo holds the socket or authentication detail that makes
+            // the message actionable.
+            $detail = $e->getMessage();
+            if (isset($mailer) && !empty($mailer->ErrorInfo) && strpos($detail, (string) $mailer->ErrorInfo) === false) {
+                $detail .= ' — ' . $mailer->ErrorInfo;
+            }
+            return ['ok' => false, 'error' => $detail];
         }
     }
 }

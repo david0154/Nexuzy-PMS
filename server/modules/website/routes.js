@@ -27,6 +27,9 @@ router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), asy
       success: true,
       integration: { ...config, ...counts },
       permissions: sync.PERMISSIONS,
+      // Where these settings live on disk. If this path changes between
+      // restarts the app is pointing at a different database.
+      database: sync.databasePath(),
       logs
     });
   } catch (err) {

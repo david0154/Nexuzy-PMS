@@ -17,6 +17,18 @@ no Nexuzy account, API key, licence server, central database or subscription.
 The PMS opens the connection outbound over HTTPS. The website never needs an open
 API port and the PMS is never exposed to the internet.
 
+## When the PMS is offline
+
+Guests can still book. The website keeps the last availability snapshot it
+received, marks it as stale, and offers **Reserve now, pay at the hotel** instead
+of online payment. The request is stored immediately and queued in `sync_events`.
+
+When the PMS reconnects, its next poll collects the queue, validates
+availability and returns `booking.confirmed`, `booking.held` or
+`booking.rejected`; the next availability push replaces the stale snapshot. No
+online payment is taken while availability is unverified, so nothing has to be
+refunded if the room is gone.
+
 ## Connect
 
 1. In the website: **Admin → Settings → API & Integrations**.

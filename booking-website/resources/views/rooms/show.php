@@ -73,7 +73,7 @@ $bookUrl = url('book') . '?' . http_build_query([
                 <li><span>Tax</span><span><?= e((float) ($room['tax_rate'] ?? 0)) ?>% GST</span></li>
             </ul>
             <?php if (!$pmsOnline): ?>
-                <div class="alert alert--warning" style="margin-bottom:1rem">Live availability is paused while the hotel system is offline. Submit a request and we will confirm by phone or email.</div>
+                <div class="alert alert--warning" style="margin-bottom:1rem">Live availability is refreshing while the hotel system reconnects. Submit a request and we will confirm your room by phone or email — no online payment is taken.</div>
             <?php endif; ?>
             <a class="btn btn--primary btn--full btn--lg" href="<?= e($bookUrl) ?>">Continue to booking</a>
             <p class="muted" style="font-size:.78rem;margin:.8rem 0 0;text-align:center">No payment is taken until you choose to pay.</p>

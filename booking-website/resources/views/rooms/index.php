@@ -32,7 +32,7 @@
 
         <?php if (!$pmsOnline): ?>
             <div class="alert alert--warning" style="margin-bottom:1.8rem">
-                The hotel system is offline right now, so availability cannot be guaranteed live. You can still send a reservation request and our team will confirm it.
+                Availability is based on the hotel's last sync while the system reconnects. You can still book — send a reservation request and our team will confirm it; nothing is charged online.
             </div>
         <?php endif; ?>
 

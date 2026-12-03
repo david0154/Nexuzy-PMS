@@ -85,7 +85,7 @@ $methodCopy = [
         </div>
         <?php if (!$sellable): ?>
             <div class="alert alert--warning" style="margin-top:1rem">
-                Online payment is unavailable for these dates because live availability cannot be guaranteed. Choose <strong>Reserve now, pay at the hotel</strong> and our team will confirm your room.
+                Online payment is paused while the hotel system reconnects. Choose <strong>Reserve now, pay at the hotel</strong> — your request is sent to the hotel, no payment is taken, and we confirm your room as soon as the connection is back.
             </div>
         <?php endif; ?>
 

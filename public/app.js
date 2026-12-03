@@ -4243,6 +4243,14 @@ async function loadWebsiteIntegration() {
     const errorEl = document.getElementById('website-last-error');
     if (errorEl) errorEl.textContent = integration.last_error || '';
 
+    // Persistence proof: the row lives in this database file and was last
+    // written at saved_at. A changing path between restarts explains lost settings.
+    const dbEl = document.getElementById('website-db-path');
+    if (dbEl) {
+      const savedAt = integration.saved_at ? ' · last saved ' + integration.saved_at + ' UTC' : '';
+      dbEl.textContent = data.database ? 'Saved in ' + data.database + savedAt : savedAt.replace(/^ · /, '');
+    }
+
     const generateBtn = document.getElementById('website-generate-btn');
     if (generateBtn) generateBtn.textContent = connected ? '🔑 Regenerate secret' : '🔑 Generate integration secret';
     const revokeBtn = document.getElementById('website-revoke-btn');

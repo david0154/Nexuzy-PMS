@@ -34,6 +34,8 @@ final class SettingController extends Controller
             'apiBaseUrl' => App::baseUrl(),
             'detectedBaseUrl' => App::detectedBaseUrl(),
             'policyPages' => self::policyPages(),
+            'mailSummary' => MailService::deliverySummary(),
+            'mailFailure' => MailService::lastFailure(),
             'active' => 'settings',
         ]);
     }
@@ -228,6 +230,25 @@ final class SettingController extends Controller
         }
         $result = MailService::sendNow('test_email', $to, [], true);
         Session::flash($result['ok'] ? 'success' : 'error', $result['ok'] ? 'Test email sent to ' . $to . '.' : 'Test failed: ' . $result['error']);
+        return Response::redirect('/admin/settings');
+    }
+
+    /**
+     * Verifies the saved SMTP settings without sending a message.
+     */
+    public function testSmtp(Request $request): Response
+    {
+        $result = MailService::testSaved();
+        Logger::activity('settings.smtp.check', 'settings', null, ['ok' => $result['ok']]);
+        if ($result['ok']) {
+            Session::flash('success', 'Mail server reachable — the SMTP settings were accepted. Use “Send test email” to confirm delivery.');
+        } else {
+            $message = 'SMTP check failed: ' . $result['error'];
+            if (!empty($result['hint'])) {
+                $message .= ' — ' . $result['hint'];
+            }
+            Session::flash('error', $message);
+        }
         return Response::redirect('/admin/settings');
     }
 

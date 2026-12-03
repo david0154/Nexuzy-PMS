@@ -64,6 +64,12 @@ final class PmsService
         return $row ?: null;
     }
 
+    /** Drops the in-process connection cache (after a write, or in tests). */
+    public static function resetCache(): void
+    {
+        self::$connectionCache = [];
+    }
+
     /**
      * Resolves the connection that owns a room category. Falls back to the
      * primary connection when a room has not been linked explicitly.

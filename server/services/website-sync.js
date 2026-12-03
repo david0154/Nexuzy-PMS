@@ -147,7 +147,11 @@ async function publicConfig(propertyId) {
     payment_enabled: Boolean(row.payment_enabled),
     last_success_at: row.last_success_at || null,
     last_error: row.last_error || null,
-    last_error_at: row.last_error_at || null
+    last_error_at: row.last_error_at || null,
+    // Shown in the panel so staff can see the settings really are saved, and
+    // compare the database path across restarts when they appear to vanish.
+    saved_at: row.updated_at || null,
+    created_at: row.created_at || null
   };
 }
 
@@ -1073,6 +1077,10 @@ async function syncNow(propertyId, scope = 'all') {
   return { ok: Object.values(results).every((r) => r.ok), results };
 }
 
+function databasePath() {
+  return process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'nexuzy.db');
+}
+
 async function counts(propertyId) {
   const row = await getConfig(propertyId);
   const connected = Boolean(row && row.key_id && row.secret_enc && row.is_enabled);
@@ -1093,6 +1101,7 @@ async function counts(propertyId) {
 
 module.exports = {
   PERMISSIONS,
+  databasePath,
   getConfig,
   ensureConfig,
   saveConfig,
