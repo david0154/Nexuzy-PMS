@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Core\Crypto;
 use App\Core\Logger;
 use App\Core\Settings;
+use App\Support\GatewayException;
 
 /**
  * Razorpay integration using the REST API directly over cURL, so the release
@@ -28,7 +29,11 @@ final class RazorpayService
 
     public static function keyId(): string
     {
-        return (string) Settings::get('razorpay_key_id', '');
+        // A key pasted with a trailing space is refused by checkout.js as an
+        // invalid key, so stored values are trimmed before they are used.
+        $key = trim((string) Settings::get('razorpay_key_id', ''));
+        // A key pasted with quotes around it is equally invalid to Razorpay.
+        return trim($key, " \t\n\r\0\x0B\"'");
     }
 
     public static function keySecret(): string
@@ -38,7 +43,7 @@ final class RazorpayService
             return '';
         }
         $decoded = Crypto::decrypt($encrypted);
-        return $decoded ?? '';
+        return $decoded === null ? '' : trim($decoded);
     }
 
     public static function keySecretIsStored(): bool
@@ -59,17 +64,61 @@ final class RazorpayService
             'name' => \App\Core\App::hotel()['name'] ?? 'Hotel',
             'currency' => (string) Settings::get('currency_code', 'INR'),
             'theme' => '#0f766e',
+            // Shown on the payment page, and so staff can see at a glance
+            // whether a test key is in use.
+            'test_mode' => self::testMode(),
+            'key_mode' => self::keyMode(),
         ];
+    }
+
+    /**
+     * The mode a Razorpay key belongs to, read from its prefix. The key itself
+     * decides whether money moves; the "mode" setting only labels the site.
+     */
+    public static function keyMode(): string
+    {
+        $key = strtolower(trim(self::keyId()));
+        if (str_starts_with($key, 'rzp_test_')) {
+            return 'test';
+        }
+        if (str_starts_with($key, 'rzp_live_')) {
+            return 'live';
+        }
+        return 'unknown';
+    }
+
+    /**
+     * Configuration mistakes that would make checkout fail or silently take
+     * real money. Empty when the keys and the selected mode agree.
+     *
+     * @return array<int, string>
+     */
+    public static function configProblems(): array
+    {
+        if (trim(self::keyId()) === '') {
+            return [];
+        }
+        $keyMode = self::keyMode();
+        if ($keyMode === 'unknown') {
+            return ['The Razorpay Key ID does not look like an API key (it should start with rzp_test_ or rzp_live_). Copy it again from Razorpay → Account & Settings → API Keys.'];
+        }
+        $selected = self::testMode() ? 'test' : 'live';
+        if ($keyMode === $selected) {
+            return [];
+        }
+        return [$keyMode === 'live'
+            ? 'Live keys are saved while the site is set to Test mode: guests would be charged real money. Switch the mode to Live, or paste your test keys.'
+            : 'Test keys are saved while the site is set to Live mode: real payments will be refused by Razorpay. Switch the mode to Test, or paste your live keys.'];
     }
 
     public static function createOrder(float $amount, string $receipt, array $notes = []): array
     {
         if (!self::enabled()) {
-            throw new \RuntimeException('Online payment is not configured for this hotel.');
+            throw new GatewayException('Online payment is not configured for this hotel.');
         }
         $paise = (int) round($amount * 100);
         if ($paise < 100) {
-            throw new \RuntimeException('The payable amount is too small for an online payment.');
+            throw new GatewayException('The payable amount is too small for an online payment.');
         }
         $payload = [
             'amount' => $paise,
@@ -149,17 +198,23 @@ final class RazorpayService
 
         if ($response === false) {
             Logger::error('Razorpay request failed', ['path' => $path, 'error' => $error]);
-            throw new \RuntimeException('Could not reach Razorpay. Please try again.');
+            throw new GatewayException('Could not reach Razorpay. Please try again.');
         }
 
         $decoded = json_decode((string) $response, true);
         if (!is_array($decoded)) {
-            throw new \RuntimeException('Unexpected response from Razorpay.');
+            throw new GatewayException('Unexpected response from Razorpay.');
         }
         if ($status >= 400) {
-            $message = $decoded['error']['description'] ?? 'Razorpay rejected the request.';
+            $message = (string) ($decoded['error']['description'] ?? 'Razorpay rejected the request.');
             Logger::error('Razorpay API error', ['path' => $path, 'status' => $status, 'message' => $message]);
-            throw new \RuntimeException((string) $message);
+            // 401 means the key ID and the key secret do not belong together
+            // (or belong to different modes). Say so, because "Authentication
+            // failed" on its own sends people looking in the wrong place.
+            if ($status === 401) {
+                $message = 'Razorpay rejected these API keys (authentication failed). Check that the Key ID and Key secret are from the same account and the same mode (' . self::keyMode() . ').';
+            }
+            throw new GatewayException($message);
         }
         return $decoded;
     }

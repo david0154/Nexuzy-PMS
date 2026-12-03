@@ -285,6 +285,12 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
             <div class="alert alert--info">
                 <p>Use the hotel's own Razorpay account. Keys are stored encrypted; the key secret is never shown again or sent to the browser.</p>
             </div>
+            <?php foreach (\App\Services\RazorpayService::configProblems() as $problem): ?>
+                <div class="alert alert--warning" style="margin-top:.8rem">
+                    <strong>Razorpay keys and mode do not match.</strong>
+                    <p><?= e($problem) ?></p>
+                </div>
+            <?php endforeach; ?>
             <div class="form-grid">
                 <div class="field">
                     <label for="currency_code">Currency code</label>

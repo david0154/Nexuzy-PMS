@@ -49,7 +49,7 @@ $reference = $booking['request_reference'];
             </button>
             <div class="alert alert--info" data-pay-status hidden style="margin-top:1rem"></div>
             <p class="muted" style="font-size:.8rem;margin-top:1rem">
-                Payments are processed by Razorpay<?= $razorpay['test_mode'] ?? false ? ' in test mode' : '' ?>.
+                Payments are processed by Razorpay<?= !empty($razorpay['test_mode']) && ($razorpay['key_mode'] ?? 'test') === 'test' ? ' in test mode' : '' ?>.
                 UPI, cards, net banking and wallets are supported. Card details never reach our servers.
             </p>
         <?php endif; ?>

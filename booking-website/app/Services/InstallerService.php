@@ -351,11 +351,15 @@ final class InstallerService
             DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['google_login_enabled', json_encode(true)]);
         }
 
-        if ((string) ($data['razorpay_key_id'] ?? '') !== '' && (string) ($data['razorpay_key_secret'] ?? '') !== '') {
-            DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['razorpay_key_id', json_encode($data['razorpay_key_id'])]);
-            DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['razorpay_key_secret', json_encode(Crypto::encrypt((string) $data['razorpay_key_secret']))]);
+        // A pasted key often arrives with a trailing space or newline, and
+        // Razorpay's checkout then refuses it as an invalid key.
+        $razorpayKeyId = trim((string) ($data['razorpay_key_id'] ?? ''));
+        $razorpayKeySecret = trim((string) ($data['razorpay_key_secret'] ?? ''));
+        if ($razorpayKeyId !== '' && $razorpayKeySecret !== '') {
+            DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['razorpay_key_id', json_encode($razorpayKeyId)]);
+            DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['razorpay_key_secret', json_encode(Crypto::encrypt($razorpayKeySecret))]);
             if (!empty($data['razorpay_webhook_secret'])) {
-                DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['razorpay_webhook_secret', json_encode(Crypto::encrypt((string) $data['razorpay_webhook_secret']))]);
+                DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['razorpay_webhook_secret', json_encode(Crypto::encrypt(trim((string) $data['razorpay_webhook_secret'])))]);
             }
             DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['razorpay_enabled', json_encode(true)]);
             DB::run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', ['razorpay_mode', json_encode($data['razorpay_mode'] ?? 'test')]);

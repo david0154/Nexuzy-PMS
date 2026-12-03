@@ -11,6 +11,7 @@ use App\Core\Session;
 use App\Services\PaymentService;
 use App\Services\RazorpayService;
 use App\Support\BookingStatus;
+use App\Support\GatewayException;
 use App\Support\ValidationException;
 
 final class PaymentController extends Controller
@@ -62,6 +63,11 @@ final class PaymentController extends Controller
             return $this->json(['success' => true, 'checkout' => $payload]);
         } catch (ValidationException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 422);
+        } catch (GatewayException $e) {
+            // Razorpay's own reason (bad keys, rejected amount, unreachable)
+            // is what tells the guest and the hotel what to fix.
+            Logger::error('Unable to create Razorpay order: ' . $e->getMessage());
+            return $this->json(['success' => false, 'error' => $e->getMessage()], 502);
         } catch (\Throwable $e) {
             Logger::error('Unable to create Razorpay order: ' . $e->getMessage());
             return $this->json(['success' => false, 'error' => 'The payment could not be started. Please try again.'], 502);

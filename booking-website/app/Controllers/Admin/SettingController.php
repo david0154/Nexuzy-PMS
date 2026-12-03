@@ -17,6 +17,7 @@ use App\Core\Settings;
 use App\Services\GoogleService;
 use App\Services\MailService;
 use App\Services\PmsService;
+use App\Services\RazorpayService;
 use App\Services\UploadService;
 
 final class SettingController extends Controller
@@ -190,6 +191,9 @@ final class SettingController extends Controller
         }
         Logger::activity('settings.payments', 'settings');
         Session::flash('success', 'Payment settings saved.');
+        foreach (RazorpayService::configProblems() as $problem) {
+            Session::flash('error', $problem);
+        }
         return Response::redirect('/admin/settings');
     }
 

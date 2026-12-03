@@ -364,6 +364,13 @@ test('Recovery codes are hashed case- and separator-insensitively', static funct
     same(count($codes), count(array_unique($codes)), 'recovery codes must be unique');
 });
 
+test('Razorpay receives the contact as digits only', static function (): void {
+    same('+919876543210', App\Services\PaymentService::razorpayContact('+91 98765 43210'), 'spaces and the country code must be normalised');
+    same('9876543210', App\Services\PaymentService::razorpayContact('98765-43210'), 'dashes must be stripped');
+    same('9876543210', App\Services\PaymentService::razorpayContact('(0) 98765 43210'), 'brackets and the trunk zero are stripped');
+    same('', App\Services\PaymentService::razorpayContact('12345'), 'a number too short to be real is left out instead of sent');
+});
+
 echo "Nexuzy Booking test suite\n";
 echo "=========================\n";
 

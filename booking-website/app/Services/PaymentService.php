@@ -94,16 +94,54 @@ final class PaymentService
             'currency' => $payment['currency'],
             'name' => \App\Core\App::hotel()['name'] ?? 'Hotel',
             'description' => 'Booking ' . ($booking['booking_number'] ?: $booking['request_reference']),
-            'prefill' => [
-                'name' => $booking['guest_name'],
-                'email' => $booking['guest_email'],
-                'contact' => $booking['guest_phone'],
-            ],
+            'prefill' => self::prefill($booking),
             'notes' => [
                 'booking_reference' => $booking['booking_number'] ?: $booking['request_reference'],
             ],
             'payment_id' => (int) $payment['id'],
         ];
+    }
+
+    /**
+     * Razorpay's checkout validates the prefilled fields itself and refuses to
+     * open with "Invalid contact" when the number is written the way guests
+     * type it ("+91 98765 43210", "(0) 98765-43210"). Send digits only and
+     * leave the field out when it is too short to be a real number, so the
+     * guest can type it in the Razorpay window instead.
+     */
+    public static function razorpayContact(string $phone): string
+    {
+        $digits = (string) preg_replace('/\D+/', '', $phone);
+        $international = str_starts_with(trim($phone), '+');
+        if (!$international) {
+            // National trunk prefix and the 00 dialling prefix are not part of
+            // the number Razorpay wants.
+            $digits = ltrim($digits, '0');
+        }
+        if (strlen($digits) < 10) {
+            return '';
+        }
+        if (strlen($digits) > 15) {
+            $digits = substr($digits, -15);
+        }
+        return ($international ? '+' : '') . $digits;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function prefill(array $booking): array
+    {
+        $prefill = ['name' => (string) $booking['guest_name']];
+        $email = strtolower(trim((string) $booking['guest_email']));
+        if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $prefill['email'] = $email;
+        }
+        $contact = self::razorpayContact((string) $booking['guest_phone']);
+        if ($contact !== '') {
+            $prefill['contact'] = $contact;
+        }
+        return $prefill;
     }
 
     /**
