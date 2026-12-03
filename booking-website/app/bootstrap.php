@@ -16,6 +16,8 @@ define('NXB_ROOT', dirname(__DIR__));
 define('NXB_APP', NXB_ROOT . '/app');
 define('NXB_STORAGE', NXB_ROOT . '/storage');
 define('NXB_PUBLIC', NXB_ROOT . '/public');
+// Templates live beside app/ at the project root — never inside public/ or app/.
+define('NXB_VIEWS', NXB_ROOT . '/resources/views');
 
 // The website can be installed with public_html as the document root. Private
 // files must never be served directly in that layout.

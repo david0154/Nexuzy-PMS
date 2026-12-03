@@ -109,7 +109,43 @@ the application backups, because it does not understand booking consistency.
 | Symptom | Cause |
 | --- | --- |
 | 403 on the whole site | Root `.htaccess` rewrite not permitted, or document root still points at `public_html` without the forwarder. |
+| `View not found: home/index`, `admin/login`, `errors/404` | The `resources/` folder is not on the server at the project root, or the archive was extracted flat. See *"View not found" after upload* below. |
 | Uploads fail | `upload_max_filesize` too small, or `public/uploads` not writable. |
 | Cron emails "Forbidden" | Wrong or missing `?token=`, or you used the web URL without the token. |
 | CSS/JS missing | `ASSET` URL blocked by a security plugin; whitelist `assets/`. |
 | Slow admin pages | Enable OPcache and set `innodb_buffer_pool_size` with your host. |
+
+### "View not found" after upload
+
+The templates live in `resources/views/` at the **project root**, beside `app/`, `config/` and `public/` — never
+inside `public/`. When the application reports `View not found: home/index`, `admin/login` or `errors/404`, the
+folder is missing on the server, not broken in the code.
+
+The usual cause is a badly built ZIP. Archives produced by Windows PowerShell's `Compress-Archive` store entry
+names with backslash separators, which cPanel's File Manager extractor (and Linux `unzip`) treat as part of the
+**filename** instead of a folder separator. The result is one flat directory: `app/`, `config/` and `resources/`
+are never created.
+
+Check the deployment:
+
+1. Confirm this directory exists on the server: `<project-root>/resources/views/home/index.php`.
+2. Run the bundled diagnostic (cPanel → Terminal, from the project root; it is CLI-only and cannot be reached
+   from the browser):
+
+   ```bash
+   php tools/deployment-check.php
+   ```
+
+3. If templates are missing, upload the complete `resources/` directory to the project root — not just
+   `admin/login.php`. `home/index.php`, `errors/404.php`, `errors/500.php` and `layouts/public.php` are all
+   required.
+4. Verify permissions: directories `755`, PHP files `644`, and make sure the PHP user can read them.
+   Never use `777` as a permanent setting.
+
+Release archives are now built and verified by `tools/build-release.ps1`, which writes forward-slash entry names,
+rejects any backslash entry, and extracts each archive to prove the folders really exist. To validate a package
+before uploading it:
+
+```bash
+php tools/validate-deployment.php "" releases/Nexuzy-Booking-v1.0.0-cpanel.zip
+```

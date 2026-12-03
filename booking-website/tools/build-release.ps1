@@ -6,8 +6,26 @@
 #   SHA256SUMS.txt                     checksums for both archives
 #
 # Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-release.ps1
+#
+# IMPORTANT — ZIP entry separators
+# --------------------------------
+# ZIP archives must use FORWARD SLASHES in entry names (PKWARE APPNOTE 4.4.17.1).
+# Windows PowerShell's Compress-Archive writes backslashes, which Linux unzip
+# and cPanel's File Manager extractor treat as part of the *filename* instead of
+# a directory separator. The result is a flat archive with no app/, resources/
+# or config/ directories, and the site then fails at runtime with
+# "View not found" because resources/views/ was never created.
+#
+# This script therefore builds both archives entry by entry with
+# System.IO.Compression and verifies, after writing, that:
+#   * no entry name contains a backslash,
+#   * every required deployment path is present,
+#   * the archive really extracts to nested directories.
 
 $ErrorActionPreference = 'Stop'
+
+Add-Type -AssemblyName System.IO.Compression | Out-Null
+Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
 
 $version = '1.0.0'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -16,6 +34,32 @@ $source = $projectRoot
 # never mixed with Nexuzy PMS artefacts.
 $output = Join-Path $projectRoot 'releases'
 $staging = Join-Path $env:TEMP ("nxb-release-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+
+# Paths (relative to the archive's top-level folder) that must always ship.
+$requiredViews = @(
+    'resources/views/home/index.php',
+    'resources/views/admin/login.php',
+    'resources/views/errors/404.php',
+    'resources/views/errors/500.php',
+    'resources/views/errors/maintenance.php',
+    'resources/views/layouts/public.php',
+    'resources/views/layouts/admin.php',
+    'resources/views/layouts/blank.php'
+)
+
+$requiredFiles = @(
+    'app/bootstrap.php',
+    'app/Core/View.php',
+    'app/Core/Config.php',
+    'app/Services/MigrationRunner.php',
+    'config/config.sample.php',
+    'database/migrations/0001_initial.sql',
+    'installer/index.php',
+    'public/index.php',
+    'public/install/index.php',
+    'routes/web.php',
+    'routes/admin.php'
+) + $requiredViews
 
 Write-Host "Packaging Nexuzy Booking $version" -ForegroundColor Cyan
 Write-Host "  source : $source"
@@ -52,53 +96,108 @@ function Copy-Project([string]$destination) {
     Get-ChildItem $publicUploads -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -ne '.htaccess' } | Remove-Item -Recurse -Force
 
-    # Keep the installer out of the cPanel package? No — it is required for a
-    # first install. It self-locks and the documentation says to delete it.
+    # The installer ships on purpose: it is required for a first install. It
+    # self-locks once storage/installed.lock exists.
 
     # Top-level documentation required by the release notes.
     Copy-Item (Join-Path $destination 'docs\INSTALLATION.md') (Join-Path $destination 'INSTALLATION.md') -Force
     Copy-Item (Join-Path $destination 'docs\API_DOCUMENTATION.md') (Join-Path $destination 'API_DOCUMENTATION.md') -Force
 
-    if (-not (Test-Path (Join-Path $destination 'config\config.sample.php'))) {
-        throw 'config/config.sample.php is missing from the package.'
-    }
-    if (-not (Test-Path (Join-Path $destination 'database\migrations\0001_initial.sql'))) {
-        throw 'database/migrations/0001_initial.sql is missing from the package.'
-    }
-    if (-not (Test-Path (Join-Path $destination 'app\Services\MigrationRunner.php'))) {
-        throw 'MigrationRunner is missing from the package.'
-    }
-
-    # Every controller-referenced view must ship with exact casing.
-    $requiredViews = @(
-        'resources\views\home\index.php',
-        'resources\views\admin\login.php',
-        'resources\views\errors\404.php',
-        'resources\views\errors\500.php',
-        'resources\views\errors\maintenance.php',
-        'resources\views\layouts\public.php',
-        'resources\views\layouts\admin.php',
-        'resources\views\layouts\blank.php'
-    )
-    foreach ($view in $requiredViews) {
-        if (-not (Test-Path (Join-Path $destination $view))) {
-            throw ("Required view is missing from the package: " + $view)
+    # Every required path must exist before the archive is written.
+    foreach ($file in $requiredFiles) {
+        $path = Join-Path $destination ($file -replace '/', '\')
+        if (-not (Test-Path $path)) {
+            throw ("Required file is missing from the package: " + $file)
         }
     }
-
-    # Installer entry points must both ship.
-    foreach ($installerFile in @('installer\index.php', 'public\install\index.php')) {
-        if (-not (Test-Path (Join-Path $destination $installerFile))) {
-            throw ("Installer file is missing from the package: " + $installerFile)
+    foreach ($dir in @('app', 'config', 'database', 'installer', 'public', 'resources', 'resources\views', 'routes', 'storage', 'vendor', 'cron')) {
+        if (-not (Test-Path (Join-Path $destination $dir))) {
+            throw ("Required directory is missing from the package: " + $dir)
         }
     }
     if (Test-Path (Join-Path $destination 'config\config.php')) {
         throw 'A live config/config.php must never be shipped.'
     }
+    if (Test-Path (Join-Path $destination 'storage\installed.lock')) {
+        throw 'An installation lock must never be shipped.'
+    }
+}
+
+# Build a ZIP with forward-slash entry names and no directory entries (the
+# extractor creates parent directories from the file paths). Every entry is
+# prefixed with the archive's single top-level folder.
+function New-LinuxSafeZip([string]$sourceDir, [string]$zipPath, [string]$entryPrefix) {
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+    # Get-Item gives the long path; Resolve-Path can return an 8.3 short name
+    # (MANOJK~1) that does not match Get-ChildItem's FullName, which breaks any
+    # length-based relative path calculation.
+    $base = [System.IO.Path]::GetFullPath((Get-Item -LiteralPath $sourceDir).FullName).TrimEnd('\', '/')
+    $baseWithSep = $base + [System.IO.Path]::DirectorySeparatorChar
+    $archive = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
+    try {
+        $files = Get-ChildItem -LiteralPath $base -Recurse -File -Force
+        foreach ($file in $files) {
+            $full = [System.IO.Path]::GetFullPath($file.FullName)
+            if (-not $full.StartsWith($baseWithSep, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "File is outside the staging folder: $full"
+            }
+            $relative = $full.Substring($baseWithSep.Length)
+            $entryName = $relative -replace '\\', '/'
+            if ($entryPrefix) { $entryName = "$entryPrefix/$entryName" }
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive, $file.FullName, $entryName,
+                [System.IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $archive.Dispose()
+    }
+}
+
+# Verify the written archive: separators, required entries, real extraction.
+function Assert-LinuxSafeZip([string]$zipPath, [string]$topFolder) {
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $names = @($archive.Entries | ForEach-Object { $_.FullName })
+
+        $backslashed = @($names | Where-Object { $_.Contains('\') })
+        if ($backslashed.Count -gt 0) {
+            throw ("ZIP contains " + $backslashed.Count + " entry names with backslash separators; Linux will not create directories. First: " + $backslashed[0])
+        }
+        if ($names.Count -eq 0) { throw "ZIP is empty: $zipPath" }
+
+        foreach ($file in $requiredFiles) {
+            $expected = "$topFolder/$file"
+            if ($names -notcontains $expected) {
+                throw ("ZIP is missing required entry: " + $expected)
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+
+    # A real extraction must produce nested directories, not flat files.
+    $probe = Join-Path $env:TEMP ("nxb-verify-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    try {
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $probe)
+        $probeRoot = Join-Path $probe $topFolder
+        foreach ($file in $requiredFiles) {
+            $path = Join-Path $probeRoot ($file -replace '/', '\')
+            if (-not (Test-Path $path -PathType Leaf)) {
+                throw ("Extracted archive cannot resolve: " + $file)
+            }
+        }
+        $flatJunk = Get-ChildItem $probe -File -Force
+        if ($flatJunk.Count -gt 0) {
+            throw ("Archive extracts files into the root instead of a folder: " + $flatJunk[0].Name)
+        }
+    } finally {
+        if (Test-Path $probe) { Remove-Item $probe -Recurse -Force }
+    }
 }
 
 $cpanelStage = Join-Path $staging 'Nexuzy-Booking'
-$sourceStage = Join-Path $staging "Nexuzy-Booking-$version-source"
+$sourceStageName = "Nexuzy-Booking-$version-source"
+$sourceStage = Join-Path $staging $sourceStageName
 
 Write-Host 'Collecting files...' -ForegroundColor Cyan
 Copy-Project $cpanelStage
@@ -109,9 +208,13 @@ $cpanelZip = Join-Path $output "Nexuzy-Booking-v$version-cpanel.zip"
 $sourceZip = Join-Path $output "Nexuzy-Booking-v$version-source.zip"
 Remove-Item $cpanelZip, $sourceZip -Force -ErrorAction SilentlyContinue
 
-Write-Host 'Compressing...' -ForegroundColor Cyan
-Compress-Archive -Path $cpanelStage -DestinationPath $cpanelZip -CompressionLevel Optimal
-Compress-Archive -Path $sourceStage -DestinationPath $sourceZip -CompressionLevel Optimal
+Write-Host 'Compressing (forward-slash entries)...' -ForegroundColor Cyan
+New-LinuxSafeZip $cpanelStage $cpanelZip 'Nexuzy-Booking'
+New-LinuxSafeZip $sourceStage $sourceZip $sourceStageName
+
+Write-Host 'Verifying archives extract to real directories...' -ForegroundColor Cyan
+Assert-LinuxSafeZip $cpanelZip 'Nexuzy-Booking'
+Assert-LinuxSafeZip $sourceZip $sourceStageName
 
 function Get-Sha256([string]$path) {
     (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLower()
