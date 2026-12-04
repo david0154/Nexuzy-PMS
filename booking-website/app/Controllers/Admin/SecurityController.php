@@ -49,7 +49,7 @@ final class SecurityController extends Controller
             'enabledAt' => $user['two_factor_enabled_at'] ?? null,
             'pendingSecret' => $pending,
             'otpauthUri' => $pending !== ''
-                ? Totp::provisioningUri('Nexuzy Booking', (string) $user['email'], $pending)
+                ? Totp::provisioningUri('Nexuzy', (string) $user['email'], $pending)
                 : '',
             'groupedSecret' => $pending !== '' ? Totp::groupSecret($pending) : '',
             'recoveryCodes' => $codes,

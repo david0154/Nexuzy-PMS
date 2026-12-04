@@ -238,8 +238,8 @@ final class UpdateService
         // A verifiable package is required to install. Without a checksum asset
         // the UI must say so instead of offering an install.
         $installableAsset = is_array($release) ? self::pickAsset($release, $latestVersion) : null;
-        $checksumAsset = is_array($release) ? self::pickChecksumAsset($release) : null;
-        $verifiable = $installableAsset !== null && $checksumAsset !== null;
+        $verifiable = $installableAsset !== null
+            && self::publishedChecksum($release, $installableAsset) !== null;
 
         $writes = [
             'update_latest_commit' => $latestCommit,
@@ -369,9 +369,9 @@ final class UpdateService
             if ($asset === null) {
                 return ['ok' => false, 'message' => 'This release does not publish a cPanel package asset.'];
             }
-            $checksumAsset = self::pickChecksumAsset($release);
-            if ($checksumAsset === null) {
-                return ['ok' => false, 'message' => 'This release has no SHA256SUMS asset, so the package cannot be verified. Installation is blocked.'];
+            $expected = self::publishedChecksum($release, $asset);
+            if ($expected === null) {
+                return ['ok' => false, 'message' => 'This release has no published SHA-256 checksum for the cPanel package. Installation is blocked.'];
             }
 
             $id = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
@@ -387,18 +387,6 @@ final class UpdateService
                 return ['ok' => false, 'message' => (string) ($download['error'] ?? 'The package could not be downloaded.')];
             }
 
-            $sumsPath = $jobDir . '/SHA256SUMS.txt';
-            $sums = $client->download((string) ($checksumAsset['browser_download_url'] ?? ''), $sumsPath, 262144);
-            if (!$sums['ok']) {
-                self::removeDirectory($jobDir);
-                return ['ok' => false, 'message' => 'The checksum file could not be downloaded, so the package cannot be verified.'];
-            }
-
-            $expected = self::checksumFor((string) file_get_contents($sumsPath), (string) ($asset['name'] ?? ''));
-            if ($expected === null) {
-                self::removeDirectory($jobDir);
-                return ['ok' => false, 'message' => 'The checksum file does not list this package. Installation is blocked.'];
-            }
             $actual = (string) hash_file('sha256', $packagePath);
             if (!hash_equals($expected, $actual)) {
                 self::removeDirectory($jobDir);
@@ -899,6 +887,14 @@ final class UpdateService
             if (!is_array($asset) || !isset($asset['name'], $asset['browser_download_url'])) {
                 continue;
             }
+            if ((string) $asset['name'] === 'SHA256SUMS.txt') {
+                return $asset;
+            }
+        }
+        foreach ($assets as $asset) {
+            if (!is_array($asset) || !isset($asset['name'], $asset['browser_download_url'])) {
+                continue;
+            }
             $name = (string) $asset['name'];
             if (preg_match('/^sha256sums(\.txt)?$/i', $name) === 1) {
                 return $asset;
@@ -913,6 +909,33 @@ final class UpdateService
             }
         }
         return null;
+    }
+
+    /** Prefer GitHub's server-published asset digest; support the release sums file for older releases. */
+    private static function publishedChecksum(?array $release, ?array $asset): ?string
+    {
+        if ($release === null || $asset === null) {
+            return null;
+        }
+        $digest = strtolower((string) ($asset['digest'] ?? ''));
+        if (preg_match('/^sha256:([0-9a-f]{64})$/', $digest, $match) === 1) {
+            return $match[1];
+        }
+
+        $checksumAsset = self::pickChecksumAsset($release);
+        if ($checksumAsset === null) {
+            return null;
+        }
+        $path = self::dir() . '/release-checksums-' . hash('sha256', (string) ($checksumAsset['browser_download_url'] ?? '')) . '.txt';
+        $client = new GitHubClient();
+        $download = $client->download((string) ($checksumAsset['browser_download_url'] ?? ''), $path, 262144);
+        if (!$download['ok']) {
+            @unlink($path);
+            return null;
+        }
+        $sums = (string) @file_get_contents($path);
+        @unlink($path);
+        return self::checksumFor($sums, (string) ($asset['name'] ?? ''));
     }
 
     /**

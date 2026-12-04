@@ -109,9 +109,11 @@ async function getBookingContext(conn, reservationId) {
   if (!reservation) return null;
 
   const payments = await conn.all(
-    `SELECT p.* FROM payments p
-     WHERE p.reservation_id = ? AND COALESCE(p.status, 'posted') = 'posted'
-     ORDER BY p.created_at ASC`,
+         `SELECT p.*,
+             (SELECT bd.id FROM booking_documents bd WHERE bd.document_number = p.receipt_number AND bd.reservation_id = p.reservation_id LIMIT 1) AS receipt_document_id
+      FROM payments p
+      WHERE p.reservation_id = ? AND COALESCE(p.status, 'posted') = 'posted'
+      ORDER BY p.created_at ASC`,
     [reservationId]
   );
   const refunds = await conn.all(

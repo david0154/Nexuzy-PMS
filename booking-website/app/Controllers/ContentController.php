@@ -167,7 +167,15 @@ final class ContentController extends Controller
             ['loc' => url('faq'), 'priority' => '0.5'],
             ['loc' => url('contact'), 'priority' => '0.6'],
         ];
-        foreach (DB::fetchAll('SELECT slug FROM room_types WHERE is_active = 1') as $room) {
+        $roomTypes = DB::fetchAll(
+            'SELECT rt.slug FROM room_types rt
+             WHERE rt.is_active = 1
+               AND (rt.pms_room_type_id IS NULL OR rt.id = (
+                   SELECT MIN(duplicate.id) FROM room_types duplicate
+                   WHERE duplicate.is_active = 1 AND duplicate.pms_room_type_id = rt.pms_room_type_id
+               ))'
+        );
+        foreach ($roomTypes as $room) {
             $urls[] = ['loc' => url('rooms/' . $room['slug']), 'priority' => '0.8'];
         }
         foreach (DB::fetchAll('SELECT slug FROM pages WHERE is_published = 1') as $page) {

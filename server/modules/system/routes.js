@@ -502,24 +502,15 @@ router.post('/update/download', authenticateToken, requireRoles('admin'), async 
       return res.status(413).json({ success: false, error: 'The published installer is larger than the safe download limit.' });
     }
 
-    let checksumVerified = false;
-    const checksumAsset = (release.assets || []).find(item => item.name === `${asset.name}.sha256`);
-    if (checksumAsset && allowedReleaseUrl(checksumAsset.browser_download_url)) {
-      try {
-        const checksumResponse = await fetch(checksumAsset.browser_download_url, { headers: githubHeaders() });
-        if (checksumResponse.ok) {
-          const checksumText = await checksumResponse.text();
-          const expected = String(checksumText).trim().split(/\s+/)[0].toLowerCase();
-          const actual = crypto.createHash('sha256').update(buffer).digest('hex');
-          if (expected && expected !== actual) {
-            return res.status(400).json({ success: false, error: 'The downloaded update failed its SHA-256 verification.' });
-          }
-          checksumVerified = Boolean(expected);
-        }
-      } catch (err) {
-        // A missing checksum sidecar is not fatal; report that it was not verified.
-      }
+    const digest = String(asset.digest || '').match(/^sha256:([a-f0-9]{64})$/i);
+    if (!digest) {
+      return res.status(400).json({ success: false, error: 'GitHub did not publish a SHA-256 digest for this installer; download was rejected.' });
     }
+    const actual = crypto.createHash('sha256').update(buffer).digest('hex');
+    if (digest[1].toLowerCase() !== actual) {
+      return res.status(400).json({ success: false, error: 'The downloaded update failed its SHA-256 verification.' });
+    }
+    const checksumVerified = true;
 
     fs.writeFileSync(destination, buffer);
     await logAudit({
@@ -563,6 +554,10 @@ router.post('/update/install', authenticateToken, requireRoles('admin'), async (
     const destination = path.join(UPDATE_DIR, path.basename(asset.name));
     if (!fs.existsSync(destination)) {
       return res.status(400).json({ success: false, error: 'Download the update first.' });
+    }
+    const installDigest = String(asset.digest || '').match(/^sha256:([a-f0-9]{64})$/i);
+    if (!installDigest || crypto.createHash('sha256').update(fs.readFileSync(destination)).digest('hex') !== installDigest[1].toLowerCase()) {
+      return res.status(400).json({ success: false, error: 'The downloaded installer is not verified against the current GitHub release. Download it again.' });
     }
 
     const info = installationInfo();

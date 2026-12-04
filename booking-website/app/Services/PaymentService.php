@@ -343,7 +343,13 @@ final class PaymentService
             $target = (float) $booking['balance_amount'] <= 0.009 ? BookingStatus::PAID : BookingStatus::PARTIALLY_PAID;
             BookingService::transition($booking, $target, 'pms', $payload['pms_reservation_id'] ?? null, 'Payment recorded in Nexuzy PMS.');
         }
-        MailService::queue('payment_received_manual', $booking['guest_email'], ['booking_id' => $bookingId]);
+        $recentPaymentMail = (int) DB::value(
+            "SELECT COUNT(*) FROM email_logs WHERE booking_id = ? AND template = 'payment_received_manual' AND status IN ('queued', 'sent') AND created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 MINUTE)",
+            [$bookingId]
+        );
+        if ($recentPaymentMail === 0) {
+            MailService::queue('payment_received_manual', $booking['guest_email'], ['booking_id' => $bookingId]);
+        }
     }
 
     /** @return array<string, mixed>|null */

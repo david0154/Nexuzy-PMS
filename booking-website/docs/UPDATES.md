@@ -28,8 +28,9 @@ until an administrator presses **Install Update**.
 
 ### Checksums are mandatory
 
-The updater installs a package only when the release publishes a `SHA256SUMS`
-asset that lists it. Without a verifiable checksum the UI reports
+The updater installs a package only when GitHub publishes a SHA-256 asset digest
+for that exact release asset (or, for older releases, a `SHA256SUMS.txt` asset
+that lists the package). Without a verifiable checksum the UI reports
 "Release is not verifiable" and installation stays blocked — a ZIP from GitHub's
 raw source archive is never treated as a production release.
 
@@ -143,7 +144,7 @@ intended failure mode: no package, no update.
 
 | Symptom | Cause |
 | --- | --- |
-| "Release is not verifiable" | The release has no `SHA256SUMS.txt` asset. Publish it with the package. |
+| "Release is not verifiable" | The release asset has no GitHub SHA-256 digest and the release has no `SHA256SUMS.txt` checksum for it. Publish a checksum with the package. |
 | "GitHub rate limit reached" | Anonymous API limit (60/hour). Wait for the reset shown in the message. |
 | "TLS verification failed" | No CA trust store in PHP; see *TLS trust store* above. |
 | "The project directory is not writable" | Set the project root to 755 or 775 so files can be replaced. |

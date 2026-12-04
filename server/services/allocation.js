@@ -95,14 +95,26 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
     [propertyId, ...ACTIVE_STAY_STATUSES, checkOut, checkIn]
   );
   const reservationOverlaps = await conn.all(
-    `SELECT res.id AS reservation_id, res.booking_reference, res.assigned_room_id AS room_id,
+    `SELECT res.id AS reservation_id, res.booking_reference, ra.room_id,
+            res.status, res.check_in_date AS from_date, res.check_out_date AS to_date,
+            g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name
+     FROM room_allocations ra
+     JOIN reservations res ON res.id = ra.reservation_id
+     JOIN guests g ON res.guest_id = g.id
+     WHERE res.property_id = ? AND ra.allocation_status IN ('assigned', 'checked_in')
+       AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
+       AND ${overlapsSql('res', 'check_in_date', 'check_out_date')}
+     UNION ALL
+     SELECT res.id AS reservation_id, res.booking_reference, res.assigned_room_id AS room_id,
             res.status, res.check_in_date AS from_date, res.check_out_date AS to_date,
             g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name
      FROM reservations res JOIN guests g ON res.guest_id = g.id
      WHERE res.property_id = ? AND res.assigned_room_id IS NOT NULL
        AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
+       AND NOT EXISTS (SELECT 1 FROM room_allocations ra WHERE ra.reservation_id = res.id AND ra.allocation_status IN ('assigned', 'checked_in'))
        AND ${overlapsSql('res', 'check_in_date', 'check_out_date')}`,
-    [propertyId, ...ACTIVE_RESERVATION_STATUSES, checkOut, checkIn]
+    [propertyId, ...ACTIVE_RESERVATION_STATUSES, checkOut, checkIn,
+      propertyId, ...ACTIVE_RESERVATION_STATUSES, checkOut, checkIn]
   );
   const groupOverlaps = await conn.all(
     `SELECT gr.assigned_room_id AS room_id, gr.id, gr.guest_name,
@@ -127,8 +139,15 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
      FROM reservations res
      WHERE res.property_id = ? AND res.assigned_room_id IS NOT NULL
        AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
+       AND NOT EXISTS (SELECT 1 FROM room_allocations ra WHERE ra.reservation_id = res.id AND ra.allocation_status IN ('assigned', 'checked_in'))
+       AND date(res.check_in_date) <= date('now') AND date(res.check_out_date) > date('now')
+     UNION ALL
+     SELECT ra.room_id, res.booking_reference
+     FROM room_allocations ra JOIN reservations res ON res.id = ra.reservation_id
+     WHERE res.property_id = ? AND ra.allocation_status IN ('assigned', 'checked_in')
+       AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
        AND date(res.check_in_date) <= date('now') AND date(res.check_out_date) > date('now')`,
-    [propertyId, ...ACTIVE_RESERVATION_STATUSES]
+    [propertyId, ...ACTIVE_RESERVATION_STATUSES, propertyId, ...ACTIVE_RESERVATION_STATUSES]
   );
   const maintenance = await blockingMaintenance(conn, propertyId);
 
@@ -237,7 +256,7 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
       housekeeping_status: room.housekeeping_status || 'clean',
       maintenance_status: room.maintenance_status || 'ok',
       current_stay: currentStay,
-      current_reservation: currentReservation,
+      current_reservation: roomReservations.find(item => item.from_date <= isoDay(0) && item.to_date > isoDay(0)) || currentReservation,
       conflicts: {
         stays: roomStays,
         reservations: roomReservations,
@@ -378,13 +397,23 @@ async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excl
 
   const reservation = await conn.get(
     `SELECT res.id, res.booking_reference, res.check_in_date, res.check_out_date
+     FROM room_allocations ra JOIN reservations res ON res.id = ra.reservation_id
+     WHERE res.property_id = ? AND ra.room_id = ?
+       AND ra.allocation_status IN ('assigned', 'checked_in')
+       AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
+       AND (? IS NULL OR res.id != ?)
+       AND ${overlapsSql('res', 'check_in_date', 'check_out_date')}
+     UNION ALL
+     SELECT res.id, res.booking_reference, res.check_in_date, res.check_out_date
      FROM reservations res
      WHERE res.property_id = ? AND res.assigned_room_id = ?
        AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
        AND (? IS NULL OR res.id != ?)
+       AND NOT EXISTS (SELECT 1 FROM room_allocations ra WHERE ra.reservation_id = res.id AND ra.allocation_status IN ('assigned', 'checked_in'))
        AND ${overlapsSql('res', 'check_in_date', 'check_out_date')}
      LIMIT 1`,
-    [propertyId, roomId, ...ACTIVE_RESERVATION_STATUSES, excludeReservationId, excludeReservationId, checkOut, checkIn]
+    [propertyId, roomId, ...ACTIVE_RESERVATION_STATUSES, excludeReservationId, excludeReservationId, checkOut, checkIn,
+      propertyId, roomId, ...ACTIVE_RESERVATION_STATUSES, excludeReservationId, excludeReservationId, checkOut, checkIn]
   );
   if (reservation) conflicts.push(`reserved by ${reservation.booking_reference} from ${reservation.check_in_date} to ${reservation.check_out_date}`);
 
@@ -502,7 +531,7 @@ async function insertAllocation(conn, {
 
 async function assignReservationRoom(conn, {
   propertyId, reservationId, roomId = null, userId = null, reason = null,
-  mode = 'manual', override = false, property = null
+  mode = 'manual', override = false, property = null, appendExisting = false
 }) {
   const reservation = await conn.get(
     'SELECT * FROM reservations WHERE id = ? AND property_id = ?',
@@ -529,14 +558,34 @@ async function assignReservationRoom(conn, {
       smoking_preference: reservation.smoking_preference,
       amenities_preference: reservation.amenities_preference,
       immediate: dateOnly(reservation.check_in_date) <= isoDay(0),
-      limit: 1
+      limit: 50
     });
+    const requiredRooms = Math.max(1, Number(reservation.room_count) || 1);
+    const availableRecommendations = recommended.rooms.slice(0, requiredRooms);
+    if (availableRecommendations.length < requiredRooms) {
+      throw Object.assign(new Error(`Only ${availableRecommendations.length} of ${requiredRooms} requested rooms are available`), { statusCode: 409 });
+    }
     recommendation = recommended.best;
+    if (mode === 'manual' && !override) {
+      return { requires_confirmation: true, recommendation, recommendations: availableRecommendations, reservation };
+    }
+    if (requiredRooms > 1) {
+      const assignedRooms = [];
+      for (const candidate of availableRecommendations) {
+        assignedRooms.push(await assignReservationRoom(conn, {
+          propertyId, reservationId, roomId: candidate.id, userId, reason,
+          mode, override, property, appendExisting: assignedRooms.length > 0
+        }));
+      }
+      return {
+        rooms: assignedRooms.map(assignment => assignment.room),
+        recommendations: availableRecommendations,
+        previous_room_id: null,
+        reservation: await conn.get('SELECT * FROM reservations WHERE id = ?', [reservation.id])
+      };
+    }
     if (!recommendation) {
       throw Object.assign(new Error('No suitable room is available for this reservation and its guest requirements'), { statusCode: 409 });
-    }
-    if (mode === 'manual' && !override) {
-      return { requires_confirmation: true, recommendation, reservation };
     }
     chosenRoom = recommendation.id;
   }
@@ -553,17 +602,27 @@ async function assignReservationRoom(conn, {
   });
 
   const previousRoomId = reservation.assigned_room_id || null;
-  await closeActiveAllocation(conn, {
-    propertyId, reservationId, userId,
-    status: previousRoomId && previousRoomId !== chosenRoom ? 'released' : 'released',
-    reason: previousRoomId && previousRoomId !== chosenRoom ? 'Reassigned before check-in' : 'Reassignment'
-  });
+  const existingAllocations = await conn.all(
+    "SELECT room_id FROM room_allocations WHERE property_id = ? AND reservation_id = ? AND allocation_status IN ('assigned', 'checked_in')",
+    [propertyId, reservationId]
+  );
+  const isReplacingMultiRoomSet = existingAllocations.length > 1;
+  if (appendExisting && existingAllocations.some(item => item.room_id === chosenRoom)) {
+    throw Object.assign(new Error('The same room cannot be assigned twice to one reservation'), { statusCode: 409 });
+  }
+  if (!appendExisting) {
+    await closeActiveAllocation(conn, {
+      propertyId, reservationId, userId,
+      status: 'released',
+      reason: 'Reassignment'
+    });
+  }
 
   await conn.run(
     `UPDATE reservations
      SET assigned_room_id = ?, assignment_mode = ?, assignment_reason = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ? AND property_id = ?`,
-    [chosenRoom, mode, reason || recommendation && recommendation.recommendation || null, reservation.id, propertyId]
+    [appendExisting ? (reservation.assigned_room_id || chosenRoom) : (isReplacingMultiRoomSet ? null : chosenRoom), mode, reason || recommendation && recommendation.recommendation || null, reservation.id, propertyId]
   );
 
   await insertAllocation(conn, {
@@ -785,8 +844,17 @@ async function availabilityTimeline(conn, propertyId, options = {}) {
             res.check_out_date AS to_date
      FROM reservations res WHERE res.property_id = ? AND res.assigned_room_id IS NOT NULL
        AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
+       AND NOT EXISTS (SELECT 1 FROM room_allocations ra WHERE ra.reservation_id = res.id AND ra.allocation_status IN ('assigned', 'checked_in'))
+       AND date(res.check_in_date) <= date(?) AND date(res.check_out_date) >= date(?)
+     UNION ALL
+     SELECT ra.room_id, res.booking_reference, res.check_in_date AS from_date,
+            res.check_out_date AS to_date
+     FROM room_allocations ra JOIN reservations res ON res.id = ra.reservation_id
+     WHERE res.property_id = ? AND ra.allocation_status IN ('assigned', 'checked_in')
+       AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
        AND date(res.check_in_date) <= date(?) AND date(res.check_out_date) >= date(?)`,
-    [propertyId, ...ACTIVE_RESERVATION_STATUSES, end, start]
+    [propertyId, ...ACTIVE_RESERVATION_STATUSES, end, start,
+      propertyId, ...ACTIVE_RESERVATION_STATUSES, end, start]
   );
   const groups = await conn.all(
     `SELECT gr.assigned_room_id AS room_id, gr.guest_name, gr.planned_check_in AS from_date,

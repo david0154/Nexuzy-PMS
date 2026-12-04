@@ -138,6 +138,25 @@ async function run() {
     assert.strictEqual(row.booking_source, 'website');
     console.log('✔ Test 2: the unpaid website booking is visible in the reservations list');
 
+    // Multi-room bookings remain one linked reservation, but consume every
+    // requested room in PMS availability instead of being counted as one row.
+    const multiRoom = await sync.handleEvent(propertyId, {
+      event_id: 'evt-website-3-rooms',
+      type: 'reservation.request',
+      payload: { ...payload, website_booking_id: 9003, request_reference: 'NXR-9003', booking_number: 'WB-9003', rooms: 3 }
+    });
+    assert.strictEqual(multiRoom.accepted, true, JSON.stringify(multiRoom));
+    const multiRoomRow = await db.get('SELECT room_count FROM reservations WHERE id = ?', [multiRoom.reservationId]);
+    assert.strictEqual(Number(multiRoomRow.room_count), 3, 'The PMS reservation must preserve the website room count');
+    const roomUsage = await db.get(
+      `SELECT SUM(CASE WHEN COALESCE(room_count, 1) < 1 THEN 1 ELSE room_count END) AS used FROM reservations
+       WHERE property_id = ? AND room_type_id = ? AND check_in_date < ? AND check_out_date > ?
+         AND status IN ('tentative','awaiting_advance','confirmed','partially_paid','fully_prepaid','checked_in')`,
+      [propertyId, roomType.id, payload.check_out, payload.check_in]
+    );
+    assert.ok(Number(roomUsage.used) >= 4, 'Availability usage must include all rooms from multi-room reservations');
+    console.log('✔ Test 2a: a multi-room website booking is represented and consumes all its requested rooms');
+
     // 2. Every website booking raises a staff notification.
     const inbox = await request('GET', '/api/v1/notifications');
     assert.strictEqual(inbox.status, 200, JSON.stringify(inbox.body));

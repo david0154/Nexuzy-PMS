@@ -19,7 +19,17 @@ final class RoomController extends Controller
 {
     public function index(Request $request): Response
     {
-        $roomTypes = DB::fetchAll('SELECT * FROM room_types ORDER BY sort_order ASC, name ASC');
+        // Repeated PMS imports used to leave duplicate categories behind, so the
+        // admin list showed each room twice. Keep one row per PMS room type.
+        $roomTypes = DB::fetchAll(
+            'SELECT rt.* FROM room_types rt
+             WHERE rt.pms_room_type_id IS NULL OR rt.id = (
+                 SELECT MIN(duplicate.id) FROM room_types duplicate
+                 WHERE duplicate.pms_room_type_id = rt.pms_room_type_id
+                   AND duplicate.is_active = rt.is_active
+             )
+             ORDER BY rt.sort_order ASC, rt.name ASC'
+        );
         foreach ($roomTypes as &$roomType) {
             $roomType['media_count'] = (int) DB::value('SELECT COUNT(*) FROM room_media WHERE room_type_id = ?', [(int) $roomType['id']]);
             $roomType['availability'] = DB::fetch(

@@ -78,7 +78,7 @@ function renderReservationManage(data) {
         ${payments.length ? `<div class="space-y-1.5 text-xs">${payments.map(p => `
           <div class="flex justify-between items-center">
             <div><span class="font-mono text-indigo-300">${p.receipt_number}</span><div class="text-[10px] text-slate-500">${p.payment_method} · ${String(p.created_at).slice(0, 16)}</div></div>
-            <div class="font-mono text-emerald-400">${money(p.amount)}</div>
+            <div class="flex items-center gap-2"><div class="font-mono text-emerald-400">${money(p.amount)}</div>${p.receipt_document_id ? `<button onclick="sendBookingDocument('${p.receipt_document_id}')" class="px-2 py-1 bg-slate-800 rounded text-emerald-300 text-[10px] font-semibold">Email receipt</button>` : ''}</div>
           </div>`).join('')}</div>` : '<div class="text-xs text-slate-500">No advance recorded yet.</div>'}
         ${refunds.length ? `<div class="mt-3 pt-3 border-t border-slate-700 text-xs"><div class="text-[10px] font-bold uppercase text-rose-300 mb-1">Refunds</div>${refunds.map(f => `<div class="flex justify-between"><span class="font-mono">${f.receipt_number}</span><span class="font-mono text-rose-300">-${money(f.amount)}</span></div>`).join('')}</div>` : ''}
 

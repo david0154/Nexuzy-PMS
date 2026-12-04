@@ -651,9 +651,12 @@ final class PmsService
             'timezone' => $payload['timezone'] ?? 'Asia/Kolkata',
         ];
         $fields = array_filter($fields, static fn ($v) => $v !== null && $v !== '');
+        // The public site has one hotel profile. Update it when present and
+        // explicitly maintain a single canonical row if legacy duplicates exist.
         $hotel = DB::fetch('SELECT id FROM hotels ORDER BY id ASC LIMIT 1');
         if ($hotel) {
             DB::update('hotels', $fields, 'id = ?', [$hotel['id']]);
+            DB::run('DELETE FROM hotels WHERE id <> ?', [(int) $hotel['id']]);
         } else {
             DB::insert('hotels', array_merge($fields, ['name' => 'Hotel']));
         }
@@ -693,10 +696,10 @@ final class PmsService
             }
             $existing = $connectionId !== null
                 ? DB::fetch(
-                    'SELECT * FROM room_types WHERE pms_room_type_id = ? AND (pms_connection_id = ? OR pms_connection_id IS NULL)',
-                    [(string) $room['pms_room_type_id'], $connectionId]
+                    'SELECT * FROM room_types WHERE pms_room_type_id = ? AND (pms_connection_id = ? OR pms_connection_id IS NULL) ORDER BY (pms_connection_id = ?) DESC, id ASC LIMIT 1',
+                    [(string) $room['pms_room_type_id'], $connectionId, $connectionId]
                 )
-                : DB::fetch('SELECT * FROM room_types WHERE pms_room_type_id = ?', [(string) $room['pms_room_type_id']]);
+                : DB::fetch('SELECT * FROM room_types WHERE pms_room_type_id = ? ORDER BY id ASC LIMIT 1', [(string) $room['pms_room_type_id']]);
             $data = [
                 'pms_connection_id' => $connectionId,
                 'name' => mb_substr((string) $room['name'], 0, 160),
@@ -727,7 +730,60 @@ final class PmsService
                 DB::insert('room_types', $data);
             }
         }
-        DB::run('UPDATE pms_connections SET last_sync_at = UTC_TIMESTAMP() WHERE is_active = 1');
+        if ($connectionId !== null) {
+            DB::run('UPDATE pms_connections SET last_sync_at = UTC_TIMESTAMP() WHERE id = ?', [$connectionId]);
+        } else {
+            DB::run('UPDATE pms_connections SET last_sync_at = UTC_TIMESTAMP() WHERE is_active = 1');
+        }
+
+        self::mergeDuplicateRoomTypes($connectionId);
+    }
+
+    /**
+     * Collapses historical duplicate categories for the same PMS room type
+     * into one row. Older imports matched on the PMS id only, so each reconnect
+     * could add another copy of every room; the duplicates then appeared twice
+     * in the website menu, listings and admin lists. Bookings, holds, rate rules
+     * and media are moved to the surviving row first so nothing is lost.
+     */
+    private static function mergeDuplicateRoomTypes(?int $connectionId): void
+    {
+        try {
+            $scoped = $connectionId !== null;
+            $groups = DB::fetchAll(
+                'SELECT pms_room_type_id, MIN(id) AS keep_id FROM room_types
+                 WHERE pms_room_type_id IS NOT NULL' . ($scoped ? ' AND pms_connection_id = ?' : '') . '
+                 GROUP BY pms_room_type_id HAVING COUNT(*) > 1',
+                $scoped ? [$connectionId] : []
+            );
+            foreach ($groups as $group) {
+                $keepId = (int) $group['keep_id'];
+                $duplicates = DB::fetchAll(
+                    'SELECT id FROM room_types WHERE pms_room_type_id = ? AND id <> ?'
+                    . ($scoped ? ' AND pms_connection_id = ?' : ''),
+                    $scoped
+                        ? [(string) $group['pms_room_type_id'], $keepId, $connectionId]
+                        : [(string) $group['pms_room_type_id'], $keepId]
+                );
+                foreach ($duplicates as $duplicate) {
+                    $duplicateId = (int) $duplicate['id'];
+                    DB::run('UPDATE bookings SET room_type_id = ? WHERE room_type_id = ?', [$keepId, $duplicateId]);
+                    DB::run('UPDATE booking_holds SET room_type_id = ? WHERE room_type_id = ?', [$keepId, $duplicateId]);
+                    DB::run('UPDATE rate_rules SET room_type_id = ? WHERE room_type_id = ?', [$keepId, $duplicateId]);
+                    DB::run('DELETE FROM room_availability WHERE room_type_id = ?', [$duplicateId]);
+                    DB::run('DELETE FROM room_media WHERE room_type_id = ?', [$duplicateId]);
+                    DB::run('DELETE FROM room_types WHERE id = ?', [$duplicateId]);
+                }
+                Logger::info('pms_room_type_merged', [
+                    'pms_room_type_id' => (string) $group['pms_room_type_id'],
+                    'kept_id' => $keepId,
+                    'removed' => count($duplicates),
+                ]);
+            }
+        } catch (\Throwable $e) {
+            // Cleanup is best-effort; a failure must never stop a PMS sync.
+            Logger::warning('pms_room_type_merge_failed: ' . $e->getMessage());
+        }
     }
 
     public static function uniqueSlug(string $name): string
@@ -754,10 +810,13 @@ final class PmsService
         $connectionId = isset($connection['id']) ? (int) $connection['id'] : null;
         $typeMap = [];
         $sql = $connectionId !== null
-            ? 'SELECT id, pms_room_type_id FROM room_types WHERE pms_room_type_id IS NOT NULL AND (pms_connection_id = ? OR pms_connection_id IS NULL)'
-            : 'SELECT id, pms_room_type_id FROM room_types WHERE pms_room_type_id IS NOT NULL';
-        foreach (DB::fetchAll($sql, $connectionId !== null ? [$connectionId] : []) as $row) {
-            $typeMap[(string) $row['pms_room_type_id']] = (int) $row['id'];
+            ? 'SELECT id, pms_room_type_id FROM room_types WHERE pms_room_type_id IS NOT NULL AND (pms_connection_id = ? OR pms_connection_id IS NULL) ORDER BY (pms_connection_id = ?) DESC, id ASC'
+            : 'SELECT id, pms_room_type_id FROM room_types WHERE pms_room_type_id IS NOT NULL ORDER BY id ASC';
+        foreach (DB::fetchAll($sql, $connectionId !== null ? [$connectionId, $connectionId] : []) as $row) {
+            $pmsRoomTypeId = (string) $row['pms_room_type_id'];
+            if (!isset($typeMap[$pmsRoomTypeId])) {
+                $typeMap[$pmsRoomTypeId] = (int) $row['id'];
+            }
         }
 
         $rows = [];
@@ -798,7 +857,11 @@ final class PmsService
                     $params
                 );
             }
-            DB::run('UPDATE pms_connections SET last_availability_at = UTC_TIMESTAMP() WHERE is_active = 1');
+            if ($connectionId !== null) {
+                DB::run('UPDATE pms_connections SET last_availability_at = UTC_TIMESTAMP() WHERE id = ?', [$connectionId]);
+            } else {
+                DB::run('UPDATE pms_connections SET last_availability_at = UTC_TIMESTAMP() WHERE is_active = 1');
+            }
         });
 
         // Free local holds whose PMS snapshot proves the inventory is gone.

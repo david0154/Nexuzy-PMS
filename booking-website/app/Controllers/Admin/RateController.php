@@ -21,7 +21,15 @@ final class RateController extends Controller
              LEFT JOIN room_types rt ON rt.id = r.room_type_id
              ORDER BY r.priority DESC, r.id DESC'
         );
-        $roomTypes = DB::fetchAll('SELECT id, name FROM room_types WHERE is_active = 1 ORDER BY name ASC');
+        $roomTypes = DB::fetchAll(
+            'SELECT rt.id, rt.name FROM room_types rt
+             WHERE rt.is_active = 1
+               AND (rt.pms_room_type_id IS NULL OR rt.id = (
+                   SELECT MIN(duplicate.id) FROM room_types duplicate
+                   WHERE duplicate.is_active = 1 AND duplicate.pms_room_type_id = rt.pms_room_type_id
+               ))
+             ORDER BY rt.name ASC'
+        );
         return $this->adminView('admin/rates/index', [
             'title' => 'Rates & seasonal pricing — ' . App::hotel()['name'],
             'metaDescription' => '',

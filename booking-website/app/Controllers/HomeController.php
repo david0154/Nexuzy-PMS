@@ -23,7 +23,13 @@ final class HomeController extends Controller
         }
 
         $roomTypes = DB::fetchAll(
-            'SELECT * FROM room_types WHERE is_active = 1 ORDER BY is_featured DESC, sort_order ASC, base_rate ASC LIMIT 6'
+            'SELECT rt.* FROM room_types rt
+             WHERE rt.is_active = 1
+               AND (rt.pms_room_type_id IS NULL OR rt.id = (
+                   SELECT MIN(duplicate.id) FROM room_types duplicate
+                   WHERE duplicate.is_active = 1 AND duplicate.pms_room_type_id = rt.pms_room_type_id
+               ))
+             ORDER BY rt.is_featured DESC, rt.sort_order ASC, rt.base_rate ASC LIMIT 6'
         );
         $rooms = [];
         foreach ($roomTypes as $roomType) {

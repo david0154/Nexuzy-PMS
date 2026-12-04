@@ -123,7 +123,9 @@ final class MailService
     public static function sendQueued(int $limit = 30): int
     {
         $rows = DB::fetchAll(
-            "SELECT * FROM email_logs WHERE status = 'queued' ORDER BY id ASC LIMIT " . max(1, min(100, $limit))
+            "SELECT * FROM email_logs WHERE status = 'queued'
+             OR (status = 'failed' AND created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY))
+             ORDER BY CASE WHEN status = 'queued' THEN 0 ELSE 1 END, id ASC LIMIT " . max(1, min(100, $limit))
         );
         $sent = 0;
         foreach ($rows as $row) {

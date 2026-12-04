@@ -127,4 +127,8 @@ const db = {
   }
 };
 
+// The resolved file is exposed so diagnostics (Settings → Integrations) can
+// show which database the running process really opened.
+db.path = DB_PATH;
+
 module.exports = db;

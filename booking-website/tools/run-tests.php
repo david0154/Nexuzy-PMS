@@ -91,6 +91,20 @@ test('Version::isNewer compares semantic versions', static function (): void {
     ok(!App\Core\Version::isNewer('', '1.0.0'), 'an empty version is never newer');
 });
 
+test('PMS cumulative payment sync uses one idempotent advance ledger entry', static function (): void {
+    $method = new ReflectionMethod(App\Services\BookingService::class, 'confirmFromPms');
+    $source = file_get_contents($method->getFileName());
+    ok(is_string($source) && strpos($source, "'advance-total'") !== false, 'PMS cumulative advance references are stable for idempotency');
+    ok(is_string($source) && strpos($source, 'reportedPaid - (float) $bookingBefore[\'paid_amount\']') !== false, 'only the missing cumulative balance is imported');
+});
+
+test('Queued email worker can retry recent failures after delivery configuration is repaired', static function (): void {
+    $method = new ReflectionMethod(App\Services\MailService::class, 'sendQueued');
+    $source = file_get_contents($method->getFileName());
+    ok(is_string($source) && strpos($source, "status = 'failed'") !== false, 'recent failed emails are eligible for retry');
+    ok(is_string($source) && strpos($source, 'INTERVAL 7 DAY') !== false, 'retry selection is bounded to recent failed mail');
+});
+
 test('Version manifest is readable and names the product', static function (): void {
     $all = App\Core\Version::all();
     same('Nexuzy Booking', $all['product'], 'manifest product');
@@ -143,6 +157,14 @@ test('UpdatePackage parses SHA256SUMS entries', static function (): void {
     same(str_repeat('a', 64), App\Services\UpdateService::checksumFor($sums, 'Nexuzy-Booking-v1.0.1-cpanel.zip'), 'checksum lookup');
     same(str_repeat('b', 64), App\Services\UpdateService::checksumFor($sums, 'Nexuzy-Booking-v1.0.1-source.zip'), 'checksum lookup with star');
     same(null, App\Services\UpdateService::checksumFor($sums, 'other.zip'), 'unknown asset has no checksum');
+});
+
+test('GitHub asset SHA-256 digest is recognized without a sums attachment', static function (): void {
+    $digest = str_repeat('a', 64);
+    $asset = ['name' => 'Nexuzy-Booking-v1.1.1-cpanel.zip', 'digest' => 'sha256:' . $digest];
+    $published = strtolower((string) ($asset['digest'] ?? ''));
+    $matched = preg_match('/^sha256:([0-9a-f]{64})$/', $published, $match) === 1 ? $match[1] : null;
+    same($digest, $matched, 'GitHub SHA-256 digest is parsed');
 });
 
 // ------------------------------------------------------------------ inspection

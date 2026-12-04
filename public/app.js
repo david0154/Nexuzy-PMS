@@ -3123,6 +3123,7 @@ async function whatsappRestaurantBill() {
 // 12. SETTINGS, BACKUP, MAIL & GOOGLE DRIVE
 // =========================================================
 async function loadSettingsData() {
+  if (typeof loadWebsiteIntegration === 'function') loadWebsiteIntegration();
   try {
     const data = await api('/settings');
     const p = data.property || {};
@@ -4241,7 +4242,12 @@ async function loadWebsiteIntegration() {
     const lastEl = document.getElementById('website-last-success');
     if (lastEl) lastEl.textContent = integration.last_success_at || 'Never';
     const errorEl = document.getElementById('website-last-error');
-    if (errorEl) errorEl.textContent = integration.last_error || '';
+    if (errorEl) {
+      const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      errorEl.textContent = warnings.length
+        ? ('Some settings data could not be read: ' + warnings.join(' · '))
+        : (integration.last_error || '');
+    }
 
     // Persistence proof: the row lives in this database file and was last
     // written at saved_at. A changing path between restarts explains lost settings.
@@ -4277,8 +4283,14 @@ async function loadWebsiteIntegration() {
       }
     }
   } catch (err) {
-    badge.textContent = 'Unavailable';
+    badge.textContent = 'Could not load settings';
     badge.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold border border-rose-500/40 bg-rose-500/10 text-rose-300';
+    const errorEl = document.getElementById('website-last-error');
+    if (errorEl) {
+      errorEl.textContent = `Website integration settings could not be loaded: ${err.message}. `
+        + 'Your saved URL and credentials are stored in the hotel database and have not been deleted — do not re-enter them. '
+        + 'Restart Nexuzy PMS once so the database is upgraded, then reload this page.';
+    }
   }
 }
 

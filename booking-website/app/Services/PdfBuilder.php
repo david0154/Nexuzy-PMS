@@ -352,7 +352,7 @@ final class PdfBuilder
 
         $infoId = $objectId++;
         $objects[$infoId] = "<< /Title (" . $this->encode($title) . ") /Author (" . $this->encode($author)
-            . ") /Producer (Nexuzy Booking / Nexuzy Lab) /Creator (Nexuzy Booking) >>";
+            . ") /Producer (Nexuzy PMS) /Creator (Nexuzy PMS) >>";
 
         $pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
         $offsets = [];

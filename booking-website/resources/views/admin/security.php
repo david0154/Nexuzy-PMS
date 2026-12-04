@@ -81,9 +81,25 @@
             <div class="form-section">
                 <h3>1. Add this account to your authenticator app</h3>
                 <p class="hint">
-                    In the app choose <strong>Add account → Enter a setup key</strong> and type the key below.
-                    Account name: <span class="mono"><?= e((string) $user['email']) ?></span>, type <strong>TOTP</strong>.
+                    Scan this QR code with your authenticator app. If scanning is unavailable, choose
+                    <strong>Add account → Enter a setup key</strong> and type the key below.
+                    Account: <span class="mono"><?= e((string) $user['email']) ?></span>.
                 </p>
+                <?php $qrMatrix = \App\Services\QrCode::matrix($otpauthUri); ?>
+                <?php if ($qrMatrix !== null): ?>
+                    <?php $qrSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' . count($qrMatrix) . ' ' . count($qrMatrix) . '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="'; ?>
+                    <?php foreach ($qrMatrix as $rowIndex => $row): ?>
+                        <?php foreach ($row as $columnIndex => $dark): ?>
+                            <?php if ($dark) { $qrSvg .= 'M' . $columnIndex . ' ' . $rowIndex . 'h1v1h-1z'; } ?>
+                        <?php endforeach; ?>
+                    <?php endforeach; ?>
+                    <?php $qrSvg .= '" fill="black"/></svg>'; ?>
+                    <div style="display:inline-flex;padding:12px;background:#fff;border:1px solid #d9dee5;border-radius:8px;margin:.6rem 0">
+                        <img src="data:image/svg+xml;base64,<?= e(base64_encode($qrSvg)) ?>" alt="Authenticator setup QR code" width="220" height="220">
+                    </div>
+                <?php else: ?>
+                    <p class="hint">This setup link is too long for a QR code. Use the manual setup key below.</p>
+                <?php endif; ?>
                 <div class="secret-box" style="max-width:560px">
                     <input type="text" id="totp-secret" value="<?= e($groupedSecret) ?>" readonly onclick="this.select()" class="mono">
                     <button class="btn btn--ghost btn--sm" type="button" data-copy="#totp-secret">Copy key</button>

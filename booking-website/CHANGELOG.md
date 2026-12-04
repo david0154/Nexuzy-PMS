@@ -4,6 +4,11 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.2] — 2026-12-03
+
+### Fixed
+* PMS-confirmed website bookings now apply the cumulative advance payment reported by Nexuzy PMS to the website payment ledger, so the advance appears in the booking balance and receipts.
+
 ## [1.0.0] — 2026-12-01
 
 First public release. Developed by Nexuzy Lab, powered by Nexuzy PMS.

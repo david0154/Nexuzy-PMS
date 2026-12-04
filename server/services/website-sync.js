@@ -19,6 +19,7 @@
 const crypto = require('crypto');
 const https = require('https');
 const http = require('http');
+const path = require('path');
 const { URL } = require('url');
 const { v4: uuidv4 } = require('uuid');
 const db = require('../config/database');
@@ -81,12 +82,75 @@ function maskUrl(value) {
 // Configuration access
 // --------------------------------------------------------------------------
 
+// The integration tables are normally created by the startup migrations. An
+// installation that was upgraded from a build without them (or that opened a
+// database the migration run never reached) would otherwise make every read
+// fail, which is what showed the panel as "Unavailable" with blank settings.
+// Creating them lazily makes the panel recover by itself.
+let schemaReady = null;
+function ensureSchema() {
+  if (!schemaReady) {
+    schemaReady = (async () => {
+      await db.exec(`CREATE TABLE IF NOT EXISTS website_integration (
+        property_id TEXT PRIMARY KEY,
+        is_enabled INTEGER DEFAULT 0,
+        base_url TEXT,
+        key_id TEXT,
+        secret_enc TEXT,
+        secret_hash TEXT,
+        secret_hint TEXT,
+        permissions TEXT,
+        sync_interval INTEGER DEFAULT 10,
+        availability_days INTEGER DEFAULT 90,
+        availability_enabled INTEGER DEFAULT 1,
+        reservation_enabled INTEGER DEFAULT 1,
+        payment_enabled INTEGER DEFAULT 1,
+        last_success_at DATETIME,
+        last_error TEXT,
+        last_error_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`);
+      await db.exec(`CREATE TABLE IF NOT EXISTS website_sync_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        property_id TEXT NOT NULL,
+        direction TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        event_id TEXT,
+        status TEXT NOT NULL DEFAULT 'ok',
+        detail TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`);
+      await db.run('CREATE INDEX IF NOT EXISTS idx_website_sync_log_property ON website_sync_log(property_id, created_at)');
+
+      // A website booking for two rooms must reach the PMS as two rooms. That
+      // needs reservations.room_count, which an installation whose migration
+      // run was skipped does not have. Add it here so the count is never lost
+      // and a multi-room insert cannot fail.
+      try {
+        const columns = await db.all('PRAGMA table_info(reservations)');
+        if (columns.length && !columns.some((column) => column.name === 'room_count')) {
+          await db.run('ALTER TABLE reservations ADD COLUMN room_count INTEGER DEFAULT 1');
+        }
+      } catch (err) {
+        console.warn('reservations.room_count could not be ensured:', err.message);
+      }
+    })().catch((err) => {
+      schemaReady = null;
+      throw err;
+    });
+  }
+  return schemaReady;
+}
+
 async function getConfig(propertyId) {
+  await ensureSchema();
   const row = await db.get('SELECT * FROM website_integration WHERE property_id = ?', [propertyId]);
   return row || null;
 }
 
 async function ensureConfig(propertyId) {
+  await ensureSchema();
   const existing = await getConfig(propertyId);
   if (existing) return existing;
   await db.run('INSERT INTO website_integration (property_id) VALUES (?)', [propertyId]);
@@ -371,6 +435,7 @@ async function logSync(propertyId, direction, eventType, status, detail, eventId
 }
 
 async function listLog(propertyId, limit = 100) {
+  await ensureSchema();
   return db.all(
     'SELECT * FROM website_sync_log WHERE property_id = ? ORDER BY id DESC LIMIT ?',
     [propertyId, Math.max(1, Math.min(200, Number(limit) || 100))]
@@ -487,7 +552,7 @@ async function pushAvailability(propertyId) {
   for (let offset = 0; offset < days; offset += 1) {
     const date = isoDay(offset);
     const used = await db.all(
-      `SELECT room_type_id, COUNT(*) AS used FROM reservations
+      `SELECT room_type_id, COALESCE(SUM(CASE WHEN COALESCE(room_count, 1) < 1 THEN 1 ELSE room_count END), 0) AS used FROM reservations
        WHERE property_id = ? AND check_in_date <= ? AND check_out_date > ?
          AND status IN (${placeholders})
        GROUP BY room_type_id`,
@@ -639,12 +704,12 @@ async function handleReservationRequest(propertyId, payload) {
   );
   const placeholders = ACTIVE_RESERVATION_STATUSES.map(() => '?').join(', ');
   const booked = await db.get(
-    `SELECT COUNT(*) AS used FROM reservations
+    `SELECT COALESCE(SUM(CASE WHEN COALESCE(room_count, 1) < 1 THEN 1 ELSE room_count END), 0) AS used FROM reservations
      WHERE property_id = ? AND room_type_id = ? AND check_in_date < ? AND check_out_date > ?
        AND status IN (${placeholders})`,
     [propertyId, roomType.id, checkOut, checkIn, ...ACTIVE_RESERVATION_STATUSES]
   );
-  const roomsRequested = Math.max(1, Number(payload.rooms) || 1);
+  const roomsRequested = Math.max(1, Number(payload.rooms ?? payload.room_count) || 1);
   const available = Math.max(0, (Number(roomsTotal?.total) || 0) - (Number(booked?.used) || 0));
   if (available < roomsRequested) {
     await pushBookingEvent(propertyId, 'booking.rejected', {
@@ -735,18 +800,15 @@ async function handleReservationRequest(propertyId, payload) {
   let assignedRoom = null;
   try {
     if (Number(property.auto_assign_on_booking) === 1) {
-      await allocation.assignReservationRoom(db, {
+      const assigned = await allocation.assignReservationRoom(db, {
         propertyId,
         reservationId,
         userId: null,
         mode: 'auto',
-        reason: 'Automatic allocation for an online website booking'
+        reason: `Automatic allocation for online website booking (${roomsRequested} room(s))`
       });
-      const refreshed = await db.get('SELECT assigned_room_id FROM reservations WHERE id = ?', [reservationId]);
-      if (refreshed && refreshed.assigned_room_id) {
-        const room = await db.get('SELECT room_number FROM rooms WHERE id = ?', [refreshed.assigned_room_id]);
-        assignedRoom = room ? room.room_number : null;
-      }
+      const assignedRooms = assigned.rooms || (assigned.room ? [assigned.room] : []);
+      assignedRoom = assignedRooms.map(room => room.room_number).filter(Boolean).join(', ') || null;
     }
   } catch (err) {
     // Allocation is an optimisation; a booking is never rejected because the
@@ -776,6 +838,21 @@ async function handleReservationRequest(propertyId, payload) {
 async function pushBookingEvent(propertyId, type, reservation, reason, assignedRoom = null, extra = {}) {
   const row = await getConfig(propertyId);
   if (!row) return { ok: false, error: 'not_configured' };
+  let assignedRoomNumbers = assignedRoom;
+  if (reservation && reservation.id && !assignedRoomNumbers) {
+    const allocations = await db.all(
+      `SELECT r.room_number FROM room_allocations ra
+       JOIN rooms r ON r.id = ra.room_id
+       WHERE ra.reservation_id = ? AND ra.allocation_status IN ('assigned', 'checked_in')
+       ORDER BY r.room_number COLLATE NOCASE`,
+      [reservation.id]
+    );
+    if (allocations.length) assignedRoomNumbers = allocations.map(row => row.room_number).join(', ');
+    else if (reservation.assigned_room_id) {
+      const room = await db.get('SELECT room_number FROM rooms WHERE id = ?', [reservation.assigned_room_id]);
+      assignedRoomNumbers = room ? room.room_number : assignedRoomNumbers;
+    }
+  }
   const payload = {
     ...extra,
     website_booking_id: reservation && reservation.website_booking_id ? reservation.website_booking_id : null,
@@ -783,8 +860,10 @@ async function pushBookingEvent(propertyId, type, reservation, reason, assignedR
     booking_number: reservation ? reservation.booking_reference : null,
     pms_reservation_id: reservation ? reservation.id : null,
     pms_booking_reference: reservation ? reservation.booking_reference : null,
-    pms_assigned_room: assignedRoom,
-    room_count: Number(reservation && reservation.room_count) || 1,
+    pms_assigned_room: assignedRoomNumbers,
+    assigned_room_number: assignedRoomNumbers,
+    room_count: Number(reservation && reservation.room_count) || Number(extra.room_count) || 1,
+    rooms: Number(reservation && reservation.room_count) || Number(extra.room_count) || 1,
     total_amount: Number(reservation && reservation.total_amount) || 0,
     advance_received: Number(reservation && reservation.deposit_paid) || 0,
     balance_amount: Math.max(0, (Number(reservation && reservation.total_amount) || 0) - (Number(reservation && reservation.deposit_paid) || 0)),
@@ -1010,6 +1089,7 @@ async function tick() {
   if (runtime.running) return;
   runtime.running = true;
   try {
+    await ensureSchema();
     const rows = await db.all('SELECT * FROM website_integration WHERE is_enabled = 1');
     for (const row of rows) {
       if (!row.key_id || !row.secret_enc) continue;
@@ -1082,10 +1162,14 @@ async function syncNow(propertyId, scope = 'all') {
 }
 
 function databasePath() {
-  return process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'nexuzy.db');
+  // Report the file the running process really opened. When a restart or an
+  // update points the app at a different database, the path in the panel
+  // changes and that is the signal the settings live somewhere else.
+  return process.env.DB_PATH || db.path || path.join(__dirname, '..', '..', 'data', 'nexuzy.db');
 }
 
 async function counts(propertyId) {
+  await ensureSchema();
   const row = await getConfig(propertyId);
   const connected = Boolean(row && row.key_id && row.secret_enc && row.is_enabled);
   const pendingWebsite = await db.get(
@@ -1106,6 +1190,7 @@ async function counts(propertyId) {
 module.exports = {
   PERMISSIONS,
   databasePath,
+  ensureSchema,
   getConfig,
   ensureConfig,
   saveConfig,
@@ -1120,8 +1205,8 @@ module.exports = {
   pushHotelProfile,
   pushRoomTypes,
   pushAvailability,
-  pushBookingStatus: (propertyId, reservation, type, reason = null, assignedRoom = null) =>
-    pushBookingEvent(propertyId, type, reservation, reason, assignedRoom),
+  pushBookingStatus: (propertyId, reservation, type, reason = null, assignedRoom = null, extra = {}) =>
+    pushBookingEvent(propertyId, type, reservation, reason, assignedRoom, extra),
   handleEvent,
   start,
   stop,

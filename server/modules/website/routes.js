@@ -18,23 +18,65 @@ function propertyId(req) {
 
 // GET /api/v1/website — connection status and settings
 router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), async (req, res) => {
+  const id = propertyId(req);
+  const warnings = [];
+
+  // Reading the panel must never fail as a whole: when one part of the data
+  // cannot be read the saved URL and key are still returned, with a warning,
+  // instead of an empty panel that looks like the settings were deleted.
+  let config = null;
   try {
-    const id = propertyId(req);
-    const config = await sync.publicConfig(id);
-    const counts = await sync.counts(id);
-    const logs = await sync.listLog(id, 40);
-    res.json({
-      success: true,
-      integration: { ...config, ...counts },
-      permissions: sync.PERMISSIONS,
-      // Where these settings live on disk. If this path changes between
-      // restarts the app is pointing at a different database.
-      database: sync.databasePath(),
-      logs
-    });
+    config = await sync.publicConfig(id);
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    warnings.push(`Settings could not be read: ${err.message}`);
   }
+  let counts = { connected: false, pending_bookings: 0, failed_events: 0 };
+  try {
+    counts = await sync.counts(id);
+  } catch (err) {
+    warnings.push(`Counters could not be read: ${err.message}`);
+  }
+  let logs = [];
+  try {
+    logs = await sync.listLog(id, 40);
+  } catch (err) {
+    warnings.push(`Sync log could not be read: ${err.message}`);
+  }
+  let database = null;
+  try {
+    database = sync.databasePath();
+  } catch (err) {
+    warnings.push(`Database path could not be read: ${err.message}`);
+  }
+
+  const fallback = {
+    enabled: false,
+    connected: false,
+    base_url: '',
+    key_id: '',
+    secret_hint: '',
+    permissions: sync.PERMISSIONS,
+    sync_interval: 10,
+    availability_days: 90,
+    availability_enabled: true,
+    reservation_enabled: true,
+    payment_enabled: true,
+    last_success_at: null,
+    last_error: null,
+    saved_at: null,
+    created_at: null
+  };
+
+  res.json({
+    success: true,
+    integration: { ...fallback, ...(config || {}), ...counts },
+    permissions: sync.PERMISSIONS,
+    // Where these settings live on disk. If this path changes between
+    // restarts the app is pointing at a different database.
+    database,
+    logs,
+    warnings
+  });
 });
 
 // POST /api/v1/website/generate — create or rotate credentials

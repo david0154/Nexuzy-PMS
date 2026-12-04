@@ -1,10 +1,10 @@
 # Nexuzy Booking
 
-**Version 1.1.0** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
+**Version 1.1.2** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
 
-- Product: **Nexuzy Booking v1.1.0**
+- Product: **Nexuzy Booking v1.1.2**
 - Source code: **https://github.com/david0154/nexuzy-booking**
-- Release packages: `releases/` in this repository (`Nexuzy-Booking-v1.1.0-cpanel.zip`, `Nexuzy-Booking-v1.1.0-source.zip`)
+- Release packages: `releases/` in this repository (`Nexuzy-Booking-v1.1.2-cpanel.zip`, `Nexuzy-Booking-v1.1.2-source.zip`)
 - Hotel system: **Nexuzy PMS v1.2.3** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
 - Documentation: [`docs/`](docs/INSTALLATION.md) — installation, cPanel, database, API, PMS integration, backup, upgrade
 - Developed by [Nexuzy Lab](https://nexuzy.in) · Powered by Nexuzy PMS · MIT licensed

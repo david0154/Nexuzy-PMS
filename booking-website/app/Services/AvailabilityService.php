@@ -101,7 +101,17 @@ final class AvailabilityService
     public static function search(string $checkIn, string $checkOut, int $adults, int $children, int $rooms = 1): array
     {
         $guests = max(1, $adults + $children);
-        $roomTypes = DB::fetchAll('SELECT * FROM room_types WHERE is_active = 1 ORDER BY sort_order ASC, base_rate ASC');
+        // Keep one public category per PMS room-type ID. Reconnects or older
+        // imports can leave historical duplicate rows in the catalogue.
+        $roomTypes = DB::fetchAll(
+            'SELECT rt.* FROM room_types rt
+             WHERE rt.is_active = 1
+               AND (rt.pms_room_type_id IS NULL OR rt.id = (
+                   SELECT MIN(duplicate.id) FROM room_types duplicate
+                   WHERE duplicate.is_active = 1 AND duplicate.pms_room_type_id = rt.pms_room_type_id
+               ))
+             ORDER BY rt.sort_order ASC, rt.base_rate ASC'
+        );
         $results = [];
         $online = self::pmsOnline();
 
@@ -118,7 +128,7 @@ final class AvailabilityService
             $roomType['bookable'] = $online
                 && $availability['known']
                 && !$availability['stale']
-                && $availability['available'] > 0
+                && $availability['available'] >= max(1, $rooms)
                 && $roomType['fits_guests'];
             $roomType['accent'] = self::accent((int) $roomType['id']);
             $results[] = $roomType;

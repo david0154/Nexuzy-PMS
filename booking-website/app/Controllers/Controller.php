@@ -179,7 +179,18 @@ abstract class Controller
         $navRooms = [];
         $footerPages = [];
         try {
-            $navRooms = DB::fetchAll('SELECT name, slug FROM room_types WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 6');
+            // One menu entry per category: repeated PMS imports can leave
+            // historical duplicate rows behind, which used to show every room
+            // twice in the navigation.
+            $navRooms = DB::fetchAll(
+                'SELECT rt.name, rt.slug FROM room_types rt
+                 WHERE rt.is_active = 1
+                   AND (rt.pms_room_type_id IS NULL OR rt.id = (
+                       SELECT MIN(duplicate.id) FROM room_types duplicate
+                       WHERE duplicate.is_active = 1 AND duplicate.pms_room_type_id = rt.pms_room_type_id
+                   ))
+                 ORDER BY rt.sort_order ASC LIMIT 6'
+            );
         } catch (\Throwable $e) {
             \App\Core\Logger::warning('navRooms query failed: ' . $e->getMessage());
         }

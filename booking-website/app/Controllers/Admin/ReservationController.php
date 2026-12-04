@@ -35,7 +35,15 @@ final class ReservationController extends Controller
         $result = Booking::paginate($filters, $page, 20);
         $pages = max(1, (int) ceil($result['total'] / 20));
 
-        $roomTypes = DB::fetchAll('SELECT id, name FROM room_types ORDER BY name ASC');
+        $roomTypes = DB::fetchAll(
+            'SELECT rt.id, rt.name FROM room_types rt
+             WHERE rt.pms_room_type_id IS NULL OR rt.id = (
+                 SELECT MIN(duplicate.id) FROM room_types duplicate
+                 WHERE duplicate.pms_room_type_id = rt.pms_room_type_id
+                   AND duplicate.is_active = rt.is_active
+             )
+             ORDER BY rt.name ASC'
+        );
 
         return $this->adminView('admin/reservations/index', [
             'title' => 'Reservations — ' . App::hotel()['name'],
