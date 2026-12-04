@@ -20,6 +20,7 @@ $navGroups = [
         ['key' => 'payments', 'label' => 'Payments', 'href' => '/admin/payments', 'icon' => '₹'],
         ['key' => 'refunds', 'label' => 'Refunds', 'href' => '/admin/refunds', 'icon' => '↺'],
         ['key' => 'customers', 'label' => 'Customers', 'href' => '/admin/customers', 'icon' => '☺'],
+        ['key' => 'messages', 'label' => 'Guest messages', 'href' => '/admin/messages', 'icon' => '✉'],
     ],
     'Hotel & rooms' => [
         ['key' => 'rooms', 'label' => 'Room categories', 'href' => '/admin/rooms', 'icon' => '⌂'],
@@ -181,6 +182,16 @@ if ($isAdmin) {
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') { close(); }
     });
+    // Following a link on a phone closes the drawer, so the page behind it is
+    // scrollable again straight away.
+    document.querySelectorAll('.admin__nav a').forEach(function (link) {
+        link.addEventListener('click', close);
+    });
+    // A long menu keeps the current section in view after the page loads.
+    var activeLink = document.querySelector('.admin__nav a.is-active');
+    if (activeLink && activeLink.scrollIntoView) {
+        activeLink.scrollIntoView({ block: 'nearest' });
+    }
     document.querySelectorAll('[data-confirm]').forEach(function (node) {
         node.addEventListener('submit', function (event) {
             if (!window.confirm(node.getAttribute('data-confirm') || 'Are you sure?')) {

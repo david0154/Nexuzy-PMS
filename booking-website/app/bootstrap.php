@@ -215,6 +215,25 @@ function initals_of(string $name): string
     return mb_strtoupper($first . $last) ?: '?';
 }
 
+// Recurring background jobs (queued email, expired requests, released holds) run
+// after the response is flushed. Shared hosting without a cron entry therefore
+// still sends mail; when a real cron exists both paths share one job lock.
+if (PHP_SAPI !== 'cli') {
+    register_shutdown_function(static function (): void {
+        if (function_exists('fastcgi_finish_request')) {
+            @fastcgi_finish_request();
+        }
+        if (function_exists('ignore_user_abort')) {
+            @ignore_user_abort(true);
+        }
+        try {
+            App\Services\Scheduler::tick();
+        } catch (Throwable $e) {
+            error_log('Nexuzy Booking scheduler: ' . $e->getMessage());
+        }
+    });
+}
+
 function dt_local(?string $utc, string $format = 'd M Y, h:i A'): string
 {
     if (!$utc) {

@@ -4,7 +4,22 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
-## [1.2.4] — 2026-12-03
+## [1.2.4] — 2026-12-04
+
+### Added — API key history in the website integration panel
+
+- Settings → Integrations → Nexuzy Booking Website now lists **every API key
+  ever issued** for the property, not only the one in use. Each row shows the
+  key id, the masked secret, its status and when it was created.
+- A key can be **revoked** (it stops signing requests immediately; revoking the
+  key in use disconnects the website) or **deleted** from the list entirely.
+- Keys are recorded in a new `website_api_keys` table as they are generated or
+  connected. Rotating a secret now retires the previous key in the history
+  instead of overwriting it, and an existing installation gets its current key
+  added on first read.
+- `GET /api/v1/website` returns `keys`; `POST /api/v1/website/keys/:keyId/revoke`
+  and `DELETE /api/v1/website/keys/:keyId` manage them.
+- Version is now **1.2.4**. This file and `package.json` must stay in step.
 
 ### Fixed — Website integration settings no longer look lost
 
@@ -15,7 +30,6 @@ must match `package.json`.
   a different file instead of looking like the data vanished.
 - `GET /api/v1/website` returns `database` with the resolved database path, and
   the integration record now includes `saved_at` and `created_at`.
-- Version is now **1.2.4**. This file and `package.json` must stay in step.
 
 ## [1.2.3] — 2026-12-02
 

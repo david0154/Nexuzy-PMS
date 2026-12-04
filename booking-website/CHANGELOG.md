@@ -4,6 +4,21 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.4] — 2026-12-04
+
+### Added
+* **Guest messages inbox** (Admin → Guest messages). Every enquiry from the website contact form is stored in the database before it is emailed, so it is never lost when SMTP or the hotel mailbox is unavailable. Staff open the message, reply from the panel and the reply is emailed to the guest from the hotel's SMTP account, with who replied and when kept on the record. Messages can be filtered by New / Replied / Closed and closed when handled.
+* **Background jobs run automatically.** Queued email, expired booking requests and released holds now run after a page is served, at most once a minute, so shared hosting works without any cron entry. The `cron/` scripts still work and share the same job lock, so nothing runs twice. Settings → Email shows when the jobs last ran.
+
+### Improved
+* Authenticator setup: the QR code now fits the setup link (the default TOTP parameters are no longer written into the URI, and an over-long account name falls back to a scannable compact link), so scanning works instead of showing “this setup link is too long”. Added a clearer “can’t scan?” step, an app list and a larger, higher-contrast code.
+* Admin scrolling: wide tables scroll inside their card instead of pushing the page sideways, the sidebar keeps its own scroll and highlights the current section, and the mobile drawer locks the page behind it and closes when a link is followed.
+
+### Fixed
+* PMS availability snapshots were all rejected with `Undefined variable $connectionId` — the availability write ran inside a database transaction whose closure never received the connection id, so the exception aborted every snapshot before any inventory was saved. The website therefore kept reporting that the hotel system was reconnecting and paused online payment. Snapshots now apply normally, which also lets the duplicate-category cleanup run.
+* Settings → Email gained **Send queued emails**, which delivers the waiting queue immediately and shows the SMTP error, so a hotel without the cron entry scheduled is not left with silent, unsent mail.
+* Admin → Availability listed the same category three times. Each PMS re-pairing stored a fresh copy of every room category under the new connection id, and the duplicate cleanup only compared rows inside a single connection, so earlier copies were never merged. Sync now matches a category stored by any previous pairing (rows of another *active* PMS installation are still treated as a separate hotel's inventory), re-owns it for the connection that pushed, and merges leftover copies on both category and availability syncs, moving bookings, holds, rate rules, inventory and media to the surviving row first. The availability table and every catalogue list keep one row per PMS room type as a safety net.
+
 ## [1.1.3] — 2026-12-04
 
 ### Fixed

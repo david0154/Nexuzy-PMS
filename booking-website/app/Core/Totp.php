@@ -108,12 +108,12 @@ final class Totp
     public static function provisioningUri(string $issuer, string $account, string $secret): string
     {
         $label = rawurlencode($issuer) . ':' . rawurlencode($account);
+        // Only the two parameters an app cannot infer are written. SHA1, 6
+        // digits and a 30-second period are the documented defaults, and
+        // leaving them out keeps the URI short enough to fit in a QR code.
         return 'otpauth://totp/' . $label . '?' . http_build_query([
             'secret' => $secret,
             'issuer' => $issuer,
-            'algorithm' => 'SHA1',
-            'digits' => self::DIGITS,
-            'period' => self::PERIOD,
         ], '', '&', PHP_QUERY_RFC3986);
     }
 

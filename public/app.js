@@ -4257,6 +4257,32 @@ async function loadWebsiteIntegration() {
       dbEl.textContent = data.database ? 'Saved in ' + data.database + savedAt : savedAt.replace(/^ · /, '');
     }
 
+    // Every key ever issued for this hotel, with revoke and delete actions.
+    const keysBody = document.getElementById('website-api-keys');
+    if (keysBody) {
+      const keys = Array.isArray(data.keys) ? data.keys : [];
+      if (!keys.length) {
+        keysBody.innerHTML = '<tr><td colspan="5" class="px-3 py-4 text-center text-slate-500">No API keys yet.</td></tr>';
+      } else {
+        keysBody.innerHTML = keys.map(function (row) {
+          const active = row.status === 'active';
+          const badge = active
+            ? '<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Active</span>'
+            : '<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-700/40 text-slate-400 border border-slate-600">Revoked</span>';
+          const current = row.current ? '<span class="ml-1 text-[9px] font-bold text-sky-300">CURRENT</span>' : '';
+          return '<tr class="border-b border-slate-800/60">'
+            + '<td class="px-3 py-2 font-mono text-[11px] text-slate-300 break-all">' + row.key_id + current + '</td>'
+            + '<td class="px-3 py-2 text-slate-400">' + (row.secret_hint || '—') + '</td>'
+            + '<td class="px-3 py-2">' + badge + '</td>'
+            + '<td class="px-3 py-2 text-slate-400">' + (row.created_at || '') + '</td>'
+            + '<td class="px-3 py-2 text-right whitespace-nowrap">'
+            + (active ? '<button type="button" onclick="revokeApiKey(\'' + row.key_id + '\')" class="text-rose-300 hover:text-rose-200 font-bold mr-3">Revoke</button>' : '')
+            + '<button type="button" onclick="deleteApiKey(\'' + row.key_id + '\')" class="text-slate-400 hover:text-rose-300 font-bold">Delete</button>'
+            + '</td></tr>';
+        }).join('');
+      }
+    }
+
     const generateBtn = document.getElementById('website-generate-btn');
     if (generateBtn) generateBtn.textContent = connected ? '🔑 Regenerate secret' : '🔑 Generate integration secret';
     const revokeBtn = document.getElementById('website-revoke-btn');
@@ -4389,6 +4415,28 @@ async function syncWebsiteNow() {
   try {
     const res = await api('/website/sync', { method: 'POST', body: JSON.stringify({ scope: 'all' }) });
     alert(res.success ? 'Hotel profile, room categories and availability published.' : 'Sync finished with errors — see the log below.');
+    await loadWebsiteIntegration();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function revokeApiKey(keyId) {
+  if (!confirm('Revoke this API key? Requests signed with it stop working.')) return;
+  try {
+    const res = await api('/website/keys/' + encodeURIComponent(keyId) + '/revoke', { method: 'POST' });
+    alert(res.message || 'API key revoked.');
+    await loadWebsiteIntegration();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function deleteApiKey(keyId) {
+  if (!confirm('Delete this API key from the list? This cannot be undone.')) return;
+  try {
+    const res = await api('/website/keys/' + encodeURIComponent(keyId), { method: 'DELETE' });
+    alert(res.message || 'API key deleted.');
     await loadWebsiteIntegration();
   } catch (err) {
     alert(err.message);

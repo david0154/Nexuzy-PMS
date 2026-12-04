@@ -47,6 +47,7 @@ final class MailService
         'booking_access_link' => ['Your secure booking link — {reference}', 'Open your booking securely', 'Use the button below to open your booking, download documents and check payment status. Anyone with this link can view the booking, so please keep it private.'],
         'admin_cancel_request' => ['Cancellation requested — {reference}', 'A guest requested cancellation', 'A paid booking has a cancellation request that needs your review and refund decision.'],
         'contact_message' => ['Website enquiry — {hotel}', 'New message from the website', 'A guest has sent a message through the contact form. Reply directly to the sender using the details below.'],
+        'support_reply' => ['Re: {reference} — {hotel}', 'We have replied to your message', 'Thank you for contacting {hotel}. Our reply is below — reply to this email if you need anything else.'],
     ];
 
     public static function queue(string $template, string $to, array $context = []): ?int

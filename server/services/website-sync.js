@@ -123,6 +123,21 @@ function ensureSchema() {
       )`);
       await db.run('CREATE INDEX IF NOT EXISTS idx_website_sync_log_property ON website_sync_log(property_id, created_at)');
 
+      // Credential history: every API key issued for this hotel is kept so the
+      // panel can show the previous keys, revoke a leaked one and delete a key
+      // that is no longer needed. Rotating used to overwrite the only row, which
+      // made the earlier keys impossible to see or invalidate.
+      await db.exec(`CREATE TABLE IF NOT EXISTS website_api_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        property_id TEXT NOT NULL,
+        key_id TEXT NOT NULL,
+        secret_hint TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        revoked_at DATETIME
+      )`);
+      await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_website_api_keys_key ON website_api_keys(property_id, key_id)');
+
       // A website booking for two rooms must reach the PMS as two rooms. That
       // needs reservations.room_count, which an installation whose migration
       // run was skipped does not have. Add it here so the count is never lost
@@ -245,6 +260,7 @@ async function generateCredentials(propertyId, { rotate = false } = {}) {
     is_enabled: 1,
     last_error: null
   });
+  await recordKey(propertyId, keyId, secret.slice(-4));
   await logSync(propertyId, 'outbound', 'credentials.generated', 'ok', rotate ? 'Secret rotated' : 'Credentials created');
   // The plaintext secret is returned exactly once and never stored.
   return { key_id: keyId, secret, permissions: PERMISSIONS };
@@ -289,6 +305,7 @@ async function connectWithCredentials(propertyId, { base_url, key_id, secret } =
     is_enabled: 1,
     last_error: null
   });
+  await recordKey(propertyId, key, sec.slice(-4));
   await logSync(propertyId, 'outbound', 'credentials.connected', 'ok', `Connected to ${url}`);
 
   const test = await testConnection(propertyId);
@@ -312,7 +329,115 @@ async function revokeCredentials(propertyId) {
       secret_hint: null
     });
   }
+  await db.run(
+    "UPDATE website_api_keys SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP WHERE property_id = ? AND status = 'active'",
+    [propertyId]
+  );
   await logSync(propertyId, 'outbound', 'credentials.revoked', 'ok', 'Integration revoked');
+}
+
+/**
+ * Records an issued key in the history and retires the previous one. Only the
+ * key the hotel is currently using stays active.
+ */
+async function recordKey(propertyId, keyId, secretHint) {
+  await ensureSchema();
+  if (!keyId) return;
+  await db.run(
+    "UPDATE website_api_keys SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP\n     WHERE property_id = ? AND key_id <> ? AND status = 'active'",
+    [propertyId, keyId]
+  );
+  const existing = await db.get(
+    'SELECT id FROM website_api_keys WHERE property_id = ? AND key_id = ?',
+    [propertyId, keyId]
+  );
+  if (existing) {
+    await db.run(
+      "UPDATE website_api_keys SET status = 'active', secret_hint = ?, revoked_at = NULL WHERE id = ?",
+      [secretHint || null, existing.id]
+    );
+    return;
+  }
+  await db.run(
+    "INSERT INTO website_api_keys (property_id, key_id, secret_hint, status) VALUES (?, ?, ?, 'active')",
+    [propertyId, keyId, secretHint || null]
+  );
+}
+
+/**
+ * Every API key ever issued for this hotel, newest first. The key currently
+ * stored in the configuration is flagged so the panel can mark it.
+ */
+async function listKeys(propertyId) {
+  await ensureSchema();
+  const config = await getConfig(propertyId);
+  if (config && config.key_id) {
+    const known = await db.get(
+      'SELECT id FROM website_api_keys WHERE property_id = ? AND key_id = ?',
+      [propertyId, config.key_id]
+    );
+    if (!known) {
+      // Installations that were already connected before history existed get
+      // their current key added on first read, so the list is never empty.
+      await db.run(
+        'INSERT OR IGNORE INTO website_api_keys (property_id, key_id, secret_hint, status, created_at) VALUES (?, ?, ?, ?, ?)',
+        [
+          propertyId,
+          config.key_id,
+          config.secret_hint || null,
+          config.secret_enc ? 'active' : 'revoked',
+          config.created_at || new Date().toISOString()
+        ]
+      );
+    }
+  }
+  const rows = await db.all(
+    'SELECT * FROM website_api_keys WHERE property_id = ? ORDER BY id DESC',
+    [propertyId]
+  );
+  return rows.map((row) => ({
+    key_id: row.key_id,
+    secret_hint: row.secret_hint ? `••••${row.secret_hint}` : '',
+    status: row.status || 'active',
+    current: Boolean(config && config.key_id === row.key_id && config.secret_enc),
+    created_at: row.created_at || null,
+    revoked_at: row.revoked_at || null
+  }));
+}
+
+/** Deactivates one key. Revoking the key in use disconnects the website. */
+async function revokeKey(propertyId, keyId) {
+  await ensureSchema();
+  const key = String(keyId || '').trim();
+  if (!/^nxb_[A-Za-z0-9]{4,64}$/.test(key)) throw new Error('Unknown API key.');
+  const config = await getConfig(propertyId);
+  await db.run(
+    "UPDATE website_api_keys SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP\n     WHERE property_id = ? AND key_id = ? AND status = 'active'",
+    [propertyId, key]
+  );
+  if (config && config.key_id === key && config.secret_enc) {
+    await saveConfig(propertyId, { is_enabled: 0, secret_enc: null, secret_hash: null });
+  }
+  await logSync(propertyId, 'outbound', 'credentials.revoked', 'ok', `API key ${key} revoked`);
+}
+
+/** Removes a key from the history. The key in use is disconnected first. */
+async function deleteKey(propertyId, keyId) {
+  await ensureSchema();
+  const key = String(keyId || '').trim();
+  if (!/^nxb_[A-Za-z0-9]{4,64}$/.test(key)) throw new Error('Unknown API key.');
+  const config = await getConfig(propertyId);
+  if (config && config.key_id === key) {
+    await saveConfig(propertyId, {
+      is_enabled: 0,
+      key_id: null,
+      secret_enc: null,
+      secret_hash: null,
+      secret_hint: null
+    });
+  }
+  await db.run('DELETE FROM website_api_keys WHERE property_id = ? AND key_id = ?', [propertyId, key]);
+  await logSync(propertyId, 'outbound', 'credentials.deleted', 'ok', `API key ${key} deleted`);
 }
 
 // --------------------------------------------------------------------------
@@ -1198,6 +1323,9 @@ module.exports = {
   generateCredentials,
   connectWithCredentials,
   revokeCredentials,
+  listKeys,
+  revokeKey,
+  deleteKey,
   listLog,
   testConnection,
   syncNow,

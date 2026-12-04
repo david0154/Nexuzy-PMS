@@ -1546,6 +1546,29 @@
             </div>
             <p id="website-last-error" class="text-[11px] text-rose-300"></p>
 
+            <div class="space-y-2 pt-2 border-t border-slate-800">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="text-xs font-bold text-slate-200 uppercase tracking-wider">API keys</h4>
+                <span class="text-[10px] text-slate-500">Every key generated for this hotel. Only one is active at a time.</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-[11px]">
+                  <thead>
+                    <tr class="text-slate-500 uppercase tracking-wider text-[9px]">
+                      <th class="px-3 py-2 text-left">Key ID</th>
+                      <th class="px-3 py-2 text-left">Secret</th>
+                      <th class="px-3 py-2 text-left">Status</th>
+                      <th class="px-3 py-2 text-left">Created</th>
+                      <th class="px-3 py-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="website-api-keys">
+                    <tr><td colspan="5" class="px-3 py-4 text-center text-slate-500">No API keys yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
             <div class="overflow-x-auto">
               <table class="w-full text-[11px]">
                 <thead>

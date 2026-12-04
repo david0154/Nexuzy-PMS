@@ -256,6 +256,28 @@ final class SettingController extends Controller
         return Response::redirect('/admin/settings');
     }
 
+    /**
+     * Sends everything waiting in the queue straight away. The cron job normally
+     * does this; a hotel whose cron entry is not scheduled yet can flush the
+     * queue here and see the SMTP reason instead of waiting for a message that
+     * never arrives.
+     */
+    public function sendQueuedEmails(Request $request): Response
+    {
+        $sent = MailService::sendQueued(40);
+        $summary = MailService::deliverySummary();
+        $failure = MailService::lastFailure();
+        if ((int) $summary['queued'] > 0 && $failure) {
+            Session::flash('error', $sent . ' email(s) sent. ' . (int) $summary['queued'] . ' still queued — delivery failed: ' . $failure['error']);
+        } elseif ($sent > 0) {
+            Session::flash('success', $sent . ' email(s) sent.' . ((int) $summary['queued'] > 0 ? ' ' . (int) $summary['queued'] . ' still queued.' : ''));
+        } else {
+            Session::flash('success', 'Nothing was waiting to be sent.');
+        }
+        Logger::activity('settings.smtp.send_queue', 'settings', null, ['sent' => $sent]);
+        return Response::redirect('/admin/settings');
+    }
+
     public function google(Request $request): Response
     {
         Settings::setMany([

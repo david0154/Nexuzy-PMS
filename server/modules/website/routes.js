@@ -48,6 +48,13 @@ router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), asy
   } catch (err) {
     warnings.push(`Database path could not be read: ${err.message}`);
   }
+  // Every key ever issued, so old integrations can be seen, revoked or removed.
+  let keys = [];
+  try {
+    keys = await sync.listKeys(id);
+  } catch (err) {
+    warnings.push(`API keys could not be read: ${err.message}`);
+  }
 
   const fallback = {
     enabled: false,
@@ -70,6 +77,7 @@ router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), asy
   res.json({
     success: true,
     integration: { ...fallback, ...(config || {}), ...counts },
+    keys,
     permissions: sync.PERMISSIONS,
     // Where these settings live on disk. If this path changes between
     // restarts the app is pointing at a different database.
@@ -199,6 +207,44 @@ router.post('/revoke', authenticateToken, requireRoles('admin'), async (req, res
     res.json({ success: true, message: 'The website connection has been revoked.' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/v1/website/keys/:keyId/revoke — deactivate one key
+router.post('/keys/:keyId/revoke', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    const id = propertyId(req);
+    await sync.revokeKey(id, req.params.keyId);
+    await logAudit({
+      propertyId: id,
+      userId: req.user.id,
+      action: 'website.key_revoked',
+      entityType: 'website_api_key',
+      entityId: req.params.keyId,
+      req
+    });
+    res.json({ success: true, message: 'API key revoked.', keys: await sync.listKeys(id) });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// DELETE /api/v1/website/keys/:keyId — remove a key from the history
+router.delete('/keys/:keyId', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    const id = propertyId(req);
+    await sync.deleteKey(id, req.params.keyId);
+    await logAudit({
+      propertyId: id,
+      userId: req.user.id,
+      action: 'website.key_deleted',
+      entityType: 'website_api_key',
+      entityId: req.params.keyId,
+      req
+    });
+    res.json({ success: true, message: 'API key deleted.', keys: await sync.listKeys(id) });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 

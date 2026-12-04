@@ -42,15 +42,26 @@ final class SecurityController extends Controller
         $codes = is_array($codes) ? array_values(array_map('strval', $codes)) : [];
         Session::forget('2fa_recovery_plain');
 
+        $setupUri = '';
+        $qrUri = '';
+        if ($pending !== '') {
+            $setupUri = Totp::provisioningUri('Nexuzy', (string) $user['email'], $pending);
+            // Keep the QR inside the small, well-tested size range. Most email
+            // addresses fit; a very long one falls back to a compact link (the
+            // account is still shown on screen and in the manual key).
+            $qrUri = strlen($setupUri) <= 84
+                ? $setupUri
+                : 'otpauth://totp/' . rawurlencode('Nexuzy') . '?secret=' . rawurlencode($pending);
+        }
+
         return $this->adminView('admin/security', [
             'title' => 'Sign-in security — ' . App::hotel()['name'],
             'metaDescription' => '',
             'enabled' => TwoFactorService::isEnabled($user),
             'enabledAt' => $user['two_factor_enabled_at'] ?? null,
             'pendingSecret' => $pending,
-            'otpauthUri' => $pending !== ''
-                ? Totp::provisioningUri('Nexuzy', (string) $user['email'], $pending)
-                : '',
+            'otpauthUri' => $setupUri,
+            'qrUri' => $qrUri,
             'groupedSecret' => $pending !== '' ? Totp::groupSecret($pending) : '',
             'recoveryCodes' => $codes,
             'recoveryLeft' => TwoFactorService::recoveryCodesLeft($user),

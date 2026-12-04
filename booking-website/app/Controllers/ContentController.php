@@ -14,6 +14,7 @@ use App\Core\Session;
 use App\Core\Settings;
 use App\Core\Validator;
 use App\Services\MailService;
+use App\Services\SupportInbox;
 
 final class ContentController extends Controller
 {
@@ -133,10 +134,29 @@ final class ContentController extends Controller
         if ($to === '') {
             $to = (string) Settings::get('admin_notification_email', '');
         }
-        $body = 'From ' . $request->input('name') . ' <' . $request->input('email') . ">\n\n" . $request->input('message');
+        $name = (string) $request->input('name');
+        $email = (string) $request->input('email');
+        $message = (string) $request->input('message');
+        $subject = trim((string) $request->input('subject', ''));
+
+        // Keep the enquiry in the database first: staff read and answer it in
+        // Admin → Guest messages even when the mailbox is not reachable.
+        SupportInbox::store([
+            'name' => mb_substr($name, 0, 160),
+            'email' => mb_substr($email, 0, 190),
+            'phone' => ($phone = trim((string) $request->input('phone', ''))) !== '' ? mb_substr($phone, 0, 40) : null,
+            'subject' => $subject !== '' ? mb_substr($subject, 0, 190) : 'Website enquiry',
+            'message' => mb_substr($message, 0, 4000),
+            'status' => 'new',
+            'ip' => mb_substr((string) $request->ip(), 0, 45),
+        ]);
+
         if ($to !== '' && filter_var($to, FILTER_VALIDATE_EMAIL)) {
             MailService::queue('contact_message', $to, [
-                'reference' => 'Website enquiry',
+                'reference' => $subject !== '' ? $subject : 'Website enquiry',
+                'name' => $name,
+                'email' => $email,
+                'message' => mb_substr($message, 0, 2000),
             ]);
         }
         Logger::info('Contact message received', [

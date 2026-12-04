@@ -172,6 +172,25 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 1.4rem 0; }
 }
 .admin__scrim { position: fixed; inset: 0; background: rgba(6, 16, 15, .45); z-index: 55; }
 
+/* Scrolling: wide tables scroll inside their card instead of pushing the whole
+   page sideways, the sidebar keeps its own scroll, and the mobile drawer locks
+   the page behind it. */
+body.admin { overflow-x: hidden; }
+.admin__content { min-width: 0; }
+.admin__sidebar, .admin__nav { overscroll-behavior: contain; }
+.admin__sidebar { padding-bottom: 0; }
+.admin--nav-open { overflow: hidden; }
+.table-wrap { max-width: 100%; overscroll-behavior-x: contain; }
+.totp-qr {
+    display: inline-flex; padding: 14px; margin: .7rem 0 .35rem;
+    background: #fff; border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: var(--shadow-sm);
+}
+.totp-qr img { width: 232px; height: 232px; image-rendering: pixelated; }
+@media (max-width: 420px) {
+    .totp-qr img { width: 190px; height: 190px; }
+}
+
 /* ---------------------------------------------------------------- buttons */
 .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: .4rem;

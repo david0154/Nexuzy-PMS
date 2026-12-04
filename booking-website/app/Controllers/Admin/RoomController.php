@@ -187,7 +187,20 @@ final class RoomController extends Controller
 
     public function availability(Request $request): Response
     {
-        $roomTypes = DB::fetchAll('SELECT id, name, pms_room_type_id, total_rooms FROM room_types WHERE is_active = 1 ORDER BY name ASC');
+        // One row per PMS room type: earlier pairings left copies of every
+        // category behind, and this table listed each copy as its own room.
+        // Prefer the copy carrying the freshest published inventory.
+        $roomTypes = DB::fetchAll(
+            'SELECT rt.id, rt.name, rt.pms_room_type_id, rt.total_rooms FROM room_types rt
+             WHERE rt.is_active = 1
+               AND (rt.pms_room_type_id IS NULL OR rt.id = (
+                   SELECT d.id FROM room_types d
+                   WHERE d.is_active = 1 AND d.pms_room_type_id = rt.pms_room_type_id
+                   ORDER BY (SELECT MAX(a.updated_at) FROM room_availability a WHERE a.room_type_id = d.id) DESC, d.id DESC
+                   LIMIT 1
+               ))
+             ORDER BY rt.name ASC'
+        );
         $snapshot = [];
         foreach ($roomTypes as $roomType) {
             $rows = DB::fetchAll(

@@ -15,6 +15,7 @@ use App\Controllers\Admin\RoomController;
 use App\Controllers\Admin\SecurityController;
 use App\Controllers\Admin\SettingController;
 use App\Controllers\Admin\StaffController;
+use App\Controllers\Admin\SupportController;
 use App\Controllers\Admin\UpdateController;
 use App\Core\Router;
 
@@ -103,6 +104,7 @@ return static function (Router $router): void {
     $router->post('/admin/settings/smtp', [SettingController::class, 'smtp'], ['csrf', 'admin']);
     $router->post('/admin/settings/smtp/test', [SettingController::class, 'testEmail'], ['csrf', 'admin']);
     $router->post('/admin/settings/smtp/check', [SettingController::class, 'testSmtp'], ['csrf', 'admin']);
+    $router->post('/admin/settings/smtp/send-queue', [SettingController::class, 'sendQueuedEmails'], ['csrf', 'admin']);
     $router->post('/admin/settings/google', [SettingController::class, 'google'], ['csrf', 'admin']);
     $router->post('/admin/settings/google/test', [SettingController::class, 'testGoogle'], ['csrf', 'admin']);
     $router->post('/admin/settings/razorpay', [SettingController::class, 'razorpay'], ['csrf', 'admin']);
@@ -133,6 +135,12 @@ return static function (Router $router): void {
     $router->get('/admin/amenities', [ContentController::class, 'amenities'], ['staff']);
     $router->post('/admin/amenities', [ContentController::class, 'storeAmenity'], ['csrf', 'staff']);
     $router->post('/admin/amenities/{id}/delete', [ContentController::class, 'deleteAmenity'], ['csrf', 'staff']);
+
+    // Guest messages from the website contact form
+    $router->get('/admin/messages', [SupportController::class, 'index'], ['staff']);
+    $router->get('/admin/messages/{id}', [SupportController::class, 'show'], ['staff']);
+    $router->post('/admin/messages/{id}/reply', [SupportController::class, 'reply'], ['csrf', 'staff']);
+    $router->post('/admin/messages/{id}/close', [SupportController::class, 'close'], ['csrf', 'staff']);
 
     // Backups and logs
     $router->get('/admin/backups', [BackupController::class, 'index'], ['admin']);

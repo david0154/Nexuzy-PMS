@@ -694,12 +694,7 @@ final class PmsService
             if (empty($room['pms_room_type_id']) || empty($room['name'])) {
                 continue;
             }
-            $existing = $connectionId !== null
-                ? DB::fetch(
-                    'SELECT * FROM room_types WHERE pms_room_type_id = ? AND (pms_connection_id = ? OR pms_connection_id IS NULL) ORDER BY (pms_connection_id = ?) DESC, id ASC LIMIT 1',
-                    [(string) $room['pms_room_type_id'], $connectionId, $connectionId]
-                )
-                : DB::fetch('SELECT * FROM room_types WHERE pms_room_type_id = ? ORDER BY id ASC LIMIT 1', [(string) $room['pms_room_type_id']]);
+            $existing = self::findRoomTypeForSync((string) $room['pms_room_type_id'], $connectionId);
             $data = [
                 'pms_connection_id' => $connectionId,
                 'name' => mb_substr((string) $room['name'], 0, 160),
@@ -740,45 +735,139 @@ final class PmsService
     }
 
     /**
+     * Resolves the catalogue row a room-type sync should update.
+     *
+     * Every pairing creates a new PMS connection row, so a category stored by
+     * an earlier pairing carries a connection id that no longer syncs. Those
+     * rows are still the same room, not a second category, so they are matched
+     * here and re-owned by the connection that just pushed. Room-type ids are
+     * UUIDs minted by the PMS, so the same id is the same room even when it was
+     * stored under another pairing. Only legacy short numeric ids stay scoped to
+     * rows no live installation still owns.
+     */
+    private static function findRoomTypeForSync(string $pmsRoomTypeId, ?int $connectionId): ?array
+    {
+        $rows = DB::fetchAll('SELECT * FROM room_types WHERE pms_room_type_id = ? ORDER BY id ASC', [$pmsRoomTypeId]);
+        if (!$rows) {
+            return null;
+        }
+        if ($connectionId === null) {
+            return $rows[0];
+        }
+        foreach ($rows as $row) {
+            if ((int) $row['pms_connection_id'] === $connectionId) {
+                return $row;
+            }
+        }
+        if (self::isOpaqueRoomTypeId($pmsRoomTypeId)) {
+            return $rows[0];
+        }
+        $active = self::activeConnectionIds();
+        foreach ($rows as $row) {
+            $owner = $row['pms_connection_id'] === null ? 0 : (int) $row['pms_connection_id'];
+            if ($owner === 0 || !in_array($owner, $active, true)) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * PMS room-type ids are UUIDs; only legacy installations used short numeric
+     * ids, which could repeat across two hotels sharing one website.
+     */
+    private static function isOpaqueRoomTypeId(string $pmsRoomTypeId): bool
+    {
+        return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-/i', $pmsRoomTypeId) === 1;
+    }
+
+    /** @return array<int, int> */
+    private static function activeConnectionIds(): array
+    {
+        return array_map(
+            static fn (array $row): int => (int) $row['id'],
+            DB::fetchAll('SELECT id FROM pms_connections WHERE is_active = 1')
+        );
+    }
+
+    /**
      * Collapses historical duplicate categories for the same PMS room type
-     * into one row. Older imports matched on the PMS id only, so each reconnect
-     * could add another copy of every room; the duplicates then appeared twice
-     * in the website menu, listings and admin lists. Bookings, holds, rate rules
-     * and media are moved to the surviving row first so nothing is lost.
+     * into one row. A reconnect pairs the website with a new connection row and
+     * the older copies keep the previous connection id, so matching only within
+     * one connection could never merge them. Copies owned by a different active
+     * installation are a different hotel's inventory and are left untouched.
+     * Bookings, holds, rate rules, inventory and media move to the surviving row
+     * first so nothing is lost.
      */
     private static function mergeDuplicateRoomTypes(?int $connectionId): void
     {
         try {
-            $scoped = $connectionId !== null;
+            $active = self::activeConnectionIds();
             $groups = DB::fetchAll(
-                'SELECT pms_room_type_id, MIN(id) AS keep_id FROM room_types
-                 WHERE pms_room_type_id IS NOT NULL' . ($scoped ? ' AND pms_connection_id = ?' : '') . '
-                 GROUP BY pms_room_type_id HAVING COUNT(*) > 1',
-                $scoped ? [$connectionId] : []
+                'SELECT pms_room_type_id FROM room_types
+                 WHERE pms_room_type_id IS NOT NULL
+                 GROUP BY pms_room_type_id HAVING COUNT(*) > 1'
             );
             foreach ($groups as $group) {
-                $keepId = (int) $group['keep_id'];
-                $duplicates = DB::fetchAll(
-                    'SELECT id FROM room_types WHERE pms_room_type_id = ? AND id <> ?'
-                    . ($scoped ? ' AND pms_connection_id = ?' : ''),
-                    $scoped
-                        ? [(string) $group['pms_room_type_id'], $keepId, $connectionId]
-                        : [(string) $group['pms_room_type_id'], $keepId]
+                $pmsRoomTypeId = (string) $group['pms_room_type_id'];
+                $crossConnection = self::isOpaqueRoomTypeId($pmsRoomTypeId);
+                $rows = DB::fetchAll(
+                    'SELECT id, pms_connection_id FROM room_types WHERE pms_room_type_id = ? ORDER BY id ASC',
+                    [$pmsRoomTypeId]
                 );
-                foreach ($duplicates as $duplicate) {
-                    $duplicateId = (int) $duplicate['id'];
+                if (count($rows) < 2) {
+                    continue;
+                }
+
+                // Keep the copy the syncing connection owns, else the oldest.
+                $keep = null;
+                foreach ($rows as $row) {
+                    if ($connectionId !== null && (int) $row['pms_connection_id'] === $connectionId) {
+                        $keep = $row;
+                        break;
+                    }
+                }
+                $keep = $keep ?? $rows[0];
+                $keepId = (int) $keep['id'];
+                $keepOwner = $keep['pms_connection_id'] === null ? 0 : (int) $keep['pms_connection_id'];
+                if ($connectionId !== null && $keepOwner !== $connectionId
+                    && ($keepOwner === 0 || $crossConnection || !in_array($keepOwner, $active, true))) {
+                    DB::run('UPDATE room_types SET pms_connection_id = ? WHERE id = ?', [$connectionId, $keepId]);
+                    $keepOwner = $connectionId;
+                }
+
+                $removed = 0;
+                foreach ($rows as $row) {
+                    $duplicateId = (int) $row['id'];
+                    if ($duplicateId === $keepId) {
+                        continue;
+                    }
+                    $owner = $row['pms_connection_id'] === null ? 0 : (int) $row['pms_connection_id'];
+                    if ($owner > 0 && $owner !== $keepOwner && !$crossConnection && in_array($owner, $active, true)) {
+                        continue;
+                    }
                     DB::run('UPDATE bookings SET room_type_id = ? WHERE room_type_id = ?', [$keepId, $duplicateId]);
                     DB::run('UPDATE booking_holds SET room_type_id = ? WHERE room_type_id = ?', [$keepId, $duplicateId]);
                     DB::run('UPDATE rate_rules SET room_type_id = ? WHERE room_type_id = ?', [$keepId, $duplicateId]);
+                    // Carry inventory over for nights the surviving row has no
+                    // snapshot of yet, then drop the duplicate's copy.
+                    DB::run(
+                        'INSERT IGNORE INTO room_availability (room_type_id, stay_date, available_count, rate, updated_at)
+                         SELECT ?, stay_date, available_count, rate, updated_at FROM room_availability WHERE room_type_id = ?',
+                        [$keepId, $duplicateId]
+                    );
                     DB::run('DELETE FROM room_availability WHERE room_type_id = ?', [$duplicateId]);
                     DB::run('DELETE FROM room_media WHERE room_type_id = ?', [$duplicateId]);
                     DB::run('DELETE FROM room_types WHERE id = ?', [$duplicateId]);
+                    $removed++;
                 }
-                Logger::info('pms_room_type_merged', [
-                    'pms_room_type_id' => (string) $group['pms_room_type_id'],
-                    'kept_id' => $keepId,
-                    'removed' => count($duplicates),
-                ]);
+                if ($removed > 0) {
+                    Logger::info('pms_room_type_merged', [
+                        'pms_room_type_id' => $pmsRoomTypeId,
+                        'kept_id' => $keepId,
+                        'removed' => $removed,
+                    ]);
+                }
             }
         } catch (\Throwable $e) {
             // Cleanup is best-effort; a failure must never stop a PMS sync.
@@ -842,7 +931,7 @@ final class PmsService
             return;
         }
 
-        DB::transaction(function () use ($rows) {
+        DB::transaction(function () use ($rows, $connectionId) {
             foreach (array_chunk($rows, 200) as $chunk) {
                 $values = [];
                 $params = [];
@@ -863,6 +952,12 @@ final class PmsService
                 DB::run('UPDATE pms_connections SET last_availability_at = UTC_TIMESTAMP() WHERE is_active = 1');
             }
         });
+
+        // A snapshot from a newly paired connection also proves which leftover
+        // copies of a category are stale, so run the same cleanup as a push.
+        if ($connectionId !== null) {
+            self::mergeDuplicateRoomTypes($connectionId);
+        }
 
         // Free local holds whose PMS snapshot proves the inventory is gone.
         AvailabilityService::expireHolds();

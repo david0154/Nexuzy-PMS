@@ -393,11 +393,24 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
             </div>
             <button class="btn btn--ghost" type="submit">Check mail server</button>
         </form>
+        <form method="post" action="<?= e(url('admin/settings/smtp/send-queue')) ?>" class="filters">
+            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+            <div class="field field--grow">
+                <span class="hint">Sends everything waiting in the queue now, without waiting for the cron job.</span>
+            </div>
+            <button class="btn btn--ghost" type="submit">Send queued emails</button>
+        </form>
         <dl class="kv kv--tight" style="margin-top:1rem">
             <div><dt>Sent (7 days)</dt><dd><?= (int) ($mailSummary['sent'] ?? 0) ?></dd></div>
             <div><dt>Waiting in queue</dt><dd><?= (int) ($mailSummary['queued'] ?? 0) ?></dd></div>
             <div><dt>Failed</dt><dd><?= (int) ($mailSummary['failed'] ?? 0) ?></dd></div>
         </dl>
+        <?php $schedulerLast = (string) \App\Core\Settings::get('scheduler_last_run', ''); ?>
+        <p class="hint" style="margin-top:.8rem">
+            Background jobs — queued email, expired requests and released holds — run automatically after page loads, so no cron entry is needed.
+            <?= $schedulerLast !== '' ? 'Last run ' . e(dt_local($schedulerLast)) . '.' : 'They will start on the next page visit.' ?>
+            The cron scripts in <span class="inline-code">cron/</span> still work when the host provides a scheduler; both paths share one lock.
+        </p>
         <?php if ($mailFailure): ?>
             <div class="alert alert--warning" style="margin-top:.8rem">
                 <div>
