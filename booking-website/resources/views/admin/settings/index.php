@@ -333,12 +333,30 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
 
 <!-- -------------------------------------------------------------- email -->
 <div class="a-card" id="email">
-    <?php $smtpHost = trim((string) $val('smtp_host')); $mailSummary = $mailSummary ?? []; $mailFailure = $mailFailure ?? null; ?>
+    <?php
+    $smtpHost = trim((string) $val('smtp_host'));
+    $mailSummary = $mailSummary ?? [];
+    $mailFailure = $mailFailure ?? null;
+    $smtpStatus = $smtpStatus ?? ['configured' => $smtpHost !== '', 'missing' => [], 'host' => $smtpHost, 'from' => ''];
+    $scheduler = $scheduler ?? ['last_run' => null, 'last_attempt' => null, 'last_result' => [], 'last_error' => null, 'enabled' => true];
+    ?>
     <div class="a-card__head">
         <h2>Email (SMTP)</h2>
         <span class="badge badge--<?= $smtpHost !== '' ? 'success' : 'muted' ?>"><?= $smtpHost !== '' ? 'Configured' : 'Not configured' ?></span>
     </div>
     <div class="a-card__body">
+        <?php if (!$smtpStatus['configured']): ?>
+            <div class="alert alert--warning" style="margin-bottom:1rem">
+                <span aria-hidden="true">!</span>
+                <div>
+                    <p><strong>Email is not set up yet.</strong> No message — booking confirmations, vouchers, guest replies — can leave the site until this is filled in.</p>
+                    <p class="hint">Missing: <?= e(implode(', ', $smtpStatus['missing'] ?: ['SMTP host'])) ?>. Enter the mailbox your host gave you below (for example <span class="inline-code">mail.yourdomain.com</span>, port 587, STARTTLS), save, then press <strong>Check mail server</strong> and <strong>Send test email</strong>.</p>
+                    <?php if ((int) ($mailSummary['queued'] ?? 0) > 0): ?>
+                        <p class="hint"><?= (int) $mailSummary['queued'] ?> message(s) are waiting. They stay queued — nothing is lost — and go out as soon as email works.</p>
+                    <?php endif; ?>
+                </div>
+            </div>
+        <?php endif; ?>
         <form method="post" action="<?= e(url('admin/settings/smtp')) ?>">
             <input type="hidden" name="_token" value="<?= e($csrf) ?>">
             <div class="form-grid form-grid--3">
@@ -405,18 +423,46 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
             <div><dt>Waiting in queue</dt><dd><?= (int) ($mailSummary['queued'] ?? 0) ?></dd></div>
             <div><dt>Failed</dt><dd><?= (int) ($mailSummary['failed'] ?? 0) ?></dd></div>
         </dl>
-        <?php $schedulerLast = (string) \App\Core\Settings::get('scheduler_last_run', ''); ?>
-        <p class="hint" style="margin-top:.8rem">
-            Background jobs — queued email, expired requests and released holds — run automatically after page loads, so no cron entry is needed.
-            <?= $schedulerLast !== '' ? 'Last run ' . e(dt_local($schedulerLast)) . '.' : 'They will start on the next page visit.' ?>
-            The cron scripts in <span class="inline-code">cron/</span> still work when the host provides a scheduler; both paths share one lock.
-        </p>
+        <?php
+        $jobBits = [];
+        foreach (['emails_sent' => 'email(s) sent', 'holds_released' => 'hold(s) released', 'bookings_expired' => 'booking(s) expired'] as $key => $text) {
+            if (isset($scheduler['last_result'][$key])) {
+                $jobBits[] = (int) $scheduler['last_result'][$key] . ' ' . $text;
+            }
+        }
+        ?>
+        <div class="alert <?= $scheduler['last_error'] ? 'alert--danger' : 'alert--success' ?>" style="margin-top:.8rem">
+            <div>
+                <p><strong>Background jobs</strong> — queued email, expired requests and released holds run automatically after a page is loaded, at most once a minute, so no cron entry is required.</p>
+                <p class="hint">
+                    <?php if ($scheduler['last_run']): ?>
+                        Last run <?= e(dt_local((string) $scheduler['last_run'])) ?><?= $jobBits ? ' — ' . e(implode(', ', $jobBits)) : ' — nothing needed doing' ?>.
+                    <?php elseif ($scheduler['last_attempt']): ?>
+                        Started <?= e(dt_local((string) $scheduler['last_attempt'])) ?> but did not finish.
+                    <?php else: ?>
+                        Not run yet — open any page of the website (or press the button below) to start it.
+                    <?php endif; ?>
+                    <?php if ($scheduler['last_error']): ?>
+                        <br><strong>Last error:</strong> <?= e(mb_substr((string) $scheduler['last_error'], 0, 300)) ?>
+                    <?php endif; ?>
+                </p>
+                <p class="hint">If you prefer a real scheduled task, point it at <span class="inline-code">cron/send-booking-emails.php</span>; it shares the same lock, so jobs never run twice.</p>
+                <form method="post" action="<?= e(url('admin/settings/jobs/run')) ?>" style="margin-top:.6rem">
+                    <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                    <button class="btn btn--ghost btn--sm" type="submit">Run background jobs now</button>
+                </form>
+            </div>
+        </div>
         <?php if ($mailFailure): ?>
             <div class="alert alert--warning" style="margin-top:.8rem">
                 <div>
-                    <p><strong>Last delivery failed</strong> — <?= e((string) $mailFailure['created_at']) ?> to <?= e((string) $mailFailure['to_email']) ?></p>
+                    <p><strong>Last delivery failed</strong> — <?= e(dt_local((string) $mailFailure['created_at'])) ?> to <?= e((string) $mailFailure['to_email']) ?></p>
                     <p class="hint"><?= e(mb_substr((string) $mailFailure['error'], 0, 300)) ?></p>
-                    <p class="hint">Queued mail is delivered by <span class="inline-code">cron/send-booking-emails.php</span>. If that cron is not scheduled, queued emails stay in the queue.</p>
+                    <?php if (!$smtpStatus['configured']): ?>
+                        <p class="hint">That failure is from before email was configured. Fill in the SMTP settings above and save; the messages still waiting are sent automatically, or immediately with <strong>Send queued emails</strong>.</p>
+                    <?php else: ?>
+                        <p class="hint">Fix the reason above, then press <strong>Send queued emails</strong> — it retries failed messages from the last 7 days as well as the queue.</p>
+                    <?php endif; ?>
                 </div>
             </div>
         <?php endif; ?>

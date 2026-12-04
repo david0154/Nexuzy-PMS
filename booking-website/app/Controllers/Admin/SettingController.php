@@ -18,6 +18,7 @@ use App\Services\GoogleService;
 use App\Services\MailService;
 use App\Services\PmsService;
 use App\Services\RazorpayService;
+use App\Services\Scheduler;
 use App\Services\UploadService;
 
 final class SettingController extends Controller
@@ -37,6 +38,8 @@ final class SettingController extends Controller
             'policyPages' => self::policyPages(),
             'mailSummary' => MailService::deliverySummary(),
             'mailFailure' => MailService::lastFailure(),
+            'smtpStatus' => MailService::smtpStatus(),
+            'scheduler' => Scheduler::status(),
             'active' => 'settings',
         ]);
     }
@@ -264,6 +267,11 @@ final class SettingController extends Controller
      */
     public function sendQueuedEmails(Request $request): Response
     {
+        if (!MailService::isConfigured()) {
+            $summary = MailService::deliverySummary();
+            Session::flash('error', 'Nothing was sent — email is not set up yet. Fill in the SMTP host and From email below, save, then send the queue again. ' . (int) $summary['queued'] . ' message(s) are still waiting.');
+            return Response::redirect('/admin/settings#email');
+        }
         $sent = MailService::sendQueued(40);
         $summary = MailService::deliverySummary();
         $failure = MailService::lastFailure();
@@ -275,7 +283,36 @@ final class SettingController extends Controller
             Session::flash('success', 'Nothing was waiting to be sent.');
         }
         Logger::activity('settings.smtp.send_queue', 'settings', null, ['sent' => $sent]);
-        return Response::redirect('/admin/settings');
+        return Response::redirect('/admin/settings#email');
+    }
+
+    /**
+     * Runs the recurring jobs immediately and reports what each one did, so the
+     * automatic scheduler can be checked without waiting for a page view or a
+     * cron entry.
+     */
+    public function runJobs(Request $request): Response
+    {
+        $results = Scheduler::run();
+        $parts = [];
+        if (isset($results['emails_sent'])) {
+            $parts[] = (int) $results['emails_sent'] . ' email(s) sent';
+        }
+        if (isset($results['holds_released'])) {
+            $parts[] = (int) $results['holds_released'] . ' hold(s) released';
+        }
+        if (isset($results['bookings_expired'])) {
+            $parts[] = (int) $results['bookings_expired'] . ' booking(s) expired';
+        }
+        if (isset($results['emails_error'])) {
+            Session::flash('error', 'Background jobs ran, but email failed: ' . (string) $results['emails_error']);
+        } elseif (!MailService::isConfigured()) {
+            Session::flash('info', 'Background jobs ran. No email was sent because the SMTP settings are still empty.');
+        } else {
+            Session::flash('success', 'Background jobs ran — ' . ($parts ? implode(', ', $parts) : 'nothing needed doing') . '.');
+        }
+        Logger::activity('settings.jobs.run', 'settings', null, $results);
+        return Response::redirect('/admin/settings#email');
     }
 
     public function google(Request $request): Response

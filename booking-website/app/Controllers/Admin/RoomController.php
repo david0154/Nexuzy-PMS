@@ -230,7 +230,7 @@ final class RoomController extends Controller
             return Response::redirect('/admin/availability');
         }
         PmsService::queue('sync.request', ['scope' => 'availability']);
-        Session::flash('success', 'Availability sync requested from Nexuzy PMS.');
+        Session::flash('success', 'Sync requested. Nexuzy PMS collects it on its next check-in (usually within a few minutes) and publishes fresh inventory then — the website cannot pull it directly.');
         return Response::redirect('/admin/availability');
     }
 }

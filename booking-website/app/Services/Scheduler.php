@@ -41,7 +41,41 @@ final class Scheduler
             }
             self::run();
         } catch (\Throwable $e) {
+            self::recordError($e->getMessage());
             Logger::warning('Automatic background job skipped: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * A site updated by copying a ZIP over an older install can lack the lock
+     * table; without it every automatic run aborted silently, which looked like
+     * "the cron never started".
+     */
+    private static function ensureSchema(): void
+    {
+        try {
+            DB::run('CREATE TABLE IF NOT EXISTS job_locks (
+                lock_name VARCHAR(80) NOT NULL,
+                locked_until DATETIME NOT NULL,
+                locked_by VARCHAR(80) NOT NULL,
+                acquired_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (lock_name)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+        } catch (\Throwable $e) {
+            Logger::warning('Background job lock table unavailable: ' . $e->getMessage());
+        }
+    }
+
+    /** Remembers why an automatic run did nothing, so the panel can show it. */
+    private static function recordError(string $message): void
+    {
+        try {
+            Settings::setMany([
+                'scheduler_last_attempt' => gmdate('Y-m-d H:i:s'),
+                'scheduler_last_error' => mb_substr($message, 0, 500),
+            ]);
+        } catch (\Throwable $e) {
+            // Settings itself is unavailable; the log line is all that is left.
         }
     }
 
@@ -52,6 +86,8 @@ final class Scheduler
      */
     public static function run(): array
     {
+        self::ensureSchema();
+        Settings::set('scheduler_last_attempt', gmdate('Y-m-d H:i:s'));
         DB::run('DELETE FROM job_locks WHERE lock_name = ? AND locked_until < UTC_TIMESTAMP()', [self::LOCK]);
         try {
             DB::insert('job_locks', [
@@ -88,6 +124,7 @@ final class Scheduler
             Settings::setMany([
                 'scheduler_last_run' => gmdate('Y-m-d H:i:s'),
                 'scheduler_last_result' => json_encode($results, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'scheduler_last_error' => isset($results['emails_error']) ? (string) $results['emails_error'] : '',
             ]);
         } catch (\Throwable $e) {
             Logger::warning('Background job result could not be saved: ' . $e->getMessage());
@@ -97,13 +134,15 @@ final class Scheduler
         return $results;
     }
 
-    /** @return array{last_run: ?string, last_result: array<string, mixed>, enabled: bool} */
+    /** @return array{last_run: ?string, last_attempt: ?string, last_result: array<string, mixed>, last_error: ?string, enabled: bool} */
     public static function status(): array
     {
         $decoded = json_decode((string) Settings::get('scheduler_last_result', ''), true);
         return [
             'last_run' => (string) Settings::get('scheduler_last_run', '') ?: null,
+            'last_attempt' => (string) Settings::get('scheduler_last_attempt', '') ?: null,
             'last_result' => is_array($decoded) ? $decoded : [],
+            'last_error' => (string) Settings::get('scheduler_last_error', '') ?: null,
             'enabled' => Settings::bool('scheduler_enabled', true),
         ];
     }

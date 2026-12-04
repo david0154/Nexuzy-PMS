@@ -121,8 +121,46 @@ final class MailService
     /**
      * Delivers queued emails. Returns the number sent.
      */
+    public static function isConfigured(): bool
+    {
+        return trim((string) Settings::get('smtp_host', '')) !== '';
+    }
+
+    /**
+     * What is set and what is still missing, so the settings screen can point
+     * at the exact field instead of a generic "not configured".
+     *
+     * @return array{configured: bool, host: string, from: string, missing: array<int, string>}
+     */
+    public static function smtpStatus(): array
+    {
+        $host = trim((string) Settings::get('smtp_host', ''));
+        $from = trim((string) Settings::get('smtp_from_email', (string) Settings::get('hotel_email', '')));
+        $missing = [];
+        if ($host === '') {
+            $missing[] = 'SMTP host';
+        }
+        if ($from === '') {
+            $missing[] = 'From email';
+        }
+        return [
+            'configured' => $missing === [],
+            'host' => $host,
+            'from' => $from,
+            'missing' => $missing,
+        ];
+    }
+
     public static function sendQueued(int $limit = 30): int
     {
+        // Nothing can be delivered without a mail server. Returning before the
+        // rows are touched keeps them queued instead of marking every message
+        // failed (and hiding the real "configure it first" fix behind a wall of
+        // failure rows).
+        if (!self::isConfigured()) {
+            Logger::warning('Queued email left alone: SMTP is not configured');
+            return 0;
+        }
         $rows = DB::fetchAll(
             "SELECT * FROM email_logs WHERE status = 'queued'
              OR (status = 'failed' AND created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY))

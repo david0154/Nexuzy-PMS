@@ -138,25 +138,87 @@ final class PmsService
                 'label' => 'Not connected',
                 'detail' => 'No Nexuzy PMS connection has been configured yet.',
                 'last_sync' => null,
+                'last_contact' => null,
+                'minutes_since' => null,
+                'reason' => 'no_connection',
+                'hint' => 'Open Settings → Nexuzy Booking Website, generate the credentials and paste them into Nexuzy PMS.',
+                'pending' => 0,
+                'failed' => 0,
+                'key_id' => null,
+                'last_error' => null,
             ];
         }
         $online = AvailabilityService::pmsOnline();
-        $last = $connection['last_availability_at'] ?: $connection['last_sync_at'] ?: $connection['last_heartbeat_at'];
+
+        // Every inbound call stamps one of these three columns. Taking the
+        // newest of them tells an administrator when the hotel system actually
+        // reached the website, which a stale availability row alone does not.
+        $stamps = array_filter([
+            'availability' => (string) ($connection['last_availability_at'] ?? ''),
+            'heartbeat' => (string) ($connection['last_heartbeat_at'] ?? ''),
+            'sync' => (string) ($connection['last_sync_at'] ?? ''),
+        ], static fn (string $value): bool => $value !== '');
+        arsort($stamps);
+        $last = $stamps ? (string) reset($stamps) : null;
+        $minutesSince = $last !== null ? (int) floor((time() - (int) strtotime($last . ' UTC')) / 60) : null;
+
         $pending = (int) DB::value("SELECT COUNT(*) FROM sync_events WHERE direction = 'to_pms' AND status = 'pending'");
         $failed = (int) DB::value("SELECT COUNT(*) FROM sync_events WHERE status = 'failed'");
+        $failedInbound = (int) DB::value("SELECT COUNT(*) FROM sync_events WHERE direction = 'from_pms' AND status = 'failed'");
+
+        if ($online) {
+            $reason = 'ok';
+            $hint = '';
+            $label = 'Connected and syncing';
+            $detail = 'Live availability is current. New reservations are validated by the PMS.';
+        } else {
+            $label = 'PMS offline';
+            if ($failedInbound > 0) {
+                $reason = 'rejected_events';
+                $hint = 'Nexuzy PMS is reaching this website, but ' . $failedInbound . ' sync event(s) could not be applied. Open Logs → PMS sync, read the error on the failed row and press Retry.';
+            } elseif ($minutesSince === null) {
+                $reason = 'never_contacted';
+                $hint = 'This website has never received a sync from Nexuzy PMS. In Nexuzy PMS open Settings → Integrations → Nexuzy Booking Website, paste the website URL and the credentials shown in Settings → Nexuzy Booking Website here, save, then run a sync.';
+            } else {
+                $reason = 'stale';
+                $hint = 'Last contact was ' . self::humanMinutes($minutesSince) . ' ago. In Nexuzy PMS check the website URL and credentials and run a sync. The website cannot pull inventory by itself, so the fix always starts in the PMS.';
+            }
+            $detail = 'The hotel system has not synced recently. Availability is not guaranteed and online payment is paused. ' . $hint;
+        }
+
         return [
             'connected' => true,
             'online' => $online,
-            'label' => $online ? 'Connected and syncing' : 'PMS offline',
-            'detail' => $online
-                ? 'Live availability is current. New reservations are validated by the PMS.'
-                : 'The hotel system has not synced recently. Availability is not guaranteed and online payment is paused.',
+            'label' => $label,
+            'detail' => $detail,
             'last_sync' => $last,
+            'last_contact' => $last,
+            'minutes_since' => $minutesSince,
+            'reason' => $reason,
+            'hint' => $hint,
             'pending' => $pending,
             'failed' => $failed,
+            'failed_inbound' => $failedInbound,
             'key_id' => $connection['key_id'],
             'last_error' => $connection['last_error'],
         ];
+    }
+
+    /** "4 hours" / "12 minutes" — used in the sync warning copy. */
+    private static function humanMinutes(int $minutes): string
+    {
+        if ($minutes < 1) {
+            return 'less than a minute';
+        }
+        if ($minutes < 60) {
+            return $minutes . ' minute' . ($minutes === 1 ? '' : 's');
+        }
+        $hours = (int) floor($minutes / 60);
+        if ($hours < 24) {
+            return $hours . ' hour' . ($hours === 1 ? '' : 's');
+        }
+        $days = (int) floor($hours / 24);
+        return $days . ' day' . ($days === 1 ? '' : 's');
     }
 
     /**

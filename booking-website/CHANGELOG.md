@@ -4,6 +4,21 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.5] — 2026-12-04
+
+### Fixed
+* Nothing waiting in the email queue is marked failed any more while SMTP is unset. Delivery now stops before touching the rows, so messages stay queued and go out as soon as the mailbox is configured instead of piling up as failures with “SMTP is not configured”.
+* Email settings say plainly when email is not set up: the panel names the missing fields, says the waiting messages are safe, and the failure notice either explains it predates the SMTP settings or points at **Send queued emails** to retry them.
+* Background jobs (queued email, expired requests, released holds) now create their lock table if a site updated by copying a ZIP over an older install is missing it — before, every automatic run aborted before sending anything, which looked like the scheduler had never started.
+* A failed automatic run is recorded and shown on Settings → Email, so “nothing runs” can be told apart from “it runs and fails”.
+
+### Added
+* **Run background jobs now** on Settings → Email: runs queued mail, expired requests and released holds immediately and reports how many of each it handled, with the error when email fails.
+* Settings → Email shows the last run time, what it did and the last error, next to the cron alternative.
+
+### Improved
+* The PMS sync warning is now a diagnosis: the availability page lists the last contact from Nexuzy PMS, the connection key, waiting and failed events, the last error and a one-line explanation of what to fix in the PMS (never contacted / stale for N hours / events rejected), with links to the sync log and the connection settings. The admin banner shows the last contact time and links to that page.
+
 ## [1.1.4] — 2026-12-04
 
 ### Added

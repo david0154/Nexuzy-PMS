@@ -24,6 +24,35 @@
     </p>
 </div>
 
+<?php if (empty($pms['online'])): ?>
+    <div class="a-card">
+        <div class="a-card__head">
+            <div>
+                <h2>Why the website is not taking guaranteed bookings</h2>
+                <p>The website only trusts inventory the hotel system has published in the last 15 minutes.</p>
+            </div>
+        </div>
+        <div class="a-card__body">
+            <dl class="kv kv--tight">
+                <div><dt>Last contact from PMS</dt><dd><?= !empty($pms['last_contact']) ? e(dt_local((string) $pms['last_contact'])) : 'never' ?></dd></div>
+                <div><dt>Connection key</dt><dd class="mono"><?= !empty($pms['key_id']) ? e(substr((string) $pms['key_id'], 0, 14)) . '…' : '—' ?></dd></div>
+                <div><dt>Events waiting for the PMS</dt><dd><?= (int) ($pms['pending'] ?? 0) ?></dd></div>
+                <div><dt>Failed sync events</dt><dd><?= (int) ($pms['failed'] ?? 0) ?></dd></div>
+            </dl>
+            <?php if (!empty($pms['hint'])): ?>
+                <p class="hint" style="margin-top:.8rem"><?= e((string) $pms['hint']) ?></p>
+            <?php endif; ?>
+            <?php if (!empty($pms['last_error'])): ?>
+                <p class="hint"><strong>Last error reported while applying a sync:</strong> <?= e(mb_substr((string) $pms['last_error'], 0, 300)) ?></p>
+            <?php endif; ?>
+            <div class="row-actions" style="margin-top:.8rem">
+                <a class="btn btn--ghost btn--sm" href="<?= e(url('admin/logs?tab=sync')) ?>">Open PMS sync log</a>
+                <a class="btn btn--ghost btn--sm" href="<?= e(url('admin/settings#pms')) ?>">Connection settings</a>
+            </div>
+        </div>
+    </div>
+<?php endif; ?>
+
 <div class="a-card">
     <div class="a-card__head">
         <div>
