@@ -32,9 +32,8 @@ final class Scheduler
             if (PHP_SAPI === 'cli' || !App::isInstalled()) {
                 return;
             }
-            if (!Settings::bool('scheduler_enabled', true)) {
-                return;
-            }
+            // Always on. Nothing has to be enabled in the panel: as long as the
+            // site is being visited, queued mail and expired requests are handled.
             $last = (string) Settings::get('scheduler_last_run', '');
             if ($last !== '' && strtotime($last . ' UTC') > time() - self::INTERVAL) {
                 return;
@@ -143,7 +142,7 @@ final class Scheduler
             'last_attempt' => (string) Settings::get('scheduler_last_attempt', '') ?: null,
             'last_result' => is_array($decoded) ? $decoded : [],
             'last_error' => (string) Settings::get('scheduler_last_error', '') ?: null,
-            'enabled' => Settings::bool('scheduler_enabled', true),
+            'enabled' => true,
         ];
     }
 }

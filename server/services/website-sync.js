@@ -921,10 +921,14 @@ async function handleReservationRequest(propertyId, payload) {
     await recordWebsitePayment(propertyId, reservationId, payment, payload);
   }
 
-  // Use the existing smart allocation engine when the property asks for it.
+  // Online bookings are allocated automatically. The allocation engine splits
+  // the guests over the booked rooms, keeps the same category and prefers one
+  // floor, and places every requested room — a 2- or 3-room booking used to
+  // receive only a single room. A booking is never rejected when no suitable
+  // set exists: it stays unassigned for reception to place.
   let assignedRoom = null;
   try {
-    if (Number(property.auto_assign_on_booking) === 1) {
+    if (payload.auto_assign !== false) {
       const assigned = await allocation.assignReservationRoom(db, {
         propertyId,
         reservationId,

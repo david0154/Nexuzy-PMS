@@ -16,8 +16,9 @@
             <strong>Availability is live.</strong> Nexuzy PMS last published inventory
             <?= $latest ? e(dt_local((string) $latest)) : 'recently' ?>.
         <?php elseif (!empty($pms['connected'])): ?>
-            <strong>Nexuzy PMS has not synced recently.</strong> Availability below may be stale, so the website stops
-            guaranteeing rooms and asks guests to wait for hotel confirmation.
+            <strong>Nexuzy PMS has not synced recently.</strong> Availability below may be stale. The website keeps taking
+            bookings — including online payment — from this last published inventory, and those bookings confirm themselves
+            when the sync returns.
         <?php else: ?>
             <strong>Nexuzy PMS is not connected.</strong> No inventory is published to the website yet.
         <?php endif; ?>
@@ -28,8 +29,8 @@
     <div class="a-card">
         <div class="a-card__head">
             <div>
-                <h2>Why the website is not taking guaranteed bookings</h2>
-                <p>The website only trusts inventory the hotel system has published in the last 15 minutes.</p>
+                <h2>Sync status and what the website does meanwhile</h2>
+                <p>Bookings continue from the last inventory the hotel system published. Full and advance payments are accepted and confirm themselves when the PMS reconnects.</p>
             </div>
         </div>
         <div class="a-card__body">

@@ -120,12 +120,14 @@ final class RazorpayService
         if ($paise < 100) {
             throw new GatewayException('The payable amount is too small for an online payment.');
         }
+        // Razorpay's current Orders API accepts amount, currency, receipt and
+        // notes. `payment_capture` was removed from the documented payload and
+        // is no longer sent.
         $payload = [
             'amount' => $paise,
-            'currency' => (string) Settings::get('currency_code', 'INR'),
+            'currency' => strtoupper((string) Settings::get('currency_code', 'INR')),
             'receipt' => mb_substr($receipt, 0, 40),
-            'payment_capture' => 1,
-            'notes' => array_map(static fn ($v) => mb_substr((string) $v, 0, 240), $notes),
+            'notes' => array_map(static fn ($v) => mb_substr((string) $v, 0, 240), (array) $notes),
         ];
         return self::request('POST', '/orders', $payload);
     }
@@ -207,7 +209,8 @@ final class RazorpayService
         }
         if ($status >= 400) {
             $message = (string) ($decoded['error']['description'] ?? 'Razorpay rejected the request.');
-            Logger::error('Razorpay API error', ['path' => $path, 'status' => $status, 'message' => $message]);
+            $code = (string) ($decoded['error']['code'] ?? '');
+            Logger::error('Razorpay API error', ['path' => $path, 'status' => $status, 'code' => $code, 'message' => $message]);
             // 401 means the key ID and the key secret do not belong together
             // (or belong to different modes). Say so, because "Authentication
             // failed" on its own sends people looking in the wrong place.

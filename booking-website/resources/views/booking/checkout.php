@@ -6,6 +6,7 @@
  * @var array<int, string> $methods
  * @var bool $sellable
  * @var bool $pmsOnline
+ * @var string $availabilityMode
  * @var string $checkIn
  * @var string $checkOut
  * @var int $adults
@@ -44,6 +45,9 @@ $methodCopy = [
         <input type="hidden" name="rooms" value="<?= (int) $roomCount ?>">
 
         <h2>Guest details</h2>
+        <?php if (!empty($user)): ?>
+            <p class="hint" style="margin-bottom:.8rem">Signed in as <strong><?= e((string) $user['email']) ?></strong> — this booking is saved to your account.</p>
+        <?php endif; ?>
         <div class="form-grid">
             <div class="field field--full">
                 <label for="guest_name">Full name</label>
@@ -71,6 +75,13 @@ $methodCopy = [
             </div>
         </div>
 
+        <?php if ($availabilityMode === 'cached'): ?>
+            <div class="alert alert--info" style="margin-top:1.4rem">
+                The hotel system is offline right now, so availability is based on its last sync<?= !empty($availability['last_synced']) ? ' (' . e(dt_local((string) $availability['last_synced'])) . ')' : '' ?>.
+                You can still book and pay in full or pay an advance — the hotel system confirms your room when it reconnects, and if it cannot honour these dates your payment is refunded in full.
+            </div>
+        <?php endif; ?>
+
         <h2 style="margin-top:2rem">How would you like to book?</h2>
         <div class="method-options">
             <?php foreach ($methods as $method): ?>
@@ -85,7 +96,8 @@ $methodCopy = [
         </div>
         <?php if (!$sellable): ?>
             <div class="alert alert--warning" style="margin-top:1rem">
-                Online payment is paused while the hotel system reconnects. Choose <strong>Reserve now, pay at the hotel</strong> — your request is sent to the hotel, no payment is taken, and we confirm your room as soon as the connection is back.
+                No room inventory has reached us for these dates yet, so online payment is not open. Choose
+                <strong>Reserve now, pay at the hotel</strong> — your request goes straight to the hotel, no payment is taken, and we confirm your room as soon as availability is published.
             </div>
         <?php endif; ?>
 

@@ -68,7 +68,7 @@ $failed = (int) ($stats['failed_events'] ?? 0);
         <p>
             <strong>Nexuzy PMS is offline.</strong>
             <?= e((string) ($pms['detail'] ?? '')) ?>
-            Live availability is not guaranteed, so new requests wait for staff confirmation.
+            The website keeps taking bookings, including full and advance payments, from the last inventory the PMS published; those bookings confirm themselves when the sync returns.
         </p>
     </div>
 <?php endif; ?>

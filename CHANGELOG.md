@@ -4,6 +4,31 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.2.5] — 2026-12-04
+
+### Fixed — multi-room website bookings, allocation and check-in
+
+- **Website bookings are allocated automatically.** `reservation.request` now
+  always runs the allocation engine instead of requiring
+  `auto_assign_on_booking = 1`, so a 2- or 3-room online booking receives every
+  requested room. When no suitable set exists the booking stays unassigned and
+  reception is warned — it is never rejected because of allocation.
+- **Guests are split across the booked rooms.** Suitability now checks
+  `ceil(adults / rooms)` and `ceil(children / rooms)` per room, so a 4-guest,
+  2-room booking is no longer filtered out because no single room sleeps 4. The
+  same rule applies at check-in and in the allocation screen.
+- **Multi-room sets are chosen sensibly.** The additional rooms prefer the same
+  building and floor as the best match and are numbered close together.
+- **Adding a room no longer releases the ones already taken.** Manual and
+  automatic allocation append while a reservation has fewer rooms than it
+  booked; a 2-room booking previously ended up with one room because the second
+  assignment released the first.
+- **Multi-room check-in checks in every room.** `POST /api/v1/stays/check-in-reservation`
+  now creates a stay, folio and first-night charge per allocated room, occupies
+  each room and marks each allocation checked in. A second press checks in the
+  rooms that are still only assigned (staggered arrival), instead of leaving
+  them un-checked-in or refusing because the reservation is already `checked_in`.
+
 ## [1.2.4] — 2026-12-04
 
 ### Added — API key history in the website integration panel

@@ -97,9 +97,12 @@ final class BookingService
         $availability = AvailabilityService::forRoomType($roomTypeId, $checkIn, $checkOut);
 
         if ($method !== 'reserve') {
-            if (!$pmsOnline || $availability['stale'] || !$availability['known']) {
+            // The last inventory the PMS published is the basis for online
+            // payment while the hotel system is offline: the booking waits as
+            // PENDING_PMS and confirms (or is refunded) when it reconnects.
+            if (!$availability['known']) {
                 throw new ValidationException(
-                    'Online payment is temporarily unavailable because live availability could not be verified. '
+                    'Online payment needs availability from the hotel system, and no inventory has been received yet. '
                     . 'Please reserve without payment and the hotel will confirm your booking.',
                     ['booking_method' => 'Choose "Reserve now, pay at hotel" or try again in a few minutes.']
                 );
@@ -186,7 +189,8 @@ final class BookingService
             }
 
             self::addHistory($id, null, BookingStatus::DRAFT, 'website', $email, 'Booking request started.');
-            self::transitionRaw($id, $initialStatus, 'website', $email, 'Booking method: ' . $method);
+            self::transitionRaw($id, $initialStatus, 'website', $email, 'Booking method: ' . $method
+                . (!empty($availability['stale']) ? ' (last PMS inventory' . (!empty($availability['last_synced']) ? ' ' . self::utcFromIso((string) $availability['last_synced']) : '') . ')' : ''));
 
             if ($method === 'reserve' && AvailabilityService::holdEnabled()) {
                 $holdUntil = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))

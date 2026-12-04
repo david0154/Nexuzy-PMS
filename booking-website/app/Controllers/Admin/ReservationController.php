@@ -99,9 +99,11 @@ final class ReservationController extends Controller
         }
 
         $manual = $request->boolean('manual_confirm');
-        if (!PmsService::isConnected()) {
+        // A connected but offline PMS cannot answer, so staff confirm at the
+        // desk and the PMS is told about the confirmation when it reconnects.
+        if (!PmsService::isConnected() || !AvailabilityService::pmsOnline()) {
             if (!$manual) {
-                Session::flash('error', 'Connect Nexuzy PMS first, or tick "Confirm without PMS" after checking availability at reception.');
+                Session::flash('error', 'Nexuzy PMS is offline. Check availability at reception and tick "Confirm without PMS" to confirm now.');
                 return Response::redirect('/admin/reservations/' . $booking['id']);
             }
             $payload = [

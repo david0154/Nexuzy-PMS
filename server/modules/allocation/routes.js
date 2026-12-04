@@ -194,6 +194,7 @@ router.post('/assign', authenticateToken, requireRoles(...ALLOCATION_ROLES), asy
       });
     }
 
+    const assignedRooms = result.rooms || (result.room ? [result.room] : []);
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
@@ -201,8 +202,9 @@ router.post('/assign', authenticateToken, requireRoles(...ALLOCATION_ROLES), asy
       entityType: 'reservation',
       entityId: reservation_id,
       details: {
-        room_id: result.room.id,
-        room_number: result.room.room_number,
+        room_id: assignedRooms[0] ? assignedRooms[0].id : null,
+        room_number: assignedRooms.map(room => room.room_number).join(', '),
+        room_numbers: assignedRooms.map(room => room.room_number),
         previous_room_id: result.previous_room_id,
         mode,
         override: Boolean(override),
@@ -214,8 +216,11 @@ router.post('/assign', authenticateToken, requireRoles(...ALLOCATION_ROLES), asy
 
     res.json({
       success: true,
-      message: `Room ${result.room.room_number} assigned`,
-      room: result.room,
+      message: assignedRooms.length > 1
+        ? `Rooms ${assignedRooms.map(room => room.room_number).join(', ')} assigned`
+        : `Room ${assignedRooms[0] ? assignedRooms[0].room_number : ''} assigned`,
+      room: assignedRooms[0] || null,
+      rooms: assignedRooms,
       reservation: result.reservation,
       recommendation: result.recommendation,
       previous_room_id: result.previous_room_id

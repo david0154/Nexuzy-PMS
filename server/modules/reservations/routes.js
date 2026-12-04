@@ -940,11 +940,19 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       paymentStatus: result.reservation.payment_status,
       totalAmount: result.reservation.total_amount,
       advanceRequired: result.reservation.advance_required,
-      assignedRoom: result.assignment ? {
-        id: result.assignment.room.id,
-        room_number: result.assignment.room.room_number,
+      assignedRoom: result.assignment && (result.assignment.rooms || result.assignment.room) ? {
+        id: (result.assignment.rooms ? result.assignment.rooms[0] : result.assignment.room).id,
+        room_number: (result.assignment.rooms ? result.assignment.rooms[0] : result.assignment.room).room_number,
         auto: String(result.reservation.assignment_mode) === 'auto'
       } : null,
+      // A multi-room booking is allocated as a set; every room is returned so
+      // the desk sees all of them, not just the first.
+      assignedRooms: result.assignment && (result.assignment.rooms || result.assignment.room)
+        ? (result.assignment.rooms || [result.assignment.room]).map(room => ({
+          id: room.id,
+          room_number: room.room_number
+        }))
+        : [],
       assignmentWarning: result.assignmentWarning,
       receipt: result.receipt,
       bookingSource: otaFields.booking_source,

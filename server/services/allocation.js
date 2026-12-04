@@ -193,8 +193,14 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
     const currentReservation = (currentResByRoom.get(room.id) || [])[0] || null;
 
     const reasonsBlocked = [];
-    if (BLOCKING_ROOM_STATUSES.includes(room.operational_status)) {
+    // 'occupied' only describes today. A room that is occupied now is still
+    // sellable for future dates, unless a real stay overlaps those nights.
+    const hardBlock = room.operational_status !== 'occupied' && BLOCKING_ROOM_STATUSES.includes(room.operational_status);
+    if (hardBlock) {
       reasonsBlocked.push(`Room is ${String(room.operational_status).replace(/_/g, ' ')}`);
+    }
+    if (room.operational_status === 'occupied' && !roomStays.length && (immediate || checkIn <= isoDay(0))) {
+      reasonsBlocked.push('Room is occupied');
     }
     if (room.maintenance_status === 'under_repair') reasonsBlocked.push('Room is under repair');
     if (block) reasonsBlocked.push(`Blocking maintenance: ${block.title}`);
@@ -448,8 +454,13 @@ async function assertRoomAssignable(conn, {
     [roomId, propertyId]
   );
   if (!room) throw Object.assign(new Error('Room not found for this property'), { statusCode: 404 });
-  if (BLOCKING_ROOM_STATUSES.includes(room.operational_status)) {
+  // An occupied room blocks only tonight; a future stay is judged by the
+  // overlap check below, so a booking for next week can still take it.
+  if (BLOCKING_ROOM_STATUSES.includes(room.operational_status) && room.operational_status !== 'occupied') {
     throw Object.assign(new Error(`Room ${room.room_number} is ${String(room.operational_status).replace(/_/g, ' ')} and cannot be assigned`), { statusCode: 409 });
+  }
+  if (room.operational_status === 'occupied' && (immediate || dateOnly(checkIn) <= isoDay(0))) {
+    throw Object.assign(new Error(`Room ${room.room_number} is currently occupied`), { statusCode: 409 });
   }
   if (room.maintenance_status === 'under_repair') {
     throw Object.assign(new Error(`Room ${room.room_number} is under repair and cannot be assigned`), { statusCode: 409 });
@@ -462,9 +473,6 @@ async function assertRoomAssignable(conn, {
   );
   if (block) {
     throw Object.assign(new Error(`Room ${room.room_number} has an unresolved maintenance issue: ${block.title}`), { statusCode: 409 });
-  }
-  if (immediate && room.operational_status === 'occupied') {
-    throw Object.assign(new Error(`Room ${room.room_number} is currently occupied`), { statusCode: 409 });
   }
   if (immediate && requireReady && !['clean', 'inspected'].includes(room.housekeeping_status)) {
     throw Object.assign(new Error(`Room ${room.room_number} is not ready: housekeeping status is ${String(room.housekeeping_status).replace(/_/g, ' ')}`), { statusCode: 409 });
@@ -497,13 +505,20 @@ async function closeActiveAllocation(conn, { propertyId, reservationId = null, s
   return rows.length;
 }
 
-async function markAllocationCheckedIn(conn, { propertyId, reservationId, stayId, userId = null }) {
-  const row = await conn.get(
-    `SELECT id FROM room_allocations
-     WHERE property_id = ? AND reservation_id = ? AND allocation_status = 'assigned'
-     ORDER BY assigned_at DESC LIMIT 1`,
-    [propertyId, reservationId]
-  );
+async function markAllocationCheckedIn(conn, { propertyId, reservationId, stayId, userId = null, roomId = null }) {
+  const row = roomId
+    ? await conn.get(
+      `SELECT id FROM room_allocations
+       WHERE property_id = ? AND reservation_id = ? AND room_id = ? AND allocation_status = 'assigned'
+       ORDER BY assigned_at DESC LIMIT 1`,
+      [propertyId, reservationId, roomId]
+    )
+    : await conn.get(
+      `SELECT id FROM room_allocations
+       WHERE property_id = ? AND reservation_id = ? AND allocation_status = 'assigned'
+       ORDER BY assigned_at DESC LIMIT 1`,
+      [propertyId, reservationId]
+    );
   if (!row) return false;
   await conn.run(
     `UPDATE room_allocations
@@ -529,6 +544,45 @@ async function insertAllocation(conn, {
   return id;
 }
 
+/**
+ * Picks `count` rooms for one multi-room reservation. The best room comes
+ * first; the rest stay on the same floor and building when possible and are
+ * numbered close together, so a family is not split across the hotel.
+ */
+function pickGroupRooms(candidates, count) {
+  const picked = [];
+  const remaining = [...candidates];
+  const numeric = (value) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    return digits ? Number(digits) : 0;
+  };
+  while (picked.length < count && remaining.length) {
+    if (!picked.length) {
+      picked.push(remaining.shift());
+      continue;
+    }
+    const anchor = picked[0];
+    let bestIndex = 0;
+    let bestKey = null;
+    remaining.forEach((room, index) => {
+      const key = [
+        String(room.building || '') === String(anchor.building || '') ? 0 : 1,
+        String(room.floor || '') === String(anchor.floor || '') ? 0 : 1,
+        Math.abs(numeric(room.room_number) - numeric(anchor.room_number)),
+        index
+      ];
+      if (!bestKey || key[0] < bestKey[0]
+        || (key[0] === bestKey[0] && key[1] < bestKey[1])
+        || (key[0] === bestKey[0] && key[1] === bestKey[1] && key[2] < bestKey[2])) {
+        bestKey = key;
+        bestIndex = index;
+      }
+    });
+    picked.push(remaining.splice(bestIndex, 1)[0]);
+  }
+  return picked;
+}
+
 async function assignReservationRoom(conn, {
   propertyId, reservationId, roomId = null, userId = null, reason = null,
   mode = 'manual', override = false, property = null, appendExisting = false
@@ -542,6 +596,13 @@ async function assignReservationRoom(conn, {
     throw Object.assign(new Error(`Cannot assign a room to a ${reservation.status} reservation`), { statusCode: 409 });
   }
 
+  const requiredRooms = Math.max(1, Number(reservation.room_count) || 1);
+  // Guests are split across the rooms that were booked. A 4-guest, 2-room
+  // booking needs two rooms that sleep 2 — not one room that sleeps 4, which
+  // used to filter out every candidate and leave the booking unassigned.
+  const adultsPerRoom = Math.max(1, Math.ceil((Number(reservation.adult_count) || 1) / requiredRooms));
+  const childrenPerRoom = Math.max(0, Math.ceil((Number(reservation.child_count) || 0) / requiredRooms));
+
   let chosenRoom = roomId;
   let recommendation = null;
   if (!chosenRoom) {
@@ -549,8 +610,8 @@ async function assignReservationRoom(conn, {
       check_in: reservation.check_in_date,
       check_out: reservation.check_out_date,
       room_type_id: reservation.room_type_id,
-      adults: reservation.adult_count,
-      children: reservation.child_count,
+      adults: adultsPerRoom,
+      children: childrenPerRoom,
       bed_preference: reservation.bed_preference,
       ac_preference: reservation.ac_preference,
       floor_preference: reservation.floor_preference,
@@ -560,12 +621,13 @@ async function assignReservationRoom(conn, {
       immediate: dateOnly(reservation.check_in_date) <= isoDay(0),
       limit: 50
     });
-    const requiredRooms = Math.max(1, Number(reservation.room_count) || 1);
-    const availableRecommendations = recommended.rooms.slice(0, requiredRooms);
+    const availableRecommendations = requiredRooms > 1
+      ? pickGroupRooms(recommended.rooms, requiredRooms)
+      : recommended.rooms.slice(0, requiredRooms);
     if (availableRecommendations.length < requiredRooms) {
       throw Object.assign(new Error(`Only ${availableRecommendations.length} of ${requiredRooms} requested rooms are available`), { statusCode: 409 });
     }
-    recommendation = recommended.best;
+    recommendation = availableRecommendations[0] || recommended.best;
     if (mode === 'manual' && !override) {
       return { requires_confirmation: true, recommendation, recommendations: availableRecommendations, reservation };
     }
@@ -601,16 +663,21 @@ async function assignReservationRoom(conn, {
     requireReady: Boolean(Number(settings.require_inspected_for_checkin ?? 1))
   });
 
-  const previousRoomId = reservation.assigned_room_id || null;
   const existingAllocations = await conn.all(
     "SELECT room_id FROM room_allocations WHERE property_id = ? AND reservation_id = ? AND allocation_status IN ('assigned', 'checked_in')",
     [propertyId, reservationId]
   );
-  const isReplacingMultiRoomSet = existingAllocations.length > 1;
-  if (appendExisting && existingAllocations.some(item => item.room_id === chosenRoom)) {
+  // A 2- or 3-room reservation grows one room at a time. Adding the second
+  // room used to release the first, so the booking always ended up with a
+  // single room; now it appends until every booked room is allocated.
+  const growingMultiRoom = requiredRooms > 1 && existingAllocations.length > 0 && existingAllocations.length < requiredRooms;
+  const effectiveAppend = appendExisting || growingMultiRoom;
+  const previousRoomId = effectiveAppend ? null : (reservation.assigned_room_id || null);
+  const isReplacingMultiRoomSet = existingAllocations.length > 1 && !effectiveAppend;
+  if (effectiveAppend && existingAllocations.some(item => item.room_id === chosenRoom)) {
     throw Object.assign(new Error('The same room cannot be assigned twice to one reservation'), { statusCode: 409 });
   }
-  if (!appendExisting) {
+  if (!effectiveAppend) {
     await closeActiveAllocation(conn, {
       propertyId, reservationId, userId,
       status: 'released',
@@ -622,7 +689,7 @@ async function assignReservationRoom(conn, {
     `UPDATE reservations
      SET assigned_room_id = ?, assignment_mode = ?, assignment_reason = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ? AND property_id = ?`,
-    [appendExisting ? (reservation.assigned_room_id || chosenRoom) : (isReplacingMultiRoomSet ? null : chosenRoom), mode, reason || recommendation && recommendation.recommendation || null, reservation.id, propertyId]
+    [effectiveAppend ? (reservation.assigned_room_id || chosenRoom) : (isReplacingMultiRoomSet ? null : chosenRoom), mode, reason || recommendation && recommendation.recommendation || null, reservation.id, propertyId]
   );
 
   await insertAllocation(conn, {
@@ -918,6 +985,7 @@ module.exports = {
   dateOnly,
   listRoomAvailability,
   recommendRooms,
+  pickGroupRooms,
   assertRoomAssignable,
   findConflicts,
   assignReservationRoom,

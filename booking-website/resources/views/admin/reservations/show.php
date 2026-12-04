@@ -464,6 +464,7 @@ $whatsapp = preg_replace('/[^0-9]/', '', (string) $booking['guest_phone']);
             <div class="a-card__body">
                 <dl class="kv kv--tight">
                     <div><dt>Sync status</dt><dd><?= e(ucwords(strtolower(str_replace('_', ' ', (string) $booking['pms_sync_status'])))) ?></dd></div>
+                    <div><dt>Website request</dt><dd class="mono"><?= e((string) $booking['request_reference']) ?></dd></div>
                     <div><dt>PMS reservation</dt><dd class="mono"><?= e((string) ($booking['pms_reservation_id'] ?: '—')) ?></dd></div>
                     <div><dt>PMS booking ref</dt><dd class="mono"><?= e((string) ($booking['pms_booking_reference'] ?: '—')) ?></dd></div>
                     <div><dt>Assigned room</dt><dd><?= e((string) ($booking['pms_assigned_room'] ?: '—')) ?></dd></div>

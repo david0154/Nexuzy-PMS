@@ -109,6 +109,7 @@ return static function (Router $router): void {
     $router->post('/admin/settings/google', [SettingController::class, 'google'], ['csrf', 'admin']);
     $router->post('/admin/settings/google/test', [SettingController::class, 'testGoogle'], ['csrf', 'admin']);
     $router->post('/admin/settings/razorpay', [SettingController::class, 'razorpay'], ['csrf', 'admin']);
+    $router->post('/admin/settings/razorpay/toggle', [SettingController::class, 'toggleRazorpay'], ['csrf', 'admin']);
     $router->post('/admin/settings/seo', [SettingController::class, 'seo'], ['csrf', 'admin']);
     $router->post('/admin/settings/appearance', [SettingController::class, 'appearance'], ['csrf', 'admin']);
     $router->post('/admin/settings/pms', [SettingController::class, 'pms'], ['csrf', 'admin']);

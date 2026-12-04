@@ -129,7 +129,7 @@ if ($isAdmin) {
         <div class="admin__title">
             <h1><?= e($title ?? 'Dashboard') ?></h1>
             <?php if (!empty($pmsStatus['connected']) && empty($pmsStatus['online'])): ?>
-                <p class="admin__title-note admin__title-note--warn">Nexuzy PMS has not synced recently<?= !empty($pmsStatus['last_contact']) ? ' (last contact ' . e(dt_local((string) $pmsStatus['last_contact'])) . ')' : '' ?> — availability is not guaranteed. <a href="<?= e(url('admin/availability')) ?>">Why?</a></p>
+                <p class="admin__title-note admin__title-note--warn">Nexuzy PMS has not synced recently<?= !empty($pmsStatus['last_contact']) ? ' (last contact ' . e(dt_local((string) $pmsStatus['last_contact'])) . ')' : '' ?> — the website is still selling from the last synced inventory. <a href="<?= e(url('admin/availability')) ?>">Details</a></p>
             <?php endif; ?>
         </div>
         <div class="admin__user">

@@ -275,9 +275,15 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
 
 <!-- ----------------------------------------------------------- payments -->
 <div class="a-card" id="payments">
+    <?php $rzpOn = \App\Core\Settings::bool('razorpay_enabled'); ?>
     <div class="a-card__head">
         <h2>Payments &amp; Razorpay</h2>
-        <span class="badge badge--<?= \App\Core\Settings::bool('razorpay_enabled') ? 'success' : 'muted' ?>"><?= \App\Core\Settings::bool('razorpay_enabled') ? 'Gateway enabled' : 'Disabled' ?></span>
+        <form method="post" action="<?= e(url('admin/settings/razorpay/toggle')) ?>" class="switch">
+            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+            <input type="hidden" name="enable" value="<?= $rzpOn ? '0' : '1' ?>">
+            <span class="badge badge--<?= $rzpOn ? 'success' : 'muted' ?>">Razorpay <?= $rzpOn ? 'ON' : 'OFF' ?></span>
+            <button class="btn btn--<?= $rzpOn ? 'ghost' : 'primary' ?> btn--sm" type="submit"><?= $rzpOn ? 'Turn off online payments' : 'Turn on online payments' ?></button>
+        </form>
     </div>
     <form method="post" action="<?= e(url('admin/settings/payments')) ?>">
         <input type="hidden" name="_token" value="<?= e($csrf) ?>">
@@ -321,10 +327,11 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                     <span class="hint">Webhook URL: <?= e(url('webhooks/razorpay')) ?></span>
                 </div>
             </div>
-            <label class="checkbox" style="margin-top:.9rem">
-                <input type="checkbox" name="razorpay_enabled" value="1" <?= \App\Core\Settings::bool('razorpay_enabled') ? 'checked' : '' ?>>
-                <span>Accept online payments through Razorpay</span>
-            </label>
+            <input type="hidden" name="razorpay_enabled" value="<?= $rzpOn ? '1' : '0' ?>">
+            <p class="hint" style="margin-top:.9rem">
+                Online payments are currently <strong><?= $rzpOn ? 'ON' : 'OFF' ?></strong>. Use the switch in this card's header to
+                turn them on or off at any time — the keys above are kept, and the website keeps taking reservations either way.
+            </p>
             <p class="hint" style="margin-top:.5rem">A booking is confirmed only after the server verifies the signature <em>and</em> Nexuzy PMS confirms availability.</p>
         </div>
         <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save payment settings</button></div>
@@ -433,7 +440,7 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
         ?>
         <div class="alert <?= $scheduler['last_error'] ? 'alert--danger' : 'alert--success' ?>" style="margin-top:.8rem">
             <div>
-                <p><strong>Background jobs</strong> — queued email, expired requests and released holds run automatically after a page is loaded, at most once a minute, so no cron entry is required.</p>
+                <p><strong>Background jobs are always on</strong> — queued email, expired requests and released holds run automatically after any page of the website is loaded, at most once a minute. Nothing has to be enabled here and no cron entry is required.</p>
                 <p class="hint">
                     <?php if ($scheduler['last_run']): ?>
                         Last run <?= e(dt_local((string) $scheduler['last_run'])) ?><?= $jobBits ? ' — ' . e(implode(', ', $jobBits)) : ' — nothing needed doing' ?>.

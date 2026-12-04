@@ -43,6 +43,7 @@ $reference = $booking['request_reference'];
             <button class="btn btn--primary btn--lg btn--full" type="button"
                 data-pay
                 data-csrf="<?= e($csrf) ?>"
+                data-token="<?= e($token) ?>"
                 data-order-url="<?= e(url('pay/' . $reference . '/order')) ?>"
                 data-verify-url="<?= e(url('pay/' . $reference . '/verify')) ?>">
                 Pay <?= e(money($amountDue)) ?> securely

@@ -146,138 +146,206 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
     );
 
     if (!resv) return res.status(404).json({ success: false, error: 'Reservation not found for this property' });
-    if (resv.status !== 'confirmed') return res.status(400).json({ success: false, error: `Reservation is in ${resv.status} status` });
+    const bookedRoomCount = Math.max(1, Number(resv.room_count) || 1);
+    // A multi-room booking may be checked in again for the rooms that are
+    // still only assigned (a staggered arrival, or the first press that only
+    // reached one room before this fix).
+    if (resv.status !== 'confirmed' && resv.status !== 'checked_in') {
+      return res.status(400).json({ success: false, error: `Reservation is in ${resv.status} status` });
+    }
 
-    let roomId = assigned_room_id || resv.assigned_room_id;
     const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
 
-    if (!roomId) {
-      const recommended = await recommendRooms(db, req.user.property_id, {
-        check_in: resv.check_in_date,
-        check_out: resv.check_out_date,
-        room_type_id: resv.room_type_id,
-        adults: resv.adult_count,
-        children: resv.child_count,
-        bed_preference: resv.bed_preference,
-        ac_preference: resv.ac_preference,
-        floor_preference: resv.floor_preference,
-        accessibility_required: Boolean(Number(resv.accessibility_required)),
-        smoking_preference: resv.smoking_preference,
-        amenities_preference: resv.amenities_preference,
-        immediate: true,
-        limit: 5
-      });
-      const shouldAuto = Boolean(auto_assign) || Boolean(Number(property.auto_assign_on_checkin)) ||
-        String(property.room_assignment_mode || '') === 'auto' || String(resv.assignment_mode || '') === 'auto';
-      if (!recommended.best || !shouldAuto) {
+    const allocatedRooms = await db.all(
+      `SELECT ra.room_id, r.room_number
+       FROM room_allocations ra JOIN rooms r ON r.id = ra.room_id
+       WHERE ra.property_id = ? AND ra.reservation_id = ? AND ra.allocation_status = 'assigned'
+       ORDER BY r.room_number COLLATE NOCASE`,
+      [req.user.property_id, reservation_id]
+    );
+
+    // Split guests across the booked rooms for suitability checks. A 4-guest,
+    // 2-room reservation needs rooms that sleep 2, not one that sleeps 4.
+    const adultsPerRoom = Math.max(1, Math.ceil((Number(resv.adult_count) || 1) / bookedRoomCount));
+    const childrenPerRoom = Math.max(0, Math.ceil((Number(resv.child_count) || 0) / bookedRoomCount));
+
+    if (resv.status === 'checked_in' && !allocatedRooms.length) {
+      return res.status(409).json({ success: false, error: 'Every room on this reservation is already checked in.' });
+    }
+
+    let targetRoomIds = allocatedRooms.map(row => row.room_id);
+    if (!targetRoomIds.length) {
+      let roomId = assigned_room_id || resv.assigned_room_id;
+      if (!roomId || bookedRoomCount > 1) {
+        const recommended = await recommendRooms(db, req.user.property_id, {
+          check_in: resv.check_in_date,
+          check_out: resv.check_out_date,
+          room_type_id: resv.room_type_id,
+          adults: adultsPerRoom,
+          children: childrenPerRoom,
+          bed_preference: resv.bed_preference,
+          ac_preference: resv.ac_preference,
+          floor_preference: resv.floor_preference,
+          accessibility_required: Boolean(Number(resv.accessibility_required)),
+          smoking_preference: resv.smoking_preference,
+          amenities_preference: resv.amenities_preference,
+          immediate: true,
+          limit: 50
+        });
+        const chosen = roomId
+          ? [recommended.rooms.find(item => item.id === roomId) || { id: roomId }].concat(recommended.rooms.filter(item => item.id !== roomId))
+          : recommended.rooms;
+        const shouldAuto = Boolean(auto_assign) || Boolean(Number(property.auto_assign_on_checkin)) ||
+          String(property.room_assignment_mode || '') === 'auto' || String(resv.assignment_mode || '') === 'auto';
+        if (!recommended.best || !shouldAuto) {
+          return res.status(409).json({
+            success: false,
+            error: recommended.best
+              ? 'This reservation has no room assigned. Confirm the recommended room or choose another room.'
+              : 'No suitable room is available for this reservation. Change the dates or room type, or free a room.',
+            requires_room_selection: true,
+            recommendation: recommended.best,
+            recommendations: recommended.rooms
+          });
+        }
+        if (chosen.length < bookedRoomCount) {
+          return res.status(409).json({
+            success: false,
+            error: `Only ${chosen.length} of ${bookedRoomCount} booked rooms are available for these dates.`,
+            requires_room_selection: true,
+            recommendations: recommended.rooms
+          });
+        }
+        targetRoomIds = (roomId ? [roomId] : []).concat(
+          chosen.map(item => item.id).filter(id => id !== roomId)
+        ).slice(0, bookedRoomCount);
+      } else {
+        targetRoomIds = [roomId];
+      }
+    }
+
+    // Every room is checked before anything is written.
+    const roomsToCheckIn = [];
+    for (const targetRoomId of targetRoomIds) {
+      const target = await db.get('SELECT * FROM rooms WHERE id = ? AND property_id = ?', [targetRoomId, req.user.property_id]);
+      if (!target) return res.status(404).json({ success: false, error: 'Assigned room does not belong to this property' });
+      if (target.operational_status === 'occupied') {
+        return res.status(400).json({ success: false, error: `Room ${target.room_number} is already occupied` });
+      }
+      if (['out_of_order', 'out_of_service', 'blocked'].includes(target.operational_status)) {
         return res.status(409).json({
           success: false,
-          error: recommended.best
-            ? 'This reservation has no room assigned. Confirm the recommended room or choose another room.'
-            : 'No suitable room is available for this reservation. Change the dates or room type, or free a room.',
-          requires_room_selection: true,
-          recommendation: recommended.best,
-          recommendations: recommended.rooms
+          error: `Room ${target.room_number} is ${target.operational_status.replace(/_/g, ' ')} and cannot be assigned`
         });
       }
-      roomId = recommended.best.id;
+      roomsToCheckIn.push(target);
+    }
+    if (!roomsToCheckIn.length) {
+      return res.status(409).json({ success: false, error: 'Every room on this reservation is already checked in.' });
     }
 
-    const room = await db.get('SELECT * FROM rooms WHERE id = ? AND property_id = ?', [roomId, req.user.property_id]);
-    if (!room) return res.status(404).json({ success: false, error: 'Assigned room does not belong to this property' });
-    if (['occupied'].includes(room.operational_status)) {
-      return res.status(400).json({ success: false, error: `Room ${room.room_number} is already occupied` });
-    }
-    if (['out_of_order', 'out_of_service', 'blocked'].includes(room.operational_status)) {
-      return res.status(409).json({
-        success: false,
-        error: `Room ${room.room_number} is ${room.operational_status.replace(/_/g, ' ')} and cannot be assigned`
-      });
-    }
-
+    const room = roomsToCheckIn[0];
     const checkInTime = new Date().toISOString().replace('T', ' ').substring(0, 19);
-    const stayId = uuidv4();
-    const stayNo = `STY-${Date.now().toString().slice(-6)}-${room.room_number}`;
-    const folioId = uuidv4();
-    const folioNo = `FOL-${room.room_number}-${Date.now().toString().slice(-4)}`;
+    const checkedIn = [];
 
     await db.transaction(async (conn) => {
-      // Re-validate inside the write transaction: another device may have
-      // assigned or occupied this room after the screen was loaded.
-      await assertRoomAssignable(conn, {
-        propertyId: req.user.property_id,
-        roomId,
-        checkIn: resv.check_in_date,
-        checkOut: resv.check_out_date,
-        excludeReservationId: reservation_id,
-        immediate: true,
-        requireReady: false
-      });
-
-      // 1. Create Stay
-      await conn.run(
-        `INSERT INTO stays (id, stay_number, property_id, reservation_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?)`,
-        [stayId, stayNo, req.user.property_id, reservation_id, roomId, resv.guest_id, checkInTime, resv.check_out_date, resv.rate_per_night, resv.adult_count, resv.child_count, req.user.id]
-      );
-
-      // 2. Create Folio
       const taxRate = resv.tax_rate || 12.0;
+      let firstFolioId = null;
 
-      await conn.run(
-        `INSERT INTO folios (id, folio_number, property_id, stay_id, folio_type, status, total_charges, total_payments, balance)
-         VALUES (?, ?, ?, ?, 'room', 'open', 0, 0, 0)`,
-        [folioId, folioNo, req.user.property_id, stayId]
-      );
+      for (const target of roomsToCheckIn) {
+        // Re-validate inside the write transaction: another device may have
+        // occupied this room after the screen was loaded.
+        await assertRoomAssignable(conn, {
+          propertyId: req.user.property_id,
+          roomId: target.id,
+          checkIn: resv.check_in_date,
+          checkOut: resv.check_out_date,
+          excludeReservationId: reservation_id,
+          immediate: true,
+          requireReady: false
+        });
 
-      // 3. Post first night charge (later nights are posted by the night audit).
-      const firstNightTax = round2(Number(resv.rate_per_night) * (taxRate / 100));
-      await conn.run(
-        `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
-         VALUES (?, ?, date('now'), 'room_rent', 'Night 1 Room Rent', 1, ?, ?, ?, ?, ?)`,
-        [uuidv4(), folioId, resv.rate_per_night, taxRate, firstNightTax, round2(Number(resv.rate_per_night) + firstNightTax), req.user.id]
-      );
+        const stayId = uuidv4();
+        const stayNo = `STY-${Date.now().toString().slice(-6)}-${target.room_number}`;
+        const folioId = uuidv4();
+        const folioNo = `FOL-${target.room_number}-${Date.now().toString().slice(-4)}`;
 
-      // Link any prior deposit payments to this folio
-      await conn.run(
-        'UPDATE payments SET folio_id = ? WHERE reservation_id = ? AND property_id = ?',
-        [folioId, reservation_id, req.user.property_id]
-      );
+        await conn.run(
+          `INSERT INTO stays (id, stay_number, property_id, reservation_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?)`,
+          [stayId, stayNo, req.user.property_id, reservation_id, target.id, resv.guest_id, checkInTime, resv.check_out_date, resv.rate_per_night, adultsPerRoom, childrenPerRoom, req.user.id]
+        );
 
-      // 4. Update reservation status
-      await conn.run(
-        "UPDATE reservations SET status = 'checked_in', assigned_room_id = ? WHERE id = ? AND property_id = ?",
-        [roomId, reservation_id, req.user.property_id]
-      );
+        await conn.run(
+          `INSERT INTO folios (id, folio_number, property_id, stay_id, folio_type, status, total_charges, total_payments, balance)
+           VALUES (?, ?, ?, ?, 'room', 'open', 0, 0, 0)`,
+          [folioId, folioNo, req.user.property_id, stayId]
+        );
 
-      // 5. Update room status to occupied
-      await conn.run("UPDATE rooms SET operational_status = 'occupied' WHERE id = ? AND property_id = ?", [roomId, req.user.property_id]);
+        const firstNightTax = round2(Number(resv.rate_per_night) * (taxRate / 100));
+        await conn.run(
+          `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
+           VALUES (?, ?, date('now'), 'room_rent', 'Night 1 Room Rent', 1, ?, ?, ?, ?, ?)`,
+          [uuidv4(), folioId, resv.rate_per_night, taxRate, firstNightTax, round2(Number(resv.rate_per_night) + firstNightTax), req.user.id]
+        );
 
-      // 6. Close the checklist: allocation history now reflects the active stay.
-      const marked = await markAllocationCheckedIn(conn, {
-        propertyId: req.user.property_id,
-        reservationId: reservation_id,
-        stayId,
-        userId: req.user.id
-      });
-      if (!marked) {
-        await insertAllocation(conn, {
+        if (!firstFolioId) {
+          firstFolioId = folioId;
+          // Deposits belong to the booking, so they are linked once.
+          await conn.run(
+            'UPDATE payments SET folio_id = ? WHERE reservation_id = ? AND property_id = ?',
+            [folioId, reservation_id, req.user.property_id]
+          );
+        }
+
+        await conn.run("UPDATE rooms SET operational_status = 'occupied' WHERE id = ? AND property_id = ?", [target.id, req.user.property_id]);
+
+        const marked = await markAllocationCheckedIn(conn, {
           propertyId: req.user.property_id,
           reservationId: reservation_id,
           stayId,
-          roomId,
-          guestId: resv.guest_id,
-          status: 'checked_in',
           userId: req.user.id,
-          reason: 'Assigned at check-in'
+          roomId: target.id
         });
+        if (!marked) {
+          await insertAllocation(conn, {
+            propertyId: req.user.property_id,
+            reservationId: reservation_id,
+            stayId,
+            roomId: target.id,
+            guestId: resv.guest_id,
+            status: 'checked_in',
+            userId: req.user.id,
+            reason: 'Assigned at check-in'
+          });
+        }
+
+        const freshStay = await conn.get('SELECT * FROM stays WHERE id = ?', [stayId]);
+        await postLocalTaxForStay(conn, property, freshStay, { userId: req.user.id });
+        await recalcFolio(conn, folioId);
+
+        checkedIn.push({ stayId, stayNo, roomId: target.id, roomNumber: target.room_number });
       }
 
-      // 7. Post any configured local tax for every stay night, exactly once.
-      const freshStay = await conn.get('SELECT * FROM stays WHERE id = ?', [stayId]);
-      await postLocalTaxForStay(conn, property, freshStay, { userId: req.user.id });
-      await recalcFolio(conn, folioId);
+      // The reservation is in-house only after every booked room has a stay.
+      const remaining = await conn.get(
+        "SELECT COUNT(*) AS count FROM room_allocations WHERE property_id = ? AND reservation_id = ? AND allocation_status = 'assigned'",
+        [req.user.property_id, reservation_id]
+      );
+      const firstRoomId = checkedIn[0].roomId;
+      await conn.run(
+        "UPDATE reservations SET status = 'checked_in', assigned_room_id = COALESCE(assigned_room_id, ?) WHERE id = ? AND property_id = ?",
+        [firstRoomId, reservation_id, req.user.property_id]
+      );
+      if (Number(remaining && remaining.count || 0) > 0) {
+        // Some booked rooms are still unassigned; reception is told, but the
+        // guests who have arrived keep their rooms.
+        await conn.run(
+          'UPDATE reservations SET updated_at = CURRENT_TIMESTAMP WHERE id = ? AND property_id = ?',
+          [reservation_id, req.user.property_id]
+        );
+      }
     });
 
     await logAudit({
@@ -285,12 +353,25 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
       userId: req.user.id,
       action: 'CHECK_IN_RESERVATION',
       entityType: 'stay',
-      entityId: stayId,
-      details: { reservation_id, room_number: room.room_number },
+      entityId: checkedIn[0].stayId,
+      details: {
+        reservation_id,
+        room_numbers: checkedIn.map(item => item.roomNumber),
+        rooms_checked_in: checkedIn.length
+      },
       req
     });
 
-    res.json({ success: true, message: `Checked into Room ${room.room_number}`, stayId, stayNo });
+    res.json({
+      success: true,
+      message: checkedIn.length > 1
+        ? `Checked into Rooms ${checkedIn.map(item => item.roomNumber).join(', ')}`
+        : `Checked into Room ${room.room_number}`,
+      stayId: checkedIn[0].stayId,
+      stayNo: checkedIn[0].stayNo,
+      stayIds: checkedIn.map(item => item.stayId),
+      rooms: checkedIn
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

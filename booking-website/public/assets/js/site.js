@@ -140,7 +140,17 @@
             credentials: 'same-origin',
             body: JSON.stringify(payload)
         }).then(function (response) {
-            return response.json().catch(function () { return { success: false, error: 'Unexpected server response.' }; });
+            return response.text().then(function (text) {
+                var parsed = null;
+                try { parsed = JSON.parse(text); } catch (err) { parsed = null; }
+                if (parsed && typeof parsed === 'object') { return parsed; }
+                return {
+                    success: false,
+                    error: response.ok
+                        ? 'Unexpected server response. Please reload the page and try again.'
+                        : 'The payment server returned an error (' + response.status + '). Please try again or contact the hotel.'
+                };
+            });
         });
     }
 
@@ -154,11 +164,14 @@
                 status.className = 'alert ' + (isError ? 'alert--danger' : 'alert--info');
                 status.hidden = false;
             };
-            var token = payButton.getAttribute('data-csrf') || '';
+            var csrf = payButton.getAttribute('data-csrf') || '';
+            // The signed guest link is sent along so a payment opened from an
+            // emailed booking link is authorised even before the guest signs in.
+            var accessToken = payButton.getAttribute('data-token') || '';
             payButton.disabled = true;
             setStatus('Starting a secure payment…', false);
 
-            Promise.all([loadRazorpay(), postJSON(payButton.getAttribute('data-order-url'), {}, token)])
+            Promise.all([loadRazorpay(), postJSON(payButton.getAttribute('data-order-url'), { t: accessToken }, csrf)])
                 .then(function (results) {
                     var loaded = results[0];
                     var data = results[1];
@@ -178,10 +191,11 @@
                         handler: function (response) {
                             setStatus('Verifying your payment with the bank…', false);
                             postJSON(payButton.getAttribute('data-verify-url'), {
+                                t: accessToken,
                                 razorpay_order_id: response.razorpay_order_id,
                                 razorpay_payment_id: response.razorpay_payment_id,
                                 razorpay_signature: response.razorpay_signature
-                            }, token).then(function (verified) {
+                            }, csrf).then(function (verified) {
                                 if (verified.success) {
                                     window.location.href = verified.redirect;
                                     return;
@@ -202,7 +216,11 @@
                     });
                     rzp.on('payment.failed', function (response) {
                         payButton.disabled = false;
-                        setStatus((response.error && response.error.description) || 'The payment failed. Please try another method.', true);
+                        var reason = response && response.error && response.error.description
+                            ? response.error.description
+                            : 'The payment failed. Please try another method.';
+                        var code = response && response.error && response.error.reason ? ' (' + response.error.reason + ')' : '';
+                        setStatus(reason + code + ' You can try again — a new order is created for each attempt.', true);
                     });
                     rzp.open();
                 })

@@ -20,12 +20,12 @@ final class AvailabilityService
 {
     public const STALE_MINUTES = 15;
 
-    /** @return array{known: bool, available: int, dates: array<string, int>, stale: bool} */
+    /** @return array{known: bool, available: int, dates: array<string, int>, stale: bool, last_synced: ?string} */
     public static function forRoomType(int $roomTypeId, string $checkIn, string $checkOut): array
     {
         $nights = App::nights($checkIn, $checkOut);
         if ($nights <= 0) {
-            return ['known' => false, 'available' => 0, 'dates' => [], 'stale' => true];
+            return ['known' => false, 'available' => 0, 'dates' => [], 'stale' => true, 'last_synced' => null];
         }
 
         $rows = DB::fetchAll(
@@ -36,8 +36,12 @@ final class AvailabilityService
 
         $byDate = [];
         $stale = false;
+        $lastSynced = null;
         foreach ($rows as $row) {
             $byDate[$row['stay_date']] = (int) $row['available_count'];
+            if ($lastSynced === null || $row['updated_at'] > $lastSynced) {
+                $lastSynced = (string) $row['updated_at'];
+            }
             if (strtotime($row['updated_at'] . ' UTC') < time() - self::STALE_MINUTES * 60) {
                 $stale = true;
             }
@@ -77,7 +81,33 @@ final class AvailabilityService
             'available' => $known ? max(0, (int) ($minimum === PHP_INT_MAX ? 0 : $minimum)) : 0,
             'dates' => $dateAvailability,
             'stale' => $stale || !$known,
+            'last_synced' => $lastSynced,
         ];
+    }
+
+    /**
+     * Live, cached or missing inventory. "cached" means the PMS has gone quiet
+     * but its last published snapshot is still on file, so the website keeps
+     * selling from that data instead of closing the booking engine.
+     */
+    public static function mode(int $roomTypeId, string $checkIn, string $checkOut): string
+    {
+        $availability = self::forRoomType($roomTypeId, $checkIn, $checkOut);
+        if (!$availability['known']) {
+            return 'none';
+        }
+        return (self::pmsOnline() && !$availability['stale']) ? 'live' : 'cached';
+    }
+
+    /**
+     * Whether the last known inventory allows this many rooms. A stale snapshot
+     * is still used: the PMS pushes confirmations when it reconnects, and a
+     * paid booking it cannot honour is refunded.
+     */
+    public static function sellable(int $roomTypeId, string $checkIn, string $checkOut, int $rooms = 1): bool
+    {
+        $availability = self::forRoomType($roomTypeId, $checkIn, $checkOut);
+        return $availability['known'] && $availability['available'] >= max(1, $rooms);
     }
 
     public static function pmsOnline(): bool
@@ -125,9 +155,9 @@ final class AvailabilityService
             $roomType['from_price'] = PricingService::fromPrice($roomType);
             $roomType['availability'] = $availability;
             $roomType['fits_guests'] = $capacity >= $guests;
-            $roomType['bookable'] = $online
-                && $availability['known']
-                && !$availability['stale']
+            // The last published snapshot is enough to keep taking bookings;
+            // the PMS confirms (or the payment is refunded) when it reconnects.
+            $roomType['bookable'] = $availability['known']
                 && $availability['available'] >= max(1, $rooms)
                 && $roomType['fits_guests'];
             $roomType['accent'] = self::accent((int) $roomType['id']);
@@ -140,6 +170,7 @@ final class AvailabilityService
             'nights' => App::nights($checkIn, $checkOut),
             'rooms' => $results,
             'pms_online' => $online,
+            'availability_mode' => $online ? 'live' : 'cached',
         ];
     }
 

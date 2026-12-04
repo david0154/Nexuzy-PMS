@@ -4,6 +4,28 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.7] — 2026-12-04
+
+### Fixed — Razorpay checkout
+* **A new Razorpay order is created for every payment attempt.** A failed or cancelled attempt keeps its order id in Razorpay, and reusing it makes Razorpay refuse the next checkout — the website now closes any older pending row and creates a fresh order each time the guest presses Pay.
+* The order payload follows the current Razorpay Orders API (amount, currency, receipt, notes). The deprecated `payment_capture` field is no longer sent, the currency is upper-cased, and the API error code is written to the log for support.
+* The signed guest link is sent with the order and verification requests, so paying from an emailed booking link works without being signed in.
+* A network failure while confirming the payment with Razorpay no longer marks it failed — the row stays open for the webhook to settle, and the guest is told not to pay twice. A non-JSON or 5xx reply now shows a real error instead of “wrong something”.
+
+## [1.1.6] — 2026-12-04
+
+### Improved
+* **Bookings keep working while Nexuzy PMS is offline.** The website now sells from the last inventory the PMS published instead of pausing online payment: full payment, advance payment and reservation requests all stay open, and each booking confirms itself when the PMS reconnects (a payment it cannot honour is refunded in full).
+* The checkout says when availability comes from the last sync and when no inventory has ever arrived, so guests are not told rooms are “paused” for no reason.
+* **Sign-in is required before booking.** Guests are sent to sign in (or create an account) with their room and dates kept, and the booking is saved to their account.
+* Staff can confirm a booking at the desk while the PMS is offline (“Confirm without PMS”) instead of being blocked by a connected-but-silent hotel system.
+
+### Added
+* **Razorpay ON/OFF switch** at the top of Settings → Payments. One press stops or restarts online payments without touching the stored keys; the website keeps taking reservations either way.
+
+### Fixed
+* Background jobs no longer depend on any setting: queued email, expired requests and released holds run automatically after any page visit unless a real cron already did the work.
+
 ## [1.1.5] — 2026-12-04
 
 ### Fixed

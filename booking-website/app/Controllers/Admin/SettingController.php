@@ -173,6 +173,8 @@ final class SettingController extends Controller
     public function payments(Request $request): Response
     {
         Settings::setMany([
+            // The on/off switch is its own action; this form carries the current
+            // state in a hidden field, so a settings save never changes it.
             'razorpay_enabled' => $request->boolean('razorpay_enabled') ? '1' : '0',
             'razorpay_mode' => (string) $request->input('razorpay_mode', 'test') === 'live' ? 'live' : 'test',
             'razorpay_key_id' => trim((string) $request->input('razorpay_key_id', '')),
@@ -203,6 +205,26 @@ final class SettingController extends Controller
     public function razorpay(Request $request): Response
     {
         return $this->payments($request);
+    }
+
+    /**
+     * One-press on/off switch for online payments. It changes nothing else, so
+     * the hotel can stop taking money instantly without re-entering keys.
+     */
+    public function toggleRazorpay(Request $request): Response
+    {
+        $enable = (string) $request->input('enable', '0') === '1';
+        if ($enable && (RazorpayService::keyId() === '' || !RazorpayService::keySecretIsStored())) {
+            Settings::set('razorpay_enabled', '0');
+            Session::flash('error', 'Add the Razorpay Key ID and Key secret below first, then switch online payments on.');
+            return Response::redirect('/admin/settings#payments');
+        }
+        Settings::set('razorpay_enabled', $enable ? '1' : '0');
+        Logger::activity('settings.razorpay_toggle', 'settings', null, ['enabled' => $enable]);
+        Session::flash('success', $enable
+            ? 'Razorpay is ON — guests can pay in full or pay an advance online.'
+            : 'Razorpay is OFF — guests can only reserve and pay at the hotel.');
+        return Response::redirect('/admin/settings#payments');
     }
 
     public function smtp(Request $request): Response

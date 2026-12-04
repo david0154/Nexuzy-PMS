@@ -70,11 +70,31 @@ $canPay = $balance > 0.009 && in_array($booking['status'], ['AWAITING_ADVANCE_PA
                     <li><span>Email</span><span><?= e($booking['guest_email']) ?></span></li>
                     <li><span>Phone</span><span><?= e($booking['guest_phone']) ?></span></li>
                     <li><span>Booked</span><span><?= e(dt_local((string) $booking['created_at'])) ?></span></li>
-                    <?php if (!empty($booking['assigned_room_number'])): ?>
-                        <li><span>Room number</span><span><?= e($booking['assigned_room_number']) ?></span></li>
+                    <?php if (!empty($booking['pms_assigned_room'])): ?>
+                        <li><span>Room number</span><span><?= e((string) $booking['pms_assigned_room']) ?></span></li>
                     <?php endif; ?>
                     <li><span>Source</span><span><?= e($booking['booking_source'] ?? 'Website') ?></span></li>
                 </ul>
+            </div>
+
+            <div class="alert alert--info" style="margin-top:1.5rem">
+                <div>
+                    <p><strong>Booking references</strong></p>
+                    <ul class="summary-list" style="margin-top:.5rem">
+                        <li><span>Website request</span><span class="mono"><?= e((string) $booking['request_reference']) ?></span></li>
+                        <li><span>Website booking number</span><span class="mono"><?= e((string) ($booking['booking_number'] ?: 'Not issued yet')) ?></span></li>
+                        <li>
+                            <span>Hotel system (PMS) reference</span>
+                            <span class="mono"><?= e((string) ($booking['pms_booking_reference'] ?: ($booking['pms_reservation_id'] ?: 'Waiting for the hotel system'))) ?></span>
+                        </li>
+                        <?php if (!empty($booking['pms_assigned_room'])): ?>
+                            <li><span>Room(s) assigned by hotel</span><span><?= e((string) $booking['pms_assigned_room']) ?></span></li>
+                        <?php endif; ?>
+                    </ul>
+                    <p class="hint" style="margin-top:.5rem">
+                        The hotel looks the booking up by either reference. Quote any of them when you call or email us, and both sides always point to the same reservation.
+                    </p>
+                </div>
             </div>
 
             <h2 style="margin-top:2rem">Charges &amp; payments</h2>

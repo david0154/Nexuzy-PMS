@@ -124,11 +124,14 @@ async function bookingCreated(propertyId, reservation, { source = 'front_desk', 
   const isUnpaid = unpaid === null ? paymentStatus === 'unpaid' : Boolean(unpaid);
   const dates = `${String(reservation.check_in_date || '').slice(0, 10)} → ${String(reservation.check_out_date || '').slice(0, 10)}`;
   const amount = Number(reservation.total_amount || 0);
+  const websiteReference = reservation.website_reference || reservation.website_booking_id || null;
   const lines = [
     `${reservation.room_number ? `Room ${reservation.room_number} · ` : ''}${dates}`,
     `Total ₹${amount.toLocaleString('en-IN')} · ${isUnpaid ? 'UNPAID' : paymentStatus.replace(/_/g, ' ').toUpperCase()}`
   ];
   if (reservation.guest_name) lines.push(`Guest: ${reservation.guest_name}`);
+  if (isWebsite && websiteReference) lines.push(`Website ref: ${websiteReference} · PMS ref: ${reservation.booking_reference || '—'}`);
+  if (!reservation.room_number) lines.push(`Rooms: ${Number(reservation.room_count) || 1} unassigned — open Room Allocation`);
   return create(propertyId, {
     type: isWebsite ? TYPES.BOOKING_WEBSITE : TYPES.BOOKING_NEW,
     title: isWebsite
@@ -143,6 +146,7 @@ async function bookingCreated(propertyId, reservation, { source = 'front_desk', 
       source,
       booking_reference: reservation.booking_reference || null,
       website_booking_id: reservation.website_booking_id || null,
+      website_reference: websiteReference,
       payment_status: paymentStatus,
       status: reservation.status || null,
       check_in: reservation.check_in_date || null,

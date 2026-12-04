@@ -52,15 +52,14 @@ final class PaymentService
             throw new ValidationException('Nothing is payable on this booking.');
         }
 
-        $existing = DB::fetch(
-            "SELECT * FROM payments WHERE booking_id = ? AND status = 'created' AND razorpay_order_id IS NOT NULL
-             AND amount = ? AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 20 MINUTE)
-             ORDER BY id DESC LIMIT 1",
-            [$bookingId, $due]
+        // Razorpay maps one order to one payment attempt: a failed or
+        // cancelled attempt cannot reuse its order id. Older pending rows are
+        // closed and a fresh order is created for every press of Pay.
+        DB::run(
+            "UPDATE payments SET status = 'failed', notes = 'Superseded by a new payment attempt'
+             WHERE booking_id = ? AND status = 'created' AND razorpay_order_id IS NOT NULL",
+            [$bookingId]
         );
-        if ($existing) {
-            return self::checkoutPayload($booking, $existing);
-        }
 
         $receipt = ($booking['booking_number'] ?: $booking['request_reference']) . '-' . time();
         $order = RazorpayService::createOrder($due, $receipt, [
@@ -174,8 +173,21 @@ final class PaymentService
 
         $details = RazorpayService::verifyPaymentForBooking($payment, $booking);
         if (!$details['ok']) {
-            self::markFailed((int) $payment['id'], $details['error'] ?? 'Verification failed');
-            return ['ok' => false, 'error' => 'Payment verification failed. Please contact the hotel with your payment reference.'];
+            // A network problem is not a failed payment: keep the row open so
+            // the Razorpay webhook can still settle it. Only a definitive
+            // mismatch is marked failed.
+            $reason = (string) ($details['error'] ?? 'Verification failed');
+            $transient = stripos($reason, 'Could not reach') !== false || stripos($reason, 'Unexpected response') !== false;
+            if (!$transient) {
+                self::markFailed((int) $payment['id'], $reason);
+            }
+            Logger::warning('Razorpay verification incomplete', ['payment' => (int) $payment['id'], 'reason' => $reason, 'transient' => $transient]);
+            return [
+                'ok' => false,
+                'error' => $transient
+                    ? 'Razorpay could not be reached to confirm this payment. If money was debited your booking will update automatically within a few minutes — please do not pay again.'
+                    : 'Payment verification failed. Please contact the hotel with your payment reference.',
+            ];
         }
 
         $receipt = self::receiptNumber();

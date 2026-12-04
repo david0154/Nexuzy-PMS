@@ -28,6 +28,13 @@ final class BookingController extends Controller
 {
     public function form(Request $request): Response
     {
+        // Signing in first keeps the booking attached to a real guest account,
+        // so vouchers, receipts and later changes stay with the same person.
+        if (!Auth::check()) {
+            Session::flash('info', 'Sign in or create an account to book — your dates and room are kept.');
+            return Response::redirect('/login?next=' . urlencode($this->bookingFormUrl($request)));
+        }
+
         $roomTypeId = (int) $request->query('room_type', 0);
         $roomType = DB::fetch('SELECT * FROM room_types WHERE id = ? AND is_active = 1', [$roomTypeId]);
         if (!$roomType) {
@@ -47,10 +54,16 @@ final class BookingController extends Controller
 
         $methods = ['reserve'];
         $pmsOnline = AvailabilityService::pmsOnline();
-        $sellable = $pmsOnline && $availability['known'] && !$availability['stale'] && $availability['available'] >= $rooms;
+        // Availability from the last PMS sync still counts: the website keeps
+        // taking full/advance payments while the hotel system is offline and
+        // the PMS confirms (or the payment is refunded) once it reconnects.
+        $sellable = $availability['known'] && $availability['available'] >= $rooms;
         if ($sellable && RazorpayService::enabled()) {
             $methods = ['full', 'advance', 'reserve'];
         }
+        $availabilityMode = !$availability['known']
+            ? 'none'
+            : (($pmsOnline && !$availability['stale']) ? 'live' : 'cached');
 
         return $this->view('booking/checkout', [
             'title' => 'Complete your booking — ' . App::hotel()['name'],
@@ -66,6 +79,7 @@ final class BookingController extends Controller
             'methods' => $methods,
             'sellable' => $sellable,
             'pmsOnline' => $pmsOnline,
+            'availabilityMode' => $availabilityMode,
             'razorpayEnabled' => RazorpayService::enabled(),
             'bodyClass' => 'page-checkout',
         ]);
@@ -73,6 +87,12 @@ final class BookingController extends Controller
 
     public function store(Request $request): Response
     {
+        if (!Auth::check()) {
+            Session::setOld($request->all());
+            Session::flash('info', 'Please sign in to complete your booking.');
+            return Response::redirect('/login?next=' . urlencode($this->bookingFormUrl($request)));
+        }
+
         $key = 'booking:' . $request->ip();
         if (RateLimit::tooManyAttempts($key, 12, 600)) {
             Session::flash('error', 'Too many booking attempts from this connection. Please try again in a few minutes.');
@@ -355,6 +375,20 @@ final class BookingController extends Controller
             $types['cancellation'] = 'Cancellation document';
         }
         return $types;
+    }
+
+    /** The /book URL (with the chosen stay) used as the sign-in return target. */
+    private function bookingFormUrl(Request $request): string
+    {
+        $query = array_filter([
+            'room_type' => (int) $request->query('room_type', (int) $request->input('room_type_id', 0)) ?: null,
+            'check_in' => (string) $request->query('check_in', (string) $request->input('check_in', '')) ?: null,
+            'check_out' => (string) $request->query('check_out', (string) $request->input('check_out', '')) ?: null,
+            'adults' => (int) $request->query('adults', (int) $request->input('adults', 0)) ?: null,
+            'children' => (int) $request->query('children', (int) $request->input('children', 0)) ?: null,
+            'rooms' => (int) $request->query('rooms', (int) $request->input('rooms', 0)) ?: null,
+        ], static fn ($value) => $value !== null && $value !== '');
+        return '/book' . ($query ? '?' . http_build_query($query) : '');
     }
 
     private function rememberGuestBooking(int $id): void

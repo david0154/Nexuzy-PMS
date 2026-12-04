@@ -25,7 +25,7 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
     <div class="container hero__search" id="rooms">
         <?php $variant = 'hero'; require NXB_ROOT . '/resources/views/partials/search-form.php'; ?>
         <?php if (!$pmsOnline): ?>
-            <p class="search-form__note">Availability shown is indicative while the hotel system is offline; your request will be confirmed by our team.</p>
+            <p class="search-form__note">The hotel system is offline, so availability is based on its last sync. You can still book and pay online — the hotel confirms your room when the connection returns.</p>
         <?php endif; ?>
     </div>
 </section>
