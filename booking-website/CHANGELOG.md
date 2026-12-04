@@ -4,6 +4,13 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.3] — 2026-12-04
+
+### Fixed
+* Duplicate room categories: repeated PMS imports could store the same PMS room type twice, so each room appeared twice in the navigation, homepage, listings, room page, sitemap and admin lists. Room-type sync now updates the existing row for the connection instead of inserting another copy, and historical duplicates are merged into one row on sync (bookings, holds, rate rules and media are moved to the surviving row first). Every catalogue query also keeps one row per PMS room type as a safety net.
+* Multi-room website bookings now keep their room count when Nexuzy PMS confirms the reservation, so a booking for 2 rooms arrives as 2 rooms in the PMS instead of 1.
+* Availability search no longer offers the same room type twice when duplicate catalogue rows exist.
+
 ## [1.1.2] — 2026-12-03
 
 ### Fixed
