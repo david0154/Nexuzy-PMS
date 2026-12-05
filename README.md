@@ -4,286 +4,1468 @@
   <img src="public/logo.png" alt="Nexuzy PMS Logo" width="180">
 </p>
 
+<h2 align="center">Nexuzy PMS</h2>
+
 <h3 align="center">Hotel, Restaurant, Bar, Front Desk, Billing & Property Operations Management System</h3>
 
 <p align="center">
-  <strong>Developed by Nexuzy Lab</strong><br>
-  Lead Developer & Maintainer: <strong>David</strong> (<a href="mailto:david@nexuzy.in">david@nexuzy.in</a>)<br>
-  Website: <a href="https://nexuzy.in">https://nexuzy.in</a> &middot; 
-  Contact: <a href="mailto:info@nexuzy.in">info@nexuzy.in</a><br>
-  Support Maintenance: <a href="https://razorpay.me/@nexuzylab">razorpay.me/@nexuzylab</a><br>
-  Source code: <a href="https://github.com/david0154/Nexuzy-PMS">github.com/david0154/Nexuzy-PMS</a><br>
-  License: <strong>MIT</strong>
+  <strong>Free. Open Source. Self-Hosted. Built for Modern Hospitality.</strong>
+</p>
+
+<p align="center">
+  A complete property management solution designed to simplify hotel operations, reservations, restaurant management, billing, inventory, guest services and business administration — all in one application.
+</p>
+
+<p align="center">
+  <a href="https://github.com/david0154/Nexuzy-PMS">
+    <img src="https://img.shields.io/badge/GitHub-Repository-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Repository">
+  </a>
+  <a href="https://github.com/david0154/Nexuzy-PMS/releases">
+    <img src="https://img.shields.io/github/v/release/david0154/Nexuzy-PMS?style=for-the-badge&logo=github&label=Latest%20Release&color=blue" alt="Latest Release">
+  </a>
+  <a href="https://github.com/david0154/Nexuzy-PMS/stargazers">
+    <img src="https://img.shields.io/github/stars/david0154/Nexuzy-PMS?style=for-the-badge&logo=github&label=Stars&color=yellow" alt="GitHub Stars">
+  </a>
+  <a href="https://github.com/david0154/Nexuzy-PMS/network/members">
+    <img src="https://img.shields.io/github/forks/david0154/Nexuzy-PMS?style=for-the-badge&logo=git&label=Forks&color=success" alt="GitHub Forks">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/david0154/Nexuzy-PMS/issues">
+    <img src="https://img.shields.io/github/issues/david0154/Nexuzy-PMS?style=flat-square&label=Issues" alt="Issues">
+  </a>
+  <a href="https://github.com/david0154/Nexuzy-PMS/pulls">
+    <img src="https://img.shields.io/github/issues-pr/david0154/Nexuzy-PMS?style=flat-square&label=Pull%20Requests" alt="Pull Requests">
+  </a>
+  <a href="https://github.com/david0154/Nexuzy-PMS/commits/main">
+    <img src="https://img.shields.io/github/last-commit/david0154/Nexuzy-PMS?style=flat-square&label=Last%20Commit" alt="Last Commit">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/david0154/Nexuzy-PMS?style=flat-square&label=License" alt="MIT License">
+  </a>
+  <a href="https://github.com/david0154/Nexuzy-PMS">
+    <img src="https://img.shields.io/github/languages/top/david0154/Nexuzy-PMS?style=flat-square&label=Primary%20Language" alt="Primary Language">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://nexuzy.in">Official Website</a> ·
+  <a href="https://pms.nexuzy.in">Product Website</a> ·
+  <a href="https://pms.nexuzy.in/docs.html">Documentation</a> ·
+  <a href="https://github.com/david0154/Nexuzy-PMS/releases">Downloads</a> ·
+  <a href="https://github.com/david0154/Nexuzy-PMS/issues">Report an Issue</a>
+</p>
+
+---
+
+## 📑 Table of Contents
+
+- [About Nexuzy PMS](#-about-nexuzy-pms)
+- [Project Information](#-project-information)
+- [Technology Stack](#-technology-stack)
+- [Key Features](#-key-features)
+- [Website and Documentation](#-website-and-documentation)
+- [Nexuzy Booking Integration](#-nexuzy-booking-integration)
+- [Installation Guide](#-installation-guide)
+- [First-Time Setup](#-first-time-setup)
+- [Demo Mode](#-demo-mode)
+- [Backups and Restore](#-backups-and-restore)
+- [Google Drive Backup](#-google-drive-backup)
+- [Local Network and LAN Access](#-local-network-and-lan-access)
+- [Updates and Uninstallation](#-updates-and-uninstallation)
+- [Verification and Testing](#-verification-and-testing)
+- [Release Engineering](#-release-engineering)
+- [Security](#-security)
+- [Contributing](#-contributing)
+- [License](#-license)
+- [Support and Contact](#-support-and-contact)
+
+---
+
+## 🏨 About Nexuzy PMS
+
+**Nexuzy PMS** is a free and open-source Property Management System developed by **Nexuzy Lab**.
+
+It brings essential hotel and hospitality operations into one integrated application, helping hotels, resorts, restaurants, bars and other accommodation businesses manage their daily activities without depending on multiple disconnected software systems.
+
+Nexuzy PMS is designed for self-hosted operation with no mandatory recurring software subscription fees.
+
+The application provides hotel management, front desk operations, room allocation, reservations, restaurant POS, kitchen management, guest services, GST billing, inventory, purchasing, expense tracking, reporting, backups and local network access.
+
+It supports Windows, Linux and macOS, with Docker deployment also available.
+
+### Why Nexuzy PMS?
+
+- **Free and Open Source:** MIT-licensed software.
+- **Self-Hosted:** Keep your hotel data on your own computer or server.
+- **All-in-One Operations:** Manage hotel and restaurant activities from one application.
+- **Offline-Friendly:** Core local hotel operations do not require a continuous internet connection.
+- **Cross-Platform:** Windows, Linux and macOS support.
+- **Guest Experience:** Room QR codes, guest portal, service requests and restaurant ordering.
+- **Financial Management:** GST invoices, payments, expenses and financial reports.
+- **Data Ownership:** Local SQLite database with portable backup and restoration.
+- **Easy Deployment:** Installers, scripts and Docker support.
+
+**Current documented release:** Nexuzy PMS 1.2.6
+
+---
+
+## 📊 Project Information
+
+| Information | Details |
+|---|---|
+| Project Name | Nexuzy PMS |
+| Current Documented Release | 1.2.6 |
+| Developer | Nexuzy Lab |
+| Lead Developer & Maintainer | David |
+| License | MIT |
+| Primary Runtime | Node.js |
+| Database | SQLite |
+| Platforms | Windows, Linux, macOS |
+| Container Support | Docker |
+| Deployment | Self-Hosted / Local Network |
+| Official Website | https://nexuzy.in |
+| Documentation | https://pms.nexuzy.in/docs.html |
+
+## 🛠️ Technology Stack
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js">
+  <img src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite">
+  <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" alt="JavaScript">
+  <img src="https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white" alt="HTML5">
+  <img src="https://img.shields.io/badge/CSS3-1572B6?style=for-the-badge&logo=css3&logoColor=white" alt="CSS3">
+  <img src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows">
+  <img src="https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux">
+  <img src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS">
+  <img src="https://img.shields.io/badge/MIT%20License-green?style=flat-square" alt="MIT License">
+  <img src="https://img.shields.io/badge/Self--Hosted-Supported-blue?style=flat-square" alt="Self Hosted">
 </p>
 
 ---
 
 ## 🌟 Key Features
 
-Current release: **Nexuzy PMS 1.2.5**.
+### 1. First-Time Setup and Property Configuration
 
-- **No Demo Data Required (Clean Production Mode)**: The automated **1st-Time Setup Wizard** creates the local database and asks for Hotel Name, Address, Contact, GSTIN (optional), hotel logo (optional), Bank details (Bank, A/C #, IFSC, Branch), UPI ID, Room/Restaurant GST tax rates, and Master Admin credentials.
-- **Official Branding**: Built-in Nexuzy PMS vector logo & favicon across headers, login and printable invoices. Every booking bill, checkout invoice, restaurant bill and PDF also carries the hotel's own uploaded logo and a **“Generated by Nexuzy PMS”** footer, stamped on every page of multi-page PDFs. Bills do not advertise a third-party brand or website.
-- **Cross-Platform One-Click Install**:
-  - **Windows**: `install.bat` and `start.bat`
-  - **Linux & macOS**: `install.sh` and `start.sh`
-  - **Docker**: `docker compose up -d`
-  - **Linux Daemon**: `deploy/nexuzy-pms.service` (systemd)
-- **Native app window**: `start.bat`, `start.sh` and the desktop shortcut open Nexuzy PMS in its own Chromium app window (Chrome, Edge, Brave or Chromium) without a browser address bar. An already-running local server is reused, and the default browser is used only as a fallback.
-- **Portable `.nxp` Backup & Restore**: Export your entire hotel database into a verified, checksum-protected **`.nxp`** file and restore it on any other computer (Windows, macOS, Linux) with a single click.
-- **Google Drive Cloud Backup**: Automated offsite cloud backups to your designated Google Drive folder.
-- **SMTP Mail System**: Integrated `nodemailer` support for Gmail, Outlook, Amazon SES, or custom cPanel mail with a built-in "Send Test Email" diagnostic tool.
-- **Room & Rate Management**: Create and edit room types, floors, buildings, occupancy limits, GST and room inventory from **Rooms & HK → Manage Rooms & Types**.
-- **Restaurant Menu Management**: Create menu categories and dishes, set prices, GST, kitchen/bar/bakery station, veg/non-veg and availability from **Restaurant POS → Manage Menu**.
-- **Staff User Management**: Add staff logins, assign roles, deactivate staff and reset passwords from **Settings → Staff Users & Access**.
-- **Printable GST Invoices & Bills**: A4 PDF tax invoices and restaurant bills are generated server-side with property GSTIN, HSN/SAC, tax breakup, bank/UPI details and balance due.
-- **Group Staggered Check-In & Check-Out (PRD Section 7)**: Independent room schedules under one master group booking. Check in only arriving rooms; check out departed rooms while others remain occupied.
-- **Role-based access for every login**: Each role opens only its own work. Kitchen lands on the KDS (no dashboard, tables, menu, advance bookings or POS order); waiter and captain land on the restaurant and receive an audible **Order ready to serve** alert when the kitchen readies a ticket; housekeeping and maintenance land on Rooms & HK; store keeps Inventory. Dashboard, Night Audit, Instant Walk-In, New Reservation and New Group stay with front office and management. The API enforces the same rules, not just the menu.
-- **Maintenance ticket workflow**: Raise a ticket from **Rooms & HK → Raise Maintenance Ticket** with room, issue, category, priority and room-blocking; track it as Open, In Progress, Waiting Parts or Completed with resolution notes. A blocking ticket takes the room out of sale and completing it returns the room to sale. Housekeeping can report faults; maintenance and managers resolve them.
-- **Restaurant POS & Room Service (PRD Section 11 & 34)**: Table floor plan, 5% F&B GST, live Kitchen Display System (KDS), separate restaurant bills, and **Post to Room** folio charging. Kitchen marks a KOT **Ready**; the waiter or captain marks it **Served**.
-- **Financial correctness (v1.1.0)**: Advance ledger and receipts, confirmation conditions, guest folio, checkout bill preview and staff confirmation, locked final invoice, exactly-once restaurant room posting and separate-payment reconciliation. Every money action is audited and duplicate submissions are rejected with idempotency keys.
-- **Property-scoped security**: Every room, folio, guest, menu, stock, report and settings query is filtered by the signed-in user's property, so a second property can never read or change another property's financial records. Passwords remain hashed, tokens are revocable, and money mutations are audited with idempotency keys.
-- **OTA booking management**: Reservations → New Reservation records the booking source (Direct Booking, MakeMyTrip, Goibibo, Booking.com, Agoda, Expedia or Other OTA) with the OTA reference, OTA booking/payment status, commission and hotel settlement details. Duplicate OTA references are rejected per property and platform (case- and space-insensitive). OTA prepayments and remittances live in a separate settlement ledger, so they are never recorded as cash received at reception. The **OTA Booking Management** panel under Reservations filters and lists every OTA booking and records settlements, and **Reports → OTA Booking Report** shows gross booking value, OTA-collected, hotel-collected, commission, expected/actual/outstanding settlement, cancellations and modifications with CSV export. The **Edit OTA** action opens one validated form for the OTA reference, booking and payment status, commission type/value, guest-paid and hotel-received amounts, collection status, payment reference/date and notes, with a live commission and expected-settlement preview — no browser prompt chain. This is manual bookkeeping only; no OTA API keys or connections are needed.
-- **Room QR & guest portal**: One permanent, printable A4 QR poster per room opens a private-network mobile portal for menu ordering, KOT tracking, the room bill, housekeeping and help requests. The guest bill opens with the guest name, total bill and total payable clearly at the top; the split charge breakdown is available underneath on demand. QR posters print the hotel Wi-Fi network name, password and instructions saved in Settings. Saving `localhost`/`127.0.0.1` is automatically corrected to the detected Wi-Fi/LAN address and live port. New guest QR orders raise a kitchen banner with an audible three-beep alert and refresh the KDS. Guests can add order-level instructions (for example “please deliver quickly, do not knock loudly”) and a separate note per item; both appear on the KDS ticket, item notes under their dish and the order instructions in a highlighted block on every KOT round. Guest sessions are temporary, stay-bound and revoked at checkout or room transfer; the QR survives for the next guest. Guest portal links work on the private network even while staff LAN sign-in is disabled. See [docs/GUEST_QR.md](docs/GUEST_QR.md).
-- **Smart room allocation & live availability**: Date-aware availability, ranked room recommendations with reasons, automatic or manual-confirmation assignment, unassign/reassign, in-house transfer, checkout release, a permanent allocation history ledger, an occupancy timeline and a dedicated Room Allocation screen. Every assignment is rechecked inside the database transaction so two reception devices cannot take the same room.
-- **Laundry, room service and manual folio charges**: Post laundry, in-room dining, minibar, spa, transport, damage or miscellaneous services directly to a guest folio from Billing or from the checkout bill preview. Service charges appear on the final invoice and PDF.
-- **Checkout bill clarity**: Local tax is shown separately as a non-GST government levy, GST is calculated only on applicable room/restaurant charges, the final invoice includes the room number, place of supply, HSN/SAC, GSTIN validation, CGST/SGST split and reverse-charge statement, and a restaurant order detail section lists the menu items posted to the room.
-- **Tax, local tax and rounding**: Restaurant GST is off by default and computed by the server when enabled. Local tax supports six property-level calculation types (fixed per room per day, fixed per person per stay, per person per night, per room per night, percentage of room tariff and fixed per booking), an eligible-guest limit applied per room, and three rounding methods (round final payable, round individual tax amount or no rounding). Each charge is posted once with an idempotent ledger key and rounding is a single transparent adjustment. Checkout collects a server-calculated amount and issues the invoice and receipt together. See [docs/OTA_AND_LOCAL_TAX.md](docs/OTA_AND_LOCAL_TAX.md).
-- **Inventory, suppliers & purchasing**: Stock items, immutable movement history with before/after balances, low-stock alerts, supplier ledgers and draft → approve → receive purchase orders. Stock increases only when an approved order is received.
-- **Universal LAN Manager & canonical hostnames**: Staff devices use **http://pms.hotel.nexuzy:5056** (reception, KDS, room service, housekeeping, managers) and guests use **http://guest.hotel.nexuzy:3030**. Both hostnames are configurable in **Settings → Local Network → Nexuzy LAN Manager**, resolve to the same Windows server, and no department or room gets a separate hostname. The guest portal is a separate whitelist listener on port 3030: it serves only the guest page, logo and guest APIs, so staff pages and admin APIs are 404 there. The LAN Manager also shows copyable staff/guest URLs with QR codes, local DNS resolution status, DHCP DNS guidance, and a device registry (auto-recorded on LAN sign-in) with rename, revoke and disable. Guides: [docs/UNIVERSAL_LAN.md](docs/UNIVERSAL_LAN.md) and [docs/LAN_SETUP.md](docs/LAN_SETUP.md).
-- **Built-in DNS server (no Technitium install)**: Nexuzy runs its own DNS server on UDP and TCP 53 with authoritative zones and A/AAAA/CNAME/MX/TXT/NS/PTR/SRV/SOA records, TTLs, a hotel zone (`hotel.nexuzy` → `pms`/`guest`), multiple UDP/TCP/DoH/DoT upstreams, TTL cache, query log and statistics, allow/block lists with administrator-updated external sources, and export/import backup. It never forwards local-zone names, refuses non-private clients, detects port-53 conflicts and keeps the PMS running if DNS is stopped. Manage everything in **Settings → Local Network → Built-in DNS Server**. Reference: [docs/DNS_SERVER.md](docs/DNS_SERVER.md).
-- **Local network mode**: Works on any router as long as the phone/tablet is on the same private network. Private ranges used by home, hotel, hotspot and CGNAT routers (192.168.x, 10.x, 172.16–31.x, 169.254.x, 100.64–127.x) are accepted, the listener binds dual-stack with an IPv4 fallback, and the advertised address is re-detected when Wi-Fi/Ethernet changes. Room QR posters use `http://guest.hotel.nexuzy:3030/room/<room>?t=<token>` when local DNS resolves, otherwise the detected private address with a warning, so the guest portal works without internet or port-forwarding. Off by default. When enabled, staff devices on the same private Wi-Fi use the host's live database with individual accounts, per-device sessions and immediate revocation, a copyable URL/QR code and a configurable port (default target 5000). Settings includes a live connection test and firewall check. On Windows, run **`enable-lan-firewall.bat`** once as Administrator if phones cannot connect. See [docs/LAN_SETUP.md](docs/LAN_SETUP.md).
-- **Hotel branding & WhatsApp bills**: Upload the hotel's own logo during first-time setup or later in **Settings**; large images are automatically resized to 1024 px and converted to a PDF-safe format. It is used in the app header, favicon, on-screen bills and every server-generated PDF, alongside the Nexuzy PMS application branding. Booking bills, checkout bills and restaurant bills can be downloaded as PDF and shared to the guest's WhatsApp with a pre-filled message carrying the same booking/bill number. The checkout screen's **WhatsApp PDF Bill** action uses the device share sheet to send the actual PDF where supported, and otherwise downloads the PDF and opens the guest's WhatsApp chat for attaching it.
-- **Hotel expense ledger & profit**: Record salaries, groceries, utilities, maintenance and other operating costs with category, vendor, payment mode (cash, UPI, card, bank, net banking, credit) and period totals. Voiding keeps the record for audit. The dashboard shows today's expenses and net (collections − expenses), and **Reports → Profit & Loss** shows revenue excluding GST, taxes, expense categories, monthly profit and margin for any date range.
-- **Restaurant advance table bookings**: Take an advance (cash, UPI, bank transfer, net banking or card), choose the table and slot, and the booking is confirmed automatically with a receipt. Seat, complete, cancel, refund with approval, and share the confirmation on WhatsApp.
-- **Booking changes & extensions**: Cancel, reschedule dates and extend individual bookings or in-house stays, with revised confirmation documents, price-difference review and audit records.
-- **Desktop app shortcut**: The installers and first-time setup create a one-click launcher that starts the local server and opens the app window (Windows `.lnk` via a hidden-console VBS launcher, Linux `.desktop`, macOS `.app`). Recreate it any time from **Settings → Desktop Shortcut**.
-- **About, support and updates**: **Settings → About, Support & Uninstall** shows the Nexuzy Lab developer details, website, GitHub repository, donation link/UPI and the running version. Installed builds check GitHub for a newer release once a day (administrators can check immediately), show a release banner, download the correct installer for the current platform, verify its published SHA-256 when available, and start the update. Uninstalling is administrator-only, requires typing `UNINSTALL`, and keeps hotel data.
-- **Release engineering (v1.1.0)**: Semver `package.json`, changelog, SHA-256 checksums, clean allow-list release packages and GitHub Actions CI/release workflows. See [CHANGELOG.md](CHANGELOG.md).
+- Automated first-time setup wizard.
+- Creates the local database automatically.
+- Hotel name, address and contact information.
+- Optional GSTIN configuration.
+- Optional hotel logo upload.
+- Bank name, account number, IFSC and branch details.
+- UPI payment ID configuration.
+- Room and restaurant GST settings.
+- Master administrator account creation.
+- Clean production mode without automatically populated demo records.
+
+### 2. Official Branding and Hotel Customization
+
+- Built-in Nexuzy PMS vector logo and favicon.
+- Official application branding across login and application headers.
+- Individual hotel logo support.
+- Hotel logo displayed on bookings, checkout invoices, restaurant bills and generated PDFs.
+- Multi-page PDF branding.
+- "Generated by Nexuzy PMS" footer on generated documents.
+
+### 3. Cross-Platform Installation
+
+| Platform | Installation |
+|---|---|
+| Windows | `.exe` installer, `install.bat` |
+| Linux | `.run`, `.tar.gz`, `install.sh` |
+| macOS Intel | Intel x64 archive |
+| macOS Apple Silicon | ARM64 archive |
+| Docker | Docker Compose |
+| Linux Server | systemd service |
+
+### 4. Hotel and Room Management
+
+- Create and manage room types.
+- Manage buildings and floors.
+- Configure occupancy limits.
+- Room tariff management.
+- Room GST configuration.
+- Room inventory.
+- Room availability management.
+- Room assignment and reassignment.
+- Room transfer between guests.
+- Occupancy history.
+- Room allocation timeline.
+
+### 5. Reservations and Front Desk
+
+- New reservations.
+- Instant walk-in bookings.
+- Group reservations.
+- Advance payments.
+- Guest folio management.
+- Booking modifications.
+- Booking cancellations.
+- Date rescheduling.
+- Stay extensions.
+- Booking confirmation documents.
+- Price-difference review.
+- Booking audit records.
+- OTA booking source tracking.
+
+### 6. Smart Room Allocation and Live Availability
+
+- Date-aware room availability.
+- Ranked room recommendations with reasons.
+- Automatic room assignment.
+- Manual-confirmation assignment.
+- Unassign and reassign functionality.
+- In-house room transfers.
+- Checkout room release.
+- Permanent allocation history.
+- Occupancy timeline.
+- Database transaction-based assignment validation to prevent double allocation from multiple reception devices.
+
+### 7. Group Staggered Check-In and Check-Out
+
+- Multiple rooms under one master group booking.
+- Independent room arrival schedules.
+- Individual room check-in.
+- Individual room checkout.
+- Remaining group rooms can stay occupied.
+- Independent room-level scheduling.
+
+### 8. Restaurant POS and Food & Beverage Management
+
+- Restaurant table floor plan.
+- Restaurant menu management.
+- Menu categories and dishes.
+- Menu pricing.
+- GST configuration.
+- Kitchen, bar and bakery stations.
+- Vegetarian and non-vegetarian classification.
+- Item availability management.
+- Restaurant billing.
+- Separate restaurant invoices.
+- Kitchen Order Tickets (KOT).
+- Post restaurant charges to guest room folios.
+
+### 9. Kitchen Display System (KDS)
+
+- Live kitchen order display.
+- Kitchen-specific login.
+- Kitchen order status management.
+- Mark orders as Ready.
+- Waiter and captain order notifications.
+- Audible "Order ready to serve" alerts.
+- Guest QR order notifications.
+- Three-beep guest order alert.
+- Automatic KDS refresh.
+- Item-level preparation instructions.
+- Order-level guest instructions.
+
+### 10. Staff Management and Role-Based Access
+
+- Create staff accounts.
+- Assign staff roles.
+- Deactivate staff accounts.
+- Reset passwords.
+- Role-based access control.
+- Department-specific landing pages.
+- API-level permission enforcement.
+
+| Role | Access |
+|---|---|
+| Administrator | Full authorized management access |
+| Front Office | Reservations, walk-ins and guest operations |
+| Kitchen | Kitchen Display System |
+| Waiter | Restaurant and service operations |
+| Captain | Restaurant and service operations |
+| Housekeeping | Rooms and housekeeping |
+| Maintenance | Maintenance tickets |
+| Store | Inventory operations |
+| Management | Authorized management operations |
+
+Kitchen staff do not receive access to the management dashboard, front desk tables, advance bookings or POS order creation.
+
+### 11. Maintenance and Housekeeping
+
+- Raise maintenance tickets.
+- Select room and issue category.
+- Configure priority.
+- Set room-blocking status.
+- Track ticket status.
+- Open, In Progress, Waiting Parts and Completed statuses.
+- Add resolution notes.
+- Automatically remove blocking rooms from sale.
+- Return rooms to sale after maintenance completion.
+
+### 12. Guest Room QR Portal
+
+- Permanent printable A4 QR poster for each room.
+- Private-network guest portal.
+- Guest restaurant menu.
+- Mobile food ordering.
+- Kitchen order tracking.
+- Room bill viewing.
+- Housekeeping requests.
+- Guest help requests.
+- Wi-Fi network name and password on QR posters.
+- Automatic LAN address detection.
+- Guest order instructions.
+- Item-specific instructions.
+- Temporary guest sessions.
+- Session revocation after checkout or room transfer.
+- QR code remains available for subsequent guests.
+
+Guest portal links work on the private network even when staff LAN sign-in is disabled.
+
+Documentation: `docs/GUEST_QR.md`
+
+### 13. Billing, GST and Financial Management
+
+- Printable A4 PDF tax invoices.
+- Restaurant bills.
+- Booking bills.
+- Checkout invoices.
+- GSTIN information.
+- HSN/SAC details.
+- CGST and SGST breakup.
+- Bank details.
+- UPI information.
+- Balance due calculation.
+- Payment reconciliation.
+- Guest folio.
+- Advance payment ledger.
+- Payment receipts.
+- Final invoice locking.
+- Audit trail for financial operations.
+- Duplicate financial submission prevention.
+
+### 14. Checkout Bill and Invoice Improvements
+
+- Room number on final invoices.
+- Place of supply.
+- GSTIN validation.
+- HSN/SAC information.
+- CGST/SGST split.
+- Reverse-charge statement.
+- Restaurant order details.
+- Local tax shown separately from GST.
+- Checkout bill preview.
+- Staff confirmation.
+- Final invoice generation.
+
+### 15. Local Tax, GST and Rounding
+
+Six property-level local tax calculation types:
+
+1. Fixed per room per day.
+2. Fixed per person per stay.
+3. Per person per night.
+4. Per room per night.
+5. Percentage of room tariff.
+6. Fixed per booking.
+
+Additional functionality:
+
+- Eligible guest limits per room.
+- Three rounding methods.
+- Round final payable.
+- Round individual tax amount.
+- No rounding.
+- Server-side tax calculations.
+- Single transparent rounding adjustment.
+- Idempotent charge posting.
+
+Documentation: `docs/OTA_AND_LOCAL_TAX.md`
+
+### 16. Laundry, Room Service and Folio Charges
+
+Post additional services directly to guest folios:
+
+- Laundry.
+- In-room dining.
+- Minibar.
+- Spa services.
+- Transport.
+- Damage charges.
+- Miscellaneous services.
+
+Charges are included in the final checkout invoice and PDF.
+
+### 17. Inventory and Purchasing
+
+- Stock item management.
+- Inventory balances.
+- Immutable stock movement history.
+- Before-and-after stock balances.
+- Low-stock alerts.
+- Supplier management.
+- Supplier ledgers.
+- Purchase order creation.
+- Draft purchase orders.
+- Purchase approval.
+- Purchase receiving.
+- Stock increases only after approved purchase orders are received.
+
+### 18. OTA Booking Management
+
+Supported booking source options:
+
+- Direct Booking.
+- MakeMyTrip.
+- Goibibo.
+- Booking.com.
+- Agoda.
+- Expedia.
+- Other OTA.
+
+Features:
+
+- OTA reference tracking.
+- OTA booking status.
+- OTA payment status.
+- Commission tracking.
+- Hotel settlement tracking.
+- Duplicate OTA reference prevention.
+- Separate OTA settlement ledger.
+- OTA Booking Management panel.
+- OTA Booking Report.
+- CSV export.
+- Gross booking value.
+- OTA-collected amount.
+- Hotel-collected amount.
+- Commission calculations.
+- Expected and actual settlement.
+- Outstanding settlement.
+- Cancellation and modification reporting.
+
+**Important:** This feature provides manual OTA booking bookkeeping. It does not automatically connect to OTA APIs or fetch external OTA bookings.
+
+### 19. Hotel Local Network and LAN Manager
+
+| Service | Address |
+|---|---|
+| Staff PMS | `http://pms.hotel.nexuzy:5056` |
+| Guest Portal | `http://guest.hotel.nexuzy:3030` |
+
+Features:
+
+- Universal LAN Manager.
+- Configurable canonical hostnames.
+- Staff and guest access URLs.
+- QR code generation.
+- Local DNS resolution status.
+- DHCP DNS guidance.
+- Device registry.
+- Automatic device registration on LAN sign-in.
+- Device renaming.
+- Device revocation.
+- Device disabling.
+- Separate guest portal listener.
+- Guest API whitelist.
+
+Documentation:
+
+- `docs/UNIVERSAL_LAN.md`
+- `docs/LAN_SETUP.md`
+
+### 20. Built-in DNS Server
+
+Nexuzy PMS includes its own configurable DNS server.
+
+Features:
+
+- UDP and TCP port 53.
+- Authoritative DNS zones.
+- A, AAAA, CNAME, MX, TXT, NS, PTR, SRV and SOA records.
+- Hotel DNS zone.
+- `hotel.nexuzy` local zone.
+- Multiple upstream DNS servers.
+- DNS over HTTPS (DoH).
+- DNS over TLS (DoT).
+- TTL caching.
+- Query logs.
+- DNS statistics.
+- Allow and block lists.
+- Administrator-updated external block sources.
+- DNS backup and restore.
+- Port 53 conflict detection.
+- Local-zone forwarding protection.
+- Private-client restrictions.
+- PMS continues operating if DNS is stopped.
+
+Manage from:
+
+**Settings → Local Network → Built-in DNS Server**
+
+Documentation: `docs/DNS_SERVER.md`
+
+### 21. Local Network Mode
+
+- Works with supported private networks.
+- Supports common private IP ranges.
+- Wi-Fi and Ethernet address detection.
+- IPv4 fallback.
+- Dual-stack listener support.
+- Configurable server port.
+- Staff devices share the host's live database.
+- Individual staff accounts.
+- Per-device sessions.
+- Immediate device revocation.
+- Connection testing.
+- Firewall checking.
+- Guest QR portal without internet access or router port forwarding.
+
+On Windows, run `enable-lan-firewall.bat` as Administrator if connected devices cannot access the server.
+
+Documentation: `docs/LAN_SETUP.md`
+
+### 22. Hotel Branding and WhatsApp Bills
+
+- Upload hotel logo during setup.
+- Change hotel logo later in Settings.
+- Automatic image resizing to 1024 pixels.
+- PDF-safe image conversion.
+- Hotel branding on application screens and PDF invoices.
+- Download booking bills as PDF.
+- Download checkout bills as PDF.
+- Download restaurant bills as PDF.
+- Share bills using WhatsApp.
+- Pre-filled WhatsApp messages with booking or bill numbers.
+- Device share-sheet PDF support.
+- Fallback PDF download and WhatsApp chat opening.
+
+### 23. Hotel Expense Ledger and Profit & Loss
+
+- Record hotel operating expenses.
+- Salary expenses.
+- Grocery expenses.
+- Utility expenses.
+- Maintenance expenses.
+- Other operating costs.
+- Category management.
+- Vendor details.
+- Payment mode tracking.
+- Cash, UPI, card, bank, net banking and credit.
+- Expense period totals.
+- Auditable voiding.
+- Today's expense dashboard.
+- Net collection calculation.
+- Profit and Loss reports.
+- Monthly profit.
+- Profit margin.
+- Custom date ranges.
+- Revenue excluding GST.
+
+### 24. Restaurant Advance Table Bookings
+
+- Advance restaurant table reservations.
+- Table selection.
+- Booking time slots.
+- Advance payment.
+- Cash, UPI, bank transfer, net banking and card.
+- Automatic booking confirmation.
+- Payment receipts.
+- Seating and completion.
+- Cancellation.
+- Refund with approval.
+- WhatsApp confirmation sharing.
+
+### 25. Google Drive Cloud Backup
+
+- Automated offsite backup support.
+- Designated Google Drive folder.
+- Google Drive Folder ID configuration.
+- Manual synchronization.
+- Local backup and restoration.
+
+### 26. Portable Backup and Restore
+
+Nexuzy PMS supports a portable `.nxp` backup package.
+
+Features:
+
+- Export the complete hotel database.
+- Checksum-protected backup.
+- Portable database transfer.
+- Restore on another supported computer.
+- One-click restoration workflow.
+- Backup and migration support across Windows, macOS and Linux.
+
+### 27. SMTP Email System
+
+Integrated email functionality using `nodemailer`.
+
+Supported providers include:
+
+- Gmail.
+- Outlook.
+- Amazon SES.
+- Custom cPanel SMTP.
+
+Features:
+
+- SMTP configuration.
+- Email connectivity testing.
+- Built-in Send Test Email diagnostic tool.
+
+### 28. About, Support and Uninstall
+
+Available through:
+
+**Settings → About, Support & Uninstall**
+
+Features:
+
+- Developer information.
+- Nexuzy Lab website.
+- GitHub repository.
+- Donation information.
+- UPI details.
+- Installed version.
+- Update checking.
+- Platform-specific installer downloads.
+- SHA-256 verification when available.
+- Administrator-only uninstall.
+- Hotel data preservation.
+
+### 29. Automatic Application Updates
+
+- Checks GitHub for new releases once daily in installed builds.
+- Administrators can check immediately.
+- Displays available release notifications.
+- Downloads the appropriate platform installer.
+- Verifies published SHA-256 checksums when available.
+- Starts the update process.
+- Does not block normal offline hotel operations.
 
 ---
 
-## 🌐 Website & illustrated field guide
+## 🌐 Website and Documentation
 
-The marketing homepage and complete illustrated user guide are static HTML/CSS/JS files under [`public/website/`](public/website/). No build step is required. With the PMS running, open:
+Nexuzy PMS includes a static marketing website and an illustrated field guide.
 
-- **Homepage:** [https://pms.nexuzy.in/](https://pms.nexuzy.in)
-- **Field guide:** [https://pms.nexuzy.in/docs.html](https://pms.nexuzy.in/docs.html)
+No separate website build step is required.
 
-The guide covers installation, first-run setup, front desk, reservations, rooms and housekeeping, restaurant POS, GST invoices, expenses, reports, backups, LAN mode, updates, uninstall and troubleshooting. It uses the real Nexuzy PMS logo and 17 annotated screenshots, and can be printed or saved as a PDF.
+| Resource | Link |
+|---|---|
+| Official Website | [https://nexuzy.in](https://nexuzy.in) |
+| PMS Product Website | [https://pms.nexuzy.in](https://pms.nexuzy.in) |
+| Illustrated Field Guide | [https://pms.nexuzy.in/docs.html](https://pms.nexuzy.in/docs.html) |
+| GitHub Repository | [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) |
+
+The field guide includes:
+
+- Installation.
+- First-time setup.
+- Front desk.
+- Reservations.
+- Rooms and housekeeping.
+- Restaurant POS.
+- GST invoices.
+- Expenses.
+- Reports.
+- Backups.
+- LAN mode.
+- Application updates.
+- Uninstallation.
+- Troubleshooting.
+
+The guide includes annotated screenshots and can be printed or saved as a PDF.
+
+The marketing homepage and guide are stored in:
+
+`public/website/`
 
 ---
 
-## 🌍 Nexuzy Booking website integration (optional)
+## 🌍 Nexuzy Booking Integration
 
-**Nexuzy Booking v1.0.0** is a separate product with its own repository — [https://github.com/david0154/nexuzy-booking](https://github.com/david0154/nexuzy-booking) — and its own release downloads. Its source is kept in this workspace under [`booking-website/`](booking-website/README.md) for development, and each hotel installs it on its own domain and cPanel hosting with its own Razorpay, Google and SMTP credentials, then connects it from **Settings → API & Integrations**. Nexuzy PMS and Nexuzy Booking are never packaged together: a Nexuzy PMS release contains no website files.
+Nexuzy Booking is a separate optional website integration.
 
-**Connecting a website**
+**Nexuzy Booking Repository:**
 
-1. Nexuzy Booking → **Settings → API & Integrations → Add Nexuzy PMS**: enter the hotel name and confirmation e-mail; the panel shows the website's auto-detected API base URL, API key and secret. Copy all three.
-2. Nexuzy PMS → **Settings → Integrations → Nexuzy Booking Website**: paste the website URL, API key and secret, then click **Connect with API key**. The PMS verifies the signed handshake, stores the secret encrypted and pushes the hotel profile, room categories, rates and live availability to the website immediately.
-3. Repeat with another **Add Nexuzy PMS** entry to connect additional hotels; each room category is linked to the hotel that owns it, and bookings are sent only to that hotel's PMS and e-mail.
+[https://github.com/david0154/nexuzy-booking](https://github.com/david0154/nexuzy-booking)
 
-- Each side keeps only an encrypted copy of the connection secret; the plaintext secret is shown once, in the website panel that generated it.
-- The PMS always calls **outbound** over HTTPS — no router port, no exposed SQLite, no public PMS admin UI.
-- Requests are signed with HMAC-SHA256 over `timestamp + nonce + sha256(body)` with a 300-second window, single-use nonces, idempotent event ids and a durable retry queue.
-- Inventory, room allocation and final confirmation stay authoritative in the PMS; online reservations arrive here marked **ONLINE WEBSITE BOOKING**.
-- The worker starts automatically with the server and stays inert until an administrator generates credentials and enables it.
-- **Unpaid website requests reach the PMS too**: *reserve now, pay at hotel* bookings are stored as `tentative` / `unpaid` and appear in the reservations list.
-- **Every booking raises a staff alert** in the 🔔 **Booking notifications** inbox in the header — front-desk bookings as `booking.new`, website bookings as `booking.website` (a warning when unpaid), and over-booked requests as a critical `booking.website_rejected`. Alerts are per property, unread-counted and markable as read.
-- Confirming or cancelling a website booking in the PMS pushes the new status back to the website automatically.
+Nexuzy Booking is independently installed on a hotel's own domain and cPanel hosting.
 
-Further reading: [`docs/WEBSITE_INTEGRATION.md`](docs/WEBSITE_INTEGRATION.md) (flow, events, setup checklist, troubleshooting) · [`docs/NOTIFICATIONS.md`](docs/NOTIFICATIONS.md) (inbox API and data model).
+It supports website-based hotel reservations and online booking integration with Nexuzy PMS.
 
-Website documentation, installer and cron workers live in [`booking-website/docs/`](booking-website/docs/CPANEL.md). Its release ZIPs are built by `booking-website/tools/build-release.ps1` into `booking-website/releases/`, separately from this product. Neither repository produces a combined download.
+### Integration Architecture
+
+```text
+Guest
+  |
+  v
+Hotel Booking Website
+(Nexuzy Booking)
+  |
+  | HTTPS + HMAC-SHA256
+  |
+  v
+Nexuzy PMS Integration API
+  |
+  v
+Hotel Database (SQLite)
+  |
+  v
+Reservations and Availability
+```
+
+### Connecting Nexuzy Booking
+
+**Step 1: Generate Website Credentials**
+
+In Nexuzy Booking:
+
+`Settings → API & Integrations → Add Nexuzy PMS`
+
+Enter the hotel name and confirmation email.
+
+The website displays:
+
+- Automatically detected API base URL.
+- API key.
+- API secret.
+
+Copy all three credentials.
+
+**Step 2: Connect Nexuzy PMS**
+
+In Nexuzy PMS:
+
+`Settings → Integrations → Nexuzy Booking Website`
+
+Enter:
+
+- Website URL.
+- API key.
+- API secret.
+
+Click **Connect with API key**.
+
+The PMS verifies the signed handshake, stores the secret encrypted and synchronizes the hotel profile, room categories, rates and live availability.
+
+**Step 3: Connect Additional Hotels**
+
+Create another Nexuzy PMS connection using the website's Add Nexuzy PMS option.
+
+Each hotel is linked to its own room categories and PMS connection.
+
+### Integration Security and Functionality
+
+- Encrypted connection secrets.
+- Plaintext secret shown only once in the generating website panel.
+- Outbound HTTPS communication from PMS.
+- No requirement to expose the PMS administration interface publicly.
+- No router port forwarding.
+- No publicly exposed SQLite database.
+- HMAC-SHA256 request signing.
+- Timestamp and nonce validation.
+- 300-second request window.
+- Single-use nonces.
+- Idempotent event IDs.
+- Durable retry queue.
+- PMS remains authoritative for inventory, room allocation and final booking confirmation.
+- Website reservations are marked `ONLINE WEBSITE BOOKING`.
+- Unpaid reserve-now-pay-at-hotel requests are stored as `tentative` / `unpaid`.
+- Staff booking notifications.
+- Notifications for new bookings, unpaid bookings and rejected overbooking requests.
+- Booking status synchronization back to the website after confirmation or cancellation.
+
+### Integration Documentation
+
+- `docs/WEBSITE_INTEGRATION.md`
+- `docs/NOTIFICATIONS.md`
+- `booking-website/docs/CPANEL.md`
+
+**Important:** Nexuzy PMS and Nexuzy Booking are separate products with separate repositories and release packages. The PMS release does not contain the booking website files.
 
 ---
 
-## 🚀 Easy Installation Guide
+## 🚀 Installation Guide
 
-### Recommended: Windows installer (no Node.js needed)
+Nexuzy PMS supports multiple installation methods.
 
-Download or build **`dist/installer/Nexuzy-PMS-Setup-<version>.exe`** and double-click it. It installs for the current Windows user under `%LOCALAPPDATA%\Programs\Nexuzy PMS`, carries its own Node.js runtime, production dependencies and frontend assets, and creates **Desktop** and **Start Menu** shortcuts. The hotel PC needs no Node.js, npm, administrator rights or internet connection; Tailwind CSS is bundled locally so setup, login and billing work offline.
+### System Requirements
 
-Build it on 64-bit Windows with Inno Setup 6 installed:
+| Component | Requirement |
+|---|---|
+| Operating System | Windows, Linux or macOS |
+| Database | SQLite |
+| Runtime | Bundled Node.js in packaged installers |
+| Desktop Window | Chrome, Edge, Brave or Chromium |
+| Network | Local network support |
+| Docker | Optional |
+
+### 1. Windows Installation (Recommended)
+
+**Recommended: Windows one-click installer**
+
+Download the latest Windows installer from:
+
+[https://github.com/david0154/Nexuzy-PMS/releases](https://github.com/david0154/Nexuzy-PMS/releases)
+
+Installer naming:
+
+`Nexuzy-PMS-Setup-<version>.exe`
+
+Double-click the installer.
+
+The installer:
+
+- Installs Nexuzy PMS for the current Windows user.
+- Uses `%LOCALAPPDATA%\Programs\Nexuzy PMS`.
+- Includes its own Node.js runtime.
+- Includes production dependencies.
+- Includes frontend assets.
+- Creates Desktop and Start Menu shortcuts.
+- Does not require a separate Node.js installation.
+- Does not require administrator privileges.
+- Does not require internet access for normal local operations after installation.
+
+Tailwind CSS assets are bundled locally.
+
+**Build the Windows installer from source:**
+
+Install Inno Setup 6, then run:
 
 ```bash
 npm run build:installer
 ```
 
-The EXE and its SHA-256 file are written to `dist/installer/`. Upgrades preserve `data\` (database, uploaded logos, backups), and uninstalling leaves hotel data in place. The installer uses the hotel's `nexuzy.ico` for Setup, shortcuts and the uninstall entry. See [installer/README.md](installer/README.md).
+The installer and its SHA-256 file are generated in:
 
-### Linux installer (no Node.js needed)
+`dist/installer/`
 
-Use `dist/installer/Nexuzy-PMS-<version>-linux-x64.run` (self-extracting) or the matching `.tar.gz`. Both bundle Node.js and SQLite for 64-bit glibc Linux:
+### 2. Windows Installation from Source
+
+1. Download or clone the repository.
+2. Double-click `install.bat`.
+3. Allow the installation process to complete.
+4. Double-click the Nexuzy PMS desktop shortcut.
+5. Alternatively, run `start.bat`.
+6. Complete the first-time setup wizard.
+
+```cmd
+install.bat
+```
+
+To start:
+
+```cmd
+start.bat
+```
+
+The installer prepares dependencies, storage and the desktop application shortcut.
+
+### 3. Linux Installation
+
+Download the Linux x64 installer:
+
+`Nexuzy-PMS-<version>-linux-x64.run`
+
+Make the installer executable:
 
 ```bash
-chmod +x Nexuzy-PMS-1.2.5-linux-x64.run
-./Nexuzy-PMS-1.2.5-linux-x64.run
+chmod +x Nexuzy-PMS-1.2.6-linux-x64.run
 ```
 
-It installs to `~/.local/share/nexuzy-pms`, creates application-menu and desktop shortcuts, and preserves hotel data on upgrade and uninstall. Remove it from **Settings → About, Support & Uninstall** or by running the installed `uninstall.sh`.
-
-### macOS installer (no Node.js needed)
-
-Use `dist/installer/Nexuzy-PMS-<version>-macos-arm64.tar.gz` on Apple Silicon or `...-macos-x64.tar.gz` on Intel. Extract the archive and double-click **Install Nexuzy PMS.command**; the app is copied to `~/Applications` with a Desktop shortcut. Data lives in `~/Library/Application Support/Nexuzy PMS` and is kept on uninstall. Remove the app from **Settings → About, Support & Uninstall**. The app is unsigned, so right-click → Open on first launch if Gatekeeper blocks it.
-
-### All platforms in one ZIP (GitHub release upload)
-
-After building the installers, create one upload-ready bundle:
+Run:
 
 ```bash
-npm run build:installers
-npm run package:installers
+./Nexuzy-PMS-1.2.6-linux-x64.run
 ```
 
-The bundle is written to:
+The application installs under:
 
-```
-dist/installer/Nexuzy-PMS-<version>-all-platforms.zip
-dist/installer/Nexuzy-PMS-<version>-all-platforms.zip.sha256
-```
+`~/.local/share/nexuzy-pms`
 
-It contains the Windows Setup EXE, Linux `.run` and `.tar.gz`, both macOS
-archives, their `.sha256` files, `SHA256SUMS.txt` and `INSTALL.txt`. Upload the
-ZIP and its `.sha256` file to a GitHub release. The in-app updater expects the
-individual platform asset names, so also attach the five installer files from
-`dist/installer/` to the same release if you want automatic updates to find
-them.
+It creates application-menu and desktop shortcuts.
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds the
-Windows installer on Windows, the Linux/macOS packages on Ubuntu, creates this
-combined ZIP, and publishes the ZIP, source package and individual installer
-assets automatically.
+An alternative `.tar.gz` package is also available.
 
-### Clean release workspace
+The Linux installer bundles Node.js and SQLite for supported 64-bit glibc Linux systems.
 
-Generated output is ignored by Git. A clean release workspace keeps:
+### 4. Linux Installation from Source
 
-```
-dist/installer/Nexuzy-PMS-<version>-all-platforms.zip
-dist/installer/Nexuzy-PMS-<version>-all-platforms.zip.sha256
-dist/nexuzy-pms-v<version>.zip
-dist/nexuzy-pms-v<version>.zip.sha256
+```bash
+chmod +x install.sh start.sh
+./install.sh
+./start.sh
 ```
 
-`installer/build/`, `installer/build-cross/`, `installer/vendor/` and the
-individual installer files in `dist/installer/` are generated and can be
-removed after the bundle is made; `npm run build:installers` recreates them.
+### 5. macOS Installation
 
-`data/` (the live hotel database), `backups/` and
-`dist/original-data-backup-*` are operational data, not release files. They are
-excluded from both release archives and should be kept when cleaning build
-output.
+Two macOS packages are supported:
 
-### Windows (from source)
-1. Double-click **`install.bat`** (installs dependencies, prepares storage and creates the desktop app shortcut).
-2. Double-click the **Nexuzy PMS** desktop shortcut, or **`start.bat`**, to start the server and open the app in its own window. On first launch the setup wizard creates the database and asks for the hotel name, address, logo, GST/bank details and admin login.
+| Architecture | Package |
+|---|---|
+| Apple Silicon | `macos-arm64.tar.gz` |
+| Intel | `macos-x64.tar.gz` |
 
-### Linux & macOS
-1. Open terminal and run:
-   ```bash
-   chmod +x install.sh start.sh
-   ./install.sh
-   ./start.sh
-   ```
-2. Run **`./start.sh`** or the desktop shortcut to open the app in its own window. On first launch the setup wizard creates the database and hotel/admin profile.
+Extract the appropriate archive.
 
-The app window needs Chrome, Edge, Brave or Chromium installed; without one, Nexuzy PMS opens in your default browser instead.
+Double-click:
 
-If port **5000** is already occupied — for example by a source checkout or another PMS installation — the desktop app automatically tries ports **5001–5009** and opens on the first free one. This keeps separate installations usable without stopping the other server. The actual port is written to `data/runtime.json` and logged in `data/launcher.log`.
+`Install Nexuzy PMS.command`
 
-### Docker (Any OS)
+The application is installed under:
+
+`~/Applications`
+
+Application data is stored in:
+
+`~/Library/Application Support/Nexuzy PMS`
+
+The application is unsigned. If Gatekeeper blocks the first launch, use right-click → Open.
+
+### 6. Docker Installation
+
+Docker Compose is supported.
+
+Start the application:
+
 ```bash
 docker compose up -d
 ```
-Open **[http://localhost:5000](http://localhost:5000)** and complete the first-run setup wizard.
 
-### Port and LAN access
+Open:
 
-The server uses port **5000** by default and listens on the host's private
-interfaces. LAN access stays disabled until an administrator enables it in
-**Settings & Backup → Local Network**. Plain HTTP on a private network is
-unencrypted; never forward the port from a router. Full instructions, firewall
-rules, device setup and migration steps: [docs/LAN_SETUP.md](docs/LAN_SETUP.md).
+[http://localhost:5000](http://localhost:5000)
 
----
+Complete the first-time setup wizard.
 
-## 🔄 About, support and uninstall
+### 7. Linux Daemon Installation
 
-Open **Settings & Backup → About, Support & Uninstall** for developer details,
-the GitHub repository, the donation link and the installed version. Administrators
-also see the update controls and the uninstall action. The update check runs once
-a day in installed builds; it never blocks offline hotel operations.
+The repository includes:
 
-Optional environment variables:
+`deploy/nexuzy-pms.service`
 
-- `NEXUZY_DONATION_URL` — donation page, default `https://razorpay.me/@nexuzylab`.
-- `NEXUZY_DONATION_UPI` — optional UPI ID shown with a copy button.
-- `GITHUB_TOKEN` (or `NEXUZY_GITHUB_TOKEN`) — optional read-only token for GitHub
-  API rate limits or private release repositories.
+This can be used for systemd-based Linux service deployment.
 
-Uninstall removes program files only; hotel data is deliberately preserved so a
-reinstall or upgrade never destroys bookings, invoices, logos or backups.
-Windows keeps `data\` in the install folder and asks during uninstall whether to
-delete it (default: keep). Linux keeps the install folder's `data/`; run
-`uninstall.sh --purge` to erase it. macOS keeps data in
-`~/Library/Application Support/Nexuzy PMS`; run the bundled `uninstall.sh
---purge` to erase it. Take a backup before uninstalling.
+Refer to the repository deployment instructions when configuring the service.
 
----
+### 8. Installation from GitHub Source
 
-## ✅ Verification and release builds
+Clone the repository:
 
 ```bash
-npm run migrate          # apply additive, idempotent schema upgrades
-npm run lint             # syntax check
-npm test                 # legacy + P0 financial/LAN + management/PDF suites
-npm run release:package  # build dist/nexuzy-pms-v<version>.zip + SHA-256
-npm run verify           # tag/version, forbidden files, syntax and artefact checks
+git clone https://github.com/david0154/Nexuzy-PMS.git
 ```
 
-Release packages contain application code only: no `.env`, `data/`,
-`backups/`, uploaded documents, databases or `node_modules`. Existing data stays
-in `data/` and survives upgrades. Requirement coverage and remaining gaps are
-recorded in [docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md).
+Enter the project directory:
+
+```bash
+cd Nexuzy-PMS
+```
+
+Follow the installation instructions for your operating system.
 
 ---
 
-## ⚙️ 1st-Time Setup vs. Demo Seed
+## ⚙️ First-Time Setup
 
-1. **Clean Production Mode (Recommended)**:
-   - When launching on a fresh install, the **1st-Time Setup Wizard** automatically opens.
-   - Enter your Hotel Name, Phone, Address, GSTIN (optional), Bank account, IFSC, UPI ID, and Administrator credentials.
-   - Click **Launch Property** — your hotel is now active with zero dummy data!
+On a fresh installation, Nexuzy PMS automatically opens the first-time setup wizard.
 
-2. **Demo Mode (For Evaluation & Testing)**:
-   - To populate demo data (*Grand Nexuzy Hotel & Suites* with rooms, menu, in-house stays, and group offsite):
-     ```bash
-     npm run seed
-     ```
-   - Default demo password for all staff accounts: `admin123`
+The wizard creates the local database and requests property information.
+
+### Required and Optional Information
+
+| Configuration | Status |
+|---|---|
+| Hotel Name | Required |
+| Hotel Phone | Property information |
+| Hotel Address | Property information |
+| GSTIN | Optional |
+| Hotel Logo | Optional |
+| Bank Name | Optional |
+| Bank Account Number | Optional |
+| IFSC | Optional |
+| Branch | Optional |
+| UPI ID | Optional |
+| Administrator Username | Required |
+| Administrator Password | Required |
+| Room GST Rates | Configurable |
+| Restaurant GST Rates | Configurable |
+
+After entering the information, click:
+
+**Launch Property**
+
+Your hotel is initialized without automatically inserting dummy demo records.
 
 ---
 
-## 💾 Backups, Portable `.nxp` & Google Drive
+## 🧪 Demo Mode
 
-- **Export `.nxp` Package**: Go to **Settings & Backup** ➔ click **Export & Download .nxp Package**. Saves a complete verified snapshot.
-- **Restore on Another Computer**: Open Nexuzy PMS on your new machine ➔ **Settings & Backup** ➔ select the `.nxp` file ➔ click **Upload & Restore Database**.
-- **Google Drive Sync**: Enter your Google Drive Folder ID under **Settings & Backup** ➔ click **Sync to Google Drive Now**.
+Nexuzy PMS also supports demo data for evaluation and testing.
+
+To populate demo records, run:
+
+```bash
+npm run seed
+```
+
+Demo property:
+
+**Grand Nexuzy Hotel & Suites**
+
+The demo includes rooms, menu items, in-house stays and group offsite data.
+
+Default demo staff password:
+
+`admin123`
+
+**Security recommendation:** Use demo credentials only for local evaluation. Never use default demo credentials for a production hotel installation.
 
 ---
 
-## 🧪 Automated Testing
+## 💾 Backups and Restore
 
-Execute the comprehensive 14-test suite validating reservation double-booking prevention, staggered group operations, room-service folio posting, GST calculations, and night audit:
+Nexuzy PMS supports portable database backup and restoration.
+
+### Export a Portable Backup
+
+1. Open Nexuzy PMS.
+2. Navigate to Settings & Backup.
+3. Select Export & Download `.nxp` Package.
+4. Save the generated backup.
+
+### Restore a Backup
+
+1. Open Nexuzy PMS on the destination computer.
+2. Navigate to Settings & Backup.
+3. Select the `.nxp` backup file.
+4. Click Upload & Restore Database.
+5. Complete the restoration process.
+
+The `.nxp` package provides a verified database snapshot that can be transferred between supported Windows, macOS and Linux installations.
+
+Always maintain a separate backup before performing upgrades, migrations or restoration.
+
+---
+
+## ☁️ Google Drive Backup
+
+Nexuzy PMS supports Google Drive offsite backup synchronization.
+
+Configuration:
+
+1. Open Settings & Backup.
+2. Enter your designated Google Drive Folder ID.
+3. Configure the required Google Drive integration.
+4. Use Sync to Google Drive Now.
+
+The system supports automated offsite backups to the designated folder.
+
+---
+
+## 🌐 Local Network and LAN Access
+
+Nexuzy PMS supports private-network access for hotel employees and guests.
+
+### Default Network Configuration
+
+| Service | Address |
+|---|---|
+| Staff Application | `http://pms.hotel.nexuzy:5056` |
+| Guest Portal | `http://guest.hotel.nexuzy:3030` |
+| Default Server Port | `5000` |
+
+The canonical hostnames are configurable through:
+
+**Settings → Local Network → Nexuzy LAN Manager**
+
+### LAN Setup
+
+1. Install Nexuzy PMS on the hotel server computer.
+2. Connect the server and employee devices to the same private network.
+3. Enable LAN mode.
+4. Configure the desired hostnames.
+5. Configure the local DNS settings.
+6. Register and authorize employee devices.
+7. Print room QR posters.
+8. Allow guests to access the guest portal through the private network.
+
+### Network Security
+
+- Staff and guest listeners are separated.
+- Guest listener serves only the guest portal, logo and guest APIs.
+- Staff administration pages are not exposed through the guest listener.
+- Staff access uses individual accounts.
+- Device sessions can be revoked.
+- Local DNS configuration is available.
+- No router port forwarding is required for private-network guest portal access.
+
+**Security note:** Plain HTTP on a private network is unencrypted. Never expose the local PMS port directly to the public internet.
+
+Full instructions:
+
+`docs/LAN_SETUP.md`
+
+---
+
+## 🔄 Updates and Uninstallation
+
+### Automatic Updates
+
+Installed builds check GitHub for newer releases once daily.
+
+Administrators can also manually check for updates.
+
+When a newer release is available:
+
+1. The application displays a release notification.
+2. The correct platform installer is identified.
+3. The installer is downloaded.
+4. Its published SHA-256 checksum is verified when available.
+5. The update process can be started.
+
+Updates are designed to preserve existing hotel data.
+
+### Uninstallation
+
+Uninstallation is administrator-only and requires typing:
+
+`UNINSTALL`
+
+Uninstalling removes program files while preserving hotel data by default.
+
+| Platform | Data Location |
+|---|---|
+| Windows | Installation folder `data/` |
+| Linux | Installation folder `data/` |
+| macOS | `~/Library/Application Support/Nexuzy PMS` |
+
+Linux and macOS also support purge options for intentional data removal.
+
+**Always take a backup before uninstalling or removing application data.**
+
+---
+
+## 🔍 Verification and Testing
+
+Nexuzy PMS includes automated verification and testing commands.
+
+Run database migrations:
+
+```bash
+npm run migrate
+```
+
+Run syntax checks:
+
+```bash
+npm run lint
+```
+
+Run automated tests:
+
+```bash
+npm test
+```
+
+Build the release package:
+
+```bash
+npm run release:package
+```
+
+Run release verification:
+
+```bash
+npm run verify
+```
+
+### Automated Testing Coverage
+
+The documented automated test suite covers:
+
+- Reservation double-booking prevention.
+- Staggered group operations.
+- Room-service folio posting.
+- GST calculations.
+- Night audit.
+- Financial and LAN functionality.
+- Management and PDF functionality.
+
+Run the test suite using:
+
 ```bash
 npm test
 ```
 
 ---
 
-## 🛡️ License & Contributing
+## 📦 Release Engineering
 
-Nexuzy PMS is open-source software licensed under the [MIT License](LICENSE).
-Contributions and bug reports are welcome via [GitHub Pull Requests](CONTRIBUTING.md).
+Nexuzy PMS uses versioned release packaging and automated GitHub release workflows.
+
+### Build All Platform Installers
+
+```bash
+npm run build:installers
+```
+
+Package the installers:
+
+```bash
+npm run package:installers
+```
+
+The combined package is generated at:
+
+```text
+dist/installer/Nexuzy-PMS-<version>-all-platforms.zip
+```
+
+Checksum file:
+
+```text
+dist/installer/Nexuzy-PMS-<version>-all-platforms.zip.sha256
+```
+
+The combined archive contains:
+
+- Windows Setup EXE.
+- Linux `.run` installer.
+- Linux `.tar.gz` archive.
+- macOS ARM64 archive.
+- macOS Intel archive.
+- Individual SHA-256 files.
+- `SHA256SUMS.txt`.
+- `INSTALL.txt`.
+
+Upload the combined ZIP and checksum to the GitHub release.
+
+For automatic in-app updates, also attach the individual platform installer assets to the same release.
+
+### Automated GitHub Releases
+
+Pushing a version tag matching `v*` triggers:
+
+`.github/workflows/release.yml`
+
+The workflow builds supported platform packages, creates the combined archive and publishes release assets.
+
+### Clean Release Workspace
+
+Generated output is ignored by Git.
+
+Release workspace examples:
+
+```text
+dist/installer/Nexuzy-PMS-<version>-all-platforms.zip
+dist/installer/Nexuzy-PMS-<version>-all-platforms.zip.sha256
+dist/nexuzy-pms-v<version>.zip
+dist/nexuzy-pms-v<version>.zip.sha256
+```
+
+Generated build directories include:
+
+```text
+installer/build/
+installer/build-cross/
+installer/vendor/
+```
+
+These can be recreated through the installer build process.
+
+**Important:** Operational data must be preserved during cleanup.
+
+Do not accidentally delete:
+
+- `data/`
+- `backups/`
+- `dist/original-data-backup-*`
+
+These directories may contain operational hotel data or backups and are excluded from release archives.
+
+---
+
+## 🔐 Security
+
+Nexuzy PMS implements several application-level security controls.
+
+- Role-based access control.
+- API-level permission enforcement.
+- Property-scoped data access.
+- Hashed passwords.
+- Revocable tokens.
+- Audited financial mutations.
+- Idempotency keys for financial operations.
+- Duplicate booking reference prevention.
+- Transaction-based room allocation.
+- Encrypted integration secrets.
+- Signed integration requests.
+- Single-use request nonces.
+- Separate guest portal listener.
+- Device registration and revocation.
+
+### Security Recommendations
+
+- Use a strong administrator password.
+- Change demo credentials before production use.
+- Restrict server access to trusted private networks.
+- Do not expose SQLite or the local administration interface publicly.
+- Do not share API secrets or credentials.
+- Maintain regular backups.
+- Keep Nexuzy PMS updated.
+- Use HTTPS for public website integrations.
+- Review staff permissions regularly.
+
+Security issues should be reported privately to the maintainer rather than publicly exposing sensitive vulnerability details.
+
+---
+
+## 🤝 Contributing
+
+Nexuzy PMS is open-source software, and contributions are welcome.
+
+Developers can contribute through:
+
+- Bug reports.
+- Feature suggestions.
+- Code improvements.
+- Documentation improvements.
+- UI/UX enhancements.
+- Testing.
+- Cross-platform compatibility improvements.
+- Security reports.
+
+### How to Contribute
+
+1. Fork the repository.
+2. Clone your fork.
+3. Create a feature branch.
+4. Implement your changes.
+5. Run the available tests.
+6. Commit your changes.
+7. Open a Pull Request.
+
+Example:
+
+```bash
+git clone https://github.com/YOUR-USERNAME/Nexuzy-PMS.git
+
+cd Nexuzy-PMS
+
+git checkout -b feature/my-improvement
+```
+
+After implementing and testing your changes:
+
+```bash
+git add .
+git commit -m "Add my improvement"
+git push origin feature/my-improvement
+```
+
+Then open a Pull Request against the main Nexuzy PMS repository.
+
+Contribution guidelines:
+
+`CONTRIBUTING.md`
+
+Bug reports and feature requests:
+
+https://github.com/david0154/Nexuzy-PMS/issues
+
+---
+
+## 🗺️ Project Documentation
+
+| Documentation | Location |
+|---|---|
+| Guest QR Portal | `docs/GUEST_QR.md` |
+| OTA and Local Tax | `docs/OTA_AND_LOCAL_TAX.md` |
+| Universal LAN | `docs/UNIVERSAL_LAN.md` |
+| LAN Setup | `docs/LAN_SETUP.md` |
+| DNS Server | `docs/DNS_SERVER.md` |
+| Website Integration | `docs/WEBSITE_INTEGRATION.md` |
+| Notifications | `docs/NOTIFICATIONS.md` |
+| Installer Guide | `installer/README.md` |
+| Requirement Gap Analysis | `docs/GAP_ANALYSIS.md` |
+| Changelog | `CHANGELOG.md` |
+
+---
+
+## 📜 License
+
+Nexuzy PMS is open-source software distributed under the **MIT License**.
+
+You are permitted to use, copy, modify, merge, publish, distribute, sublicense and sell copies of the software under the terms of the MIT License.
+
+See the complete license:
+
+[`LICENSE`](LICENSE)
+
+---
+
+## ❤️ Support Nexuzy PMS
+
+Nexuzy PMS is developed and maintained by Nexuzy Lab.
+
+If you find the project useful, you can support its continued development.
+
+<p align="center">
+  <a href="https://razorpay.me/@nexuzylab">
+    <img src="https://img.shields.io/badge/Support%20Development-Razorpay-0B6B3A?style=for-the-badge&logo=razorpay&logoColor=white" alt="Support Nexuzy Development">
+  </a>
+  <a href="https://github.com/david0154/Nexuzy-PMS/stargazers">
+    <img src="https://img.shields.io/badge/Support%20Us-Give%20a%20Star-yellow?style=for-the-badge&logo=github" alt="Star Nexuzy PMS">
+  </a>
+</p>
+
+Ways to support:
+
+- Give the repository a GitHub star.
+- Share Nexuzy PMS with hotel owners and developers.
+- Report bugs and suggest improvements.
+- Contribute code and documentation.
+- Support ongoing development.
+
+---
+
+## 📞 Contact and Maintainer Information
+
+<p align="center">
+  <strong>Developed and Maintained by Nexuzy Lab</strong>
+</p>
+
+<p align="center">
+  Lead Developer & Maintainer: <strong>David</strong>
+</p>
+
+<p align="center">
+  Website: <a href="https://nexuzy.in">https://nexuzy.in</a><br>
+  Product Website: <a href="https://pms.nexuzy.in">https://pms.nexuzy.in</a><br>
+  Documentation: <a href="https://pms.nexuzy.in/docs.html">Read Documentation</a><br>
+  GitHub: <a href="https://github.com/david0154/Nexuzy-PMS">Nexuzy PMS Repository</a><br>
+  Developer Email: <a href="mailto:david@nexuzy.in">david@nexuzy.in</a><br>
+  General Contact: <a href="mailto:info@nexuzy.in">info@nexuzy.in</a>
+</p>
+
+---
+
+<p align="center">
+  <strong>Built with dedication by Nexuzy Lab.</strong>
+</p>
+
+<p align="center">
+  <em>Making hospitality management simpler, accessible and open source.</em>
+</p>
+
+<p align="center">
+  ⭐ If Nexuzy PMS helps your business, please consider starring this repository on GitHub.
+</p>
+
+<p align="center">
+  <a href="https://github.com/david0154/Nexuzy-PMS">
+    <img src="https://img.shields.io/badge/Explore-Nexuzy%20PMS-181717?style=for-the-badge&logo=github&logoColor=white" alt="Explore Nexuzy PMS">
+  </a>
+</p>

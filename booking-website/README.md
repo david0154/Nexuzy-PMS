@@ -1,11 +1,47 @@
-# Nexuzy Booking
+<p align="center">
+  <img src="logo.png" alt="Nexuzy Booking icon" width="120">
+</p>
 
-**Version 1.1.2** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
+<p align="center">
+  <img src="logo_txt.png" alt="Nexuzy Booking" width="360">
+</p>
 
-- Product: **Nexuzy Booking v1.1.2**
+<h1 align="center">Nexuzy Booking</h1>
+
+<p align="center">
+  <strong>Open-source hotel booking website · Self-hosted · Powered by Nexuzy PMS</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/david0154/nexuzy-booking/releases/latest"><img src="https://img.shields.io/github/v/release/david0154/nexuzy-booking?style=for-the-badge&logo=github&label=Latest%20Release&color=blue" alt="Latest Release"></a>
+  <a href="https://github.com/david0154/nexuzy-booking/stargazers"><img src="https://img.shields.io/github/stars/david0154/nexuzy-booking?style=for-the-badge&logo=github&label=Stars" alt="GitHub Stars"></a>
+  <a href="https://github.com/david0154/nexuzy-booking/network/members"><img src="https://img.shields.io/github/forks/david0154/nexuzy-booking?style=for-the-badge&logo=git&label=Forks" alt="GitHub Forks"></a>
+  <a href="https://github.com/david0154/nexuzy-booking/issues"><img src="https://img.shields.io/github/issues/david0154/nexuzy-booking?style=for-the-badge&label=Issues" alt="GitHub Issues"></a>
+  <a href="https://github.com/david0154/nexuzy-booking/blob/main/LICENSE"><img src="https://img.shields.io/github/license/david0154/nexuzy-booking?style=for-the-badge&label=License" alt="License"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/PHP-8.2%2B-777BB4?style=flat-square&logo=php&logoColor=white" alt="PHP 8.2+">
+  <img src="https://img.shields.io/badge/MySQL-5.7%2B-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 5.7+">
+  <img src="https://img.shields.io/badge/Hosting-cPanel%20%7C%20Apache%20%7C%20Nginx-informational?style=flat-square" alt="Hosting">
+  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+</p>
+
+<p align="center">
+  <a href="https://github.com/david0154/nexuzy-booking/releases/latest">Download</a> ·
+  <a href="docs/INSTALLATION.md">Installation</a> ·
+  <a href="docs/PMS_INTEGRATION.md">PMS Integration</a> ·
+  <a href="https://github.com/david0154/nexuzy-booking/issues">Report an Issue</a>
+</p>
+
+---
+
+**Version 1.1.7** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
+
+- Product: **Nexuzy Booking v1.1.7**
 - Source code: **https://github.com/david0154/nexuzy-booking**
-- Release packages: `releases/` in this repository (`Nexuzy-Booking-v1.1.2-cpanel.zip`, `Nexuzy-Booking-v1.1.2-source.zip`)
-- Hotel system: **Nexuzy PMS v1.2.3** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
+- Release packages: [`Nexuzy-Booking-v1.1.7-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.1.7/Nexuzy-Booking-v1.1.7-cpanel.zip) · [`Nexuzy-Booking-v1.1.7-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.1.7/Nexuzy-Booking-v1.1.7-source.zip)
+- Hotel system: **Nexuzy PMS v1.2.3 or newer** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
 - Documentation: [`docs/`](docs/INSTALLATION.md) — installation, cPanel, database, API, PMS integration, backup, upgrade
 - Developed by [Nexuzy Lab](https://nexuzy.in) · Powered by Nexuzy PMS · MIT licensed
 - Contact: [info@nexuzy.in](mailto:info@nexuzy.in)
@@ -18,6 +54,37 @@ connects it to its own PMS installation.
 
 There is **no Nexuzy account, API key, licence server, central database or subscription**. Every hotel owns its
 website, database, customers, reservations, photographs and payment records.
+
+## What's new in v1.1.7
+
+The published v1.1.7 release focuses on background-job execution and monitoring:
+
+- **Run background jobs now** — administrators can manually execute background tasks from **Admin → Settings → Email**, without waiting for the next scheduled run.
+- Processes queued emails.
+- Releases expired booking holds.
+- Processes expired booking requests.
+- Displays counts for emails sent, holds released and bookings expired.
+- Reports task errors when a background job fails.
+- Saves execution results in system settings.
+- **Background-job monitoring** — shows the last successful run time, last execution attempt, previous run results and the last recorded execution error.
+
+Release: [Nexuzy Booking v1.1.7](https://github.com/david0154/nexuzy-booking/releases/tag/v1.1.7)
+
+---
+
+## Branding assets
+
+The repository includes these Nexuzy Booking brand assets:
+
+| File | Purpose |
+| --- | --- |
+| [`logo.png`](logo.png) | Logo mark / application logo |
+| [`logo_txt.png`](logo_txt.png) | Nexuzy Booking text logo / wordmark |
+| [`icon.ico`](icon.ico) | Windows/browser icon asset |
+
+The README header uses `logo.png` and `logo_txt.png` directly from the repository root. Hotels can replace the temporary hotel-facing logo and email branding from **Settings → Branding** after installation.
+
+---
 
 ## What it does
 
@@ -55,6 +122,13 @@ website, database, customers, reservations, photographs and payment records.
 | HTTPS | Required for secure cookies and online payments |
 | Cron | cPanel cron or system cron for the eight workers |
 | PMS | Nexuzy PMS 1.2.3 or newer for the optional integration |
+
+## Download v1.1.7
+
+- **cPanel / production package:** [Nexuzy-Booking-v1.1.7-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.1.7/Nexuzy-Booking-v1.1.7-cpanel.zip)
+- **Source package:** [Nexuzy-Booking-v1.1.7-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.1.7/Nexuzy-Booking-v1.1.7-source.zip)
+- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.1.7/SHA256SUMS.txt)
+- **All release assets and notes:** [GitHub v1.1.7 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.1.7)
 
 ## Installation (cPanel, no SSH)
 

@@ -25,6 +25,9 @@ $canPay = $balance > 0.009 && in_array($booking['status'], ['AWAITING_ADVANCE_PA
                     <?= e(status_label((string) $booking['status'])) ?>
                 </span>
                 <h1 style="margin-top:.8rem"><?= e($reference) ?></h1>
+                <?php if (!empty($booking['pms_booking_reference']) || !empty($booking['pms_reservation_id'])): ?>
+                    <p class="muted" style="margin-top:.2rem">Hotel system reference: <span class="mono"><?= e((string) ($booking['pms_booking_reference'] ?: $booking['pms_reservation_id'])) ?></span></p>
+                <?php endif; ?>
                 <p class="muted">
                     <?php if ($isConfirmed): ?>
                         Your stay is confirmed. Please carry a photo ID for every adult guest.

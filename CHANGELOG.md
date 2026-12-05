@@ -4,6 +4,35 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.2.6] — 2026-12-04
+
+### Fixed — matching a website booking to the PMS booking
+
+- **Both references are shown together.** Booking Management now displays the
+  website reference and the PMS reference side by side, with the assigned room
+  or “Room unassigned”, so the desk can tie a website email to the PMS row at a
+  glance. Website notifications carry both references too.
+- **The guest record follows the website booking.** When a returning guest
+  books with the same email but types a new name or phone, the PMS guest record
+  is refreshed from the booking instead of showing the old name against the new
+  reservation. A phone-only match is never used to overwrite another person's
+  name.
+- **A currently occupied room no longer blocks future dates.** Availability
+  marked every `occupied` room unavailable for all dates, so a booking for next
+  week could find no candidate and stay unassigned. Occupancy now blocks only
+  tonight (or a real overlapping stay), and the same rule applies when a room is
+  assigned.
+- **Unassigned website bookings raise an alert.** When no room can be placed
+  automatically, a “Assign room” notification lists the website reference,
+  category, room count and dates.
+
+### Added
+
+- **Desktop notifications while the PMS is minimised.** The bell panel has an
+  “Enable desktop alerts” action; new website bookings then raise a system
+  notification (and the tab title shows the unread count) even when the window
+  is in the background.
+
 ## [1.2.5] — 2026-12-04
 
 ### Fixed — multi-room website bookings, allocation and check-in

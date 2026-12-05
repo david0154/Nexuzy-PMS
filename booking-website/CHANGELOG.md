@@ -4,6 +4,15 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.8] — 2026-12-04
+
+### Added — the hotel system reference is shown on the booking
+* The booking page now lists **every reference for the same booking**: website request, website booking number, the PMS booking reference / reservation id, and the room(s) the hotel system assigned. The reference also appears under the page title and in the timeline, so a guest can quote either one.
+* The hotel admin view shows both the website request and the PMS reference on one line instead of “no permanent booking number yet”, and the assigned-room row no longer says “Assigned by PMS at check-in” when nothing is assigned.
+
+### Fixed
+* The assigned room on the guest booking page read a column that does not exist (`assigned_room_number`), so a room allocated by the PMS never appeared. It now reads `pms_assigned_room`.
+
 ## [1.1.7] — 2026-12-04
 
 ### Fixed — Razorpay checkout

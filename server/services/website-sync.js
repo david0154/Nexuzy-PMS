@@ -717,22 +717,48 @@ function splitName(fullName) {
 async function findOrCreateGuest(propertyId, guest) {
   const email = guest && guest.email ? String(guest.email).trim().toLowerCase() : null;
   const phone = guest && guest.phone ? String(guest.phone).trim() : null;
+  const { first, last } = splitName(guest && guest.name);
+
+  let existing = null;
+  let matchedByEmail = false;
   if (email) {
-    const existing = await db.get(
+    existing = await db.get(
       'SELECT * FROM guests WHERE property_id = ? AND lower(email) = ? ORDER BY created_at DESC LIMIT 1',
       [propertyId, email]
     );
-    if (existing) return existing;
+    matchedByEmail = Boolean(existing);
   }
-  if (phone) {
-    const existing = await db.get(
+  if (!existing && phone) {
+    existing = await db.get(
       'SELECT * FROM guests WHERE property_id = ? AND phone = ? ORDER BY created_at DESC LIMIT 1',
       [propertyId, phone]
     );
-    if (existing) return existing;
+  }
+  if (existing && matchedByEmail) {
+    // The guest may have re-typed the name or phone on the website. Keep the
+    // PMS guest record in step with the booking the hotel is looking at,
+    // instead of showing an older name against this reservation.
+    // Only an email match is trusted to refresh the guest's own details;
+    // a shared phone number may belong to another family member.
+    const updates = {};
+    if (first && first !== 'Website' && first !== existing.first_name) updates.first_name = first;
+    if ((last || null) !== (existing.last_name || null)) updates.last_name = last;
+    if (phone && phone !== existing.phone) updates.phone = phone;
+    if (email && email !== String(existing.email || '').toLowerCase()) updates.email = email;
+    if (guest && guest.address && !existing.address) updates.address = String(guest.address);
+    if (guest && guest.city && !existing.city) updates.city = String(guest.city);
+    if (guest && guest.gstin && !existing.gstin) updates.gstin = String(guest.gstin);
+    if (Object.keys(updates).length) {
+      const columns = Object.keys(updates);
+      await db.run(
+        `UPDATE guests SET ${columns.map(column => `${column} = ?`).join(', ')} WHERE id = ? AND property_id = ?`,
+        [...columns.map(column => updates[column]), existing.id, propertyId]
+      );
+      existing = await db.get('SELECT * FROM guests WHERE id = ?', [existing.id]);
+    }
+    return existing;
   }
 
-  const { first, last } = splitName(guest && guest.name);
   const id = uuidv4();
   await db.run(
     `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, address, city, country, gstin, notes)
@@ -946,6 +972,34 @@ async function handleReservationRequest(propertyId, payload) {
   }
 
   const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [reservationId]);
+
+  if (!assignedRoom) {
+    // Reception must place the rooms by hand; say so instead of leaving the
+    // booking silently unassigned in the allocation screen.
+    await notifications.create(propertyId, {
+      type: notifications.TYPES.BOOKING_WEBSITE,
+      title: `Assign room — ${bookingReference}`,
+      message: [
+        `Website ref: ${payload.request_reference || payload.website_booking_id || '—'}`,
+        `${roomType.name} · ${roomsRequested} room(s) · ${checkIn} → ${checkOut}`,
+        'No room could be allocated automatically. Open Room Allocation to place the room(s).'
+      ].join('\n'),
+      severity: 'warning',
+      entityType: 'reservation',
+      entityId: reservationId,
+      link: `/api/v1/reservations/${reservationId}`,
+      metadata: {
+        source: 'website',
+        booking_reference: bookingReference,
+        website_reference: payload.request_reference || null,
+        website_booking_id: payload.website_booking_id || null,
+        room_type: roomType.name,
+        room_count: roomsRequested,
+        check_in: checkIn,
+        check_out: checkOut
+      }
+    });
+  }
 
   // Every online request lands in the staff notification inbox, paid or not,
   // so reception can approve an unpaid "pending hotel confirmation" booking

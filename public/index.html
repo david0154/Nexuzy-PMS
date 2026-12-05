@@ -240,6 +240,10 @@
               <span class="text-xs font-bold text-white">Booking notifications</span>
               <button type="button" onclick="markAllNotificationsRead()" class="text-[10px] text-indigo-300 hover:text-indigo-200 font-semibold">Mark all read</button>
             </div>
+            <div id="notification-permission" class="px-3 py-2 border-b border-slate-800 bg-sky-500/5">
+              <div class="text-[10px] text-sky-200 leading-snug mb-1.5">Turn on desktop alerts to be notified of new website bookings while this window is minimised.</div>
+              <button type="button" onclick="requestDesktopNotifications()" class="px-2 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-bold">Enable desktop alerts</button>
+            </div>
             <div id="notification-list" class="divide-y divide-slate-800"></div>
           </div>
         </div>
@@ -3025,7 +3029,7 @@
   </div>
 
   <script src="app.js?v=1.2.3"></script>
-  <script src="notifications.js?v=1.2.3"></script>
+  <script src="notifications.js?v=1.2.6"></script>
   <script src="connection-monitor.js?v=1.2.3"></script>
   <script src="p0-ui.js?v=1.2.3"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->

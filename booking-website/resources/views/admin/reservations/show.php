@@ -43,7 +43,12 @@ $whatsapp = preg_replace('/[^0-9]/', '', (string) $booking['guest_phone']);
                         <?php if ($booking['booking_number']): ?>
                             Confirmed booking number <?= e((string) $booking['booking_number']) ?>
                         <?php else: ?>
-                            Request reference <?= e((string) $booking['request_reference']) ?> — no permanent booking number yet
+                            Website reference <?= e((string) $booking['request_reference']) ?>
+                            <?php if (!empty($booking['pms_booking_reference']) || !empty($booking['pms_reservation_id'])): ?>
+                                · PMS reference <?= e((string) ($booking['pms_booking_reference'] ?: $booking['pms_reservation_id'])) ?>
+                            <?php else: ?>
+                                — not created in the PMS yet
+                            <?php endif; ?>
                         <?php endif; ?>
                     </p>
                 </div>
@@ -114,7 +119,7 @@ $whatsapp = preg_replace('/[^0-9]/', '', (string) $booking['guest_phone']);
                             <div><dt>Check-out</dt><dd><?= e(date('D, d M Y', strtotime((string) $booking['check_out']))) ?> · <?= e((string) ($hotel['checkout_time'] ?? '11:00')) ?></dd></div>
                             <div><dt>Nights</dt><dd><?= e((string) $booking['nights']) ?></dd></div>
                             <div><dt>Rooms / guests</dt><dd><?= e((string) $booking['rooms']) ?> room(s) · <?= e((string) $booking['adults']) ?> adults<?= (int) $booking['children'] > 0 ? ', ' . e((string) $booking['children']) . ' children' : '' ?></dd></div>
-                            <div><dt>Assigned room</dt><dd><?= $booking['pms_assigned_room'] ? e((string) $booking['pms_assigned_room']) : '<span class="muted">Assigned by PMS at check-in</span>' ?></dd></div>
+                            <div><dt>Assigned room</dt><dd><?= $booking['pms_assigned_room'] ? e((string) $booking['pms_assigned_room']) : '<span class="muted">Not assigned yet — assign in the PMS Room Allocation screen</span>' ?></dd></div>
                             <div><dt>Booked</dt><dd><?= e(dt_local((string) $booking['created_at'])) ?></dd></div>
                         </dl>
                     </div>

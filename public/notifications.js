@@ -6,11 +6,13 @@
 // It never creates or edits a booking.
 
 (function () {
-  const POLL_MS = 60000;
+  const POLL_MS = 45000;
   let polling = null;
   let items = [];
   let unread = 0;
   let open = false;
+  let firstLoad = true;
+  const seen = new Set();
 
   function esc(value) {
     return String(value === null || value === undefined ? '' : value)
@@ -47,8 +49,59 @@
     el.classList.toggle('hidden', unread <= 0);
   }
 
+  function updateTitle() {
+    const base = document.title.replace(/^\(\d+\+?\)\s*/, '');
+    document.title = unread > 0 ? `(${unread > 99 ? '99+' : unread}) ${base}` : base;
+  }
+
+  function desktopAllowed() {
+    return 'Notification' in window && Notification.permission === 'granted';
+  }
+
+  async function requestDesktopNotifications() {
+    if (!('Notification' in window)) {
+      alert('This browser cannot show desktop notifications.');
+      return;
+    }
+    let permission = Notification.permission;
+    if (permission !== 'granted') {
+      permission = await Notification.requestPermission();
+    }
+    const hint = document.getElementById('notification-permission');
+    if (hint) hint.classList.toggle('hidden', permission === 'granted');
+    if (permission === 'granted') {
+      try {
+        new Notification('Desktop alerts are on', {
+          body: 'New website bookings will pop up even when Nexuzy PMS is minimised in the background.'
+        });
+      } catch (err) { /* the permission is what matters */ }
+    }
+  }
+
+  // A minimised or background window still gets a system notification for a
+  // new website booking. Only unseen, unread alerts are announced.
+  function notifyDesktop(fresh) {
+    if (!fresh.length || !desktopAllowed()) return;
+    if (!document.hidden && document.hasFocus()) return;
+    fresh.slice(0, 3).forEach((n) => {
+      try {
+        const note = new Notification(n.title || 'New booking', {
+          body: n.message || '',
+          tag: n.id,
+          icon: '/logo.png'
+        });
+        note.onclick = () => {
+          window.focus();
+          openNotification(n.id);
+          note.close();
+        };
+      } catch (err) { /* older browsers without Notification constructor options */ }
+    });
+  }
+
   function render() {
     badge();
+    updateTitle();
     const list = document.getElementById('notification-list');
     if (!list) return;
     if (!items.length) {
@@ -75,6 +128,10 @@
       const data = await api('/notifications?limit=25');
       items = data.notifications || [];
       unread = Number(data.unread) || 0;
+      const fresh = items.filter((n) => !seen.has(n.id) && Number(n.is_read) !== 1);
+      items.forEach((n) => seen.add(n.id));
+      if (!firstLoad) notifyDesktop(fresh);
+      firstLoad = false;
       render();
     } catch (err) {
       // The backend may still be starting; the next poll retries silently.
@@ -89,7 +146,12 @@
     open = panel.classList.contains('hidden');
     panel.classList.toggle('hidden', !open);
     if (bell) bell.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) loadNotifications();
+    if (open) {
+      loadNotifications();
+      if ('Notification' in window && Notification.permission === 'default') {
+        requestDesktopNotifications();
+      }
+    }
   }
 
   function closeNotificationPanel() {
@@ -152,9 +214,15 @@
     if (localStorage.getItem('nexuzy_token')) startNotificationPolling();
   });
 
+  // Coming back to the window refreshes the list (and the bell) immediately.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && localStorage.getItem('nexuzy_token')) loadNotifications();
+  });
+
   window.loadNotifications = loadNotifications;
   window.toggleNotificationPanel = toggleNotificationPanel;
   window.openNotification = openNotification;
   window.markAllNotificationsRead = markAllNotificationsRead;
+  window.requestDesktopNotifications = requestDesktopNotifications;
   window.startNotificationPolling = startNotificationPolling;
 })();
