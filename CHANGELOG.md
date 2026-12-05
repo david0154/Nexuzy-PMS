@@ -24,6 +24,18 @@ must match `package.json`.
   two rooms. The booking header, the website reference strip, the reservations
   list and the booking documents now list every assigned room (`103, 206`).
 
+### Fixed — hotel email is actually delivered
+
+- **Document email is sent from the mailbox that signs in to the mail server.**
+  When the saved From address sat on a domain the SMTP account does not host,
+  the server accepted the message (`250 OK`) and the recipient dropped it as
+  spoofing — mail looked sent and never arrived. The PMS now sends as the
+  authenticated mailbox, keeps the envelope sender on the same identity, and
+  puts the hotel's own address in Reply-To so guest replies still reach it.
+- **Port 465 always uses SSL.** A saved host such as `mail.hotel.com:465` was
+  used with STARTTLS when the encryption select said “STARTTLS”, which looks like
+  a connection that never greets; the port now decides.
+
 ## [1.2.6] — 2026-12-04
 
 ### Fixed — matching a website booking to the PMS booking

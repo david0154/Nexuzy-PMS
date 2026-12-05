@@ -258,7 +258,16 @@ final class SettingController extends Controller
             return Response::redirect('/admin/settings');
         }
         $result = MailService::sendNow('test_email', $to, [], true);
-        Session::flash($result['ok'] ? 'success' : 'error', $result['ok'] ? 'Test email sent to ' . $to . '.' : 'Test failed: ' . $result['error']);
+        $identity = MailService::sendingIdentity();
+        if ($result['ok']) {
+            $message = 'Test email sent to ' . $to . ' as ' . $identity['from'] . '.';
+            if ($identity['switched']) {
+                $message .= ' ' . $identity['reason'];
+            }
+            Session::flash('success', $message);
+        } else {
+            Session::flash('error', 'Test failed: ' . $result['error']);
+        }
         return Response::redirect('/admin/settings');
     }
 
@@ -270,7 +279,11 @@ final class SettingController extends Controller
         $result = MailService::testSaved();
         Logger::activity('settings.smtp.check', 'settings', null, ['ok' => $result['ok']]);
         if ($result['ok']) {
-            Session::flash('success', 'Mail server reachable — the SMTP settings were accepted. Use “Send test email” to confirm delivery.');
+            $message = 'Mail server reachable — the SMTP settings were accepted. Use “Send test email” to confirm delivery.';
+            foreach (($result['warnings'] ?? []) as $warning) {
+                $message .= ' ' . $warning;
+            }
+            Session::flash('success', $message);
         } else {
             $message = 'SMTP check failed: ' . $result['error'];
             if (!empty($result['hint'])) {

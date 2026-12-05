@@ -402,6 +402,17 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
             </div>
             <div class="form-actions"><button class="btn btn--primary" type="submit">Save email settings</button></div>
         </form>
+        <?php if (trim((string) ($smtpStatus['from'] ?? '')) !== ''): ?>
+            <p class="hint" style="margin:.6rem 0 0">
+                Every email is sent as <strong><?= e((string) $smtpStatus['from']) ?></strong><?php if (!empty($smtpStatus['reply_to'])): ?> — guest replies go to <strong><?= e((string) $smtpStatus['reply_to']) ?></strong><?php endif; ?>.
+            </p>
+            <?php if (!empty($smtpStatus['switched'])): ?>
+                <div class="alert alert--warning" style="margin-top:.8rem">
+                    <span aria-hidden="true">!</span>
+                    <div><p><?= e((string) $smtpStatus['identity_note']) ?></p></div>
+                </div>
+            <?php endif; ?>
+        <?php endif; ?>
         <hr>
         <form method="post" action="<?= e(url('admin/settings/smtp/test')) ?>" class="filters">
             <input type="hidden" name="_token" value="<?= e($csrf) ?>">

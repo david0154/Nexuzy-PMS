@@ -4,6 +4,14 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.9] — 2026-12-05
+
+### Fixed — booking email was logged as Sent but never arrived
+* **Mail is sent from the mailbox that signs in to the SMTP server.** The queue only recorded "sent" when the server accepted the message, yet nothing reached the guest or the hotel: the saved From address sat on a domain the SMTP account does not host, so the message was accepted and then dropped as spoofing. Email now goes out as the authenticated mailbox, the envelope sender stays on the same identity (SPF is checked on the envelope, DMARC on the From header), and the hotel's own address is kept in **Reply-To**, so replies still reach the hotel.
+* **Settings → Email now says which address mail is sent as** and, when the configured From had to be replaced, explains why and where guest replies go.
+* **Check mail server now reports SPF and DMARC** for the sending domain, so a mailbox that accepts mail but is never trusted can be fixed at the DNS level instead of guessed at.
+* **Port 465 always uses SSL.** A host saved as `mail.hotel.com:465` with "STARTTLS" selected looked like a connection that never greets, and the port inside the host field was ignored; the port now decides the encryption and a pasted port is used.
+
 ## [1.1.8] — 2026-12-04
 
 ### Added — the hotel system reference is shown on the booking

@@ -22,18 +22,41 @@ function normalizeSmtpConfig(raw) {
   // connection ("Greeting never received"), so TLS is forced for that port even
   // when the checkbox was left unticked.
   const secure = port === 465 ? true : config.secure === true || config.secure === 'true' || config.secure === 1;
+  const user = trim(config.user);
+  const configuredFrom = trim(config.from_email);
+
+  // A mail server only signs mail for the mailbox it hosts. When the saved From
+  // address sits on another domain the server accepts the message and the
+  // recipient drops it as spoofing, so send as the authenticated mailbox and
+  // point replies at the hotel's own address.
+  let fromEmail = configuredFrom;
+  const userDomain = domainOf(user);
+  const fromDomain = domainOf(configuredFrom);
+  let replyTo = '';
+  if (userDomain && fromDomain && userDomain !== fromDomain) {
+    replyTo = configuredFrom;
+    fromEmail = user;
+  }
 
   return {
     host,
     port,
     secure,
     requireTLS: !secure && port === 587,
-    user: trim(config.user),
+    user,
     // Passwords may legitimately contain spaces, so only outer whitespace is
     // removed (not trimmed inside the value).
     pass: String(config.pass === undefined || config.pass === null ? '' : config.pass).replace(/^\s+|\s+$/g, ''),
-    from_email: trim(config.from_email) || trim(config.user)
+    from_email: fromEmail || user,
+    reply_to: replyTo
   };
+}
+
+// Domain part of an email address, lower-case, or '' when there is none.
+function domainOf(email) {
+  const value = trim(email).toLowerCase();
+  const at = value.lastIndexOf('@');
+  return at === -1 ? '' : value.slice(at + 1).trim();
 }
 
 async function getSmtpConfig() {
@@ -95,10 +118,17 @@ async function sendMail(config, message) {
   const smtp = normalizeSmtpConfig(config);
   const transporter = createTransport(smtp);
   const { from_name: fromName, ...rest } = message;
-  return transporter.sendMail({
+  const sendOptions = {
     from: `"${fromName || 'Nexuzy PMS'}" <${smtp.from_email || smtp.user}>`,
+    // Keep the envelope sender on the same identity as the From header: a
+    // mismatch is one of the ways mail is accepted and then dropped.
+    envelope: { from: smtp.from_email || smtp.user },
     ...rest
-  });
+  };
+  if (smtp.reply_to) {
+    sendOptions.replyTo = smtp.reply_to;
+  }
+  return transporter.sendMail(sendOptions);
 }
 
 async function verifySmtp(config) {

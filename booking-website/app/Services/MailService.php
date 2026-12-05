@@ -136,19 +136,149 @@ final class MailService
     {
         $host = trim((string) Settings::get('smtp_host', ''));
         $from = trim((string) Settings::get('smtp_from_email', (string) Settings::get('hotel_email', '')));
+        $identity = self::sendingIdentity();
         $missing = [];
         if ($host === '') {
             $missing[] = 'SMTP host';
         }
-        if ($from === '') {
+        if ($from === '' && $identity['from'] === '') {
             $missing[] = 'From email';
         }
         return [
             'configured' => $missing === [],
             'host' => $host,
-            'from' => $from,
+            'from' => $identity['from'] !== '' ? $identity['from'] : $from,
+            'configured_from' => $from,
+            'reply_to' => $identity['reply_to'],
+            'switched' => $identity['switched'],
+            'identity_note' => $identity['reason'],
             'missing' => $missing,
         ];
+    }
+
+    /**
+     * The address a message is actually sent from, and where replies go.
+     *
+     * A mail server only signs mail for the mailbox it hosts. When the saved
+     * From address sits on a different domain, most providers accept the
+     * message with a 250 and then drop or spam-file it — the queue says "sent"
+     * while nothing ever arrives. Sending as the authenticated mailbox and
+     * pointing Reply-To at the hotel's own address keeps delivery working and
+     * still sends guest replies to the hotel.
+     *
+     * @return array{from: string, name: string, reply_to: string, switched: bool, configured: string, reason: string}
+     */
+    public static function sendingIdentity(): array
+    {
+        $configured = strtolower(trim((string) Settings::get('smtp_from_email', (string) Settings::get('hotel_email', ''))));
+        $name = trim((string) Settings::get('smtp_from_name', (string) (App::hotel()['name'] ?? 'Hotel')));
+        $username = trim((string) Settings::get('smtp_username', ''));
+        $auth = filter_var($username, FILTER_VALIDATE_EMAIL) ? strtolower($username) : '';
+
+        $from = $configured !== '' && filter_var($configured, FILTER_VALIDATE_EMAIL) ? $configured : $auth;
+        $replyTo = '';
+        $switched = false;
+        $reason = '';
+
+        if ($auth !== '' && $from !== '' && $auth !== $from) {
+            $authDomain = self::domainOf($auth);
+            $fromDomain = self::domainOf($from);
+            if ($authDomain !== '' && $fromDomain !== '' && $authDomain !== $fromDomain) {
+                $replyTo = $from;
+                $from = $auth;
+                $switched = true;
+                $reason = 'Mail is sent as ' . $auth . ' because ' . $replyTo . ' is not a mailbox on ' . $authDomain
+                    . '. A mail server cannot vouch for another domain, so recipients drop such mail as spoofing —'
+                    . ' which is why the queue reported "sent" while nothing arrived. Guest replies still go to ' . $replyTo . '.';
+            }
+        }
+
+        return [
+            'from' => $from,
+            'name' => $name !== '' ? $name : 'Hotel',
+            'reply_to' => $replyTo,
+            'switched' => $switched,
+            'configured' => $configured,
+            'reason' => $reason,
+        ];
+    }
+
+    /** Domain part of an email address, lower-case, or '' when there is none. */
+    public static function domainOf(string $email): string
+    {
+        $at = strrpos($email, '@');
+        return $at === false ? '' : strtolower(trim(substr($email, $at + 1)));
+    }
+
+    /**
+     * Splits a pasted host such as "smtp://mail.hotel.com:465/" into the host
+     * and any port the administrator typed into the field.
+     *
+     * @return array{0: string, 1: int}
+     */
+    private static function normalizeHost(string $host): array
+    {
+        $host = trim($host);
+        $host = (string) preg_replace('#^smtps?://#i', '', $host);
+        $host = rtrim($host, '/');
+        $port = 0;
+        if (preg_match('/^(.+):(\d{2,5})$/', $host, $match) === 1) {
+            $host = $match[1];
+            $port = (int) $match[2];
+        }
+        return [trim($host), $port];
+    }
+
+    /**
+     * DNS records that decide whether mail from the sending domain is trusted.
+     *
+     * A provider can accept a message and still never deliver it when the From
+     * domain has no SPF or DMARC record. These lookups turn that into something
+     * the hotel can hand to whoever manages its DNS.
+     *
+     * @return array<int, string>
+     */
+    public static function deliverabilityWarnings(): array
+    {
+        if (!function_exists('dns_get_record')) {
+            return [];
+        }
+        $domain = self::domainOf(self::sendingIdentity()['from']);
+        if ($domain === '') {
+            return [];
+        }
+
+        $warnings = [];
+        $txtRecords = @dns_get_record($domain, DNS_TXT) ?: [];
+        $hasSpf = false;
+        foreach ($txtRecords as $record) {
+            $text = (string) ($record['txt'] ?? '');
+            if ($text === '' && !empty($record['entries'])) {
+                $text = implode('', (array) $record['entries']);
+            }
+            if (stripos(ltrim($text), 'v=spf1') === 0) {
+                $hasSpf = true;
+                break;
+            }
+        }
+        if (!$hasSpf) {
+            $warnings[] = $domain . ' has no SPF record, so receiving servers cannot tell that this site is allowed to send as it. Add a TXT record "v=spf1 include:your-mail-host ~all".';
+        }
+
+        $dmarc = @dns_get_record('_dmarc.' . $domain, DNS_TXT) ?: [];
+        $hasDmarc = false;
+        foreach ($dmarc as $record) {
+            $text = (string) ($record['txt'] ?? '');
+            if (stripos(ltrim($text), 'v=DMARC1') === 0) {
+                $hasDmarc = true;
+                break;
+            }
+        }
+        if (!$hasDmarc) {
+            $warnings[] = $domain . ' has no DMARC record; Gmail and Outlook are far more likely to spam-file booking mail from it. Add a TXT record at _dmarc.' . $domain . ' such as "v=DMARC1; p=none; rua=mailto:admin@' . $domain . '".';
+        }
+
+        return $warnings;
     }
 
     public static function sendQueued(int $limit = 30): int
@@ -209,13 +339,17 @@ final class MailService
      */
     public static function deliver(string $to, string $subject, string $html, array $attachments = []): array
     {
-        $host = (string) Settings::get('smtp_host', '');
-        $fromEmail = (string) Settings::get('smtp_from_email', (string) Settings::get('hotel_email', ''));
-        $fromName = (string) Settings::get('smtp_from_name', App::hotel()['name'] ?? 'Hotel');
+        [$host, $embeddedPort] = self::normalizeHost((string) Settings::get('smtp_host', ''));
+        $identity = self::sendingIdentity();
+        $fromEmail = $identity['from'];
+        $fromName = $identity['name'];
 
         if ($host === '') {
             Logger::warning('Email not sent: SMTP is not configured', ['to' => $to]);
             return ['ok' => false, 'error' => 'SMTP is not configured.'];
+        }
+        if ($fromEmail === '') {
+            return ['ok' => false, 'error' => 'No From address: set the From email (or the SMTP username) in Settings → Email.'];
         }
 
         $class = 'PHPMailer\\PHPMailer\\PHPMailer';
@@ -226,9 +360,15 @@ final class MailService
         try {
             $mailer = new $class(true);
             $mailer->isSMTP();
-            $mailer->Host = $host;
-            $mailer->Port = (int) Settings::get('smtp_port', 587);
+            $port = $embeddedPort > 0 ? $embeddedPort : (int) Settings::get('smtp_port', 587);
             $secure = (string) Settings::get('smtp_secure', 'tls');
+            // Port 465 is implicit TLS. Sending STARTTLS to it looks like a
+            // connection that never greets, so the port decides here.
+            if ($port === 465 && $secure !== 'none') {
+                $secure = 'ssl';
+            }
+            $mailer->Host = $host;
+            $mailer->Port = $port;
             if ($secure !== 'none') {
                 $mailer->SMTPSecure = $secure === 'ssl' ? 'ssl' : 'tls';
             }
@@ -240,7 +380,14 @@ final class MailService
             $mailer->Password = $encrypted !== '' ? (Crypto::decrypt($encrypted) ?? '') : '';
             $mailer->CharSet = 'UTF-8';
             $mailer->Timeout = 20;
-            $mailer->setFrom($fromEmail ?: $mailer->Username, $fromName);
+            $mailer->setFrom($fromEmail, $fromName);
+            // The envelope sender must be the same identity as the From header:
+            // SPF is checked on the envelope and DMARC on the header, so a
+            // mismatch is one of the ways mail is accepted and then dropped.
+            $mailer->Sender = $fromEmail;
+            if ($identity['reply_to'] !== '') {
+                $mailer->addReplyTo($identity['reply_to'], $fromName);
+            }
             $mailer->addAddress($to);
             $mailer->isHTML(true);
             $mailer->Subject = $subject;
@@ -253,6 +400,13 @@ final class MailService
                 }
             }
             $mailer->send();
+            if ($identity['switched']) {
+                Logger::warning('Email sent as the SMTP mailbox instead of the configured From', [
+                    'from' => $fromEmail,
+                    'configured_from' => $identity['configured'],
+                    'to' => $to,
+                ]);
+            }
             return ['ok' => true, 'error' => ''];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
@@ -380,11 +534,11 @@ final class MailService
      */
     public static function testSaved(): array
     {
-        $host = trim((string) Settings::get('smtp_host', ''));
+        [$host, $embeddedPort] = self::normalizeHost((string) Settings::get('smtp_host', ''));
         if ($host === '') {
             return ['ok' => false, 'error' => 'No mail server is saved yet.', 'hint' => 'Fill in the SMTP host, port and username, then save the email settings.'];
         }
-        $port = (int) Settings::get('smtp_port', 587);
+        $port = $embeddedPort > 0 ? $embeddedPort : (int) Settings::get('smtp_port', 587);
 
         // Probe the socket first: PHPMailer reports every socket failure as one
         // generic "could not connect", which tells an administrator nothing.
@@ -416,7 +570,9 @@ final class MailService
         ]);
         if (!$result['ok']) {
             $result['hint'] = self::smtpHint((string) $result['error']);
+            return $result;
         }
+        $result['warnings'] = self::deliverabilityWarnings();
         return $result;
     }
 
@@ -470,10 +626,15 @@ final class MailService
         try {
             $mailer = new $class(true);
             $mailer->isSMTP();
+            $port = (int) $config['port'];
+            $secure = (string) ($config['secure'] ?? 'tls');
+            if ($port === 465 && $secure !== 'none') {
+                $secure = 'ssl';
+            }
             $mailer->Host = (string) $config['host'];
-            $mailer->Port = (int) $config['port'];
-            if (($config['secure'] ?? 'tls') !== 'none') {
-                $mailer->SMTPSecure = ($config['secure'] ?? 'tls') === 'ssl' ? 'ssl' : 'tls';
+            $mailer->Port = $port;
+            if ($secure !== 'none') {
+                $mailer->SMTPSecure = $secure === 'ssl' ? 'ssl' : 'tls';
             }
             $mailer->Username = (string) $config['username'];
             $mailer->SMTPAuth = $mailer->Username !== '';
