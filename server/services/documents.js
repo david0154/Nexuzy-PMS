@@ -108,6 +108,19 @@ async function getBookingContext(conn, reservationId) {
   );
   if (!reservation) return null;
 
+  // Every room actually assigned to the booking, not only the primary
+  // assigned_room_id, so a 2- or 3-room booking lists all of its rooms.
+  const allocatedRooms = await conn.all(
+    `SELECT DISTINCT rm.room_number FROM room_allocations ra
+     JOIN rooms rm ON rm.id = ra.room_id
+     WHERE ra.reservation_id = ? AND ra.allocation_status IN ('assigned', 'checked_in')
+     ORDER BY rm.room_number COLLATE NOCASE`,
+    [reservationId]
+  ).catch(() => []);
+  const roomNumbers = allocatedRooms.map(row => row.room_number).filter(Boolean);
+  reservation.room_numbers = roomNumbers.length ? roomNumbers.join(', ') : (reservation.room_number || null);
+  reservation.allocated_rooms = roomNumbers;
+
   const payments = await conn.all(
          `SELECT p.*,
              (SELECT bd.id FROM booking_documents bd WHERE bd.document_number = p.receipt_number AND bd.reservation_id = p.reservation_id LIMIT 1) AS receipt_document_id
@@ -186,7 +199,7 @@ async function buildBookingDocumentPayload(conn, reservationId, documentType) {
       check_out_date: r.check_out_date,
       nights: ctx.nights,
       room_type: r.room_type_name,
-      room_number: r.room_number,
+      room_number: r.room_numbers || r.room_number,
       adults: r.adult_count,
       children: r.child_count,
       rate_per_night: r.rate_per_night,

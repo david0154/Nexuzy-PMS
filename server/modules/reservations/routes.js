@@ -262,7 +262,7 @@ function buildBookingBillInvoice(ctx) {
       phone: r.guest_phone
     },
     booking_reference: r.booking_reference,
-    room_number: r.room_number,
+    room_number: r.room_numbers || r.room_number,
     payment_method: ctx.payments.length ? ctx.payments[0].payment_method : null,
     items: [{
       description: `${r.room_type_name} stay: ${ctx.nights} night(s), ${r.check_in_date} to ${r.check_out_date}`,
@@ -409,6 +409,13 @@ router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, r
               g.phone as guest_phone, g.email as guest_email,
               rt.name as room_type_name,
               r.room_number,
+              (SELECT GROUP_CONCAT(rm.room_number, ', ') FROM (
+                 SELECT rm2.room_number FROM room_allocations ra2
+                 JOIN rooms rm2 ON rm2.id = ra2.room_id
+                 WHERE ra2.reservation_id = res.id
+                   AND ra2.allocation_status IN ('assigned', 'checked_in')
+                 ORDER BY rm2.room_number COLLATE NOCASE
+               ) rm) as room_numbers,
               (SELECT COUNT(*) FROM booking_documents bd WHERE bd.reservation_id = res.id) as document_count,
               (SELECT s3.status FROM stays s3 WHERE s3.reservation_id = res.id
                 ORDER BY s3.check_in_time DESC LIMIT 1) as stay_status,

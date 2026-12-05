@@ -951,7 +951,7 @@ async function loadReservationsData() {
       tr.innerHTML = `
         <td class="px-4 py-3 font-mono text-indigo-400 font-bold">${r.booking_reference}${r.booking_source === 'website' ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30" title="Created by the hotel booking website">ONLINE WEBSITE BOOKING</span></div>` : ''}</td>
         <td class="px-4 py-3 font-medium text-white">${r.guest_name}<div class="text-[10px] text-slate-400">${r.guest_phone}</div></td>
-        <td class="px-4 py-3 text-slate-300">${r.room_type_name} ${Number(r.room_count || 1) > 1 ? `<span class="text-sky-300">× ${Number(r.room_count)} rooms</span>` : (r.room_number ? `(#${r.room_number})` : '')}<div class="text-[10px] text-slate-500">${r.website_reference ? `Website ref: ${r.website_reference}` : ''}</div></td>
+        <td class="px-4 py-3 text-slate-300">${r.room_type_name} ${Number(r.room_count || 1) > 1 ? `<span class="text-sky-300">× ${Number(r.room_count)} rooms</span>${(r.room_numbers || r.room_number) ? `<span class="text-[10px] text-slate-400"> (#${r.room_numbers || r.room_number})</span>` : ''}` : ((r.room_numbers || r.room_number) ? `(#${r.room_numbers || r.room_number})` : '')}<div class="text-[10px] text-slate-500">${r.website_reference ? `Website ref: ${r.website_reference}` : ''}</div></td>
         <td class="px-4 py-3 text-slate-400">${r.check_in_date} to ${r.check_out_date}
           <div class="text-[10px] text-slate-500">${nights} night(s)</div>
         </td>

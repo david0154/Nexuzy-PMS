@@ -59,14 +59,14 @@ function renderReservationManage(data) {
         </div>
         <p class="text-xs text-slate-400 mt-1">
           ${r.guest_phone || ''} ${r.guest_email ? '· ' + r.guest_email : ''} · ${r.room_type_name}
-          ${r.room_number ? '· Room ' + r.room_number : '· Room unassigned'}
+          ${(r.room_numbers || r.room_number) ? '· Room ' + (r.room_numbers || r.room_number) : '· Room unassigned'}
         </p>
         ${r.booking_source === 'website' || r.website_reference ? `
         <div class="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
           <span class="px-2 py-1 rounded bg-sky-500/10 border border-sky-500/30 text-sky-300 font-mono" title="Identifier on the hotel website">Website: ${escapeRef(r.website_reference || r.website_booking_id || '—')}</span>
           <span class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono" title="Identifier inside Nexuzy PMS">PMS: ${escapeRef(r.booking_reference)}</span>
-          ${r.room_number
-            ? `<span class="px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">Room ${escapeRef(r.room_number)}</span>`
+          ${(r.room_numbers || r.room_number)
+            ? `<span class="px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">Room ${escapeRef(r.room_numbers || r.room_number)}</span>`
             : '<span class="px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">Room unassigned</span>'}
           <span class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-400">Both references point to this one booking</span>
         </div>` : ''}

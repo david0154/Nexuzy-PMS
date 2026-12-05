@@ -714,37 +714,44 @@ function splitName(fullName) {
   return { first: parts[0], last: parts.slice(1).join(' ') };
 }
 
+function guestNameKey(first, last) {
+  return `${String(first || '').trim()} ${String(last || '').trim()}`
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 async function findOrCreateGuest(propertyId, guest) {
   const email = guest && guest.email ? String(guest.email).trim().toLowerCase() : null;
   const phone = guest && guest.phone ? String(guest.phone).trim() : null;
   const { first, last } = splitName(guest && guest.name);
+  const wantedName = guestNameKey(first, last);
 
-  let existing = null;
-  let matchedByEmail = false;
+  // A guest record is shared by the bookings that name the same person. Email
+  // and phone are not unique enough on their own: a family or the hotel's own
+  // address gets reused, and rewriting the shared record made an older booking
+  // suddenly display the newest guest's name. Only a record whose name matches
+  // is reused; the same email/phone under a different name gets its own record,
+  // so every reservation keeps the name the guest actually booked with.
+  const candidates = [];
   if (email) {
-    existing = await db.get(
-      'SELECT * FROM guests WHERE property_id = ? AND lower(email) = ? ORDER BY created_at DESC LIMIT 1',
+    candidates.push(...await db.all(
+      'SELECT * FROM guests WHERE property_id = ? AND lower(email) = ? ORDER BY created_at DESC',
       [propertyId, email]
-    );
-    matchedByEmail = Boolean(existing);
+    ));
   }
-  if (!existing && phone) {
-    existing = await db.get(
-      'SELECT * FROM guests WHERE property_id = ? AND phone = ? ORDER BY created_at DESC LIMIT 1',
+  if (phone) {
+    candidates.push(...await db.all(
+      'SELECT * FROM guests WHERE property_id = ? AND phone = ? ORDER BY created_at DESC',
       [propertyId, phone]
-    );
+    ));
   }
-  if (existing && matchedByEmail) {
-    // The guest may have re-typed the name or phone on the website. Keep the
-    // PMS guest record in step with the booking the hotel is looking at,
-    // instead of showing an older name against this reservation.
-    // Only an email match is trusted to refresh the guest's own details;
-    // a shared phone number may belong to another family member.
+  const existing = candidates.find(row => guestNameKey(row.first_name, row.last_name) === wantedName) || null;
+
+  if (existing) {
+    // Fill in details the record is missing, but never overwrite what is there:
+    // the same email or phone may belong to more than one guest.
     const updates = {};
-    if (first && first !== 'Website' && first !== existing.first_name) updates.first_name = first;
-    if ((last || null) !== (existing.last_name || null)) updates.last_name = last;
-    if (phone && phone !== existing.phone) updates.phone = phone;
-    if (email && email !== String(existing.email || '').toLowerCase()) updates.email = email;
+    if (phone && (!existing.phone || existing.phone === 'Not provided')) updates.phone = phone;
+    if (email && !existing.email) updates.email = email;
     if (guest && guest.address && !existing.address) updates.address = String(guest.address);
     if (guest && guest.city && !existing.city) updates.city = String(guest.city);
     if (guest && guest.gstin && !existing.gstin) updates.gstin = String(guest.gstin);
@@ -754,7 +761,7 @@ async function findOrCreateGuest(propertyId, guest) {
         `UPDATE guests SET ${columns.map(column => `${column} = ?`).join(', ')} WHERE id = ? AND property_id = ?`,
         [...columns.map(column => updates[column]), existing.id, propertyId]
       );
-      existing = await db.get('SELECT * FROM guests WHERE id = ?', [existing.id]);
+      return db.get('SELECT * FROM guests WHERE id = ?', [existing.id]);
     }
     return existing;
   }
@@ -817,6 +824,26 @@ async function handleReservationRequest(propertyId, payload) {
   const existing = await findReservation(propertyId, payload);
   if (existing) {
     // Idempotent: acknowledge the same request without duplicating the stay.
+    // The website re-sends a booking on every sync, so this is also the moment
+    // to point an older reservation at the guest record that matches the name
+    // on its own booking. Reservations that once shared another guest's record
+    // are repaired the next time the website sends them.
+    if (payload.guest && payload.guest.name) {
+      const guest = await findOrCreateGuest(propertyId, payload.guest);
+      const current = existing.guest_id
+        ? await db.get('SELECT first_name, last_name FROM guests WHERE id = ?', [existing.guest_id])
+        : null;
+      const { first, last } = splitName(payload.guest.name);
+      const nameMatches = guestNameKey(current && current.first_name, current && current.last_name)
+        === guestNameKey(first, last);
+      if (guest && guest.id !== existing.guest_id && !nameMatches) {
+        await db.run(
+          'UPDATE reservations SET guest_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND property_id = ?',
+          [guest.id, existing.id, propertyId]
+        );
+        existing.guest_id = guest.id;
+      }
+    }
     await pushBookingEvent(propertyId, 'booking.confirmed', existing, 'Already recorded');
     return { accepted: true, duplicate: true, reservationId: existing.id };
   }

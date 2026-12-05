@@ -157,6 +157,80 @@ async function run() {
     assert.ok(Number(roomUsage.used) >= 4, 'Availability usage must include all rooms from multi-room reservations');
     console.log('✔ Test 2a: a multi-room website booking is represented and consumes all its requested rooms');
 
+    // Booking management must show every room the booking holds, not only the
+    // primary assigned_room_id that a 2- or 3-room booking used to expose.
+    const allocationCount = await db.get(
+      "SELECT COUNT(*) AS total FROM room_allocations WHERE reservation_id = ? AND allocation_status IN ('assigned','checked_in')",
+      [multiRoom.reservationId]
+    );
+    const listedMulti = await request('GET', '/api/v1/reservations');
+    const multiRow = (listedMulti.body.reservations || []).find((row) => row.id === multiRoom.reservationId);
+    assert.ok(multiRow, 'The multi-room booking must appear in the reservations list');
+    if (Number(allocationCount.total) > 0) {
+      assert.ok(multiRow.room_numbers, 'A multi-room booking must expose all of its assigned rooms');
+      assert.strictEqual(
+        multiRow.room_numbers.split(',').length,
+        Number(allocationCount.total),
+        'Every assigned room must be listed in booking management'
+      );
+    }
+    console.log('✔ Test 2b: booking management exposes every assigned room of a multi-room booking');
+
+    // A shared email or phone must never merge two different guests. Each
+    // booking keeps the name it was made with, and a website re-send repairs a
+    // booking that was pointed at another guest's record by the old code.
+    const guestDates = { check_in: isoDay(100), check_out: isoDay(102) };
+    const sharedGuest = { ...payload.guest, email: 'shared.family@example.com', phone: '9876500033' };
+    const bookingA = await sync.handleEvent(propertyId, {
+      event_id: 'evt-guest-a',
+      type: 'reservation.request',
+      payload: {
+        ...payload, ...guestDates, rooms: 1,
+        website_booking_id: 9101, request_reference: 'NXR-9101', booking_number: 'WB-9101',
+        guest: { ...sharedGuest, name: 'Joy' }
+      }
+    });
+    const bookingB = await sync.handleEvent(propertyId, {
+      event_id: 'evt-guest-b',
+      type: 'reservation.request',
+      payload: {
+        ...payload, ...guestDates, rooms: 1,
+        website_booking_id: 9102, request_reference: 'NXR-9102', booking_number: 'WB-9102',
+        guest: { ...sharedGuest, name: 'Diya Nath' }
+      }
+    });
+    assert.strictEqual(bookingA.accepted, true, JSON.stringify(bookingA));
+    assert.strictEqual(bookingB.accepted, true, JSON.stringify(bookingB));
+    const sharedGuests = await db.all(
+      'SELECT id, first_name FROM guests WHERE property_id = ? AND lower(email) = ?',
+      [propertyId, 'shared.family@example.com']
+    );
+    assert.strictEqual(sharedGuests.length, 2, 'Two different names on one email must stay two guest records');
+    const reservationA = await db.get('SELECT guest_id FROM reservations WHERE id = ?', [bookingA.reservationId]);
+    const reservationB = await db.get('SELECT guest_id FROM reservations WHERE id = ?', [bookingB.reservationId]);
+    assert.notStrictEqual(reservationB.guest_id, reservationA.guest_id, 'A later booking must not reuse another guest record');
+
+    // Simulate the old rewrite: both reservations on one guest record, then a
+    // website re-send must restore the booking's own guest.
+    await db.run('UPDATE reservations SET guest_id = ? WHERE id = ?', [reservationA.guest_id, bookingB.reservationId]);
+    const resend = await sync.handleEvent(propertyId, {
+      event_id: 'evt-guest-b-again',
+      type: 'reservation.request',
+      payload: {
+        ...payload, ...guestDates, rooms: 1,
+        website_booking_id: 9102, request_reference: 'NXR-9102', booking_number: 'WB-9102',
+        guest: { ...sharedGuest, name: 'Diya Nath' }
+      }
+    });
+    assert.strictEqual(resend.duplicate, true);
+    const repaired = await db.get(
+      'SELECT g.first_name, g.last_name FROM reservations r JOIN guests g ON g.id = r.guest_id WHERE r.id = ?',
+      [bookingB.reservationId]
+    );
+    assert.strictEqual(`${repaired.first_name} ${repaired.last_name}`.trim(), 'Diya Nath',
+      'A re-sent booking must point at the guest record for its own name');
+    console.log('✔ Test 2c: a shared email keeps each booking\'s own guest name and re-sync repairs it');
+
     // 2. Every website booking raises a staff notification.
     const inbox = await request('GET', '/api/v1/notifications');
     assert.strictEqual(inbox.status, 200, JSON.stringify(inbox.body));

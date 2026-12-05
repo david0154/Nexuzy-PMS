@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.2.6
+**Current documented release:** Nexuzy PMS 1.2.7
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.2.6 |
+| Current Documented Release | 1.2.7 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |
@@ -871,13 +871,13 @@ Download the Linux x64 installer:
 Make the installer executable:
 
 ```bash
-chmod +x Nexuzy-PMS-1.2.6-linux-x64.run
+chmod +x Nexuzy-PMS-1.2.7-linux-x64.run
 ```
 
 Run:
 
 ```bash
-./Nexuzy-PMS-1.2.6-linux-x64.run
+./Nexuzy-PMS-1.2.7-linux-x64.run
 ```
 
 The application installs under:

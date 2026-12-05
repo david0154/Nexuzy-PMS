@@ -4,6 +4,26 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.2.7] — 2026-12-05
+
+### Fixed — one booking, one guest; one booking, all its rooms
+
+- **A new website booking no longer renames an older one.** Guest records were
+  matched on email (or phone) and rewritten with the newest booking's name, so a
+  family sharing one email made an earlier reservation display the later
+  guest's name. A guest record is now reused only when the name matches as well;
+  the same email or phone under a different name gets its own record, so every
+  booking keeps the name it was made with. Existing contact details are never
+  overwritten by a website booking.
+- **A re-sent website booking repairs its guest link.** When the website sends a
+  booking again (Re-send to Nexuzy PMS, or an automatic sync), the PMS now moves
+  the reservation to the guest record that matches that booking's name, which
+  corrects reservations written by the old behaviour.
+- **Booking Management shows every assigned room.** A 2- or 3-room website
+  booking displayed only the primary room (`Room 103`) while the guests were in
+  two rooms. The booking header, the website reference strip, the reservations
+  list and the booking documents now list every assigned room (`103, 206`).
+
 ## [1.2.6] — 2026-12-04
 
 ### Fixed — matching a website booking to the PMS booking
