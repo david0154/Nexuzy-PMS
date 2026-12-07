@@ -4342,13 +4342,21 @@ async function loadWebsiteIntegration() {
     if (days) days.value = integration.availability_days || 90;
 
     const connected = Boolean(integration.connected);
-    badge.textContent = integration.enabled
-      ? (integration.last_error ? 'Enabled · last sync failed' : 'Enabled')
-      : (connected ? 'Credentials saved · disabled' : 'Not connected');
+    // Restored from another PC: the row is here but its key is not, so the link
+    // can never sign a request until it is reconnected. Saying "Enabled" would
+    // hide that behind a permanently failing integration.
+    const reconnect = Boolean(integration.reconnect_required);
+    badge.textContent = reconnect
+      ? 'Reconnect required'
+      : (integration.enabled
+        ? (integration.last_error ? 'Enabled · last sync failed' : 'Enabled')
+        : (connected ? 'Credentials saved · disabled' : 'Not connected'));
     badge.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold border ' + (
-      integration.enabled && !integration.last_error
-        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-        : (integration.last_error ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-slate-700 bg-slate-800 text-slate-300')
+      reconnect
+        ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+        : (integration.enabled && !integration.last_error
+          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+          : (integration.last_error ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-slate-700 bg-slate-800 text-slate-300'))
     );
 
     const keyEl = document.getElementById('website-key-id');
@@ -4364,9 +4372,11 @@ async function loadWebsiteIntegration() {
     const errorEl = document.getElementById('website-last-error');
     if (errorEl) {
       const warnings = Array.isArray(data.warnings) ? data.warnings : [];
-      errorEl.textContent = warnings.length
-        ? ('Some settings data could not be read: ' + warnings.join(' · '))
-        : (integration.last_error || '');
+      errorEl.textContent = reconnect
+        ? 'These website credentials were saved on another computer, so this one cannot read them. Generate new credentials below and paste them into Nexuzy Booking to reconnect.'
+        : (warnings.length
+          ? ('Some settings data could not be read: ' + warnings.join(' · '))
+          : (integration.last_error || ''));
     }
 
     // Persistence proof: the row lives in this database file and was last

@@ -390,8 +390,13 @@ final class BookingService
             if ($missingPaid > 0.009) {
                 PaymentService::recordPmsPayment($bookingId, [
                     'amount' => $missingPaid,
-                    'method' => 'cash',
-                    'reference' => 'PMS-SYNC:' . (string) ($payload['pms_reservation_id'] ?? $bookingId) . ':advance-total',
+                    // The method the hotel actually took the advance with, not
+                    // always cash: a UPI or card deposit must not be restated
+                    // as cash in the guest's booking.
+                    'method' => PaymentService::methodFromPms($payload['advance_method'] ?? null),
+                    'reference' => (string) ($payload['advance_reference'] ?? '') !== ''
+                        ? (string) $payload['advance_reference']
+                        : 'PMS-SYNC:' . (string) ($payload['pms_reservation_id'] ?? $bookingId) . ':advance-total',
                     'paid_at' => gmdate('Y-m-d H:i:s'),
                     'pms_reservation_id' => $payload['pms_reservation_id'] ?? null,
                 ]);
@@ -408,8 +413,10 @@ final class BookingService
                 if ($missingPaid > 0.009) {
                     PaymentService::recordPmsPayment($bookingId, [
                         'amount' => $missingPaid,
-                        'method' => 'cash',
-                        'reference' => 'PMS-SYNC:' . (string) ($payload['pms_reservation_id'] ?? $bookingId) . ':advance-total',
+                                                    'method' => PaymentService::methodFromPms($payload['advance_method'] ?? null),
+                            'reference' => (string) ($payload['advance_reference'] ?? '') !== ''
+                                ? (string) $payload['advance_reference']
+                                : 'PMS-SYNC:' . (string) ($payload['pms_reservation_id'] ?? $bookingId) . ':advance-total',
                         'paid_at' => gmdate('Y-m-d H:i:s'),
                         'pms_reservation_id' => $payload['pms_reservation_id'] ?? null,
                     ]);

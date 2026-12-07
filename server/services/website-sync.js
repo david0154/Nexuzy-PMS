@@ -152,6 +152,25 @@ function hashSecret(secret) {
   return crypto.createHash('sha256').update(String(secret)).digest('hex');
 }
 
+// Shown instead of a raw crypto failure when a row was restored from another
+// installation: the key that encrypted it lives in that installation's
+// data/jwt-secret.key, which a database backup does not carry.
+const CREDENTIALS_UNREADABLE = 'These website credentials were saved on another computer and cannot be read here. Reconnect Nexuzy Booking to issue new credentials.';
+
+function credentialReadable(row) {
+  if (!row || !row.secret_enc) return false;
+  return decryptSecret(row.secret_enc) !== null;
+}
+
+// Used after a restore so the screen can say the link needs reconnecting
+// instead of leaving a silent, permanently failing integration behind.
+async function credentialsUnreadableProperties() {
+  const rows = await db.all(
+    "SELECT property_id, secret_enc FROM website_integration WHERE secret_enc IS NOT NULL AND secret_enc <> ''"
+  );
+  return rows.filter(row => !credentialReadable(row)).map(row => row.property_id);
+}
+
 function maskUrl(value) {
   return String(value || '').replace(/\/+$/, '');
 }
@@ -316,7 +335,12 @@ async function publicConfig(propertyId) {
     // Shown in the panel so staff can see the settings really are saved, and
     // compare the database path across restarts when they appear to vanish.
     saved_at: row.updated_at || null,
-    created_at: row.created_at || null
+    created_at: row.created_at || null,
+    // A backup restored on another computer brings this row but not the key
+    // that decrypts it, so the panel must ask for a reconnect rather than
+    // showing a healthy connection that can never sign a request.
+    credentials_readable: credentialReadable(row),
+    reconnect_required: Boolean(row.key_id && row.secret_enc) && !credentialReadable(row)
   };
 }
 
@@ -615,7 +639,7 @@ function postJson(baseUrl, endpoint, payload, secret, keyId) {
  */
 async function callWebsite(row, endpoint, payload) {
   const secret = decryptSecret(row.secret_enc);
-  if (!secret) return { ok: false, error: 'secret_unavailable' };
+  if (!secret) return { ok: false, error: CREDENTIALS_UNREADABLE };
   if (!row.base_url) return { ok: false, error: 'base_url_missing' };
   if (!row.key_id) return { ok: false, error: 'key_missing' };
 
@@ -1149,6 +1173,20 @@ async function pushBookingEvent(propertyId, type, reservation, reason, assignedR
       assignedRoomNumbers = room ? room.room_number : assignedRoomNumbers;
     }
   }
+  // The website must know how the advance was actually taken. It used to record
+  // every PMS-reported advance as cash, so a UPI or card deposit showed up as
+  // cash in the guest's booking.
+  let advancePayment = null;
+  if (reservation && reservation.id) {
+    advancePayment = await db.get(
+      `SELECT payment_method, transaction_ref, receipt_number FROM payments
+       WHERE reservation_id = ? AND payment_type = 'advance_deposit'
+         AND COALESCE(status, 'posted') = 'posted'
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [reservation.id]
+    );
+  }
+
   const payload = {
     ...extra,
     website_booking_id: reservation && reservation.website_booking_id ? reservation.website_booking_id : null,
@@ -1162,6 +1200,8 @@ async function pushBookingEvent(propertyId, type, reservation, reason, assignedR
     rooms: Number(reservation && reservation.room_count) || Number(extra.room_count) || 1,
     total_amount: Number(reservation && reservation.total_amount) || 0,
     advance_received: Number(reservation && reservation.deposit_paid) || 0,
+    advance_method: advancePayment ? advancePayment.payment_method : null,
+    advance_reference: advancePayment ? (advancePayment.transaction_ref || advancePayment.receipt_number) : null,
     balance_amount: Math.max(0, (Number(reservation && reservation.total_amount) || 0) - (Number(reservation && reservation.deposit_paid) || 0)),
     reason: reason || null
   };
@@ -1389,6 +1429,10 @@ async function tick() {
     const rows = await db.all('SELECT * FROM website_integration WHERE is_enabled = 1');
     for (const row of rows) {
       if (!row.key_id || !row.secret_enc) continue;
+      if (!credentialReadable(row)) {
+        if (row.last_error !== CREDENTIALS_UNREADABLE) await markError(row.property_id, CREDENTIALS_UNREADABLE);
+        continue;
+      }
       try {
         await processProperty(row);
       } catch (err) {
@@ -1488,6 +1532,8 @@ module.exports = {
   databasePath,
   ensureSchema,
   migrateStoredSecrets,
+  credentialsUnreadableProperties,
+  CREDENTIALS_UNREADABLE,
   getConfig,
   ensureConfig,
   saveConfig,

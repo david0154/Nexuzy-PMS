@@ -1711,8 +1711,57 @@ function showUpdateBanner(info) {
   const banner = document.getElementById('update-banner');
   const text = document.getElementById('update-banner-text');
   if (!banner || !text) return;
-  text.textContent = `Nexuzy PMS v${info.latest_version} is available (you have v${info.current_version}).`;
+  const auto = info.auto_update;
+  let autoNote = '';
+  if (auto && auto.enabled && typeof auto.days_left === 'number') {
+    autoNote = auto.days_left > 0
+      ? ` It installs itself in ${auto.days_left} day${auto.days_left === 1 ? '' : 's'}.`
+      : ' It is being installed automatically.';
+  }
+  text.textContent = `Nexuzy PMS v${info.latest_version} is available (you have v${info.current_version}).${autoNote}`;
   banner.classList.remove('hidden');
+}
+
+// Keeps the Automatic install checkbox and its countdown in step with the
+// server, which tracks when this update first became available.
+function renderAutoUpdateControl(info) {
+  if (!info || info.checked === false) return;
+  const toggle = document.getElementById('auto-update-toggle');
+  const status = document.getElementById('auto-update-status');
+  const auto = info.auto_update;
+  if (!auto) return;
+  if (toggle) toggle.checked = Boolean(auto.enabled);
+  if (!status) return;
+  if (!auto.enabled) {
+    status.textContent = 'Automatic installation is off. You are still told when an update is available.';
+    return;
+  }
+  if (!info.update_available) {
+    status.textContent = 'You are on the latest version. GitHub is checked again automatically.';
+    return;
+  }
+  if (typeof auto.days_left === 'number') {
+    status.textContent = auto.days_left > 0
+      ? `Installs itself in ${auto.days_left} day${auto.days_left === 1 ? '' : 's'} if it is not installed before then.`
+      : 'Installing automatically as soon as GitHub can be reached.';
+  }
+}
+
+async function toggleAutoUpdate(enabled) {
+  const status = document.getElementById('auto-update-status');
+  const toggle = document.getElementById('auto-update-toggle');
+  if (status) status.textContent = 'Saving...';
+  try {
+    const res = await api('/system/update/auto', { method: 'POST', body: JSON.stringify({ enabled: Boolean(enabled) }) });
+    if (status) {
+      status.textContent = res.auto_update && res.auto_update.enabled
+        ? 'Automatic installation is on.'
+        : 'Automatic installation is off.';
+    }
+  } catch (err) {
+    if (status) status.textContent = err.message;
+    if (toggle) toggle.checked = !enabled;
+  }
 }
 
 function dismissUpdateBanner() {
@@ -1737,6 +1786,7 @@ async function checkForUpdates(options = {}) {
   try {
     const res = await api(`/system/update-check${options.useCache ? '' : '?force=1'}`);
     latestUpdateInfo = res;
+    renderAutoUpdateControl(res);
     if (!res.configured) {
       target.textContent = res.message || 'No release repository is configured.';
       return;

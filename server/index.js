@@ -210,6 +210,16 @@ async function bootstrap() {
     }
     console.log('=======================================================');
 
+    // 5. Update checks. The screen shows "update available" as soon as GitHub
+    //    has a newer release; an update nobody installed for 14 days is then
+    //    installed automatically when GitHub can be reached. No failure here
+    //    is allowed to affect hotel operations.
+    try {
+      require('./modules/system/routes').startAutoUpdater();
+    } catch (err) {
+      console.warn(`Automatic update checks did not start: ${err.message}`);
+    }
+
     const shutdown = async (signal) => {
       console.log(`\n${signal} received. Shutting down Nexuzy PMS...`);
       try {

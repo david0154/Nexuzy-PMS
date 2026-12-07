@@ -18,6 +18,12 @@ const BACKUP_DIR = path.join(ROOT, 'backups');
 const startedAt = Date.now();
 const MAX_UPDATE_BYTES = 350 * 1024 * 1024;
 const RELEASE_CACHE_MS = 5 * 60 * 1000;
+// An update that has been available this long is installed without asking, as
+// long as the computer can reach GitHub at that moment.
+const AUTO_UPDATE_DELAY_DAYS = 14;
+const AUTO_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const AUTO_UPDATE_STATE_KEY = 'update_state';
+const AUTO_UPDATE_PREFS_KEY = 'update_preferences';
 const DONATION_URL = process.env.NEXUZY_DONATION_URL || 'https://razorpay.me/@nexuzylab';
 const DONATION_UPI = process.env.NEXUZY_DONATION_UPI || null;
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || process.env.NEXUZY_GITHUB_TOKEN || '';
@@ -27,7 +33,7 @@ let releaseCache = { at: 0, release: null };
 // Terms of use, license and developer details. The version string is stored with
 // the acceptance, so a later change to these terms asks again instead of
 // silently relying on an old agreement.
-const TERMS_VERSION = '2026-11-30';
+const TERMS_VERSION = '2026-12-07';
 const TERMS_TITLE = 'Nexuzy PMS — Terms of Use, License & Developer';
 const DEVELOPER_INFO = {
   company: 'Nexuzy Lab',
@@ -49,7 +55,7 @@ const TERMS_TEXT = [
   '',
   '4. Financial records. Invoices, taxes, GST and payment records produced by the software follow the values you enter. Verify tax rates, invoice details and statutory requirements for your property before issuing documents to guests.',
   '',
-  '5. Updates. The app checks the public GitHub releases page for a newer version when you ask it to. Downloading and installing an update is your decision; take a backup first.',
+  '5. Updates. The app checks the public GitHub releases page for a newer version, and it shows a notice as soon as one is published. If an update has still not been installed 14 days after it became available, the app downloads it, verifies the published SHA-256 digest and installs it automatically when the computer can reach GitHub; this can be turned off under Settings > Release updates. An installation done by hand is always allowed at any time. Take backups regularly, because an update restarts the app.',
   '',
   '6. No warranty, limitation of liability. To the maximum extent permitted by law, the authors and copyright holders are not liable for any claim, damages or other liability arising from the use of the software or from data loss, network problems, power loss or hardware failure.',
   '',
@@ -282,6 +288,308 @@ function publicInstallationInfo() {
   };
 }
 
+// --------------------------------------------------------------------------
+// Update settings and the 14-day automatic install
+// --------------------------------------------------------------------------
+
+async function readJsonSetting(key, fallback) {
+  try {
+    const row = await db.get('SELECT setting_value FROM system_settings WHERE setting_key = ?', [key]);
+    if (!row || !row.setting_value) return fallback;
+    return JSON.parse(row.setting_value);
+  } catch (err) {
+    return fallback;
+  }
+}
+
+async function writeJsonSetting(key, value) {
+  await db.run(
+    `INSERT OR REPLACE INTO system_settings (setting_key, setting_value, updated_at)
+     VALUES (?, ?, CURRENT_TIMESTAMP)`,
+    [key, JSON.stringify(value)]
+  );
+}
+
+// Automatic installs are on unless an administrator turned them off.
+async function updatePreferences() {
+  const stored = await readJsonSetting(AUTO_UPDATE_PREFS_KEY, null);
+  return { auto_update: !stored || stored.auto_update !== false };
+}
+
+async function updateState() {
+  return readJsonSetting(AUTO_UPDATE_STATE_KEY, {});
+}
+
+// What the screen shows about the countdown, without exposing internals.
+async function autoUpdateSummary(latestVersion, updateAvailable, state) {
+  const prefs = await updatePreferences();
+  const current = state || await updateState();
+  const firstSeen = current.version === latestVersion && current.first_seen_at
+    ? Date.parse(current.first_seen_at)
+    : null;
+  const deadline = Number.isFinite(firstSeen) && firstSeen
+    ? firstSeen + AUTO_UPDATE_DELAY_DAYS * 24 * 60 * 60 * 1000
+    : null;
+  return {
+    enabled: prefs.auto_update,
+    days_delay: AUTO_UPDATE_DELAY_DAYS,
+    first_seen_at: Number.isFinite(firstSeen) && firstSeen ? new Date(firstSeen).toISOString() : null,
+    deadline_at: deadline ? new Date(deadline).toISOString() : null,
+    days_left: deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / (24 * 60 * 60 * 1000))) : null,
+    installs_when_available: Boolean(updateAvailable && prefs.auto_update)
+  };
+}
+
+async function downloadVerifiedInstaller(release) {
+  const asset = assetForThisComputer(release.assets || []);
+  if (!asset || !allowedReleaseUrl(asset.browser_download_url)) {
+    const err = new Error('No downloadable installer is published for this platform. Open the GitHub release page instead.');
+    err.status = 404;
+    throw err;
+  }
+
+  fs.mkdirSync(UPDATE_DIR, { recursive: true });
+  const filename = path.basename(asset.name);
+  const destination = path.join(UPDATE_DIR, filename);
+
+  const response = await fetch(asset.browser_download_url, { headers: githubHeaders() });
+  if (!response.ok) {
+    const err = new Error(`Update download returned HTTP ${response.status}.`);
+    err.status = 400;
+    throw err;
+  }
+  const declaredSize = Number(response.headers.get('content-length') || 0);
+  if (declaredSize > MAX_UPDATE_BYTES) {
+    const err = new Error('The published installer is larger than the safe download limit.');
+    err.status = 413;
+    throw err;
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length > MAX_UPDATE_BYTES) {
+    const err = new Error('The published installer is larger than the safe download limit.');
+    err.status = 413;
+    throw err;
+  }
+
+  // An update is code that runs with administrator rights, so it is only
+  // accepted when GitHub publishes a digest and the bytes match it.
+  const digest = String(asset.digest || '').match(/^sha256:([a-f0-9]{64})$/i);
+  if (!digest) {
+    const err = new Error('GitHub did not publish a SHA-256 digest for this installer; download was rejected.');
+    err.status = 400;
+    throw err;
+  }
+  const actual = crypto.createHash('sha256').update(buffer).digest('hex');
+  if (digest[1].toLowerCase() !== actual) {
+    const err = new Error('The downloaded update failed its SHA-256 verification.');
+    err.status = 400;
+    throw err;
+  }
+
+  fs.writeFileSync(destination, buffer);
+  return { asset, filename, destination, bytes: buffer.length, checksumVerified: true };
+}
+
+// Used by both the Install now button and the automatic installer.
+function launchUpdateInstaller(destination) {
+  setTimeout(() => {
+    try {
+      if (process.platform === 'win32') {
+        const child = spawn(destination, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], {
+          detached: true,
+          stdio: 'ignore'
+        });
+        child.unref();
+      } else {
+        // Linux installs without auto-launch so the old server has time to exit
+        // before the new copy claims the port.
+        const child = spawn('sh', [destination, '--no-launch'], { detached: true, stdio: 'ignore' });
+        child.unref();
+      }
+    } catch (err) {
+      console.error('Update installer could not start:', err.message);
+    }
+    setTimeout(() => process.exit(0), 1500);
+  }, 700);
+}
+
+let autoUpdateBusy = false;
+let autoUpdateTimer = null;
+
+async function firstPropertyId() {
+  try {
+    const row = await db.get('SELECT id FROM properties ORDER BY created_at LIMIT 1');
+    return row ? row.id : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+// Checks the release page, remembers when an update first became available and
+// installs it once that is AUTO_UPDATE_DELAY_DAYS old. Hotel operations never
+// depend on it: every failure is recorded and retried on the next tick.
+async function runAutoUpdate({ force = false, trigger = 'schedule' } = {}) {
+  if (autoUpdateBusy) return { skipped: 'busy' };
+  autoUpdateBusy = true;
+  let state = {};
+  try {
+    state = await updateState();
+    if (!githubRepo()) return { skipped: 'no_repository' };
+
+    const release = await latestRelease(force);
+    if (!release || release.error) {
+      await writeJsonSetting(AUTO_UPDATE_STATE_KEY, {
+        ...state,
+        last_check_at: new Date().toISOString(),
+        last_trigger: trigger,
+        last_error: (release && release.error) || 'The release service could not be reached.'
+      });
+      return { error: (release && release.error) || 'release_unavailable' };
+    }
+
+    const latest = normalizeVersion(release.tag_name || release.name || '');
+    const now = Date.now();
+    const available = compareVersions(latest, pkg.version) > 0;
+
+    if (!available) {
+      await writeJsonSetting(AUTO_UPDATE_STATE_KEY, {
+        version: null,
+        last_check_at: new Date().toISOString(),
+        last_trigger: trigger,
+        last_error: null
+      });
+      return { up_to_date: true, latest };
+    }
+
+    const firstSeen = state.version === latest && state.first_seen_at && Number.isFinite(Date.parse(state.first_seen_at))
+      ? Date.parse(state.first_seen_at)
+      : now;
+    const deadline = firstSeen + AUTO_UPDATE_DELAY_DAYS * 24 * 60 * 60 * 1000;
+    const next = {
+      version: latest,
+      first_seen_at: new Date(firstSeen).toISOString(),
+      deadline_at: new Date(deadline).toISOString(),
+      last_check_at: new Date().toISOString(),
+      last_trigger: trigger,
+      last_error: null,
+      installed_attempt_at: state.version === latest ? (state.installed_attempt_at || null) : null
+    };
+
+    const prefs = await updatePreferences();
+    if (!prefs.auto_update) {
+      await writeJsonSetting(AUTO_UPDATE_STATE_KEY, next);
+      return { update_available: true, auto_update: false, latest };
+    }
+    if (now < deadline) {
+      await writeJsonSetting(AUTO_UPDATE_STATE_KEY, next);
+      return {
+        update_available: true,
+        days_left: Math.ceil((deadline - now) / (24 * 60 * 60 * 1000)),
+        latest
+      };
+    }
+    if (next.installed_attempt_at) {
+      await writeJsonSetting(AUTO_UPDATE_STATE_KEY, next);
+      return { update_available: true, already_attempted: true, latest };
+    }
+
+    const info = installationInfo();
+    if (!info.installed) {
+      next.last_error = 'Automatic install needs an installed copy; this one runs from source. Install the release by hand.';
+      await writeJsonSetting(AUTO_UPDATE_STATE_KEY, next);
+      console.warn(`Nexuzy PMS ${latest} is available; automatic install is skipped for a source checkout.`);
+      return { update_available: true, skipped: 'not_installed', latest };
+    }
+
+    const asset = assetForThisComputer(release.assets || []);
+    const destination = asset ? path.join(UPDATE_DIR, path.basename(asset.name)) : null;
+    const canAutoInstall = Boolean(asset && destination) && (
+      (process.platform === 'win32' && info.kind === 'inno' && destination.toLowerCase().endsWith('.exe')) ||
+      (process.platform === 'linux' && info.kind === 'script' && destination.endsWith('.run'))
+    );
+    if (!canAutoInstall) {
+      next.last_error = 'This installation has to be updated by running the downloaded installer.';
+      await writeJsonSetting(AUTO_UPDATE_STATE_KEY, next);
+      return { update_available: true, skipped: 'manual_install', latest };
+    }
+
+    const downloaded = await downloadVerifiedInstaller(release);
+    next.installed_attempt_at = new Date().toISOString();
+    await writeJsonSetting(AUTO_UPDATE_STATE_KEY, next);
+
+    await logAudit({
+      propertyId: await firstPropertyId(),
+      userId: null,
+      action: 'AUTO_INSTALL_APP_UPDATE',
+      entityType: 'system',
+      entityId: null,
+      details: {
+        version: latest,
+        asset: downloaded.filename,
+        bytes: downloaded.bytes,
+        checksum_verified: downloaded.checksumVerified,
+        days_available: Math.floor((now - firstSeen) / (24 * 60 * 60 * 1000))
+      }
+    });
+    console.log(`Nexuzy PMS ${latest} has been available for ${AUTO_UPDATE_DELAY_DAYS} days; installing it now (${trigger}).`);
+    launchUpdateInstaller(downloaded.destination);
+    return { installing: true, latest };
+  } catch (err) {
+    console.error('Automatic update failed:', err.message);
+    try {
+      await writeJsonSetting(AUTO_UPDATE_STATE_KEY, {
+        ...state,
+        last_check_at: new Date().toISOString(),
+        last_trigger: trigger,
+        last_error: err.message
+      });
+    } catch (saveErr) {
+      // The next tick tries again.
+    }
+    return { error: err.message };
+  } finally {
+    autoUpdateBusy = false;
+  }
+}
+
+// Started once by the server. The first check waits a minute so startup,
+// migrations and the guest portal settle first.
+function startAutoUpdater() {
+  if (autoUpdateTimer) return autoUpdateTimer;
+  const tick = () => {
+    runAutoUpdate({}).catch(err => console.error('Automatic update check failed:', err.message));
+  };
+  const first = setTimeout(tick, 60 * 1000);
+  if (first.unref) first.unref();
+  autoUpdateTimer = setInterval(tick, AUTO_UPDATE_INTERVAL_MS);
+  if (autoUpdateTimer.unref) autoUpdateTimer.unref();
+  return autoUpdateTimer;
+}
+
+// POST /api/v1/system/update/auto — turn automatic installation on or off
+router.post('/update/auto', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    if (!sameOrigin(req)) return res.status(403).json({ success: false, error: 'This action must come from the Nexuzy PMS window.' });
+    const enabled = Boolean(req.body && req.body.enabled);
+    await writeJsonSetting(AUTO_UPDATE_PREFS_KEY, { auto_update: enabled });
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'SET_AUTO_UPDATE',
+      entityType: 'system',
+      entityId: null,
+      details: { auto_update: enabled },
+      req
+    });
+    res.json({
+      success: true,
+      auto_update: { enabled, days_delay: AUTO_UPDATE_DELAY_DAYS }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: `Could not save the update setting: ${err.message}` });
+  }
+});
+
 // GET /api/v1/system/version
 router.get('/version', (req, res) => {
   res.json({
@@ -429,13 +737,16 @@ router.get('/update-check', authenticateToken, requireRoles('admin'), async (req
 
     const latest = normalizeVersion(release.tag_name || release.name || '');
     const recommended = assetForThisComputer(release.assets || []);
+    const updateAvailable = compareVersions(latest, pkg.version) > 0;
+    const auto = await autoUpdateSummary(latest, updateAvailable, await updateState());
     return res.json({
       success: true,
       configured: true,
       checked: true,
       current_version: normalizeVersion(pkg.version),
       latest_version: latest,
-      update_available: compareVersions(latest, pkg.version) > 0,
+      update_available: updateAvailable,
+      auto_update: auto,
       release_url: release.html_url,
       release_name: release.name,
       published_at: release.published_at,
@@ -477,65 +788,33 @@ router.post('/update/download', authenticateToken, requireRoles('admin'), async 
       return res.status(400).json({ success: false, error: 'This copy is already up to date.' });
     }
 
-    const asset = assetForThisComputer(release.assets || []);
-    if (!asset || !allowedReleaseUrl(asset.browser_download_url)) {
-      return res.status(404).json({
-        success: false,
-        error: 'No downloadable installer is published for this platform. Open the GitHub release page instead.'
-      });
-    }
-
-    fs.mkdirSync(UPDATE_DIR, { recursive: true });
-    const filename = path.basename(asset.name);
-    const destination = path.join(UPDATE_DIR, filename);
-
-    const response = await fetch(asset.browser_download_url, { headers: githubHeaders() });
-    if (!response.ok) {
-      return res.status(400).json({ success: false, error: `Update download returned HTTP ${response.status}.` });
-    }
-    const declaredSize = Number(response.headers.get('content-length') || 0);
-    if (declaredSize > MAX_UPDATE_BYTES) {
-      return res.status(413).json({ success: false, error: 'The published installer is larger than the safe download limit.' });
-    }
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.length > MAX_UPDATE_BYTES) {
-      return res.status(413).json({ success: false, error: 'The published installer is larger than the safe download limit.' });
-    }
-
-    const digest = String(asset.digest || '').match(/^sha256:([a-f0-9]{64})$/i);
-    if (!digest) {
-      return res.status(400).json({ success: false, error: 'GitHub did not publish a SHA-256 digest for this installer; download was rejected.' });
-    }
-    const actual = crypto.createHash('sha256').update(buffer).digest('hex');
-    if (digest[1].toLowerCase() !== actual) {
-      return res.status(400).json({ success: false, error: 'The downloaded update failed its SHA-256 verification.' });
-    }
-    const checksumVerified = true;
-
-    fs.writeFileSync(destination, buffer);
+        const downloaded = await downloadVerifiedInstaller(release);
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
       action: 'DOWNLOAD_APP_UPDATE',
       entityType: 'system',
       entityId: null,
-      details: { version: latest, asset: filename, bytes: buffer.length, checksum_verified: checksumVerified },
+      details: {
+        version: latest,
+        asset: downloaded.filename,
+        bytes: downloaded.bytes,
+        checksum_verified: downloaded.checksumVerified
+      },
       req
     });
 
     return res.json({
       success: true,
-      message: checksumVerified
-        ? 'Update downloaded and verified.'
-        : 'Update downloaded. No published checksum was available.',
+      message: 'Update downloaded and verified.',
       version: latest,
-      asset_name: filename,
-      bytes: buffer.length,
-      checksum_verified: checksumVerified,
+      asset_name: downloaded.filename,
+      bytes: downloaded.bytes,
+      checksum_verified: downloaded.checksumVerified,
       release_url: release.html_url
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: `Could not download the update: ${err.message}` });
+    return res.status(err.status || 500).json({ success: false, error: `Could not download the update: ${err.message}` });
   }
 });
 
@@ -598,25 +877,7 @@ router.post('/update/install', authenticateToken, requireRoles('admin'), async (
         : 'The update installer is starting. Nexuzy PMS will close while files are replaced.'
     });
 
-    setTimeout(() => {
-      try {
-        if (process.platform === 'win32') {
-          const child = spawn(destination, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], {
-            detached: true,
-            stdio: 'ignore'
-          });
-          child.unref();
-        } else {
-          // Linux installs without auto-launch so the old server has time to exit
-          // before the new copy claims the port.
-          const child = spawn('sh', [destination, '--no-launch'], { detached: true, stdio: 'ignore' });
-          child.unref();
-        }
-      } catch (err) {
-        console.error('Update installer could not start:', err.message);
-      }
-      setTimeout(() => process.exit(0), 1500);
-    }, 700);
+    launchUpdateInstaller(destination);
   } catch (err) {
     return res.status(500).json({ success: false, error: `Could not start the update: ${err.message}` });
   }
@@ -676,5 +937,8 @@ router.post('/uninstall', authenticateToken, requireRoles('admin'), async (req, 
     return res.status(500).json({ success: false, error: `Uninstall could not start: ${err.message}` });
   }
 });
+
+router.startAutoUpdater = startAutoUpdater;
+router.runAutoUpdate = runAutoUpdate;
 
 module.exports = router;

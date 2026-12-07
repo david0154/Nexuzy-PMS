@@ -213,6 +213,16 @@ router.post('/restore-nxp', authenticateToken, requireRoles('admin'), async (req
       await db.run('PRAGMA foreign_keys = ON;');
     }
 
+    // A package restores the database only. The key that decrypts the stored
+    // website credentials stays on the computer that made the backup, so a
+    // restore elsewhere must ask for a reconnect instead of failing silently.
+    let websiteReconnect = [];
+    try {
+      websiteReconnect = await require('../../services/website-sync').credentialsUnreadableProperties();
+    } catch (err) {
+      console.warn('Restored website credentials could not be checked:', err.message);
+    }
+
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
@@ -223,12 +233,17 @@ router.post('/restore-nxp', authenticateToken, requireRoles('admin'), async (req
       req
     });
 
+    const reconnectNote = websiteReconnect.length
+      ? ' The Nexuzy Booking link has to be reconnected on this computer: its credentials were saved on another PC and cannot be decrypted here. Open Settings > Integrations, generate new credentials and paste them into Nexuzy Booking.'
+      : '';
+
     res.json({
       success: true,
-      message: `Database restored from the .nxp package: ${restoredRows} rows across ${packageTables.length} tables.`,
+      message: `Database restored from the .nxp package: ${restoredRows} rows across ${packageTables.length} tables.${reconnectNote}`,
       restored_rows: restoredRows,
       restored_tables: packageTables.length,
       ignored_tables: unknownTables,
+      website_reconnect_required: websiteReconnect.length,
       exported_at: nxpData.exported_at || null
     });
   } catch (err) {

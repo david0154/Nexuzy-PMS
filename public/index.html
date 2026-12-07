@@ -1365,6 +1365,7 @@
             <div class="p-4 bg-slate-800/50 border border-slate-700 rounded-xl space-y-3">
               <h4 class="text-xs font-bold text-white">Restore from .nxp File</h4>
               <p class="text-[11px] text-slate-400">Select an existing .nxp file to restore data from another computer.</p>
+              <p class="text-[11px] text-amber-300/80">A package carries the database only. The Nexuzy Booking connection is encrypted with a key that stays on the computer that made the backup, so after restoring on a different PC, reconnect the website under Settings › Integrations.</p>
               <input type="file" id="nxp-file-input" accept=".nxp,.json" class="block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-700 file:text-white hover:file:bg-slate-600">
               <button onclick="handleRestoreNxpFile()" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition">
                 📥 Upload & Restore Database
@@ -1921,12 +1922,19 @@
               <div class="text-slate-500 text-xs">Loading health status...</div>
             </div>
 
-            <div class="p-4 bg-slate-800/50 border border-slate-700 rounded-xl flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div class="text-xs font-bold text-white">Release updates</div>
-                <div class="text-[11px] text-slate-400">Checks GitHub automatically once a day in installed builds; you can also check now. Hotel operations never need internet.</div>
+            <div class="p-4 bg-slate-800/50 border border-slate-700 rounded-xl space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-bold text-white">Release updates</div>
+                  <div class="text-[11px] text-slate-400">GitHub is checked every 6 hours, and an update that stays uninstalled for 14 days is installed automatically when the internet is available. Hotel operations never need internet.</div>
+                </div>
+                <button type="button" onclick="checkForUpdates()" class="btn-secondary text-xs">Check for Updates</button>
               </div>
-              <button type="button" onclick="checkForUpdates()" class="btn-secondary text-xs">Check for Updates</button>
+              <label class="flex items-start gap-2 text-[11px] text-slate-300">
+                <input id="auto-update-toggle" type="checkbox" class="mt-0.5 accent-indigo-500" onchange="toggleAutoUpdate(this.checked)">
+                <span>Install updates automatically 14 days after one is available</span>
+              </label>
+              <div id="auto-update-status" class="text-[11px] text-slate-500"></div>
             </div>
             <div id="update-check-result" class="text-xs text-slate-400"></div>
           </div>
@@ -3032,7 +3040,7 @@
   <script src="app.js?v=1.2.7.1"></script>
   <script src="notifications.js?v=1.2.6"></script>
   <script src="connection-monitor.js?v=1.2.3"></script>
-  <script src="p0-ui.js?v=1.2.7"></script>
+  <script src="p0-ui.js?v=1.2.7.1"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">

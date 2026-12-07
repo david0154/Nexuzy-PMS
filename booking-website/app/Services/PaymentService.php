@@ -315,6 +315,28 @@ final class PaymentService
     }
 
     /**
+     * Maps a Nexuzy PMS payment method onto this site's own list. The PMS uses
+     * cash/card/upi/bank_transfer/netbanking; the website stores card_terminal.
+     * An unknown or missing method falls back to cash, which is what a hotel
+     * collects at the desk when no method was reported.
+     */
+    public static function methodFromPms(?string $method): string
+    {
+        $map = [
+            'cash' => 'cash',
+            'upi' => 'upi',
+            'bank_transfer' => 'bank_transfer',
+            'netbanking' => 'bank_transfer',
+            'card' => 'card_terminal',
+            'card_terminal' => 'card_terminal',
+            'cheque' => 'cheque',
+            'razorpay' => 'upi',
+            'other' => 'other',
+        ];
+        return $map[strtolower(trim((string) $method))] ?? 'cash';
+    }
+
+    /**
      * Applies a payment recorded inside the PMS (the hotel's system of record).
      */
     public static function recordPmsPayment(int $bookingId, array $payload): void
@@ -339,7 +361,7 @@ final class PaymentService
             'booking_id' => $bookingId,
             'receipt_number' => self::receiptNumber(),
             'gateway' => 'manual',
-            'method' => (string) ($payload['method'] ?? 'cash'),
+            'method' => self::methodFromPms($payload['method'] ?? null),
             'amount' => $amount,
             'currency' => $booking['currency'],
             'status' => 'paid',

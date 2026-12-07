@@ -66,6 +66,37 @@ must match `package.json`.
   answer that arrives first can no longer reveal the wizard underneath the terms
   window. The form appears only after “I agree”.
 
+### Added — updates that arrive on their own
+
+- **A newer release is announced, then installed after 14 days.** GitHub is
+  checked every 6 hours. An update that is still uninstalled 14 days after it
+  first became available is downloaded (SHA-256 digest verified against the
+  published asset), installed silently and the app restarts itself — only when
+  GitHub can be reached at that moment. The countdown is shown on the update
+  notice and in Settings › Release updates, where automatic installation can be
+  switched off. Source checkouts are only ever notified, never replaced.
+- **The terms now describe automatic updates** and ask for agreement once more.
+
+### Fixed — an advance keeps the method it was paid with
+
+- **A website booking confirmed in the PMS no longer records its advance as
+  cash.** When the website learned that the PMS had received a deposit, it wrote
+  the missing payment with a hard-coded `cash` method, so a UPI or card advance
+  appeared in the guest's booking as cash. The PMS now sends the method and
+  reference of the deposit it recorded, and the website maps it onto its own
+  methods (UPI, card terminal, bank transfer, cheque) with cash only as the
+  fallback when no method is reported.
+
+### Fixed — a restored backup explains the website link
+
+- **Restoring on another computer says the Nexuzy Booking link must be
+  reconnected.** A `.nxp` package carries the database only; the key that
+  decrypts the stored website credentials stays on the computer that made the
+  backup, so it cannot be read elsewhere. The restore result now says so, the
+  Integrations panel shows “Reconnect required” with the step to take, the
+  restore screen explains it beforehand, and the sync stops retrying with an
+  unexplained failure until new credentials are generated.
+
 ### Security — setup and session hardening
 
 - **Each installation signs sessions with its own random secret.** The server
