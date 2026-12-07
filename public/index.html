@@ -3029,7 +3029,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.2.7"></script>
+  <script src="app.js?v=1.2.7.1"></script>
   <script src="notifications.js?v=1.2.6"></script>
   <script src="connection-monitor.js?v=1.2.3"></script>
   <script src="p0-ui.js?v=1.2.7"></script>
@@ -3179,6 +3179,7 @@
   <script>
   (function () {
     var termsCache = null;
+    var termsReady = null;
     function esc(value) {
       return String(value == null ? '' : value).replace(/[&<>]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]; });
     }
@@ -3188,6 +3189,27 @@
         return res.json();
       });
     }
+
+    // Started as soon as this script is parsed, not on DOMContentLoaded: the
+    // setup-status request fires at almost the same moment and usually answers
+    // first. With only the window's visibility to go on, the wizard was shown
+    // before the terms window appeared, and the terms window then sat on top of
+    // it and swallowed every click — the "frozen" first-run form.
+    function beginTermsCheck() {
+      if (!termsReady) {
+        termsReady = loadTerms().then(function (data) {
+          termsCache = data;
+          return data;
+        }).catch(function (err) {
+          // A failed terms request must never trap the user on a blank screen.
+          console.error('Terms check:', err);
+          return { accepted: true, unavailable: true };
+        });
+        window.pmsTermsReady = termsReady;
+      }
+      return termsReady;
+    }
+    window.pmsTermsReady = beginTermsCheck();
     window.openTermsModal = function (readOnly) {
       (termsCache ? Promise.resolve(termsCache) : loadTerms()).then(function (data) {
         termsCache = data;
@@ -3210,8 +3232,9 @@
           if (!res.ok) throw new Error('Could not record the acceptance');
           document.getElementById('modal-terms').classList.add('hidden');
           termsCache = null;
-          // The setup wizard waits for this before it is shown, so the terms
-          // window never sits invisibly on top of a seemingly frozen form.
+          // The setup wizard waits on this promise, so record the acceptance
+          // before telling it to continue.
+          window.pmsTermsReady = Promise.resolve({ accepted: true });
           document.dispatchEvent(new CustomEvent('nexuzy:terms-accepted'));
         });
       }).catch(function (err) { alert(err.message); });
@@ -3221,10 +3244,9 @@
       document.getElementById('terms-close').addEventListener('click', function () {
         document.getElementById('modal-terms').classList.add('hidden');
       });
-      loadTerms().then(function (data) {
-        termsCache = data;
-        if (!data.accepted) window.openTermsModal(false);
-      }).catch(function (err) { console.error('Terms check:', err); });
+      beginTermsCheck().then(function (data) {
+        if (data && data.accepted === false) window.openTermsModal(false);
+      });
     });
   })();
   </script>

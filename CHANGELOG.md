@@ -52,13 +52,19 @@ must match `package.json`.
   “Setting up... please wait”, a slow save times out after 45 seconds with a
   clear message, and the dashboard opens before any shortcut prompt. Kitchen and
   notification polling start after setup, so a reload is no longer needed.
+- **A saved setup whose reply is lost opens the login screen.** If the server
+  stored the setup but the answer never reached the browser, the retry was
+  refused as “System is already initialized” and the user stayed on the wizard
+  with no way forward. The wizard now closes and the login screen opens with a
+  message to sign in with the administrator account just created.
 - **A double submit no longer shows a raw SQL error.** The “already initialized”
   check now runs inside the setup transaction, so the second save returns
   “System is already initialized. Please log in.” and the logo it uploaded is
   removed instead of being left behind.
-- **The terms window no longer looks like a frozen form.** The setup wizard waits
-  for “I agree” before it appears, and shows a one-line note while the terms are
-  still open.
+- **The terms window no longer looks like a frozen form.** The terms check now
+  starts as the page loads and the wizard waits for its answer, so a setup-status
+  answer that arrives first can no longer reveal the wizard underneath the terms
+  window. The form appears only after “I agree”.
 
 ### Security — setup and session hardening
 
@@ -72,6 +78,13 @@ must match `package.json`.
 - **First-time setup only works on the PMS computer.** Until setup is finished,
   `/api/v1/setup/initialize` now returns 403 for other devices on the network,
   so a guest on the Wi-Fi can no longer create the administrator account.
+- **Website credentials are encrypted with the installation's own key.** The
+  integration key fell back to a string published in the source whenever
+  `JWT_SECRET` was unset, which is the normal installer setup, so a copy of the
+  database or a backup was enough to decrypt every stored website secret. The key
+  is now derived from the generated installation secret; stored credentials are
+  re-encrypted on startup, and the old key is kept only to read values written
+  before this change.
 - **Install scripts reject old Node.js.** `install.sh` and `install.bat` stop with
   a clear message when Node.js is older than 18, which the apt package on older
   Ubuntu releases is.

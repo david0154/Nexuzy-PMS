@@ -131,20 +131,48 @@ function showServerNotReady(message) {
   }, 3000);
 }
 
-function showSetupWizard() {
-  const terms = document.getElementById('modal-terms');
-  // The terms window sits above the wizard and swallows its clicks, which looks
-  // like a frozen form. Wait for "I agree" before showing the wizard at all.
-  const termsOpen = terms && !terms.classList.contains('hidden');
-  const note = document.getElementById('setup-terms-note');
-  if (note) note.classList.toggle('hidden', !termsOpen);
-  if (termsOpen) {
-    document.getElementById('login-modal')?.classList.add('hidden');
-    document.addEventListener('nexuzy:terms-accepted', showSetupWizard, { once: true });
-    return;
-  }
+function revealSetupWizard() {
   document.getElementById('modal-setup-wizard').classList.remove('hidden');
   document.getElementById('login-modal').classList.add('hidden');
+  document.getElementById('setup-terms-note')?.classList.add('hidden');
+}
+
+function showSetupWizard() {
+  const terms = document.getElementById('modal-terms');
+  const note = document.getElementById('setup-terms-note');
+  document.getElementById('login-modal')?.classList.add('hidden');
+
+  // Already visible: the user is reading it, so just wait for "I agree".
+  if (terms && !terms.classList.contains('hidden')) {
+    if (note) note.classList.remove('hidden');
+    document.addEventListener('nexuzy:terms-accepted', revealSetupWizard, { once: true });
+    return;
+  }
+
+  // The status request that calls this normally answers before the terms check
+  // does, so the window is still hidden at this point. Wait for the check
+  // itself instead of trusting that hidden state — otherwise the terms window
+  // opens on top of the wizard and swallows its clicks.
+  const pending = typeof window.pmsTermsReady === 'function'
+    ? window.pmsTermsReady()
+    : window.pmsTermsReady;
+  if (!pending || typeof pending.then !== 'function') {
+    revealSetupWizard();
+    return;
+  }
+
+  Promise.resolve(pending).then((data) => {
+    if (!data || data.accepted !== false) {
+      revealSetupWizard();
+      return;
+    }
+    // Terms were not accepted: keep the wizard hidden and show the terms
+    // window, then reveal the wizard once they agree.
+    if (note) note.classList.remove('hidden');
+    document.getElementById('login-modal')?.classList.add('hidden');
+    if (terms && terms.classList.contains('hidden')) window.openTermsModal(false);
+    document.addEventListener('nexuzy:terms-accepted', revealSetupWizard, { once: true });
+  }).catch(() => revealSetupWizard());
 }
 
 function hideSetupWizard() {
@@ -292,6 +320,16 @@ async function handleFirstTimeSetup(e) {
     currentUser = res.user;
     currentProperty = res.property;
   } catch (err) {
+    // The setup may have been saved while its answer never reached this browser
+    // (timeout, dropped connection, closed tab). Retrying is refused as a
+    // duplicate, which left the user stuck on the wizard with no way to the
+    // login screen even though the account exists.
+    if (err && /already initialized/i.test(err.message || '')) {
+      hideSetupWizard();
+      showLoginModal();
+      alert('Setup was already saved. Please log in with the administrator account you just created.');
+      return;
+    }
     errorEl.textContent = err && err.name === 'AbortError'
       ? 'The server did not answer within 45 seconds. Close any other Nexuzy PMS window and try again.'
       : err.message;

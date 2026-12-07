@@ -43,9 +43,53 @@ const ACTIVE_RESERVATION_STATUSES = (allocation && allocation.ACTIVE_RESERVATION
 // Credential storage
 // --------------------------------------------------------------------------
 
-function encryptionKey() {
-  const base = process.env.NXB_INTEGRATION_KEY || process.env.JWT_SECRET || 'nexuzy-pms-secret-key-2026';
+// The key used to ship as a fallback string that is published in this source
+// file, so on a normal installer setup (no JWT_SECRET in .env) anyone holding a
+// copy of the database or a backup could decrypt every stored website secret.
+// The key is now derived from the per-installation secret that auth.js generates
+// and keeps in data/jwt-secret.key. The old value is only a decryption fallback
+// for rows written before this change; migrateStoredSecrets() re-encrypts them.
+const LEGACY_PUBLIC_KEY = 'nexuzy-pms-secret-key-2026';
+
+function installationSecret() {
+  // Required lazily: auth.js owns the generated secret file and is already
+  // loaded by the time any credential is read or written.
+  try {
+    const auth = require('../middleware/auth');
+    if (auth && typeof auth.installationSecret === 'function') {
+      const secret = auth.installationSecret();
+      if (secret) return String(secret);
+    }
+  } catch (err) {
+    console.warn('Installation secret unavailable, using the configured JWT_SECRET:', err.message);
+  }
+  return String(process.env.JWT_SECRET || '').trim() || LEGACY_PUBLIC_KEY;
+}
+
+function deriveKey(base) {
   return crypto.createHash('sha256').update('nexuzy-booking-integration:' + base).digest();
+}
+
+// Primary key first; the rest only decrypt values written by an older build.
+function encryptionKeys() {
+  const bases = [
+    process.env.NXB_INTEGRATION_KEY || installationSecret(),
+    process.env.NXB_INTEGRATION_KEY,
+    process.env.JWT_SECRET,
+    LEGACY_PUBLIC_KEY
+  ];
+  const keys = [];
+  for (const candidate of bases) {
+    const base = String(candidate || '').trim();
+    if (!base) continue;
+    const key = deriveKey(base);
+    if (!keys.some(existing => existing.equals(key))) keys.push(key);
+  }
+  return keys;
+}
+
+function encryptionKey() {
+  return encryptionKeys()[0];
 }
 
 function encryptSecret(plain) {
@@ -56,18 +100,52 @@ function encryptSecret(plain) {
   return ['v1', iv.toString('base64'), tag.toString('base64'), encrypted.toString('base64')].join(':');
 }
 
-function decryptSecret(stored) {
-  if (!stored) return null;
+function decryptSecretWithKey(stored, key) {
   const parts = String(stored).split(':');
   if (parts.length !== 4 || parts[0] !== 'v1') return null;
   try {
-    const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(parts[1], 'base64'));
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parts[1], 'base64'));
     decipher.setAuthTag(Buffer.from(parts[2], 'base64'));
     return Buffer.concat([decipher.update(Buffer.from(parts[3], 'base64')), decipher.final()]).toString('utf8');
   } catch (err) {
-    console.error('Website secret could not be decrypted:', err.message);
     return null;
   }
+}
+
+function decryptSecret(stored) {
+  if (!stored) return null;
+  for (const key of encryptionKeys()) {
+    const plain = decryptSecretWithKey(stored, key);
+    if (plain !== null) return plain;
+  }
+  console.error('Website secret could not be decrypted with any known key.');
+  return null;
+}
+
+// Rewrite credentials saved with an older key so only the installation key is
+// needed from now on. Failure here must not break the integration: the legacy
+// fallback in decryptSecret() still reads those rows.
+async function migrateStoredSecrets() {
+  const primary = encryptionKey();
+  const rows = await db.all(
+    "SELECT property_id, secret_enc FROM website_integration WHERE secret_enc IS NOT NULL AND secret_enc <> ''"
+  );
+  let moved = 0;
+  for (const row of rows) {
+    if (decryptSecretWithKey(row.secret_enc, primary) !== null) continue;
+    const plain = decryptSecret(row.secret_enc);
+    if (plain === null) {
+      console.warn(`Website credential for property ${row.property_id} could not be decrypted with any known key.`);
+      continue;
+    }
+    await db.run(
+      'UPDATE website_integration SET secret_enc = ?, updated_at = CURRENT_TIMESTAMP WHERE property_id = ?',
+      [encryptSecret(plain), row.property_id]
+    );
+    moved += 1;
+  }
+  if (moved) console.log(`Re-encrypted ${moved} website credential(s) with this installation's key.`);
+  return moved;
 }
 
 function hashSecret(secret) {
@@ -149,6 +227,14 @@ function ensureSchema() {
         }
       } catch (err) {
         console.warn('reservations.room_count could not be ensured:', err.message);
+      }
+
+      // Credentials written before the key was derived from this installation's
+      // secret still use the old published key; move them over now.
+      try {
+        await migrateStoredSecrets();
+      } catch (err) {
+        console.warn('Stored website credentials could not be re-encrypted:', err.message);
       }
     })().catch((err) => {
       schemaReady = null;
@@ -1401,6 +1487,7 @@ module.exports = {
   PERMISSIONS,
   databasePath,
   ensureSchema,
+  migrateStoredSecrets,
   getConfig,
   ensureConfig,
   saveConfig,

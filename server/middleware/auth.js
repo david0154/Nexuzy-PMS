@@ -114,5 +114,10 @@ function requireRoles(...roles) {
 module.exports = {
   authenticateToken,
   requireRoles,
-  JWT_SECRET
+  JWT_SECRET,
+  // The resolved per-installation secret (env var, or the generated file). Used
+  // by the website integration to derive its credential-encryption key, so a
+  // copied database alone is not enough to read the stored website secrets.
+  installationSecret: () => JWT_SECRET,
+  secretFilePath
 };
