@@ -22,7 +22,7 @@ function windowsDesktop() {
     const resolved = execFileSync(
       'powershell.exe',
       ['-NoProfile', '-Command', "[Environment]::GetFolderPath('Desktop')"],
-      { encoding: 'utf8' }
+      { encoding: 'utf8', timeout: 15000, windowsHide: true }
     ).trim();
     if (resolved) return resolved;
   } catch (err) {
@@ -61,7 +61,11 @@ function createWindowsShortcut() {
     '$s.Save()'
   ].join('\n');
 
-  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], { stdio: 'ignore' });
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+    stdio: 'ignore',
+    timeout: 15000,
+    windowsHide: true
+  });
   return target;
 }
 

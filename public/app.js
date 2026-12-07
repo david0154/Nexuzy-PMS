@@ -56,9 +56,19 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 async function initApp() {
+  // A failed status check must never look like "please log in": on a new
+  // installation there is no account yet, so a login form is a dead end.
+  let statusRes;
+  try {
+    statusRes = await api('/setup/status');
+  } catch (err) {
+    showServerNotReady(err.message);
+    return;
+  }
+  window.pmsSetupStatus = statusRes;
+
   try {
     // 1. Check if property is initialized
-    const statusRes = await api('/setup/status');
     if (!statusRes.initialized) {
       // Show First-Time Setup Wizard!
       showSetupWizard();
@@ -92,7 +102,47 @@ async function initApp() {
   }
 }
 
+let serverNotReadyTimer = null;
+
+// Shown while the server or its database cannot answer, and retried until it
+// can. Replaced the login form that used to appear on a brand-new install.
+function showServerNotReady(message) {
+  let box = document.getElementById('server-not-ready');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'server-not-ready';
+    box.className = 'fixed inset-0 z-[70] flex items-center justify-center bg-slate-950 text-center p-6';
+    box.innerHTML = '<div class="max-w-md text-slate-200">' +
+      '<h2 class="text-lg font-bold mb-2">Nexuzy PMS is not ready</h2>' +
+      '<p id="server-not-ready-message" class="text-sm text-slate-400 mb-4"></p>' +
+      '<p class="text-xs text-slate-500">Retrying automatically...</p></div>';
+    document.body.appendChild(box);
+  }
+  const messageEl = box.querySelector('#server-not-ready-message');
+  if (messageEl) messageEl.textContent = message || 'The server did not answer.';
+  document.getElementById('login-modal')?.classList.add('hidden');
+  document.getElementById('modal-setup-wizard')?.classList.add('hidden');
+
+  clearTimeout(serverNotReadyTimer);
+  serverNotReadyTimer = setTimeout(() => {
+    const current = document.getElementById('server-not-ready');
+    if (current) current.remove();
+    initApp();
+  }, 3000);
+}
+
 function showSetupWizard() {
+  const terms = document.getElementById('modal-terms');
+  // The terms window sits above the wizard and swallows its clicks, which looks
+  // like a frozen form. Wait for "I agree" before showing the wizard at all.
+  const termsOpen = terms && !terms.classList.contains('hidden');
+  const note = document.getElementById('setup-terms-note');
+  if (note) note.classList.toggle('hidden', !termsOpen);
+  if (termsOpen) {
+    document.getElementById('login-modal')?.classList.add('hidden');
+    document.addEventListener('nexuzy:terms-accepted', showSetupWizard, { once: true });
+    return;
+  }
   document.getElementById('modal-setup-wizard').classList.remove('hidden');
   document.getElementById('login-modal').classList.add('hidden');
 }
@@ -221,36 +271,68 @@ async function handleFirstTimeSetup(e) {
     }
   }
 
+  const submitBtn = e.submitter || document.querySelector('#form-setup-wizard button[type="submit"]');
+  const originalLabel = submitBtn ? submitBtn.textContent : '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Setting up... please wait';
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+
   try {
     const res = await api('/setup/initialize', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal: controller.signal
     });
 
     localStorage.setItem('nexuzy_token', res.token);
     currentUser = res.user;
     currentProperty = res.property;
+  } catch (err) {
+    errorEl.textContent = err && err.name === 'AbortError'
+      ? 'The server did not answer within 45 seconds. Close any other Nexuzy PMS window and try again.'
+      : err.message;
+    errorEl.classList.remove('hidden');
+    return;
+  } finally {
+    clearTimeout(timer);
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = originalLabel;
+    }
+  }
+
+  // Setup is saved. Open the app before anything else, and never let a later
+  // error hide this success behind the wizard.
+  try {
     updateUserUI();
     updatePropertyUI();
-
     hideSetupWizard();
-    alert('Hotel setup complete! Welcome to Nexuzy PMS.');
-
-    if (confirm('Create a desktop shortcut for Nexuzy PMS on this computer?')) {
-      try {
-        const shortcut = await api('/setup/shortcut', { method: 'POST', body: '{}' });
-        alert(`Desktop shortcut created:\n${shortcut.path}`);
-      } catch (shortcutErr) {
-        alert(`${shortcutErr.message}\nYou can create it later from Settings.`);
-      }
-    }
-
     switchTab(defaultTabForCurrentUser());
     applyDeepLink();
+    startKitchenOrderPolling();
+    if (typeof startNotificationPolling === 'function') startNotificationPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
-  } catch (err) {
-    errorEl.textContent = err.message;
-    errorEl.classList.remove('hidden');
+  } catch (uiErr) {
+    console.error('Post-setup UI error:', uiErr);
+    // The account exists, so a reload shows the login screen instead of a blank
+    // page.
+    location.reload();
+    return;
+  }
+
+  alert('Hotel setup complete! Welcome to Nexuzy PMS.');
+
+  // Not awaited: a slow PowerShell must not hold up the screen. The Windows
+  // installer already ships a desktop icon, so it is not offered there.
+  const status = window.pmsSetupStatus || {};
+  if (status.shortcut_supported && confirm('Create a desktop shortcut for Nexuzy PMS on this computer?')) {
+    api('/setup/shortcut', { method: 'POST', body: '{}' })
+      .then(() => alert('Desktop shortcut created.'))
+      .catch(shortcutErr => alert(`${shortcutErr.message} You can create it later from Settings.`));
   }
 }
 

@@ -36,6 +36,46 @@ must match `package.json`.
   used with STARTTLS when the encryption select said “STARTTLS”, which looks like
   a connection that never greets; the port now decides.
 
+### Fixed — first-time setup never freezes or looks dead
+
+- **Creating the desktop shortcut no longer freezes the app.** The shortcut
+  script ran inside the web request, so PowerShell blocked the API, the DNS
+  server and the guest portal until it finished, with no timeout and an empty
+  screen. It now runs in a separate process with a 20-second limit, and the
+  Windows installer build does not offer a second shortcut because it already
+  ships a desktop icon.
+- **A server or database error shows “Nexuzy PMS is not ready”.** The setup
+  check used to fall back to the login screen, which is a dead end on a brand-new
+  installation where no account exists. It now shows the reason and retries
+  every 3 seconds.
+- **Setup shows progress and reports failures.** The button is disabled with
+  “Setting up... please wait”, a slow save times out after 45 seconds with a
+  clear message, and the dashboard opens before any shortcut prompt. Kitchen and
+  notification polling start after setup, so a reload is no longer needed.
+- **A double submit no longer shows a raw SQL error.** The “already initialized”
+  check now runs inside the setup transaction, so the second save returns
+  “System is already initialized. Please log in.” and the logo it uploaded is
+  removed instead of being left behind.
+- **The terms window no longer looks like a frozen form.** The setup wizard waits
+  for “I agree” before it appears, and shows a one-line note while the terms are
+  still open.
+
+### Security — setup and session hardening
+
+- **Each installation signs sessions with its own random secret.** The server
+  used a secret published in the repository whenever `JWT_SECRET` was unset,
+  which the installer never set, so anyone on the LAN could sign an admin token.
+  A 96-character secret is now generated once and stored beside the database as
+  `jwt-secret.key` (mode 600), and `JWT_SECRET` is honoured only when it is at
+  least 32 characters and not one of the published placeholders. Everyone signs
+  in once after upgrading.
+- **First-time setup only works on the PMS computer.** Until setup is finished,
+  `/api/v1/setup/initialize` now returns 403 for other devices on the network,
+  so a guest on the Wi-Fi can no longer create the administrator account.
+- **Install scripts reject old Node.js.** `install.sh` and `install.bat` stop with
+  a clear message when Node.js is older than 18, which the apt package on older
+  Ubuntu releases is.
+
 ## [1.2.6] — 2026-12-04
 
 ### Fixed — matching a website booking to the PMS booking

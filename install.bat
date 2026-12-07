@@ -13,6 +13,16 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
+REM The package requires Node 18.17 or newer.
+node -e "process.exit(parseInt(process.versions.node, 10) < 18 ? 1 : 0)"
+if %errorlevel% neq 0 (
+    echo [ERROR] Node.js 18.17 or newer is required. Found:
+    node -v
+    echo Install Node.js 20 LTS from https://nodejs.org and run this script again.
+    pause
+    exit /b 1
+)
+
 echo [1/4] Node.js detected:
 node -v
 echo.

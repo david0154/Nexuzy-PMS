@@ -23,6 +23,7 @@
         <img src="/logo.png" alt="Nexuzy PMS" class="h-20 mx-auto mb-3 object-contain">
         <h1 class="text-2xl font-black text-white tracking-tight">Welcome to Nexuzy PMS</h1>
         <p class="text-slate-400 text-xs mt-1">First-time setup creates the local database, hotel profile, logo, admin login and GST settings</p>
+        <p id="setup-terms-note" class="hidden text-[11px] text-amber-300 mt-2">Please accept the terms window above to unlock this form.</p>
       </div>
 
       <form id="form-setup-wizard" onsubmit="handleFirstTimeSetup(event)" class="space-y-4">
@@ -3209,6 +3210,9 @@
           if (!res.ok) throw new Error('Could not record the acceptance');
           document.getElementById('modal-terms').classList.add('hidden');
           termsCache = null;
+          // The setup wizard waits for this before it is shown, so the terms
+          // window never sits invisibly on top of a seemingly frozen form.
+          document.dispatchEvent(new CustomEvent('nexuzy:terms-accepted'));
         });
       }).catch(function (err) { alert(err.message); });
     }

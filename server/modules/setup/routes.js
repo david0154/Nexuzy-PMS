@@ -2,11 +2,40 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile } = require('child_process');
 const { v4: uuidv4 } = require('uuid');
 const db = require('../../config/database');
 const { JWT_SECRET, authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
-const { saveHotelLogoDataUrl } = require('../../services/branding');
+const { saveHotelLogoDataUrl, removeUploadedLogo } = require('../../services/branding');
+
+function isThisComputer(req) {
+  // Inside a container every request arrives from the Docker bridge gateway, so
+  // the address cannot identify the computer. The container itself is the
+  // boundary there, and blocking it would break the documented Docker install.
+  if (fs.existsSync('/.dockerenv')) return true;
+
+  const ip = String(req.socket.remoteAddress || '').replace('::ffff:', '');
+  if (ip === '127.0.0.1' || ip === '::1') return true;
+  // The staff host name can resolve to this PC's own LAN address, so allow the
+  // computer's own interfaces as well as loopback.
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .some(iface => iface && iface.address === ip);
+}
+
+// Before setup runs there is no account and no session, so the only thing
+// standing between the LAN and an admin login is this guard.
+function setupFromThisComputerOnly(req, res, next) {
+  if (isThisComputer(req)) return next();
+  return res.status(403).json({
+    success: false,
+    error: 'First-time setup must be done on the computer where Nexuzy PMS is installed.'
+  });
+}
 
 // GET /api/v1/setup/status
 // Checks if the PMS is initialized or needs first-time setup
@@ -20,11 +49,15 @@ router.get('/status', async (req, res) => {
       property = await db.get('SELECT id, name, code, gstin, address, phone, email, currency, currency_symbol, business_date, logo_url, bank_name, upi_id FROM properties LIMIT 1');
     }
 
+    // The Windows installer already creates a desktop icon and ships its own
+    // Node runtime, so the wizard must not offer to create another one there.
+    const bundledRuntime = fs.existsSync(path.join(__dirname, '..', '..', '..', 'node', 'node.exe'));
+
     res.json({
       success: true,
       initialized,
       property,
-      shortcut_supported: ['win32', 'linux', 'darwin'].includes(process.platform),
+      shortcut_supported: ['win32', 'linux', 'darwin'].includes(process.platform) && !bundledRuntime,
       platform: process.platform
     });
   } catch (err) {
@@ -34,7 +67,9 @@ router.get('/status', async (req, res) => {
 
 // POST /api/v1/setup/initialize
 // First-time production setup (No demo data)
-router.post('/initialize', async (req, res) => {
+router.post('/initialize', setupFromThisComputerOnly, async (req, res) => {
+  let savedLogoUrl = null;
+  let committed = false;
   try {
     const existing = await db.get('SELECT COUNT(*) as count FROM properties');
     if (existing && existing.count > 0) {
@@ -89,13 +124,26 @@ router.post('/initialize', async (req, res) => {
     let logoUrl = '/logo.png';
     if (logo_data_url) {
       try {
-        logoUrl = saveHotelLogoDataUrl(logo_data_url).logoUrl;
+        const savedLogo = saveHotelLogoDataUrl(logo_data_url);
+        logoUrl = savedLogo.logoUrl;
+        savedLogoUrl = savedLogo.logoUrl;
       } catch (logoErr) {
         return res.status(logoErr.status || 400).json({ success: false, error: logoErr.message });
       }
     }
 
     await db.transaction(async () => {
+      // Checked again inside the transaction. Two fast submits both passed the
+      // check at the top, and the loser used to receive a raw
+      // "UNIQUE constraint failed: properties.code" error instead of a
+      // readable message.
+      const again = await db.get('SELECT COUNT(*) AS count FROM properties');
+      if (again && Number(again.count) > 0) {
+        const conflict = new Error('System is already initialized. Please log in.');
+        conflict.status = 400;
+        throw conflict;
+      }
+
       // 1. Insert Property
       await db.run(
         `INSERT INTO properties 
@@ -165,6 +213,7 @@ router.post('/initialize', async (req, res) => {
         [uuidv4(), propId, uuidv4(), propId, uuidv4(), propId]
       );
     });
+    committed = true;
 
     const token = jwt.sign(
       { id: adminId, username: admin_username, full_name: admin_full_name, role: 'admin', property_id: propId },
@@ -203,30 +252,41 @@ router.post('/initialize', async (req, res) => {
       }
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    // Setup did not complete: drop the logo this request saved so a retry does
+    // not leave orphaned files in data/uploads.
+    if (savedLogoUrl && !committed) removeUploadedLogo(savedLogoUrl);
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
 // POST /api/v1/setup/shortcut
 // Creates a desktop launcher for the computer running the PMS. Administrators
 // can (re)create it during first setup or later from Settings.
-router.post('/shortcut', authenticateToken, requireRoles('admin'), async (req, res) => {
-  try {
-    const { createShortcut } = require('../../../scripts/create-shortcut');
-    const shortcutPath = createShortcut();
-    await logAudit({
-      propertyId: req.user.property_id,
-      userId: req.user.id,
-      action: 'CREATE_DESKTOP_SHORTCUT',
-      entityType: 'system',
-      entityId: null,
-      details: { path: shortcutPath, platform: process.platform },
-      req
-    });
-    res.json({ success: true, message: 'Desktop shortcut created', path: shortcutPath });
-  } catch (err) {
-    res.status(500).json({ success: false, error: `Shortcut could not be created: ${err.message}` });
-  }
+router.post('/shortcut', authenticateToken, requireRoles('admin'), (req, res) => {
+  const script = path.join(__dirname, '..', '..', '..', 'scripts', 'create-shortcut.js');
+  // Run the launcher script in a child process with a timeout. Running it in
+  // this process used to block Node's event loop, freezing the API, the DNS
+  // server and the guest portal until PowerShell finished.
+  execFile(process.execPath, [script], { timeout: 20000, windowsHide: true }, async (err) => {
+    if (err) {
+      const reason = err.killed ? 'it took longer than 20 seconds' : err.message;
+      return res.status(500).json({ success: false, error: `Shortcut could not be created: ${reason}` });
+    }
+    try {
+      await logAudit({
+        propertyId: req.user.property_id,
+        userId: req.user.id,
+        action: 'CREATE_DESKTOP_SHORTCUT',
+        entityType: 'system',
+        entityId: null,
+        details: { platform: process.platform },
+        req
+      });
+    } catch (auditErr) {
+      // The shortcut exists; never fail the response because of audit.
+    }
+    res.json({ success: true, message: 'Desktop shortcut created' });
+  });
 });
 
 module.exports = router;

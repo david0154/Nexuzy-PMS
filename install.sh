@@ -12,9 +12,18 @@ echo ""
 
 if ! command -v node >/dev/null 2>&1; then
     echo "[ERROR] Node.js is not installed."
-    echo "Please install Node.js (v18 or v20 LTS) using your package manager:"
-    echo "  Ubuntu/Debian: sudo apt update && sudo apt install -y nodejs npm"
+    echo "Please install Node.js 20 LTS (18.17 or newer is required):"
+    echo "  Ubuntu/Debian: curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt install -y nodejs"
     echo "  macOS (Homebrew): brew install node"
+    exit 1
+fi
+
+# The package requires Node 18.17+, and distribution packages (for example the
+# Ubuntu 22.04 apt build) ship an older version.
+NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+if [ "$NODE_MAJOR" -lt 18 ]; then
+    echo "[ERROR] Node.js 18.17 or newer is required. Found: $(node -v)"
+    echo "Install Node.js 20 LTS from https://nodejs.org or with NodeSource, then run this script again."
     exit 1
 fi
 

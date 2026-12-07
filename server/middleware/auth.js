@@ -1,7 +1,56 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const db = require('../config/database');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'nexuzy-pms-secret-key-2026';
+const MIN_SECRET_LENGTH = 32;
+// Values that ship in .env.example / docker-compose.yml are public. Treating
+// them as a real secret would let anyone who reads the repository sign tokens.
+const PLACEHOLDER_PATTERNS = [/change-this/i, /change-me/i, /super-secret/i, /^nexuzy-pms-secret-key/i];
+
+function looksLikePlaceholder(secret) {
+  return PLACEHOLDER_PATTERNS.some(pattern => pattern.test(secret));
+}
+
+function secretFilePath() {
+  const dir = process.env.DB_PATH
+    ? path.dirname(process.env.DB_PATH)
+    : path.join(__dirname, '..', '..', 'data');
+  return path.join(dir, 'jwt-secret.key');
+}
+
+// One random secret per installation, stored beside the database. Without this
+// every Nexuzy PMS on every LAN shared the same published signing key.
+function loadJwtSecret() {
+  const fromEnv = String(process.env.JWT_SECRET || '').trim();
+  if (fromEnv.length >= MIN_SECRET_LENGTH && !looksLikePlaceholder(fromEnv)) return fromEnv;
+
+  const file = secretFilePath();
+  try {
+    const saved = fs.readFileSync(file, 'utf8').trim();
+    if (saved.length >= MIN_SECRET_LENGTH) return saved;
+  } catch (err) {
+    // First run on this computer.
+  }
+
+  const generated = crypto.randomBytes(48).toString('hex');
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // 'wx' means another process cannot overwrite a secret that already exists.
+    fs.writeFileSync(file, generated, { mode: 0o600, flag: 'wx' });
+    return generated;
+  } catch (err) {
+    if (err.code === 'EEXIST') {
+      const existing = fs.readFileSync(file, 'utf8').trim();
+      if (existing.length >= MIN_SECRET_LENGTH) return existing;
+    }
+    console.warn(`Nexuzy PMS could not save its JWT secret (${err.message}); sessions will reset when the app restarts.`);
+    return generated;
+  }
+}
+
+const JWT_SECRET = loadJwtSecret();
 
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
