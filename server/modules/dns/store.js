@@ -11,7 +11,12 @@ const CONFIG_KEY = 'dns_config';
 const RECORD_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'PTR', 'SRV', 'SOA'];
 
 const DEFAULT_CONFIG = {
-  enabled: true,
+  // Off until an administrator switches the server on. Port 53 is privileged on
+  // Windows/macOS and is already held by systemd-resolved on most Ubuntu
+  // installs, so binding it unprompted at first start produced an admin
+  // requirement and a port conflict that no hotel had asked for. The panel's
+  // Start button enables it explicitly.
+  enabled: false,
   port: 53,
   // When port 53 is taken (a second PMS copy, ICS, a VPN or another DNS
   // service) the server moves to the next free port instead of refusing to

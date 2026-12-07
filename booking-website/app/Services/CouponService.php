@@ -48,11 +48,21 @@ final class CouponService
         return round(max(0, min($discount, $amount)), 2);
     }
 
-    public static function consume(?int $couponId): void
+    /**
+     * Claims one redemption. The check and the increment happen in a single
+     * conditional UPDATE, so two simultaneous bookings cannot both take the
+     * last redemption.
+     */
+    public static function consume(?int $couponId): bool
     {
         if (!$couponId) {
-            return;
+            return true;
         }
-        DB::run('UPDATE coupons SET used_count = used_count + 1 WHERE id = ?', [$couponId]);
+        $statement = DB::run(
+            'UPDATE coupons SET used_count = used_count + 1
+             WHERE id = ? AND is_active = 1 AND (usage_limit IS NULL OR used_count < usage_limit)',
+            [$couponId]
+        );
+        return $statement !== null && $statement->rowCount() === 1;
     }
 }

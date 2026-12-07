@@ -1175,16 +1175,26 @@ async function pushBookingEvent(propertyId, type, reservation, reason, assignedR
   }
   // The website must know how the advance was actually taken. It used to record
   // every PMS-reported advance as cash, so a UPI or card deposit showed up as
-  // cash in the guest's booking.
+  // cash in the guest's booking. Look for any advance-style payment first and
+  // fall back to the earliest posted payment on the reservation, so a booking
+  // created with an upfront deposit is still reported with its real method.
   let advancePayment = null;
   if (reservation && reservation.id) {
     advancePayment = await db.get(
       `SELECT payment_method, transaction_ref, receipt_number FROM payments
-       WHERE reservation_id = ? AND payment_type = 'advance_deposit'
+       WHERE reservation_id = ? AND payment_type IN ('advance_deposit', 'advance', 'deposit')
          AND COALESCE(status, 'posted') = 'posted'
        ORDER BY created_at DESC, id DESC LIMIT 1`,
       [reservation.id]
     );
+    if (!advancePayment) {
+      advancePayment = await db.get(
+        `SELECT payment_method, transaction_ref, receipt_number FROM payments
+         WHERE reservation_id = ? AND COALESCE(status, 'posted') = 'posted'
+         ORDER BY created_at ASC, id ASC LIMIT 1`,
+        [reservation.id]
+      );
+    }
   }
 
   const payload = {

@@ -11,7 +11,10 @@ const { createGuestApp } = require('./guest-app');
 const { autoConfigureGuestUrl } = require('./services/roomqr');
 const pkg = require('../package.json');
 
-const DEFAULT_PORT = Number(process.env.PORT) || 5000;
+// One default port everywhere (app, LAN settings, QR URLs, Docker, .env.example).
+// The LAN module stores 5056 as the staff port, so a fallback of 5000 here made
+// a fresh checkout listen somewhere the documentation never mentions.
+const DEFAULT_PORT = Number(process.env.PORT) || 5056;
 const RUNTIME_FILE = path.join(__dirname, '..', 'data', 'runtime.json');
 
 async function startWithPortFallback(app, requestedPort) {
@@ -89,6 +92,15 @@ async function bootstrap() {
       require('./services/website-sync').start();
     } catch (err) {
       console.warn(`Website synchronisation did not start: ${err.message}`);
+    }
+
+    // Background jobs: work that must survive a restart and be retried. Handlers
+    // are registered first so a job left pending by the previous run is runnable.
+    try {
+      require('./services/job-handlers');
+      require('./services/jobs').start();
+    } catch (err) {
+      console.warn(`Background jobs did not start: ${err.message}`);
     }
 
     // Keep the saved guest portal address in step with this computer's live

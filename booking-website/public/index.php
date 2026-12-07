@@ -80,10 +80,11 @@ if ($request->path() === '/api/health') {
     } catch (Throwable $e) {
         $healthy = false;
     }
+    // The exact version is intentionally not published here: it helps an
+    // attacker fingerprint known issues without a signed-in session.
     Response::json([
         'status' => $healthy ? 'ok' : 'degraded',
         'product' => 'Nexuzy Booking',
-        'version' => NXB_VERSION,
         'developer' => 'Nexuzy Lab',
         'time' => gmdate('c'),
     ], $healthy ? 200 : 503)->send();

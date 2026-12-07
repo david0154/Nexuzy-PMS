@@ -4,6 +4,65 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] — 2026-12-07
+
+### Fixed — the guest can always match a document to the hotel's record
+
+- **PDF vouchers and invoices now lead with the reference the PMS also uses.**
+  The website printed its own booking number (`NXB-2026-000020`) while the PMS
+  reservation showed the shared request reference (`NXB-REQ-…`), so a guest and
+  the hotel quoted different numbers — impossible to reconcile when two guests
+  share a name. Documents now print the request reference first and add
+  `Hotel booking no. …` on the same line only when the hotel number differs.
+
+### Fixed — the payment method the hotel took is the method the guest sees
+
+- **An unknown PMS method is no longer turned into cash.** `methodFromPms()` now
+  recognises GPay/PhonePe/Paytm/NEFT/IMPS/RTGS and card variants, and maps
+  anything unrecognised to `other` instead of inventing a cash payment.
+- **A placeholder payment row is repaired.** When a later sync carries the real
+  method for an existing PMS payment row, the row is corrected in place.
+
+### Fixed — security review items
+
+- **Staff and admin accounts cannot bypass two-factor sign-in.** The public
+  `/login` form (and Google sign-in) now refuses staff roles and sends them to
+  `/admin/login`; remember-me tokens are never issued for staff, and an existing
+  cookie for a staff account is deleted instead of restoring a session.
+- **Failed Razorpay webhooks are retried.** Only events with status `processed`
+  or `ignored` are duplicates; a `failed`/`received` event is reset and
+  reprocessed, so a paid booking no longer waits for the reconciliation job.
+- **Webhooks require a dedicated secret.** Verification no longer falls back to
+  the API key secret, which is not what Razorpay signs with.
+- **Coupon limits hold under concurrency.** Redemption is a single conditional
+  `UPDATE`; if it cannot claim the last use the booking is refused instead of
+  silently exceeding the limit.
+- **The last room cannot be booked twice.** The room category row is locked and
+  availability is re-checked inside the booking transaction.
+- **Update packages can be authenticated.** A detached Ed25519 signature
+  (`<package>.zip.sig`) is required when `app.update_public_key` is set; a
+  checksum alone proves integrity, not authorship.
+- **PHP execution in uploads is blocked on every SAPI.** A dedicated
+  `public/uploads/.htaccess` is written by the installer, plus `public/.htaccess`
+  hardening and documented nginx rules.
+- **Rate limiting is no longer spoofable or leaky.** The right-most
+  `X-Forwarded-For` entry is used, an unopenable limiter file fails closed, and
+  the scheduler removes expired limiter files and old PMS nonces.
+- **Backups no longer contain `config.php`.** The master key is not stored
+  beside the encrypted data; re-enter configuration when restoring elsewhere.
+- **Smaller hardening.** The exact version is gone from `/api/health`, the root
+  and public `.htaccess` block `docs/`, `tests/`, `tools/`, `routes/`,
+  `version.json`, `CHANGELOG.md` and `composer.json`, `Referrer-Policy` is
+  `no-referrer` for tokenised booking URLs, and the dead
+  `FAILED_REFUND_PLACEHOLDER` transition was removed.
+
+### Not changed
+
+- Money still uses PHP floats; moving to integer paise is a schema migration and
+  is not part of this release.
+- PHPMailer is still the vendored 6.x build (prebuilt `vendor/`); upgrading it
+  needs a Composer run on a machine with Composer.
+
 ## [1.1.9] — 2026-12-05
 
 ### Fixed — booking email was logged as Sent but never arrived

@@ -52,13 +52,19 @@ final class AuthController extends Controller
             return Response::redirect('/login' . ($next !== '' ? '?next=' . urlencode($next) : ''));
         }
 
+        // Staff and admin accounts must never sign in through the public guest
+        // form: the admin area enforces its own second factor. Sending them to
+        // /admin/login keeps the 2FA challenge in the only flow that has one.
+        if (in_array((string) ($user['role'] ?? 'customer'), ['admin', 'manager', 'staff'], true)) {
+            Logger::security('login_staff_public_form', $email, $request->ip(), $user['role']);
+            Session::flash('error', 'Staff accounts sign in from the hotel dashboard, where the second factor is required.');
+            return Response::redirect('/admin/login');
+        }
+
         Auth::login($user, $request->boolean('remember'));
         RateLimit::clear($key);
         Logger::security('login_success', $email, $request->ip(), $user['role']);
 
-        if (Auth::isStaff()) {
-            return Response::redirect('/admin');
-        }
         $target = $next !== '' && strpos($next, '/') === 0 && strpos($next, '//') !== 0 ? $next : '/my-bookings';
         return Response::redirect($target);
     }
@@ -275,12 +281,13 @@ final class AuthController extends Controller
         }
         $profile = $result['profile'];
         $user = Auth::findOrCreateOauthUser('google', (string) $profile['sub'], (string) $profile['email'], (string) $profile['name']);
-        if (($user['role'] ?? 'customer') !== 'customer') {
-            // A staff account can sign in here, but Google can never grant a
-            // staff role to a customer account.
-            Auth::login($user, false);
-            Session::flash('success', 'Signed in with Google.');
-            return Response::redirect('/admin');
+        if (in_array((string) ($user['role'] ?? 'customer'), ['admin', 'manager', 'staff'], true)) {
+            // Google can never grant a staff role to a customer account, and a
+            // staff account linked to Google must still use the admin login so
+            // the second factor is enforced.
+            Logger::security('google_login_staff_denied', (string) $profile['email'], $request->ip(), $user['role']);
+            Session::flash('error', 'Staff accounts sign in from the hotel dashboard, where the second factor is required.');
+            return Response::redirect('/admin/login');
         }
         Auth::login($user, false);
         Session::flash('success', 'Signed in with Google.');

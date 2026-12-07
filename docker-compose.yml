@@ -1,15 +1,24 @@
-version: '3.8'
-
 services:
   nexuzy-pms:
     build: .
     container_name: nexuzy-pms
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      # Staff application (LAN clients and the host browser).
+      - "5056:5056"
+      # Guest QR portal. Room QR codes and the guest menu are printed with this
+      # port, so it has to be published or the QR feature cannot work in Docker.
+      - "3030:3030"
+      # Built-in DNS is disabled until it is switched on in
+      # Settings -> Local Network. Port 53 is a privileged port and is often
+      # already held by the host resolver (systemd-resolved, dnsmasq); if
+      # starting the container fails on these two lines, remove them and point
+      # the router's DHCP DNS at the host instead.
+      - "53:53/tcp"
+      - "53:53/udp"
     environment:
       - NODE_ENV=production
-      - PORT=5000
+      - PORT=5056
       - JWT_SECRET=nexuzy-pms-production-jwt-key-change-me
       - DB_PATH=/app/data/nexuzy.db
     volumes:

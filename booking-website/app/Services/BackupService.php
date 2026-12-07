@@ -69,8 +69,12 @@ final class BackupService
     }
 
     /**
-     * Full backup: database dump plus uploaded images and the configuration
-     * file, in one ZIP (encrypted when a backup password is configured).
+     * Full backup: database dump plus uploaded images, in one ZIP (encrypted
+     * when a backup password is configured).
+     *
+     * config/config.php is deliberately excluded: it holds the master
+     * encryption key, and a backup must never store the key next to the data it
+     * protects. Re-enter the configuration when restoring to a new server.
      *
      * @return array{ok: bool, file?: string, size?: int, sha256?: string, error?: string}
      */
@@ -87,10 +91,6 @@ final class BackupService
                 throw new \RuntimeException('Unable to create the backup archive.');
             }
             $zip->addFromString('database.sql', self::dumpSql());
-            $config = NXB_ROOT . '/config/config.php';
-            if (is_file($config)) {
-                $zip->addFile($config, 'config/config.php');
-            }
             self::addDirectoryToZip($zip, NXB_PUBLIC . '/uploads', 'uploads');
             $zip->addFromString('manifest.json', (string) json_encode([
                 'product' => 'Nexuzy Booking',

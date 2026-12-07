@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.2.7
+**Current documented release:** Nexuzy PMS 1.2.8
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.2.7 |
+| Current Documented Release | 1.2.8 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |
@@ -935,9 +935,11 @@ docker compose up -d
 
 Open:
 
-[http://localhost:5000](http://localhost:5000)
+[http://localhost:5056](http://localhost:5056)
 
 Complete the first-time setup wizard.
+
+The container publishes three ports: **5056** (staff application), **3030** (guest QR portal, used by the printed room QR codes) and **53** for the optional built-in DNS server. DNS is off until it is enabled in Settings → Local Network; if the host already runs a resolver on port 53 (systemd-resolved, dnsmasq), remove the two port-53 lines from `docker-compose.yml`.
 
 ### 7. Linux Daemon Installation
 
@@ -1074,7 +1076,9 @@ Nexuzy PMS supports private-network access for hotel employees and guests.
 |---|---|
 | Staff Application | `http://pms.hotel.nexuzy:5056` |
 | Guest Portal | `http://guest.hotel.nexuzy:3030` |
-| Default Server Port | `5000` |
+| Staff port (also `PORT` default) | `5056` |
+| Guest port | `3030` |
+| Built-in DNS | `53` (off by default; enable in Settings) |
 
 The canonical hostnames are configurable through:
 

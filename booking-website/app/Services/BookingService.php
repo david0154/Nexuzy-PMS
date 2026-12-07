@@ -131,6 +131,17 @@ final class BookingService
             $roomType, $quote, $input, $customerId, $checkIn, $checkOut, $nights, $adults, $children,
             $rooms, $method, $name, $email, $phone, $expiresAt, $initialStatus, $ip, $userAgent, $connectionId
         ) {
+            // Lock the room category for the rest of this transaction, then
+            // re-check availability here so two simultaneous guests cannot both
+            // claim the last room.
+            DB::fetch('SELECT id FROM room_types WHERE id = ? FOR UPDATE', [(int) $roomType['id']]);
+            if ($method !== 'reserve') {
+                $freshAvailability = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
+                if (!$freshAvailability['known'] || $freshAvailability['available'] < $rooms) {
+                    throw new ValidationException('Sorry, this room category is no longer available for those dates.');
+                }
+            }
+
             $now = gmdate('Y-m-d H:i:s');
             $id = DB::insert('bookings', [
                 'request_reference' => self::generateRequestReference(),
@@ -201,7 +212,14 @@ final class BookingService
             }
 
             if ($quote['coupon_id'] ?? null) {
-                CouponService::consume((int) $quote['coupon_id']);
+                // The redemption limit is enforced by the UPDATE itself. If it
+                // was claimed in between, abort so the guest is not given a
+                // discount the coupon can no longer fund.
+                if (!CouponService::consume((int) $quote['coupon_id'])) {
+                    throw new ValidationException('That coupon has just reached its redemption limit. Please try another code.', [
+                        'coupon_code' => 'This coupon is no longer available.',
+                    ]);
+                }
             }
 
             return Booking::find($id);

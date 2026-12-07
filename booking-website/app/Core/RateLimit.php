@@ -24,7 +24,9 @@ final class RateLimit
 
         $handle = @fopen($file, 'c+');
         if ($handle === false) {
-            return true;
+            // Fail closed: an unreadable limiter must not turn into a free pass
+            // for brute-force attempts.
+            return false;
         }
         try {
             if (flock($handle, LOCK_EX)) {
@@ -60,6 +62,31 @@ final class RateLimit
         if (is_file($file)) {
             @unlink($file);
         }
+    }
+
+    /**
+     * Deletes limiter files whose window has already expired. Run from the
+     * scheduler so the cache directory does not grow forever.
+     */
+    public static function cleanup(int $maxAgeSeconds = 86400): int
+    {
+        $dir = NXB_STORAGE . '/cache/ratelimit';
+        if (!is_dir($dir)) {
+            return 0;
+        }
+        $cutoff = time() - max(60, $maxAgeSeconds);
+        $removed = 0;
+        foreach ((array) glob($dir . '/*.json') as $file) {
+            if (!is_string($file) || !is_file($file)) {
+                continue;
+            }
+            $data = json_decode((string) @file_get_contents($file), true);
+            $expired = !is_array($data) || !isset($data['reset']) || (int) $data['reset'] < $cutoff;
+            if ($expired && @unlink($file)) {
+                $removed++;
+            }
+        }
+        return $removed;
     }
 
     public static function retryAfter(string $key): int

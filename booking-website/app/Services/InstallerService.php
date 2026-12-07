@@ -487,6 +487,41 @@ HT
                 file_put_contents($file, "Require all denied\nDeny from all\n");
             }
         }
+        // Uploads live under the web root, so they need their own PHP-execution
+        // block. This is the file the security documentation promises exists.
+        $uploads = NXB_PUBLIC . '/uploads';
+        if (!is_dir($uploads)) {
+            @mkdir($uploads, 0755, true);
+        }
+        $uploadsHtaccess = $uploads . '/.htaccess';
+        if (!is_file($uploadsHtaccess)) {
+            file_put_contents($uploadsHtaccess, <<<'HT'
+# Never execute scripts from the uploads folder (Apache mod_php, PHP-FPM and CGI).
+Options -ExecCGI -Indexes
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php8.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_fcgid.c>
+    SetHandler none
+</IfModule>
+<IfModule mod_proxy_fcgi.c>
+    SetHandler none
+</IfModule>
+RemoveHandler .php .phtml .phar .php3 .php4 .php5 .php7 .php8 .pht .shtml
+RemoveType .php .phtml .phar
+<FilesMatch "\.(php|phtml|phar|php[0-9]?|pht|shtml|cgi|pl|py|sh)$">
+    Require all denied
+    Deny from all
+</FilesMatch>
+HT
+            );
+        }
         @chmod(NXB_ROOT . '/config/config.php', 0640);
     }
 }

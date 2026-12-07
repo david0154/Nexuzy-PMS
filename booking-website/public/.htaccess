@@ -13,17 +13,13 @@ DirectoryIndex index.php
     RewriteRule ^ index.php [QSA,L]
 </IfModule>
 
-# Never execute anything inside the uploads folder.
-<IfModule mod_php.c>
-    <FilesMatch "\.(php|phtml|phar)$">
-        SetHandler none
-    </FilesMatch>
-</IfModule>
-
+# Bookings are opened with a token in the query string; never leak that URL to
+# third-party sites through the Referer header, and keep it out of search
+# indexes.
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
-    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Referrer-Policy "no-referrer"
     Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
 </IfModule>
 
@@ -37,7 +33,7 @@ DirectoryIndex index.php
 </IfModule>
 
 # Protect sensitive file types even if they are copied into public by mistake.
-<FilesMatch "^(\.env.*|composer\.(json|lock)|.*\.sql|.*\.log|.*\.lock|.*\.md)$">
+<FilesMatch "^(\\.env.*|composer\\.(json|lock)|version\\.json|.*\\.sql|.*\\.log|.*\\.lock|.*\\.md|.*\\.json|.*\\.yml|.*\\.yaml)$">
     Require all denied
 </FilesMatch>
 

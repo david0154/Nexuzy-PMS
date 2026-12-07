@@ -4,6 +4,30 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.2.8] — 2026-12-07
+
+### Fixed — the guest's advance keeps its real payment method
+
+- **A UPI/card/bank advance is no longer reported to the website as cash.** The
+  sync now sends `advance_method` and `advance_reference` with the confirmation,
+  reads any advance-style payment row (not only `advance_deposit`), falls back to
+  the reservation's first posted payment, and the advance endpoint passes the
+  method it just recorded. The website already stopped guessing "cash" for an
+  unknown method and now corrects a placeholder row when the real method arrives.
+
+### Added — GST working paper export (batch 2)
+
+- **`GET /api/v1/reports/tax` accepts `from`, `to` and `format=csv`.** The CSV
+  lists taxable value with the CGST/SGST split per GST rate plus a totals row,
+  so the hotel can hand its accountant a period summary instead of retyping
+  screen figures. Journal, ledger and GST e-invoicing integration remain
+  separate work.
+
+### Compatibility
+
+- No schema change; the website must be on 1.2.0 or later to display the real
+  advance method.
+
 ## [1.2.7] — 2026-12-05
 
 ### Fixed — one booking, one guest; one booking, all its rooms
@@ -86,6 +110,56 @@ must match `package.json`.
   reference of the deposit it recorded, and the website maps it onto its own
   methods (UPI, card terminal, bank transfer, cheque) with cash only as the
   fallback when no method is reported.
+
+### Added — screens that update themselves, HTTPS, jobs, exports and rollback
+
+- **Other devices' work appears without a reload.** A Server-Sent Events stream
+  (`/api/v1/system/events`, opened with a two-minute ticket from
+  `POST /system/events/ticket`) carries one small "something changed" message per
+  successful write. The browser re-reads the screen it is on, ignores events it
+  caused itself (sent as `X-Client-Id`), never interrupts a field being typed
+  into, and reconnects with a fresh ticket after a server restart.
+- **LAN traffic can be encrypted.** Settings → Local Network → *Encrypt staff
+  traffic* switches the staff listener between HTTP and HTTPS and back. The
+  certificate is generated locally with Node's crypto (no OpenSSL, no internet),
+  covers `localhost`, the computer name and the current LAN address, and is
+  reissued when a new DHCP lease adds an address. Guest QR posters stay HTTP.
+- **Background jobs with retry.** New `job_queue` table and
+  `server/services/jobs.js`: jobs survive a restart, retry with exponential
+  backoff (15 s doubling to an hour), keep their last error, and can be re-run
+  from Settings → Release updates → *Background jobs*. The first registered
+  handler sends mail with the SMTP settings current at run time.
+- **Audit log export.** `GET /api/v1/system/audit/export?format=csv|json` with
+  optional `from`, `to`, `action` and `limit`, scoped to the hotel; the Reports
+  screen gained *Export CSV* and *JSON* buttons.
+- **A data copy before every update, and a rollback.** The installer is now
+  preceded by a `VACUUM INTO` copy of the database in `backups/` and the copy is
+  named in the install message. *Restore selected copy on next start* queues a
+  rollback; the swap happens in `database.js` before SQLite opens the file, with
+  the old `-wal`/`-shm` sidecars removed so the discarded transactions cannot be
+  replayed.
+
+### Changed — Docker and the port defaults line up
+
+- **5056 is the only default port.** The server fallback was 5000 while LAN
+  settings, QR links and the docs used 5056, so a fresh checkout listened
+  somewhere no guide mentioned and LRU/QR URLs were built for the wrong port.
+  `server/index.js`, `.env.example`, `docker-compose.yml`, the Dockerfile,
+  README and the LAN guide all use 5056 now.
+- **The Docker image can host the room QR feature.** `docker-compose.yml`
+  publishes 3030 (guest portal) as well as 5056, so printed QR codes resolve
+  inside Docker, and port 53 for the optional DNS server.
+- **The Dockerfile is a real multi-stage build.** A `deps` stage installs
+  production dependencies only, the runtime stage copies them and runs as the
+  unprivileged `node` user, and the base image is Debian slim (glibc) instead of
+  Alpine, where the `sqlite3` native addon has no matching prebuilt binary.
+  A new `.dockerignore` keeps the host's `node_modules`, `data`, `backups` and
+  `dist` out of the image, so host binaries can no longer overwrite the Linux
+  ones installed during the build.
+- **The built-in DNS server no longer binds port 53 on its own.** It started at
+  first launch, which on Windows and macOS needs administrator rights and on
+  Ubuntu collides with systemd-resolved. It is now off until an administrator
+  starts it in Settings → Local Network.
 
 ### Fixed — a restored backup explains the website link
 

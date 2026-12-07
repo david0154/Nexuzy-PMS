@@ -7,6 +7,7 @@ const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const network = require('./service');
 const dnsStatus = require('./dns');
+const tlsCert = require('../../services/tls');
 const guestService = require('./guest-service');
 
 const DEVICE_TYPES = ['staff', 'kds', 'reception', 'service', 'housekeeping', 'manager', 'guest'];
@@ -408,6 +409,56 @@ router.patch('/config', authenticateToken, requireRoles('admin'), async (req, re
 // QR code must carry the reachable private address (works on any router). The
 // hostname is still returned as an alternate for networks that use the
 // built-in DNS server.
+// POST /api/v1/network/https — switch the staff listener between HTTP and HTTPS.
+// The certificate is generated here (no OpenSSL needed) and covers this
+// computer's current addresses, so a new DHCP lease does not break every phone.
+router.post('/https', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    const enabled = req.body.enabled === true || req.body.enabled === 'true';
+    const config = await network.getConfig(true);
+
+    if (enabled) {
+      tlsCert.ensureCertificate({
+        commonName: config.staff_hostname || 'Nexuzy PMS',
+        extraNames: [config.staff_hostname, config.server_ip, config.dns_server_ip].filter(Boolean)
+      });
+    }
+
+    await network.saveConfig({ https_enabled: enabled });
+    try {
+      await network.restartOnPort(req.app, config.staff_port || config.port);
+    } catch (bindErr) {
+      // Keep the saved setting honest with what is actually listening.
+      await network.saveConfig({ https_enabled: !enabled });
+      await network.restartOnPort(req.app, config.staff_port || config.port);
+      return res.status(409).json({ success: false, error: bindErr.message });
+    }
+
+    const status = await network.status();
+    const url = status.staff_lan_url || status.local_url;
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: enabled ? 'ENABLE_LAN_HTTPS' : 'DISABLE_LAN_HTTPS',
+      entityType: 'network',
+      entityId: null,
+      details: { port: status.staff_port, active: status.https_active },
+      req
+    });
+
+    res.json({
+      success: true,
+      message: enabled
+        ? `HTTPS is on. Open ${url} and accept the certificate warning once on each staff device.`
+        : `HTTPS is off. Staff devices use ${url} again.`,
+      status
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: `Could not switch HTTPS: ${err.message}` });
+  }
+});
+
 router.get('/qr', authenticateToken, async (req, res) => {
   try {
     const status = await network.status();

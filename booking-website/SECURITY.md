@@ -74,6 +74,58 @@ for an unpatched vulnerability. We aim to acknowledge within three working days.
 8. Download and store backups off-server regularly, and test a restore at least once.
 9. Review **Admin → Logs → Security** after any suspicious activity.
 
+## Serving with nginx
+
+The shipped `.htaccess` files are Apache-only. On nginx they are ignored, so the
+server block must enforce the same rules. A minimal configuration:
+
+```nginx
+# The document root must be public/ — never the repository root.
+root /var/www/nexuzy-booking/public;
+index index.php;
+
+location ~* ^/(app|config|database|storage|resources|vendor|integrations|cron|installer|docs|tests|tools|routes)/ {
+    deny all;
+    return 404;
+}
+
+location ~* /(composer\.(json|lock)|version\.json|CHANGELOG\.md|SECURITY\.md|\.env.*|\.git.*) {
+    deny all;
+    return 404;
+}
+
+# Uploads are data, never code: refuse to hand PHP files to PHP-FPM.
+location ^~ /uploads/ {
+    location ~* \.(php|phtml|phar|php[0-9]?|pht|shtml|cgi|pl|py|sh)$ {
+        deny all;
+        return 403;
+    }
+    add_header X-Content-Type-Options nosniff always;
+}
+
+location ~ \.php$ {
+    include fastcgi_params;
+    fastcgi_pass unix:/run/php/php8.2-fpm.sock;
+    fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+}
+
+add_header Referrer-Policy no-referrer always;
+```
+
+Set `app.trust_proxy` only when the app runs behind exactly one trusted proxy;
+the rate limiter then uses the right-most `X-Forwarded-For` entry.
+
+## Release authenticity
+
+Package downloads are always checked against the release's SHA-256. Because a
+checksum published beside the package proves integrity but not authorship, the
+updater also verifies a detached Ed25519 signature when a release public key is
+configured: set `'update_public_key' => '<base64 key>'` under `app` in
+`config/config.php` (or the `update_public_key` setting). Sign releases with
+your private key and publish `<package>.zip.sig` (base64 of the 64-byte
+signature) as a release asset. With a key configured, an update without a valid signature
+is refused.
+
 ## Known limitations
 
 * There is no Web Application Firewall in the application; use your host's WAF or Cloudflare if available.

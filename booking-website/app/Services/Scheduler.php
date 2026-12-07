@@ -118,6 +118,20 @@ final class Scheduler
             $results['expiry_error'] = $e->getMessage();
             Logger::warning('Booking expiry job failed: ' . $e->getMessage());
         }
+        try {
+            $results['ratelimit_files_removed'] = \App\Core\RateLimit::cleanup();
+        } catch (\Throwable $e) {
+            Logger::warning('Rate-limit cleanup failed: ' . $e->getMessage());
+        }
+        try {
+            // Replay protection only needs recent nonces; older rows are dead
+            // weight that would eventually slow every signed PMS request.
+            $results['pms_nonces_removed'] = DB::run(
+                'DELETE FROM pms_nonces WHERE created_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 2 DAY)'
+            )->rowCount();
+        } catch (\Throwable $e) {
+            Logger::warning('PMS nonce cleanup failed: ' . $e->getMessage());
+        }
 
         try {
             Settings::setMany([

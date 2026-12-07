@@ -9,7 +9,9 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const https = require('https');
 const dgram = require('dgram');
+const tlsCert = require('../../services/tls');
 const { execFile } = require('child_process');
 const db = require('../../config/database');
 
@@ -39,6 +41,8 @@ const DEFAULT_CONFIG = {
 };
 
 let guestRuntime = { running: false, port: null, error: null };
+// Whether the staff listener is actually serving TLS, and why it is not.
+let secureRuntime = { active: false, error: null };
 
 function setGuestRuntime(info) {
   guestRuntime = { running: false, port: null, error: null, ...info };
@@ -264,9 +268,31 @@ async function saveConfig(updates) {
   return config;
 }
 
-function bindServer(app, port, host) {
+// A self-signed certificate covering this computer's current addresses. When it
+// cannot be created the caller keeps serving HTTP and says so, instead of
+// taking the staff screens offline.
+function secureOptions(config) {
+  try {
+    const loaded = tlsCert.loadSecureContext({
+      commonName: config.staff_hostname || 'Nexuzy PMS',
+      organization: 'Nexuzy PMS',
+      extraNames: [config.staff_hostname, config.server_ip, config.dns_server_ip].filter(Boolean)
+    });
+    if (!loaded) throw new Error('The certificate could not be created.');
+    secureRuntime = { active: true, error: null };
+    return { key: loaded.key, cert: loaded.cert };
+  } catch (err) {
+    secureRuntime = { active: false, error: err.message };
+    console.error(`HTTPS is enabled but the certificate is unavailable: ${err.message}. Continuing on HTTP.`);
+    return null;
+  }
+}
+
+function bindServer(app, port, host, secure) {
   return new Promise((resolve, reject) => {
-    const candidate = http.createServer(app);
+    const candidate = secure
+      ? https.createServer({ key: secure.key, cert: secure.cert }, app)
+      : http.createServer(app);
     const onError = (err) => {
       candidate.removeListener('listening', onListening);
       try { candidate.close(); } catch (closeErr) { /* never started */ }
@@ -285,12 +311,12 @@ function bindServer(app, port, host) {
 
 // Bind dual-stack where the operating system supports it so an IPv6-only router
 // still reaches the app. Fall back to IPv4 when IPv6 is unavailable.
-async function listen(app, port) {
+async function listen(app, port, secure) {
   try {
-    return await bindServer(app, port, '::');
+    return await bindServer(app, port, '::', secure);
   } catch (err) {
     if (!['EAFNOSUPPORT', 'EADDRNOTAVAIL', 'ERR_INVALID_ARG_VALUE', 'EINVAL'].includes(err.code)) throw err;
-    return bindServer(app, port, '0.0.0.0');
+    return bindServer(app, port, '0.0.0.0', secure);
   }
 }
 
@@ -309,27 +335,44 @@ function closeServer(target) {
 async function start(app, portOverride) {
   const config = await getConfig(true);
   const port = Number(portOverride || config.staff_port || config.port || DEFAULT_PORT);
-  server = await listen(app, port);
+  let secure = null;
+  if (config.https_enabled) secure = secureOptions(config);
+  else secureRuntime = { active: false, error: null };
+  server = await listen(app, port, secure);
   currentPort = port;
-  return { port, addresses: lanAddresses() };
+  return { port, addresses: lanAddresses(), https: Boolean(secure) };
 }
 
 function getPort() {
   return currentPort;
 }
 
+// What the LAN panel needs to describe encryption truthfully.
+function httpsStatus() {
+  return {
+    enabled: Boolean(cachedConfig && cachedConfig.https_enabled),
+    active: Boolean(secureRuntime.active),
+    error: secureRuntime.error,
+    certificate: tlsCert.certificateInfo()
+  };
+}
+
 async function restartOnPort(app, port) {
   if (!server) return start(app, port);
+  const config = await getConfig(true);
+  let secure = null;
+  if (config.https_enabled) secure = secureOptions(config);
+  else secureRuntime = { active: false, error: null };
   const previous = currentPort;
   server.close();
   try {
-    const next = await listen(app, port);
+    const next = await listen(app, port, secure);
     server = next;
     currentPort = port;
   } catch (err) {
     // Never silently move the port: restore the previous working listener and
     // surface the conflict so the displayed URL remains truthful.
-    server = await listen(app, previous);
+    server = await listen(app, previous, secure);
     currentPort = previous;
     if (err.code === 'EADDRINUSE') {
       const conflict = new Error(`Port ${port} is already in use. The server remains on port ${previous}.`);
@@ -415,11 +458,14 @@ async function status() {
       group.note += ' No other device has answered on this cable yet, so the link may be unplugged or the router may be off.';
     }
   }
-  const url = primary ? `http://${primary.address}:${port}` : `http://localhost:${port}`;
+  // Staff URLs follow the live listener: on HTTPS a printed http:// link would
+  // land on a TLS port and fail.
+  const scheme = secureRuntime.active ? 'https' : 'http';
+  const url = primary ? `${scheme}://${primary.address}:${port}` : `${scheme}://localhost:${port}`;
   const lanUrls = addresses.map(a => ({
     interface: a.interface,
     address: a.address,
-    url: `http://${a.address}:${port}`
+    url: `${scheme}://${a.address}:${port}`
   }));
   const guestLanUrls = addresses.map(a => ({
     interface: a.interface,
@@ -449,8 +495,8 @@ async function status() {
       : (primary ? primary.address : ''),
     configured_server_ip: config.server_ip || '',
     preferred_interface: config.preferred_interface || '',
-    staff_url: `http://${config.staff_hostname}:${port}`,
-    staff_lan_url: primary ? `http://${primary.address}:${port}` : null,
+    staff_url: `${scheme}://${config.staff_hostname}:${port}`,
+    staff_lan_url: primary ? `${scheme}://${primary.address}:${port}` : null,
     guest_url: guestRuntime.running ? `http://${config.guest_hostname}:${guestPort}` : null,
     guest_ip_url: primary ? `http://${primary.address}:${guestPort}` : null,
     guest_port_live: guestPort,
@@ -498,10 +544,13 @@ async function status() {
         : []
     },
     hostname_note: 'The hotel.nexuzy names resolve only on devices that use this computer as their DNS server. Phones on the normal router DNS must use the IP URL above.',
-    local_url: `http://localhost:${port}`,
-    security_mode: config.https_enabled ? 'https_requested' : 'http_demo',
+    local_url: `${scheme}://localhost:${port}`,
+    security_mode: secureRuntime.active ? 'https' : 'http_demo',
     https_enabled: Boolean(config.https_enabled),
-    https_available: false,
+    https_active: Boolean(secureRuntime.active),
+    https_error: secureRuntime.error,
+    https_available: true,
+    https_certificate: tlsCert.certificateInfo(),
     active_sessions: activeSessions,
     warnings: [
       ...(config.enabled && !config.https_enabled
@@ -869,6 +918,8 @@ module.exports = {
   getPort,
   restartOnPort,
   status,
+  httpsStatus,
+  secureOptions,
   diagnostics,
   firewallStatus,
   ensureFirewall,

@@ -150,8 +150,14 @@ final class Request
         if (Config::get('app.trust_proxy', false)) {
             $forwarded = $this->header('x-forwarded-for');
             if ($forwarded) {
-                $parts = explode(',', $forwarded);
-                return trim($parts[0]);
+                // The right-most entry is the address the nearest proxy saw.
+                // A proxy that appends (instead of overwriting) leaves the
+                // client-controlled left-most value spoofable, which would let
+                // a caller bypass per-IP limits.
+                $parts = array_values(array_filter(array_map('trim', explode(',', $forwarded)), static fn ($v) => $v !== ''));
+                if ($parts) {
+                    return (string) end($parts);
+                }
             }
         }
         return (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');

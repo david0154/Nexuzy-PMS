@@ -110,14 +110,12 @@ final class BookingStatus
             self::CONFIRMED, self::REJECTED, self::REFUND_PENDING, self::CANCELLED,
             self::PARTIALLY_REFUNDED, self::REFUNDED, self::PENDING_PMS,
         ],
-        self::REFUND_PENDING => [self::PARTIALLY_REFUNDED, self::REFUNDED, self::FAILED_REFUND_PLACEHOLDER],
+        // A failed refund returns the booking to REFUND_PENDING (a same-status
+        // update), so no extra transition is needed here.
+        self::REFUND_PENDING => [self::PARTIALLY_REFUNDED, self::REFUNDED],
         self::PARTIALLY_REFUNDED => [self::REFUNDED, self::REFUND_PENDING],
         self::REFUNDED => [],
     ];
-
-    // A refund that fails returns the booking to REFUND_PENDING; there is no
-    // separate status, so the placeholder above is resolved below.
-    private const FAILED_REFUND_PLACEHOLDER = self::REFUND_PENDING;
 
     public static function canTransition(string $from, string $to): bool
     {

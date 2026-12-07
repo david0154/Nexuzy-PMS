@@ -272,24 +272,59 @@ router.get('/profit-loss', authenticateToken, requireRoles(...REPORT_ROLES), asy
   }
 });
 
-// GET /api/v1/reports/tax (GST India Summary)
+// GET /api/v1/reports/tax?from=&to=&format=csv (GST India summary)
+// The CSV is the working paper a hotel hands to its accountant for GSTR-1/3B:
+// taxable value and CGST/SGST split per tax rate, with the period in the file.
 router.get('/tax', authenticateToken, requireRoles(...REPORT_ROLES), async (req, res) => {
   try {
+    const from = String(req.query.from || '').slice(0, 10) || '1970-01-01';
+    const to = String(req.query.to || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
     const gstData = await db.all(
-      `SELECT tax_rate, 
-              SUM(quantity * unit_price) as taxable_value,
-              SUM(tax_amount) as total_gst,
-              SUM(tax_amount / 2) as cgst,
-              SUM(tax_amount / 2) as sgst
+      `SELECT fe.tax_rate,
+              SUM(fe.quantity * fe.unit_price) as taxable_value,
+              SUM(fe.tax_amount) as total_gst,
+              SUM(fe.tax_amount / 2) as cgst,
+              SUM(fe.tax_amount / 2) as sgst
        FROM folio_entries fe
        JOIN folios f ON fe.folio_id = f.id
        WHERE fe.tax_rate > 0 AND fe.is_transferred = 0 AND f.property_id = ?
-       GROUP BY fe.tax_rate`,
-      [req.user.property_id]
+         AND date(fe.date) >= date(?) AND date(fe.date) <= date(?)
+       GROUP BY fe.tax_rate
+       ORDER BY fe.tax_rate`,
+      [req.user.property_id, from, to]
     );
+
+    if (String(req.query.format || '').toLowerCase() === 'csv') {
+      const csvCell = (value) => {
+        const text = value === null || value === undefined ? '' : String(value);
+        return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      };
+      const lines = [
+        'gst_rate_percent,taxable_value,cgst,sgst,total_gst',
+        ...gstData.map(row => [
+          Number(row.tax_rate),
+          round2(Number(row.taxable_value) || 0),
+          round2(Number(row.cgst) || 0),
+          round2(Number(row.sgst) || 0),
+          round2(Number(row.total_gst) || 0)
+        ].map(csvCell).join(','))
+      ];
+      const totals = gstData.reduce((sum, row) => ({
+        taxable: sum.taxable + (Number(row.taxable_value) || 0),
+        cgst: sum.cgst + (Number(row.cgst) || 0),
+        sgst: sum.sgst + (Number(row.sgst) || 0),
+        gst: sum.gst + (Number(row.total_gst) || 0)
+      }), { taxable: 0, cgst: 0, sgst: 0, gst: 0 });
+      lines.push(['TOTAL', round2(totals.taxable), round2(totals.cgst), round2(totals.sgst), round2(totals.gst)].map(csvCell).join(','));
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="gst-summary-${from}-to-${to}.csv"`);
+      return res.send('\uFEFF' + lines.join('\r\n'));
+    }
 
     res.json({
       success: true,
+      from,
+      to,
       gst_breakdown: gstData
     });
   } catch (err) {

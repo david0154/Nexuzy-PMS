@@ -219,9 +219,21 @@ final class DocumentService
         $pdf->text($left, $titleY, $title, 15, 'bold', [0.06, 0.36, 0.34]);
         $pdf->text($left, $titleY + 16, $subtitle, 9, 'regular', [0.42, 0.46, 0.50]);
 
-        $reference = (string) ($booking['booking_number'] ?: $booking['request_reference']);
+        // Lead with the reference both systems share. The PMS stores the
+        // website request reference as its booking reference, so this is the
+        // one value a guest, the website and the hotel can all quote.
+        $reference = (string) ($booking['request_reference'] ?: $booking['booking_number']);
         $pdf->textRight($right, $titleY, $reference, 13, 'bold', [0.09, 0.13, 0.16]);
-        $pdf->textRight($right, $titleY + 16, 'Status: ' . BookingStatus::label((string) $booking['status']), 9, 'bold', self::statusColor((string) $booking['status']));
+        $hotelNumber = (string) ($booking['booking_number'] ?? '');
+        $pdf->textRight(
+            $right,
+            $titleY + 16,
+            ($hotelNumber !== '' && $hotelNumber !== $reference ? 'Hotel booking no. ' . $hotelNumber . ' · ' : '')
+                . 'Status: ' . BookingStatus::label((string) $booking['status']),
+            9,
+            'bold',
+            self::statusColor((string) $booking['status'])
+        );
 
         $y = $titleY + 42;
 

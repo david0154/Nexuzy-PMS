@@ -10,6 +10,35 @@ if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
+// A rollback requested from the update screen is applied here, before the
+// database is opened: replacing a SQLite file under a live connection is what
+// corrupts it, and the next start is the first safe moment to do the swap.
+function applyPendingRollback() {
+  const flagPath = path.join(dataDir, 'pending-rollback.json');
+  if (!fs.existsSync(flagPath)) return;
+  try {
+    const flag = JSON.parse(fs.readFileSync(flagPath, 'utf8'));
+    if (!flag || !flag.file || !fs.existsSync(flag.file)) {
+      console.warn('A database rollback was requested but its backup file is missing; the current database was kept.');
+      fs.unlinkSync(flagPath);
+      return;
+    }
+    // The old write-ahead log belongs to the database being replaced; keeping it
+    // would replay the discarded transactions on top of the restored file.
+    for (const suffix of ['-wal', '-shm']) {
+      const sidecar = `${DB_PATH}${suffix}`;
+      if (fs.existsSync(sidecar)) fs.unlinkSync(sidecar);
+    }
+    fs.copyFileSync(flag.file, DB_PATH);
+    fs.unlinkSync(flagPath);
+    console.log(`Database rolled back from ${path.basename(flag.file)} (requested ${flag.requested_at || 'earlier'}).`);
+  } catch (err) {
+    console.error(`Database rollback failed, the current database was kept: ${err.message}`);
+  }
+}
+
+applyPendingRollback();
+
 let dbInstance = null;
 
 function getDb() {

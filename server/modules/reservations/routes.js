@@ -1344,7 +1344,13 @@ router.post('/:id/advances', authenticateToken, requireRoles(...BOOKING_ROLES), 
           'booking.confirmed',
           'Confirmed after advance payment',
           null,
-          { advance_received: Number(result.updated.deposit_paid) || 0 }
+          {
+            advance_received: Number(result.updated.deposit_paid) || 0,
+            // Send the method explicitly: the website must show the real UPI /
+            // card / bank advance, never a blanket "cash".
+            advance_method: payment_method,
+            advance_reference: transaction_ref || (result.receipt.payment && result.receipt.payment.receipt_number) || null
+          }
         );
       } catch (pushErr) {
         console.warn(`Website advance confirmation push failed: ${pushErr.message}`);

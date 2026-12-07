@@ -647,8 +647,24 @@ async function loadNetworkSettings() {
     badge.textContent = status.enabled ? 'LAN sharing ON' : 'Local only';
     badge.className = `px-2.5 py-1 rounded-lg text-[11px] font-bold border ${status.enabled ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-300 border-slate-700'}`;
     const security = document.getElementById('lan-security-badge');
-    security.textContent = status.security_mode === 'http_demo' ? 'HTTP demo · not encrypted' : 'HTTPS not available';
-    security.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300';
+    const secure = status.https_active === true || status.security_mode === 'https';
+    security.textContent = secure ? 'HTTPS · encrypted' : 'HTTP demo · not encrypted';
+    security.className = `text-[10px] font-bold px-2 py-0.5 rounded ${secure ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`;
+    const httpsStatus = document.getElementById('lan-https-status');
+    if (httpsStatus) {
+      const certificate = status.https_certificate || {};
+      const names = Array.isArray(certificate.names) ? certificate.names.slice(0, 3).join(', ') : '';
+      httpsStatus.textContent = secure
+        ? `Encrypted with a self-signed certificate${names ? ` for ${names}` : ''}. Each staff device shows a warning once until it is trusted.`
+        : (status.https_error
+          ? `HTTPS could not start: ${status.https_error}`
+          : 'Staff passwords and guest data travel in clear text on the hotel Wi-Fi.');
+    }
+    const httpsButton = document.getElementById('lan-https-btn');
+    if (httpsButton) {
+      httpsButton.textContent = secure ? 'Turn HTTPS off' : 'Enable HTTPS';
+      httpsButton.disabled = false;
+    }
     document.getElementById('lan-warnings').innerHTML = (status.warnings || []).map(w => `<div>⚠ ${w}</div>`).join('');
     const hostnameNote = document.getElementById('lan-hostname-note');
     if (hostnameNote) hostnameNote.textContent = status.hostname_note || '';
@@ -1860,5 +1876,32 @@ async function maybeAutoCheckUpdates() {
     }
   } catch (err) {
     // Update checks are optional; hotel operations continue without internet.
+  }
+}
+
+// Switches the staff listener between HTTP and plain HTTPS. The certificate is
+// self-signed (a private LAN address cannot get a public one), so the page
+// reloads onto the new scheme and each device accepts the warning once.
+async function toggleLanHttps() {
+  const button = document.getElementById('lan-https-btn');
+  const turningOff = button && /off/i.test(button.textContent);
+  const question = turningOff
+    ? 'Switch staff devices back to plain HTTP? Passwords will travel unencrypted on the hotel network.'
+    : 'Turn on HTTPS for staff devices? Each device shows a certificate warning once until it is trusted.';
+  if (!confirm(question)) return;
+  if (button) { button.disabled = true; button.textContent = 'Applying...'; }
+  try {
+    const res = await api('/network/https', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: !turningOff })
+    });
+    alert(res.message);
+    const port = (res.status && res.status.staff_port) || location.port;
+    const scheme = turningOff ? 'http' : 'https';
+    window.location.href = `${scheme}://${location.hostname}:${port}`;
+  } catch (err) {
+    alert(`Could not switch HTTPS: ${err.message}`);
+    if (button) button.disabled = false;
+    if (typeof loadLanSettings === 'function') loadLanSettings();
   }
 }

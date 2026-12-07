@@ -3,6 +3,9 @@
 # Use public/ as the document root whenever your host allows it. Some cPanel
 # accounts only expose public_html; in that case this file blocks direct access
 # to private application folders.
+#
+# These rules are Apache-only. On nginx they do nothing, so the server block
+# must deny the same paths itself — see SECURITY.md ("Serving with nginx").
 
 Options -Indexes
 
@@ -16,9 +19,9 @@ Options -Indexes
 </IfModule>
 
 <IfModule mod_alias.c>
-    RedirectMatch 403 ^/(app|config|database|storage|resources|vendor|integrations|cron|installer)/.*$
+    RedirectMatch 403 ^/(app|config|database|storage|resources|vendor|integrations|cron|installer|docs|tests|tools|routes)/.*$
 </IfModule>
 
-<FilesMatch "^(composer\.(json|lock)|\.env.*|.*\.sql|.*\.log|.*\.md)$">
+<FilesMatch "^(composer\.(json|lock)|version\.json|CHANGELOG\.md|SECURITY\.md|README\.md|\.env.*|.*\.sql|.*\.log|.*\.md|.*\.json|.*\.lock|.*\.yml|.*\.yaml|package\.json)$">
     Require all denied
 </FilesMatch>

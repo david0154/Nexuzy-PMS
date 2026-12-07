@@ -167,7 +167,10 @@ final class PaymentService
         }
         if (!RazorpayService::verifyCheckoutSignature($orderId, $paymentId, $signature)) {
             Logger::security('razorpay_bad_signature', $booking['guest_email'], (new \App\Core\Request())->ip(), 'order ' . $orderId);
-            self::markFailed((int) $payment['id'], 'Signature verification failed');
+            // Do not mark the row failed: this request may simply be a forged or
+            // malformed callback from someone holding the booking link, and a
+            // genuine payment would then be impossible to settle. The gateway
+            // webhook or the reconciliation job decides the real outcome.
             return ['ok' => false, 'error' => 'Payment could not be verified.'];
         }
 
@@ -317,23 +320,34 @@ final class PaymentService
     /**
      * Maps a Nexuzy PMS payment method onto this site's own list. The PMS uses
      * cash/card/upi/bank_transfer/netbanking; the website stores card_terminal.
-     * An unknown or missing method falls back to cash, which is what a hotel
-     * collects at the desk when no method was reported.
+     * An unknown or missing method becomes `other` — never `cash`, because that
+     * mislabelled UPI and card advances recorded by the hotel.
      */
     public static function methodFromPms(?string $method): string
     {
         $map = [
             'cash' => 'cash',
             'upi' => 'upi',
+            'gpay' => 'upi',
+            'google_pay' => 'upi',
+            'phonepe' => 'upi',
+            'paytm' => 'upi',
             'bank_transfer' => 'bank_transfer',
             'netbanking' => 'bank_transfer',
+            'neft' => 'bank_transfer',
+            'imps' => 'bank_transfer',
+            'rtgs' => 'bank_transfer',
             'card' => 'card_terminal',
             'card_terminal' => 'card_terminal',
+            'credit_card' => 'card_terminal',
+            'debit_card' => 'card_terminal',
             'cheque' => 'cheque',
             'razorpay' => 'upi',
             'other' => 'other',
         ];
-        return $map[strtolower(trim((string) $method))] ?? 'cash';
+        // Unknown is not cash. Guessing cash is what made a UPI advance show
+        // as a cash payment recorded by the hotel.
+        return $map[strtolower(trim((string) $method))] ?? 'other';
     }
 
     /**
@@ -342,11 +356,18 @@ final class PaymentService
     public static function recordPmsPayment(int $bookingId, array $payload): void
     {
         $pmsReference = (string) ($payload['reference'] ?? $payload['receipt_number'] ?? 'pms');
-        $existing = DB::value(
-            "SELECT id FROM payments WHERE booking_id = ? AND transaction_ref = ? AND gateway = 'manual'",
+        $resolvedMethod = self::methodFromPms($payload['method'] ?? $payload['advance_method'] ?? null);
+        $existing = DB::fetch(
+            "SELECT id, method, notes FROM payments WHERE booking_id = ? AND transaction_ref = ? AND gateway = 'manual'",
             [$bookingId, $pmsReference]
         );
         if ($existing) {
+            // A later sync can carry the real payment method after the payment
+            // row was first written with a placeholder. Correct it in place.
+            $current = (string) ($existing['method'] ?? '');
+            if ($resolvedMethod !== 'other' && in_array($current, ['cash', 'other', ''], true)) {
+                DB::run('UPDATE payments SET method = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [$resolvedMethod, $existing['id']]);
+            }
             return;
         }
         $booking = Booking::find($bookingId);
@@ -361,7 +382,7 @@ final class PaymentService
             'booking_id' => $bookingId,
             'receipt_number' => self::receiptNumber(),
             'gateway' => 'manual',
-            'method' => self::methodFromPms($payload['method'] ?? null),
+            'method' => $resolvedMethod,
             'amount' => $amount,
             'currency' => $booking['currency'],
             'status' => 'paid',

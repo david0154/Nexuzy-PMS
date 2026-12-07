@@ -158,14 +158,11 @@ final class RazorpayService
 
     public static function verifyWebhook(string $rawBody, string $signature): bool
     {
+        // Razorpay signs webhooks with the dedicated webhook secret, never with
+        // the API key secret. Falling back would accept nothing valid anyway
+        // and hides a missing configuration, so a dedicated secret is required.
         $encrypted = (string) Settings::get('razorpay_webhook_secret', '');
-        if ($encrypted === '') {
-            // Fall back to the API secret only when a webhook secret was never
-            // configured, which is how Razorpay's dashboard often starts.
-            $secret = self::keySecret();
-        } else {
-            $secret = Crypto::decrypt($encrypted) ?: '';
-        }
+        $secret = $encrypted === '' ? '' : (Crypto::decrypt($encrypted) ?: '');
         if ($secret === '' || $signature === '') {
             return false;
         }

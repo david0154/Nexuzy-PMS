@@ -41,15 +41,26 @@ final class WebhookController extends Controller
 
         $existing = DB::fetch('SELECT id, status FROM webhook_events WHERE gateway = ? AND event_id = ?', ['razorpay', $eventId]);
         if ($existing) {
-            return $this->json(['success' => true, 'duplicate' => true]);
+            // Only a completed event is a duplicate. A failed (or never
+            // completed) event must be reprocessed, otherwise Razorpay's
+            // retry is swallowed and a paid booking stays unsettled.
+            if (in_array((string) $existing['status'], ['processed', 'ignored'], true)) {
+                return $this->json(['success' => true, 'duplicate' => true]);
+            }
+            $rowId = (int) $existing['id'];
+            DB::run(
+                "UPDATE webhook_events SET status = 'received', payload = ?, event_type = ?, error = NULL, processed_at = NULL WHERE id = ?",
+                [$raw, mb_substr($eventType, 0, 80), $rowId]
+            );
+        } else {
+            $rowId = DB::insert('webhook_events', [
+                'gateway' => 'razorpay',
+                'event_id' => mb_substr($eventId, 0, 190),
+                'event_type' => mb_substr($eventType, 0, 80),
+                'payload' => $raw,
+                'status' => 'received',
+            ]);
         }
-        $rowId = DB::insert('webhook_events', [
-            'gateway' => 'razorpay',
-            'event_id' => mb_substr($eventId, 0, 190),
-            'event_type' => mb_substr($eventType, 0, 80),
-            'payload' => $raw,
-            'status' => 'received',
-        ]);
 
         try {
             $handled = $this->apply($eventType, $payload, $request);

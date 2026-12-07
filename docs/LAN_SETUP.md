@@ -37,7 +37,7 @@ The Settings panel always shows the port the server is actually listening on.
    - host computer name;
    - private LAN IPv4 address (for example `192.168.1.20`);
    - port;
-   - full URL (for example `http://192.168.1.20:5000`);
+   - full URL (for example `http://192.168.1.20:5056`);
    - security status: **HTTP demo · not encrypted**;
    - active device sessions.
 5. Use **Copy URL** or **Show QR** to open the URL on another device.
@@ -238,3 +238,23 @@ contain either directory.
 
 HTTPS, mDNS discovery, automatic scheduled backups and in-app update application
 are not part of version 1.2.0. See `docs/GAP_ANALYSIS.md`.
+
+## Encrypt staff traffic (HTTPS)
+
+LAN mode serves plain HTTP by default, so passwords and guest details cross the
+hotel Wi-Fi unencrypted. Settings → Local Network → **Encrypt staff traffic**
+switches the staff port to HTTPS.
+
+The certificate is self-signed, because a private address (for example
+`192.168.1.20`) cannot be issued a public one. It is generated on this computer
+and covers `localhost`, the computer name, the staff hostname and every current
+private address of this computer; it is reissued automatically when a new DHCP
+lease adds an address.
+
+Each staff device shows a certificate warning the first time. Accept it once
+(*Advanced → Proceed*), or install `data/tls/lan-cert.pem` as a trusted root on
+the devices you manage. The guest portal stays on HTTP so printed room QR codes
+keep working.
+
+If the certificate cannot be created, the app stays on HTTP and the panel shows
+the reason instead of taking the screens offline.

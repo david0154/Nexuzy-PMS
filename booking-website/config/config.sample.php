@@ -23,6 +23,10 @@ return [
         'debug' => false,
         // Only enable when the site runs behind a trusted reverse proxy/CDN.
         'trust_proxy' => false,
+        // Optional: base64 Ed25519 public key used to verify downloaded update
+        // packages. When set, an update without a valid <package>.zip.sig is
+        // refused. See SECURITY.md ("Release authenticity").
+        'update_public_key' => '',
     ],
     'db' => [
         'host' => 'localhost',

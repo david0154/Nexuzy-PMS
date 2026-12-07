@@ -4,8 +4,11 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const router = express.Router();
+const jwt = require('jsonwebtoken');
 const db = require('../../config/database');
-const { authenticateToken, requireRoles } = require('../../middleware/auth');
+const { authenticateToken, requireRoles, JWT_SECRET } = require('../../middleware/auth');
+const realtime = require('../../realtime');
+const jobs = require('../../services/jobs');
 const { logAudit } = require('../../middleware/audit');
 const { getSmtpConfig } = require('../../services/mailer');
 const network = require('../network/service');
@@ -320,6 +323,41 @@ async function updateState() {
   return readJsonSetting(AUTO_UPDATE_STATE_KEY, {});
 }
 
+// A consistent copy of the database taken immediately before an installer runs.
+// VACUUM INTO writes a complete database from a live connection; copying the
+// file would miss whatever is still only in the write-ahead log.
+async function snapshotBeforeUpdate(reason = 'update') {
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const filename = `pre-update-${pkg.version}-${stamp}.db`;
+    const destination = path.join(BACKUP_DIR, filename);
+    await db.run('VACUUM INTO ?', [destination]);
+    const bytes = fs.statSync(destination).size;
+    const state = await updateState();
+    await writeJsonSetting(AUTO_UPDATE_STATE_KEY, {
+      ...state,
+      last_backup: { file: filename, bytes, reason, created_at: new Date().toISOString() }
+    });
+    return { file: filename, bytes };
+  } catch (err) {
+    console.warn(`Pre-update backup failed: ${err.message}`);
+    return { error: err.message };
+  }
+}
+
+function updateBackups() {
+  if (!fs.existsSync(BACKUP_DIR)) return [];
+  return fs.readdirSync(BACKUP_DIR)
+    .filter(name => /^pre-update-.*\.db$/.test(name))
+    .map(name => {
+      const full = path.join(BACKUP_DIR, name);
+      const stat = fs.statSync(full);
+      return { file: name, bytes: stat.size, created_at: stat.mtime.toISOString() };
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
 // What the screen shows about the countdown, without exposing internals.
 async function autoUpdateSummary(latestVersion, updateAvailable, state) {
   const prefs = await updatePreferences();
@@ -390,8 +428,11 @@ async function downloadVerifiedInstaller(release) {
   return { asset, filename, destination, bytes: buffer.length, checksumVerified: true };
 }
 
-// Used by both the Install now button and the automatic installer.
-function launchUpdateInstaller(destination) {
+// Used by both the Install now button and the automatic installer. A backup is
+// taken before the installer is allowed to touch the program files, so an
+// update that goes wrong never costs the hotel its data.
+async function launchUpdateInstaller(destination, { reason = 'update', skipSnapshot = false } = {}) {
+  const backup = skipSnapshot ? null : await snapshotBeforeUpdate(reason);
   setTimeout(() => {
     try {
       if (process.platform === 'win32') {
@@ -411,6 +452,7 @@ function launchUpdateInstaller(destination) {
     }
     setTimeout(() => process.exit(0), 1500);
   }, 700);
+  return backup;
 }
 
 let autoUpdateBusy = false;
@@ -532,7 +574,7 @@ async function runAutoUpdate({ force = false, trigger = 'schedule' } = {}) {
       }
     });
     console.log(`Nexuzy PMS ${latest} has been available for ${AUTO_UPDATE_DELAY_DAYS} days; installing it now (${trigger}).`);
-    launchUpdateInstaller(downloaded.destination);
+    await launchUpdateInstaller(downloaded.destination, { reason: 'automatic' });
     return { installing: true, latest };
   } catch (err) {
     console.error('Automatic update failed:', err.message);
@@ -859,25 +901,32 @@ router.post('/update/install', authenticateToken, requireRoles('admin'), async (
       });
     }
 
+    const backup = await snapshotBeforeUpdate('manual');
+
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
       action: 'INSTALL_APP_UPDATE',
       entityType: 'system',
       entityId: null,
-      details: { version: normalizeVersion(release.tag_name), asset: asset.name },
+      details: { version: normalizeVersion(release.tag_name), asset: asset.name, backup: backup.file || null },
       req
     });
+
+    const backupNote = backup.file
+      ? ` A copy of your data was saved as ${backup.file} in the backups folder first.`
+      : ' An automatic data backup could not be taken; use Backups to make one.';
 
     res.json({
       success: true,
       manual: false,
-      message: process.platform === 'win32'
+      backup: backup.file || null,
+      message: (process.platform === 'win32'
         ? 'The installer is starting. Nexuzy PMS will close and reopen when the update finishes.'
-        : 'The update installer is starting. Nexuzy PMS will close while files are replaced.'
+        : 'The update installer is starting. Nexuzy PMS will close while files are replaced.') + backupNote
     });
 
-    launchUpdateInstaller(destination);
+    launchUpdateInstaller(destination, { skipSnapshot: true });
   } catch (err) {
     return res.status(500).json({ success: false, error: `Could not start the update: ${err.message}` });
   }
@@ -940,5 +989,233 @@ router.post('/uninstall', authenticateToken, requireRoles('admin'), async (req, 
 
 router.startAutoUpdater = startAutoUpdater;
 router.runAutoUpdate = runAutoUpdate;
+
+// ---------------------------------------------------------------------------
+// Live updates (Server-Sent Events)
+// ---------------------------------------------------------------------------
+
+// POST /api/v1/system/events/ticket — short-lived credential for the event stream.
+// EventSource cannot send an Authorization header, and putting a full session
+// token in a URL means it ends up in proxy logs. A ticket proves the same
+// session and expires after two minutes.
+router.post('/events/ticket', authenticateToken, (req, res) => {
+  const ticket = jwt.sign(
+    {
+      scope: 'live-events',
+      sid: req.sessionId || null,
+      id: req.user.id,
+      property_id: req.user.property_id,
+      role: req.user.role,
+      client: req.body && req.body.client_id ? String(req.body.client_id).slice(0, 64) : null
+    },
+    JWT_SECRET,
+    { expiresIn: '2m' }
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ success: true, ticket, expires_in: 120, url: '/api/v1/system/events' });
+});
+
+// GET /api/v1/system/events?ticket=… — the stream itself.
+router.get('/events', async (req, res) => {
+  let claims;
+  try {
+    claims = jwt.verify(String(req.query.ticket || ''), JWT_SECRET);
+  } catch (err) {
+    return res.status(401).json({ success: false, error: 'This live-update ticket has expired. Reconnect.' });
+  }
+  if (!claims || claims.scope !== 'live-events') {
+    return res.status(403).json({ success: false, error: 'This ticket is not valid for live updates.' });
+  }
+  // A revoked device must not keep receiving the hotel's data through a stream
+  // that outlives the token that opened it.
+  if (claims.sid) {
+    const session = await db.get('SELECT * FROM lan_sessions WHERE id = ?', [claims.sid]);
+    if (!session || !session.is_active || session.revoked_at) {
+      return res.status(401).json({ success: false, error: 'Session revoked. Please sign in again.' });
+    }
+  }
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-store, no-transform',
+    Connection: 'keep-alive',
+    // Nginx buffers proxied responses unless told not to, which would hold
+    // every event until the connection closed.
+    'X-Accel-Buffering': 'no'
+  });
+  res.write('retry: 5000\n\n');
+  res.write(`event: ready\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`);
+
+  const id = realtime.addClient(res, {
+    propertyId: claims.property_id,
+    userId: claims.id,
+    clientId: claims.client
+  });
+  req.on('close', () => realtime.removeClient(id));
+  req.on('error', () => realtime.removeClient(id));
+});
+
+// GET /api/v1/system/events/status — who is connected right now.
+router.get('/events/status', authenticateToken, requireRoles('admin', 'general_manager'), (req, res) => {
+  res.json({ success: true, ...realtime.status() });
+});
+
+// ---------------------------------------------------------------------------
+// Audit log export
+// ---------------------------------------------------------------------------
+
+function csvCell(value) {
+  if (value === null || value === undefined) return '';
+  const text = String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+// GET /api/v1/system/audit/export?format=csv&from=YYYY-MM-DD&to=YYYY-MM-DD
+router.get('/audit/export', authenticateToken, requireRoles('admin', 'general_manager'), async (req, res) => {
+  try {
+    const format = String(req.query.format || 'csv').toLowerCase();
+    if (!['csv', 'json'].includes(format)) {
+      return res.status(400).json({ success: false, error: 'Choose csv or json.' });
+    }
+    const limit = Math.min(50000, Math.max(1, Number(req.query.limit) || 20000));
+    const where = ['property_id = ?'];
+    const params = [req.user.property_id];
+    if (req.query.from) {
+      where.push('created_at >= ?');
+      params.push(String(req.query.from));
+    }
+    if (req.query.to) {
+      // A date-only upper bound means "through the end of that day".
+      const to = String(req.query.to);
+      where.push('created_at <= ?');
+      params.push(/^\d{4}-\d{2}-\d{2}$/.test(to) ? `${to} 23:59:59` : to);
+    }
+    if (req.query.action) {
+      where.push('action = ?');
+      params.push(String(req.query.action));
+    }
+
+    const rows = await db.all(
+      `SELECT id, created_at, user_id, action, entity_type, entity_id, details, device, ip_address
+         FROM audit_logs WHERE ${where.join(' AND ')}
+        ORDER BY created_at DESC LIMIT ?`,
+      [...params, limit]
+    );
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'EXPORT_AUDIT_LOG',
+      entityType: 'audit_logs',
+      entityId: null,
+      details: { format, rows: rows.length, from: req.query.from || null, to: req.query.to || null },
+      req
+    });
+
+    if (format === 'json') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="audit-log-${stamp}.json"`);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(JSON.stringify({ exported_at: new Date().toISOString(), rows }, null, 2));
+    }
+
+    const header = ['created_at', 'action', 'entity_type', 'entity_id', 'user_id', 'device', 'ip_address', 'details'];
+    const lines = [header.join(',')];
+    for (const row of rows) {
+      lines.push([
+        csvCell(row.created_at),
+        csvCell(row.action),
+        csvCell(row.entity_type),
+        csvCell(row.entity_id),
+        csvCell(row.user_id),
+        csvCell(row.device),
+        csvCell(row.ip_address),
+        csvCell(row.details)
+      ].join(','));
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="audit-log-${stamp}.csv"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(lines.join('\r\n'));
+  } catch (err) {
+    return res.status(500).json({ success: false, error: `Could not export the audit log: ${err.message}` });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Pre-update backups and rollback
+// ---------------------------------------------------------------------------
+
+// GET /api/v1/system/update/backups — the copies taken before each install.
+router.get('/update/backups', authenticateToken, requireRoles('admin'), async (req, res) => {
+  const state = await updateState();
+  res.json({ success: true, backups: updateBackups(), last_backup: state.last_backup || null });
+});
+
+// POST /api/v1/system/update/rollback — restore the database saved before the
+// last update. The swap happens at the next start, before SQLite opens the file.
+router.post('/update/rollback', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    if (!sameOrigin(req)) return res.status(403).json({ success: false, error: 'This action must come from the Nexuzy PMS window.' });
+    const name = path.basename(String((req.body && req.body.file) || ''));
+    if (!/^pre-update-[A-Za-z0-9._-]+\.db$/.test(name)) {
+      return res.status(400).json({ success: false, error: 'Choose one of the pre-update backups.' });
+    }
+    const file = path.join(BACKUP_DIR, name);
+    if (!fs.existsSync(file)) {
+      return res.status(404).json({ success: false, error: 'That backup file is no longer on this computer.' });
+    }
+
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(
+      path.join(DATA_DIR, 'pending-rollback.json'),
+      JSON.stringify({ file, requested_by: req.user.id, requested_at: new Date().toISOString() }, null, 2)
+    );
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'ROLLBACK_APP_UPDATE',
+      entityType: 'system',
+      entityId: name,
+      details: { applied_on_next_start: true },
+      req
+    });
+
+    res.json({
+      success: true,
+      file: name,
+      message: `Your data will be restored from ${name} the next time Nexuzy PMS starts. Close the app completely and open it again to finish the rollback.`
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: `Could not prepare the rollback: ${err.message}` });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Background jobs
+// ---------------------------------------------------------------------------
+
+router.get('/jobs', authenticateToken, requireRoles('admin', 'general_manager'), async (req, res) => {
+  try {
+    const status = req.query.status ? String(req.query.status) : null;
+    const rows = await jobs.list({ status, limit: Math.min(200, Number(req.query.limit) || 50) });
+    res.json({ success: true, counts: await jobs.counts(), jobs: rows, types: jobs.types() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/jobs/:id/retry', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    if (!sameOrigin(req)) return res.status(403).json({ success: false, error: 'This action must come from the Nexuzy PMS window.' });
+    const job = await jobs.retry(String(req.params.id));
+    if (!job) return res.status(404).json({ success: false, error: 'That job no longer exists.' });
+    res.json({ success: true, message: 'The job will run again on the next pass.', job });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 
 module.exports = router;

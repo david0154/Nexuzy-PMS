@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Core\Auth;
+use App\Core\Config;
 use App\Core\DB;
 use App\Core\Logger;
 use App\Core\Settings;
@@ -392,6 +393,17 @@ final class UpdateService
                 self::removeDirectory($jobDir);
                 Logger::error('Update package checksum mismatch', ['expected' => $expected, 'actual' => $actual]);
                 return ['ok' => false, 'message' => 'The package failed SHA-256 verification and was rejected.'];
+            }
+
+            // A checksum published in the same release proves integrity, not
+            // authorship: whoever can publish a release can publish a matching
+            // checksum. When a release-signing public key is configured, the
+            // detached Ed25519 signature is required as well.
+            $signatureCheck = self::verifyReleaseSignature($release, $asset, $packagePath, $client);
+            if (!$signatureCheck['ok']) {
+                self::removeDirectory($jobDir);
+                Logger::error('Update package signature rejected', ['reason' => $signatureCheck['message']]);
+                return ['ok' => false, 'message' => $signatureCheck['message']];
             }
 
             $inspection = UpdatePackage::inspect($packagePath);
@@ -936,6 +948,91 @@ final class UpdateService
         $sums = (string) @file_get_contents($path);
         @unlink($path);
         return self::checksumFor($sums, (string) ($asset['name'] ?? ''));
+    }
+
+    /**
+     * Verifies a detached Ed25519 signature over the package when the hotel has
+     * configured a release public key. Without a configured key the update
+     * still requires a valid SHA-256, and the result says so.
+     *
+     * @param array<string, mixed> $release
+     * @param array<string, mixed> $asset
+     * @return array{ok: bool, message: string}
+     */
+    private static function verifyReleaseSignature(array $release, array $asset, string $packagePath, GitHubClient $client): array
+    {
+        $publicKey = self::releasePublicKey();
+        if ($publicKey === '') {
+            return ['ok' => true, 'message' => 'No release signing key is configured; SHA-256 only.'];
+        }
+        if (!function_exists('sodium_crypto_sign_verify_detached')) {
+            return ['ok' => false, 'message' => 'A release signing key is configured but the PHP sodium extension is missing, so the package cannot be authenticated.'];
+        }
+        $signatureAsset = self::signatureAssetFor($release, (string) ($asset['name'] ?? ''));
+        if ($signatureAsset === null) {
+            return ['ok' => false, 'message' => 'This release has no detached .sig signature for the package, and a signing key is configured. Installation is blocked.'];
+        }
+        $path = self::dir() . '/release-signature-' . hash('sha256', (string) ($signatureAsset['browser_download_url'] ?? '')) . '.sig';
+        $download = $client->download((string) ($signatureAsset['browser_download_url'] ?? ''), $path, 8192);
+        if (!$download['ok']) {
+            @unlink($path);
+            return ['ok' => false, 'message' => 'The package signature could not be downloaded.'];
+        }
+        $encoded = trim((string) @file_get_contents($path));
+        @unlink($path);
+        $signature = base64_decode(preg_replace('/\s+/', '', $encoded) ?? '', true);
+        if (!is_string($signature) || strlen($signature) !== SODIUM_CRYPTO_SIGN_BYTES) {
+            return ['ok' => false, 'message' => 'The package signature is malformed.'];
+        }
+        $message = @file_get_contents($packagePath);
+        if (!is_string($message) || $message === '') {
+            return ['ok' => false, 'message' => 'The downloaded package could not be read for signature verification.'];
+        }
+        if (!sodium_crypto_sign_verify_detached($signature, $message, $publicKey)) {
+            return ['ok' => false, 'message' => 'The package signature does not match the configured release key. Installation is blocked.'];
+        }
+        return ['ok' => true, 'message' => 'Release signature verified.'];
+    }
+
+    /**
+     * The base64 Ed25519 public key pinned by the hotel, if any.
+     */
+    public static function releasePublicKey(): string
+    {
+        // Either an admin-managed setting or a line shipped in
+        // config/config.php (app.update_public_key) can pin the release key.
+        $key = trim((string) Settings::get('update_public_key', ''));
+        if ($key === '') {
+            $key = trim((string) Config::get('app.update_public_key', ''));
+        }
+        if ($key === '') {
+            return '';
+        }
+        if (!defined('SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES')) {
+            return '';
+        }
+        $length = (int) SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES;
+        $decoded = base64_decode(preg_replace('/\s+/', '', $key) ?? '', true);
+        $binary = is_string($decoded) && strlen($decoded) === $length ? $decoded : $key;
+        return strlen($binary) === $length ? $binary : '';
+    }
+
+    /**
+     * @param array<string, mixed> $release
+     * @return array<string, mixed>|null
+     */
+    private static function signatureAssetFor(array $release, string $packageName): ?array
+    {
+        $wanted = strtolower($packageName) . '.sig';
+        foreach ((array) ($release['assets'] ?? []) as $asset) {
+            if (!is_array($asset) || !isset($asset['name'], $asset['browser_download_url'])) {
+                continue;
+            }
+            if (strtolower((string) $asset['name']) === $wanted) {
+                return $asset;
+            }
+        }
+        return null;
     }
 
     /**

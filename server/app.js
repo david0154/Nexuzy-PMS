@@ -4,6 +4,7 @@ const path = require('path');
 const pkg = require('../package.json');
 const db = require('./config/database');
 const network = require('./modules/network/service');
+const realtime = require('./realtime');
 
 const authRoutes = require('./modules/auth/routes');
 const propertyRoutes = require('./modules/properties/routes');
@@ -74,6 +75,27 @@ app.get('/api/health', async (req, res) => {
     database,
     timestamp: new Date().toISOString()
   });
+});
+
+// Live screen updates. Every successful write is published to the other
+// browsers of the same hotel, so a room rack, folio or KOT list does not wait
+// for the next navigation to show what a colleague has just done. The caller's
+// own browser is told which client made the change so it can skip its event.
+app.use('/api/v1', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  res.on('finish', () => {
+    if (res.statusCode < 200 || res.statusCode >= 300) return;
+    if (!req.user || !req.user.property_id) return;
+    const entity = req.originalUrl.split('?')[0].replace(/^\/api\/v1\//, '').split('/')[0] || null;
+    realtime.publish({
+      propertyId: req.user.property_id,
+      entity,
+      action: req.method,
+      userId: req.user.id,
+      origin: req.get('x-client-id') || null
+    });
+  });
+  next();
 });
 
 // Mount API v1 Routes

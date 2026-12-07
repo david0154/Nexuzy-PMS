@@ -1073,3 +1073,22 @@ CREATE TABLE IF NOT EXISTS notifications (
     FOREIGN KEY (property_id) REFERENCES properties(id)
 );
 
+
+-- Background jobs: work that must survive a restart and be retried instead of
+-- logged and forgotten (external pushes, mail, scheduled housekeeping).
+CREATE TABLE IF NOT EXISTS job_queue (
+    id TEXT PRIMARY KEY,
+    property_id TEXT,
+    type TEXT NOT NULL,
+    payload TEXT,
+    status TEXT DEFAULT 'pending',
+    attempts INTEGER DEFAULT 0,
+    max_attempts INTEGER DEFAULT 5,
+    run_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_error TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    completed_at DATETIME
+);
+
+CREATE INDEX IF NOT EXISTS idx_job_queue_due ON job_queue (status, run_at);

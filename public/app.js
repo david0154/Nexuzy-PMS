@@ -19,10 +19,24 @@ let activePosOrderId = '';
 // =========================================================
 // API HELPER
 // =========================================================
+// Identifies this browser tab so live-update events it caused itself can be
+// ignored instead of re-rendering the screen the user has just changed.
+function nexuzyClientId() {
+  let id = localStorage.getItem('nexuzy_client_id');
+  if (!id) {
+    id = (window.crypto && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : `c-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    localStorage.setItem('nexuzy_client_id', id);
+  }
+  return id;
+}
+
 async function api(path, options = {}) {
   const token = localStorage.getItem('nexuzy_token');
   const headers = {
     'Content-Type': 'application/json',
+    'X-Client-Id': nexuzyClientId(),
     ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
     ...(options.headers || {})
   };
@@ -44,6 +58,81 @@ async function api(path, options = {}) {
   } catch (err) {
     console.error(`API Error [${path}]:`, err);
     throw err;
+  }
+}
+
+// =========================================================
+// LIVE UPDATES (Server-Sent Events)
+// =========================================================
+// A booking, payment or KOT taken on another device is pushed to this screen
+// instead of waiting for the next navigation. The stream carries no hotel data
+// beyond "something in <entity> changed"; the screen re-reads through the normal
+// authenticated endpoints.
+let liveEvents = null;
+let liveRefreshTimer = null;
+let liveReconnectTimer = null;
+
+function stopLiveUpdates() {
+  if (liveReconnectTimer) { clearTimeout(liveReconnectTimer); liveReconnectTimer = null; }
+  if (liveRefreshTimer) { clearTimeout(liveRefreshTimer); liveRefreshTimer = null; }
+  if (liveEvents) {
+    try { liveEvents.close(); } catch (err) { /* already closed */ }
+    liveEvents = null;
+  }
+}
+
+function scheduleLiveRefresh() {
+  if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
+  liveRefreshTimer = setTimeout(() => {
+    liveRefreshTimer = null;
+    if (document.hidden) return;
+    // Never pull a screen out from under someone mid-keystroke; try again.
+    const focused = document.activeElement;
+    if (focused && ['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName)) {
+      scheduleLiveRefresh();
+      return;
+    }
+    if (typeof switchTab === 'function' && activeTab) switchTab(activeTab);
+  }, 700);
+}
+
+async function startLiveUpdates() {
+  if (liveEvents || !localStorage.getItem('nexuzy_token')) return;
+  try {
+    const ticket = await api('/system/events/ticket', {
+      method: 'POST',
+      body: JSON.stringify({ client_id: nexuzyClientId() })
+    });
+    const source = new EventSource(`${API_BASE}/system/events?ticket=${encodeURIComponent(ticket.ticket)}`);
+    liveEvents = source;
+    source.addEventListener('change', (event) => {
+      let data = null;
+      try { data = JSON.parse(event.data); } catch (err) { data = null; }
+      if (!data) return;
+      if (data.origin && data.origin === nexuzyClientId()) return;
+      scheduleLiveRefresh();
+    });
+    source.addEventListener('error', () => {
+      // The ticket lives two minutes, so every reconnect needs a fresh one.
+      try { source.close(); } catch (err) { /* already closed */ }
+      if (liveEvents === source) liveEvents = null;
+      if (liveReconnectTimer) clearTimeout(liveReconnectTimer);
+      liveReconnectTimer = setTimeout(() => { liveReconnectTimer = null; startLiveUpdates(); }, 5000);
+    });
+    // Coming back to a background tab should show the current state at once.
+    if (!window.__nexuzyLiveVisibilityHooked) {
+      window.__nexuzyLiveVisibilityHooked = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) return;
+        if (!localStorage.getItem('nexuzy_token')) return;
+        if (!liveEvents) startLiveUpdates();
+        else if (activeTab) switchTab(activeTab);
+      });
+    }
+  } catch (err) {
+    // Server restarting or a network blip: retry without bothering the user.
+    if (liveReconnectTimer) clearTimeout(liveReconnectTimer);
+    liveReconnectTimer = setTimeout(() => { liveReconnectTimer = null; startLiveUpdates(); }, 10000);
   }
 }
 
@@ -95,6 +184,7 @@ async function initApp() {
     switchTab(defaultTabForCurrentUser());
     applyDeepLink();
     startKitchenOrderPolling();
+    startLiveUpdates();
     if (typeof startNotificationPolling === 'function') startNotificationPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (err) {
@@ -352,6 +442,7 @@ async function handleFirstTimeSetup(e) {
     switchTab(defaultTabForCurrentUser());
     applyDeepLink();
     startKitchenOrderPolling();
+    startLiveUpdates();
     if (typeof startNotificationPolling === 'function') startNotificationPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (uiErr) {
@@ -402,6 +493,7 @@ document.getElementById('login-form')?.addEventListener('submit', async (e) => {
     hideLoginModal();
     switchTab(defaultTabForCurrentUser());
     startKitchenOrderPolling();
+    startLiveUpdates();
     if (typeof startNotificationPolling === 'function') startNotificationPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (err) {
@@ -422,6 +514,7 @@ function handleLogout() {
   localStorage.removeItem('nexuzy_token');
   currentUser = null;
   stopKitchenOrderPolling();
+  stopLiveUpdates();
   showLoginModal();
 }
 
@@ -4319,6 +4412,87 @@ function filterInHouseTable() {
 // Nexuzy Booking website integration (Settings → Integrations)
 // The PMS makes every outbound call itself; the secret is shown only once.
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Audit log export, pre-update copies and background jobs
+// ---------------------------------------------------------------------------
+
+async function exportAuditLog(format = 'csv') {
+  try {
+    const token = localStorage.getItem('nexuzy_token');
+    const res = await fetch(`${API_BASE}/system/audit/export?format=${encodeURIComponent(format)}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `audit-log-${new Date().toISOString().slice(0, 10)}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch (err) {
+    alert(`Audit export failed: ${err.message}`);
+  }
+}
+
+async function loadUpdateBackups() {
+  const select = document.getElementById('update-backup-select');
+  const status = document.getElementById('update-backup-status');
+  try {
+    const data = await api('/system/update/backups');
+    const backups = Array.isArray(data.backups) ? data.backups : [];
+    if (select) {
+      select.innerHTML = backups.length
+        ? backups.map(item => `<option value="${item.file}">${item.file} · ${(item.bytes / 1024 / 1024).toFixed(1)} MB · ${item.created_at.slice(0, 16).replace('T', ' ')}</option>`).join('')
+        : '<option value="">No pre-update backups yet</option>';
+    }
+    if (status) {
+      status.textContent = backups.length
+        ? `${backups.length} copy/copies in the backups folder. One is also taken automatically before every update.`
+        : 'Nothing yet — a copy is taken automatically before each update.';
+    }
+  } catch (err) {
+    if (status) status.textContent = err.message;
+  }
+}
+
+async function rollbackUpdate() {
+  const select = document.getElementById('update-backup-select');
+  const file = select ? select.value : '';
+  if (!file) return alert('Take or select a pre-update backup first.');
+  const ok = confirm(`Restore your data from ${file} on the next start?\n\nEverything recorded after that copy was taken will be lost.`);
+  if (!ok) return;
+  try {
+    const res = await api('/system/update/rollback', { method: 'POST', body: JSON.stringify({ file }) });
+    alert(res.message);
+  } catch (err) {
+    alert(`Rollback failed: ${err.message}`);
+  }
+}
+
+async function loadJobQueue() {
+  const el = document.getElementById('job-queue-status');
+  if (!el) return;
+  try {
+    const data = await api('/system/jobs?limit=10');
+    const counts = data.counts || {};
+    const failed = (data.jobs || []).filter(job => job.status === 'failed');
+    let text = `Pending ${counts.pending || 0} · running ${counts.running || 0} · done ${counts.done || 0} · failed ${counts.failed || 0}`;
+    if (failed.length) {
+      text += ` — latest error: ${failed[0].last_error || 'unknown'}`;
+      text += ` (${failed[0].type})`;
+    }
+    el.textContent = text;
+  } catch (err) {
+    el.textContent = err.message;
+  }
+}
 
 async function loadWebsiteIntegration() {
   const badge = document.getElementById('website-status-badge');

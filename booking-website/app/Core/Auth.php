@@ -105,7 +105,9 @@ final class Auth
         self::$resolved = true;
         DB::run('UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = ?', [$user['id']]);
 
-        if ($remember) {
+        // Remember-me restores a session without a second factor, so it is
+        // never issued for staff or admin accounts.
+        if ($remember && !in_array((string) ($user['role'] ?? 'customer'), ['admin', 'manager', 'staff'], true)) {
             self::issueRememberToken((int) $user['id']);
         }
     }
@@ -167,6 +169,13 @@ final class Auth
         }
         $user = DB::fetch('SELECT * FROM users WHERE id = ? AND is_active = 1', [(int) $session['user_id']]);
         if (!$user) {
+            return null;
+        }
+        // A remember-me cookie can never restore a staff session: that would
+        // skip the admin second factor. Drop the token and stay signed out.
+        if (in_array((string) ($user['role'] ?? 'customer'), ['admin', 'manager', 'staff'], true)) {
+            DB::run('DELETE FROM sessions WHERE id = ?', [substr($id, 0, 64)]);
+            self::clearRememberCookie();
             return null;
         }
         Session::put('user_id', (int) $user['id']);
