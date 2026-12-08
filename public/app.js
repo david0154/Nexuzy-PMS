@@ -142,6 +142,7 @@ async function startLiveUpdates() {
 document.addEventListener('DOMContentLoaded', () => {
   // Concierge UI ships light by default; dark is opt-in and remembered.
   applyTheme(localStorage.getItem('nexuzy_theme') === 'dark' ? 'dark' : 'light');
+  initAppearanceControls();
   initApp();
 });
 
@@ -735,7 +736,10 @@ function switchTab(tabId) {
   else if (tabId === 'inventory') { loadInventoryData(); if (typeof loadPurchasingData === 'function') loadPurchasingData(); }
   else if (tabId === 'nightaudit') loadNightAuditData();
   else if (tabId === 'reports') loadReportsData();
-  else if (tabId === 'settings') loadSettingsData();
+  else if (tabId === 'settings') {
+    loadSettingsData();
+    if (typeof showSettingsGroup === 'function') showSettingsGroup(localStorage.getItem('nexuzy_settings_group') || 'all');
+  }
 }
 
 // =========================================================
@@ -3574,6 +3578,207 @@ async function handleRestoreNxpFile() {
   };
 
   reader.readAsText(file);
+}
+
+// =========================================================
+// APPEARANCE THEMES
+// Each theme re-maps the design tokens in themes.css. Only the choice
+// (and the Glass fine-tuning) is stored, per browser, in localStorage.
+// =========================================================
+const UI_THEMES = {
+  classic: {
+    label: 'Classic',
+    hint: 'Blue on soft grey, 10px corners',
+    page: '#F6F8FB', card: '#FFFFFF', ink: '#1D2433', primary: '#1E6FD9', accent: '#E8F0FC'
+  },
+  flat: {
+    label: '2D Flat',
+    hint: 'Coral and yellow, hard ink borders',
+    page: '#FFF3D6', card: '#FFFFFF', ink: '#111111', primary: '#FF5A5F', accent: '#FFD84D'
+  },
+  professional: {
+    label: 'Professional',
+    hint: 'Deep teal, serif headings, sharp corners',
+    page: '#FBFAF7', card: '#FFFFFF', ink: '#1A1A1A', primary: '#0F3D3E', accent: '#EEF1EE'
+  },
+  '3d': {
+    label: '3D',
+    hint: 'Violet gradients with raised buttons',
+    page: 'linear-gradient(160deg,#ECE7FF,#D3E6FF)', card: '#FFFFFF', ink: '#231B4D', primary: '#6C4CF1', accent: '#ECE7FF'
+  },
+  glass: {
+    label: 'Glass',
+    hint: 'Frosted blue panels over a deep glow',
+    page: 'linear-gradient(135deg,#1B2A41,#0B1320)', card: 'rgba(255,255,255,.22)', ink: '#FFFFFF', primary: '#4A78B5', accent: '#6F9BD1'
+  }
+};
+
+const GLASS_DEFAULTS = {
+  glow1: '#4A78B5', glow2: '#6F9BD1', glow3: '#2F5486',
+  bg1: '#1B2A41', bg2: '#0B1320', text: '#FFFFFF', blur: 22, opacity: 14
+};
+
+const GLASS_PRESETS = {
+  Frost: { ...GLASS_DEFAULTS },
+  Smoke: { glow1: '#7B8494', glow2: '#98A2B3', glow3: '#566074', bg1: '#2A2F3A', bg2: '#0F1218', text: '#FFFFFF', blur: 22, opacity: 14 },
+  Sand: { glow1: '#C9A77C', glow2: '#E0C9A6', glow3: '#A98763', bg1: '#4A3A2C', bg2: '#1C1510', text: '#FFFFFF', blur: 22, opacity: 14 },
+  Ocean: { glow1: '#2AA5B5', glow2: '#4CC3CF', glow3: '#1F7F94', bg1: '#0D3B4A', bg2: '#051A22', text: '#FFFFFF', blur: 22, opacity: 14 },
+  Forest: { glow1: '#5F9A78', glow2: '#82B898', glow3: '#417A5A', bg1: '#183A2C', bg2: '#08170F', text: '#FFFFFF', blur: 22, opacity: 14 }
+};
+
+function getGlassSettings() {
+  try {
+    const stored = JSON.parse(localStorage.getItem('nexuzy_glass') || '{}');
+    return Object.assign({}, GLASS_DEFAULTS, stored || {});
+  } catch (err) {
+    return { ...GLASS_DEFAULTS };
+  }
+}
+
+function saveGlassSettings(settings) {
+  localStorage.setItem('nexuzy_glass', JSON.stringify(settings));
+}
+
+function applyGlassSettings(settings) {
+  const style = document.documentElement.style;
+  style.setProperty('--glass-glow-1', settings.glow1);
+  style.setProperty('--glass-glow-2', settings.glow2);
+  style.setProperty('--glass-glow-3', settings.glow3);
+  style.setProperty('--glass-bg-1', settings.bg1);
+  style.setProperty('--glass-bg-2', settings.bg2);
+  style.setProperty('--glass-blur', `${Number(settings.blur) || 0}px`);
+  style.setProperty('--glass-opacity', String((Number(settings.opacity) || 14) / 100));
+  if (settings.text) style.setProperty('--text', settings.text);
+  else style.removeProperty('--text');
+}
+
+function fillGlassControls(settings) {
+  const panel = document.getElementById('glass-controls');
+  if (!panel) return;
+  panel.querySelectorAll('[data-glass-key]').forEach(input => {
+    const key = input.dataset.glassKey;
+    if (settings[key] === undefined) return;
+    input.value = settings[key];
+  });
+  const blurValue = document.getElementById('glass-blur-value');
+  if (blurValue) blurValue.textContent = `${settings.blur} px`;
+  const opacityValue = document.getElementById('glass-opacity-value');
+  if (opacityValue) opacityValue.textContent = `${settings.opacity}%`;
+}
+
+function readGlassControls() {
+  const settings = getGlassSettings();
+  const panel = document.getElementById('glass-controls');
+  if (!panel) return settings;
+  panel.querySelectorAll('[data-glass-key]').forEach(input => {
+    const key = input.dataset.glassKey;
+    settings[key] = key === 'blur' || key === 'opacity' ? Number(input.value) : input.value;
+  });
+  return settings;
+}
+
+function resetGlassSettings() {
+  saveGlassSettings({ ...GLASS_DEFAULTS });
+  fillGlassControls(GLASS_DEFAULTS);
+  applyGlassSettings(GLASS_DEFAULTS);
+}
+
+function applyUiTheme(name, keepMode) {
+  const theme = UI_THEMES[name] ? name : 'classic';
+  document.documentElement.setAttribute('data-ui-theme', theme);
+  localStorage.setItem('nexuzy_ui_theme', theme);
+  // Every theme is designed on its own palette, so picking one shows it as
+  // intended instead of inheriting the separate dark-mode toggle.
+  if (!keepMode && typeof applyTheme === 'function') applyTheme('light');
+
+  const glassSettings = getGlassSettings();
+  if (theme === 'glass') {
+    applyGlassSettings(glassSettings);
+  } else {
+    // The Glass text colour is written inline on <html>; leaving it behind
+    // would paint every other theme's text white on white.
+    document.documentElement.style.removeProperty('--text');
+  }
+
+  document.querySelectorAll('[data-ui-theme-option]').forEach(option => {
+    const selected = option.dataset.uiThemeOption === theme;
+    option.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
+
+  const badge = document.getElementById('appearance-theme-name');
+  if (badge) badge.textContent = UI_THEMES[theme].label;
+
+  const controls = document.getElementById('glass-controls');
+  if (controls) {
+    controls.classList.toggle('hidden', theme !== 'glass');
+    fillGlassControls(glassSettings);
+  }
+}
+
+function renderThemePicker() {
+  const host = document.getElementById('theme-picker');
+  if (!host) return;
+  host.innerHTML = Object.entries(UI_THEMES).map(([key, theme]) => `
+    <button type="button" class="nxc-theme-option" data-ui-theme-option="${key}" aria-pressed="false" onclick="applyUiTheme('${key}')">
+      <span class="nxc-theme-swatch" style="background:${theme.page}">
+        <span class="sw-card" style="background:${theme.card}"></span>
+        <span class="sw-bar" style="background:${theme.primary}"></span>
+        <span class="sw-bar" style="background:${theme.accent}"></span>
+      </span>
+      <strong>${theme.label}</strong>
+      <small>${theme.hint}</small>
+    </button>`).join('');
+}
+
+function renderGlassPresets() {
+  const host = document.getElementById('glass-presets');
+  if (!host) return;
+  host.innerHTML = Object.keys(GLASS_PRESETS).map(name =>
+    `<button type="button" onclick="useGlassPreset('${name}')">${name}</button>`
+  ).join('');
+}
+
+function useGlassPreset(name) {
+  const preset = GLASS_PRESETS[name];
+  if (!preset) return;
+  saveGlassSettings({ ...preset });
+  fillGlassControls(preset);
+  applyGlassSettings(preset);
+}
+
+function initAppearanceControls() {
+  renderThemePicker();
+  renderGlassPresets();
+  const panel = document.getElementById('glass-controls');
+  if (panel) {
+    panel.querySelectorAll('[data-glass-key]').forEach(input => {
+      input.addEventListener('input', () => {
+        const settings = readGlassControls();
+        saveGlassSettings(settings);
+        applyGlassSettings(settings);
+        const blurValue = document.getElementById('glass-blur-value');
+        if (blurValue) blurValue.textContent = `${settings.blur} px`;
+        const opacityValue = document.getElementById('glass-opacity-value');
+        if (opacityValue) opacityValue.textContent = `${settings.opacity}%`;
+      });
+    });
+  }
+  applyUiTheme(localStorage.getItem('nexuzy_ui_theme') || 'classic', true);
+}
+
+// Settings is long; the section bar above the cards keeps only one group in view.
+function showSettingsGroup(group) {
+  const selected = group || 'all';
+  localStorage.setItem('nexuzy_settings_group', selected);
+  document.querySelectorAll('#tab-settings [data-settings-group]').forEach(card => {
+    const match = selected === 'all' || card.dataset.settingsGroup === selected;
+    card.classList.toggle('hidden', !match);
+  });
+  document.querySelectorAll('.nxc-settings-nav [data-settings-filter]').forEach(button => {
+    button.classList.toggle('is-active', button.dataset.settingsFilter === selected);
+  });
+  const grid = document.querySelector('.nxc-settings-grid');
+  if (grid) grid.classList.toggle('is-filtered', selected !== 'all');
 }
 
 // =========================================================

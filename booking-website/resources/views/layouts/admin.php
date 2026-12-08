@@ -68,6 +68,15 @@ if ($isAdmin) {
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@300;400;500;600;700&display=swap">
     <link rel="stylesheet" href="<?= e(asset('css/admin.css')) ?>">
+    <script>
+    // Apply the chosen admin theme before first paint so the panel never flashes.
+    (function () {
+        try {
+            var theme = localStorage.getItem('nxb_admin_theme');
+            if (theme) { document.documentElement.setAttribute('data-theme', theme); }
+        } catch (err) { /* storage disabled: keep the default */ }
+    })();
+    </script>
 </head>
 <body class="admin" data-admin>
 <a class="skip-link" href="#admin-main">Skip to content</a>
@@ -133,6 +142,17 @@ if ($isAdmin) {
             <?php endif; ?>
         </div>
         <div class="admin__user">
+            <label class="admin__theme">
+                <span class="sr-only">Admin theme</span>
+                <select data-admin-theme aria-label="Admin theme">
+                    <option value="light">Classic teal</option>
+                    <option value="classic">Classic blue</option>
+                    <option value="flat">2D Flat</option>
+                    <option value="professional">Professional</option>
+                    <option value="3d">3D</option>
+                    <option value="glass">Glass</option>
+                </select>
+            </label>
             <a class="btn btn--ghost btn--sm" href="<?= e(url('/')) ?>" target="_blank" rel="noopener">Website</a>
             <?php if ($user): ?>
                 <div class="admin__user-chip">
@@ -165,6 +185,14 @@ if ($isAdmin) {
 (function () {
     var body = document.body;
     var toggle = document.querySelector('[data-admin-toggle]');
+    var themeSelect = document.querySelector('[data-admin-theme]');
+    if (themeSelect) {
+        themeSelect.value = document.documentElement.getAttribute('data-theme') || 'light';
+        themeSelect.addEventListener('change', function () {
+            document.documentElement.setAttribute('data-theme', themeSelect.value);
+            try { localStorage.setItem('nxb_admin_theme', themeSelect.value); } catch (err) { /* ignore */ }
+        });
+    }
     var scrim = document.querySelector('[data-admin-scrim]');
     function close() {
         body.classList.remove('admin--nav-open');

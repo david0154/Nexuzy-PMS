@@ -173,12 +173,13 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                     <?php if (!empty($hotel['hero_image'])): ?><img src="<?= e(media_url($hotel['hero_image'])) ?>" alt="" style="max-height:60px;margin-top:.4rem"><?php endif; ?>
                 </div>
                 <div class="field">
-                    <label for="theme_style">Theme style</label>
+                    <label for="theme_style">Website theme</label>
                     <select id="theme_style" name="theme_style">
-                        <?php foreach (['classic' => 'Classic (serif, warm)', 'modern' => 'Modern (clean, minimal)', 'heritage' => 'Heritage (deep, formal)'] as $value => $label): ?>
-                            <option value="<?= e($value) ?>" <?= (string) $val('theme_style', 'classic') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
+                        <?php foreach (['house' => 'House style (default)', 'classic' => 'Classic', 'flat' => '2D Flat', 'professional' => 'Professional', '3d' => '3D', 'glass' => 'Glass'] as $value => $label): ?>
+                            <option value="<?= e($value) ?>" <?= (string) $val('theme_style', 'house') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
                         <?php endforeach; ?>
                     </select>
+                    <small class="hint">Shown to every visitor. Guests can still switch look for themselves with the theme picker in the header.</small>
                 </div>
             </div>
         </div>

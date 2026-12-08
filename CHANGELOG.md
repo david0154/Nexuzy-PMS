@@ -4,6 +4,40 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.0] — 2026-12-08
+
+### Added — appearance themes and a better notification inbox
+
+- **Five appearance themes for the PMS:** Classic, 2D Flat, Professional, 3D
+  and Glass, chosen in **Settings → Appearance & theme**, applied to the whole
+  app and remembered in that browser. Glass adds six colour pickers, a blur
+  slider (0–40 px), panel opacity (5–60 %) and the Frost, Smoke, Sand, Ocean
+  and Forest presets.
+- **Every light theme is readable.** The legacy light-mode patch sheet no
+  longer overrides the theme palette, sidebar and footer ink follow each theme
+  (2D Flat's cyan sidebar gets near-black text and a yellow active item),
+  muted greys were darkened to at least 4.5:1 on cards, borders were
+  strengthened so panels no longer melt into the page, and Glass' secondary
+  buttons and status tiles use dark tints instead of white-on-white. Verified
+  per theme on the running app: every text pair at or above WCAG AA.
+- **Settings is grouped:** All, General, Mail & website, Network, System and
+  Staff access, with one consistent card header, label and button style, so the
+  page no longer reads as a long pile of boxes.
+- **The notification inbox is a real inbox.** Filters for All, Unread,
+  Bookings and Alerts; Today/Yesterday/Earlier grouping; a booking/check/urgent
+  tag on each row; three-line messages; a refresh button; an unread chip in the
+  title and on the bell; a desktop-alert state line; and a “Checked at …”
+  footer that shows when the list last refreshed (it still polls every 45 s).
+- **The Nexuzy Booking website ships the same five themes** on its public pages
+  and in its admin panel (Booking 1.2.1), and keeps selling from its last
+  synced inventory while the PMS is closed — with a clear banner explaining
+  that availability is being refreshed and requests are confirmed by the hotel.
+
+### Compatibility
+
+- No database change. The booking website should be updated to 1.2.1 to show
+  the same themes; older 1.2.x websites keep working unchanged.
+
 ## [1.2.9] — 2026-12-08
 
 ### Changed — Nexuzy Concierge UI
@@ -26,6 +60,24 @@ must match `package.json`.
   high, focus outlines are visible, and the sidebar collapses into an overlay
   menu below 960 px.
 - `styles.css` is cache-busted to 1.2.9 and the new sheet is loaded after it.
+
+### Changed — Settings page and appearance themes
+
+- **Settings is grouped instead of one long pile.** A section bar (All, General,
+  Mail & website, Network, System, Staff access) shows one group at a time, and
+  every card shares one header, spacing, label style and button size. Emoji
+  icons are replaced by a quiet accent tick, so the page reads as one system.
+- **Five appearance themes:** Classic (blue on soft grey), 2D Flat (coral and
+  yellow with hard ink borders), Professional (deep teal, serif headings, sharp
+  corners), 3D (violet gradients and raised buttons) and Glass (frosted panels
+  over a deep blue glow). The picker lives in **Settings → Appearance & theme**,
+  applies to the whole app and is remembered in that browser.
+- **Glass is adjustable:** six colour pickers (three glows, page gradient ends,
+  text), blur 0–40 px, panel opacity 5–60 %, and Frost, Smoke, Sand, Ocean and
+  Forest presets.
+- **The Nexuzy Booking admin panel gains the same five themes** from a selector
+  in its top bar, remembered per browser.
+- `themes.css` is new, `app.js` and the asset cache-busters are updated.
 
 ### Fixed — mail delivery and automatic website start
 

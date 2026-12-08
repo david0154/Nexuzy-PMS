@@ -137,7 +137,12 @@ final class SettingController extends Controller
             DB::update('hotels', $data, 'id = ?', [(int) $hotel['id']]);
             App::forgetHotel();
         }
-        Settings::setMany(['theme_style' => (string) $request->input('theme_style', 'classic')]);
+        // Website theme shown to every visitor until they pick one themselves.
+        $themeStyle = (string) $request->input('theme_style', 'house');
+        if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass'], true)) {
+            $themeStyle = 'house';
+        }
+        Settings::setMany(['theme_style' => $themeStyle]);
         Logger::activity('settings.branding', 'settings');
         Session::flash('success', 'Branding updated.');
         return Response::redirect('/admin/settings');

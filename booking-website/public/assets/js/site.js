@@ -19,6 +19,30 @@
         try { localStorage.setItem('nxb-theme', next); } catch (e) {}
     });
 
+    /* ---------------- appearance themes ---------------- */
+    var THEMES = ['classic', 'flat', 'professional', '3d', 'glass'];
+    var themeSelect = doc.querySelector('[data-ui-theme-select]');
+    if (themeSelect) {
+        var savedLook = null;
+        try { savedLook = localStorage.getItem('nxb-ui-theme'); } catch (e) { savedLook = null; }
+        if (savedLook && THEMES.indexOf(savedLook) === -1) { savedLook = 'house'; }
+        // Fall back to the hotel's website theme so the picker tells the truth.
+        themeSelect.value = savedLook || root.getAttribute('data-ui-theme') || 'house';
+        themeSelect.addEventListener('change', function () {
+            var value = themeSelect.value;
+            if (THEMES.indexOf(value) === -1) {
+                root.removeAttribute('data-ui-theme');
+                value = 'house';
+            } else {
+                root.setAttribute('data-ui-theme', value);
+                // Every look carries its own palette, so leave dark mode off.
+                root.setAttribute('data-theme', 'light');
+                try { localStorage.setItem('nxb-theme', 'light'); } catch (e) {}
+            }
+            try { localStorage.setItem('nxb-ui-theme', value); } catch (e) {}
+        });
+    }
+
     /* ---------------- mobile navigation ---------------- */
     var navToggle = doc.querySelector('[data-nav-toggle]');
     var nav = doc.querySelector('[data-nav]');

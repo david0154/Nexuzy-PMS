@@ -9,7 +9,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $root = Join-Path $PSScriptRoot '..\booking-website'
 $root = (Resolve-Path $root).Path
-$version = '1.2.0'
+$version = '1.2.1'
 $channel = 'stable'
 $output = Join-Path $root 'releases'
 

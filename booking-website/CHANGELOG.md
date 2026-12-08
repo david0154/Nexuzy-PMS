@@ -4,6 +4,37 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] — 2026-12-08
+
+### Added — the same five looks as Nexuzy PMS
+
+- **Appearance themes on the public website and in the admin panel:** House
+  style (the existing teal and ivory), Classic, 2D Flat, Professional, 3D and
+  Glass. The public header gains a compact theme selector and the admin panel
+  gains the same one in its top bar; both are remembered per browser and never
+  change prices, availability or booking data.
+- **Booking keeps working while Nexuzy PMS is closed.** The public pages sell
+  from the last availability snapshot the PMS published, the banner now shows
+  when that snapshot was received, and a reservation request is confirmed by
+  the hotel by hand until the PMS reconnects. Nothing on the public site waits
+  for the PMS to answer.
+- **Readable in every theme:** muted text and hairline borders were darkened
+  to clear WCAG AA, gold buttons and badges take a per-theme ink colour, and
+  the footer uses theme-aware ink instead of the house grey, so Classic's blue
+  and 2D Flat's coral footers no longer swallow their own text.
+- **The hotel sets the website theme:** Admin → Settings → Branding now has a
+  *Website theme* select (House style, Classic, 2D Flat, Professional, 3D,
+  Glass). The choice is rendered server-side, so every visitor sees it on first
+  paint; the header picker still lets a guest change the look for their own
+  browser only.
+- **Clearer status:** the website version is reported as 1.2.1 in the admin
+  footer and the updater, so a site can be checked against the PMS release.
+
+### Compatibility
+
+- No database change. Themes are browser-side CSS tokens; the dark-mode toggle
+  keeps working and is turned off when a light theme is picked.
+
 ## [1.2.0] — 2026-12-07
 
 ### Fixed — the guest can always match a document to the hotel's record

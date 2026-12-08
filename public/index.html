@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-ui-theme="classic">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,8 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.2.9">
-  <link rel="stylesheet" href="ncui.css?v=1.2.9">
+  <link rel="stylesheet" href="styles.css?v=1.3.0">
+  <link rel="stylesheet" href="ncui.css?v=1.3.0">
+  <link rel="stylesheet" href="themes.css?v=1.3.0">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -266,16 +267,34 @@
               Notifications
               <span id="notification-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold leading-[17px] text-center">0</span>
             </button>
-            <div id="notification-panel" class="hidden absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] max-h-96 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl z-[150]">
-              <div class="sticky top-0 flex items-center justify-between px-3 py-2 border-b border-slate-800 bg-slate-900">
-                <span class="text-xs font-bold text-white">Booking notifications</span>
-                <button type="button" onclick="markAllNotificationsRead()" class="text-[10px] text-indigo-300 hover:text-indigo-200 font-semibold ncui-plain">Mark all read</button>
+            <div id="notification-panel" class="nxc-bell hidden absolute right-0 mt-2 z-[150]">
+              <div class="nxc-bell-head">
+                <div class="nxc-bell-title">
+                  <span>Notifications</span>
+                  <span id="notification-unread-chip" class="nxc-bell-chip hidden">0 new</span>
+                </div>
+                <div class="nxc-bell-actions">
+                  <button type="button" onclick="refreshNotifications()" class="nxc-bell-icon" title="Check for new notifications now">Refresh</button>
+                  <button type="button" onclick="markAllNotificationsRead()" class="nxc-bell-icon">Mark all read</button>
+                </div>
               </div>
-              <div id="notification-permission" class="px-3 py-2 border-b border-slate-800 bg-sky-500/5">
-                <div class="text-[10px] text-sky-200 leading-snug mb-1.5">Turn on desktop alerts to be notified of new website bookings while this window is minimised.</div>
-                <button type="button" onclick="requestDesktopNotifications()" class="px-2 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-bold">Enable desktop alerts</button>
+              <div class="nxc-bell-filters" role="tablist" aria-label="Notification filters">
+                <button type="button" data-notification-filter="all" class="is-active">All</button>
+                <button type="button" data-notification-filter="unread">Unread</button>
+                <button type="button" data-notification-filter="bookings">Bookings</button>
+                <button type="button" data-notification-filter="alerts">Alerts</button>
               </div>
-              <div id="notification-list" class="divide-y divide-slate-800"></div>
+              <div id="notification-permission" class="nxc-bell-permission">
+                <div>Turn on desktop alerts to see new website bookings while this window is minimised.</div>
+                <button type="button" onclick="requestDesktopNotifications()">Enable desktop alerts</button>
+              </div>
+              <div id="notification-list" class="nxc-bell-list">
+                <div class="nxc-bell-empty">Loading notifications…</div>
+              </div>
+              <div class="nxc-bell-foot">
+                <span id="notification-last-checked">Checked just now</span>
+                <span id="notification-desktop-state"></span>
+              </div>
             </div>
           </div>
           <button onclick="toggleTheme()" id="theme-toggle" title="Switch light or dark theme">Dark mode</button>
@@ -1327,16 +1346,55 @@
       <!-- TAB 12: SETTINGS, BACKUP, MAIL & GOOGLE DRIVE -->
       <!-- ========================================================= -->
       <section id="tab-settings" class="tab-content hidden">
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div class="nxc-settings-head">
           <div>
-            <h2 class="text-lg font-bold text-white">System Settings, Backups & Integrations</h2>
-            <p class="text-xs text-slate-400">Hotel banking, UPI details, .nxp portable package export/restore, SMTP mail and Google Drive backup</p>
+            <h2>Settings</h2>
+            <p>Hotel profile, taxes, mail, website integration, network and backups — grouped so only the section you need is in front of you.</p>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <nav class="nxc-settings-nav" aria-label="Settings sections">
+          <button type="button" data-settings-filter="all" onclick="showSettingsGroup('all')">All</button>
+          <button type="button" data-settings-filter="general" onclick="showSettingsGroup('general')">General</button>
+          <button type="button" data-settings-filter="integrations" onclick="showSettingsGroup('integrations')">Mail &amp; website</button>
+          <button type="button" data-settings-filter="network" onclick="showSettingsGroup('network')">Network</button>
+          <button type="button" data-settings-filter="system" onclick="showSettingsGroup('system')">System</button>
+          <button type="button" data-settings-filter="access" onclick="showSettingsGroup('access')">Staff access</button>
+        </nav>
+
+        <div class="nxc-settings-grid">
+          <!-- 0. Appearance & theme -->
+          <div class="nxc-card lg:col-span-2" data-settings-group="general" id="appearance-card">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3>Appearance &amp; theme</h3>
+                <p class="text-xs text-slate-400">Choose how Nexuzy PMS looks on this computer. The choice is remembered in this browser.</p>
+              </div>
+              <span id="appearance-theme-name" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-700 bg-slate-800 text-slate-300">Classic</span>
+            </div>
+            <div id="theme-picker" class="nxc-theme-grid"></div>
+            <div id="glass-controls" class="nxc-glass-controls hidden">
+              <h4>Glass finish</h4>
+              <div id="glass-presets" class="nxc-glass-presets"></div>
+              <div class="nxc-glass-fields">
+                <label>Glow 1<input type="color" data-glass-key="glow1"></label>
+                <label>Glow 2<input type="color" data-glass-key="glow2"></label>
+                <label>Glow 3<input type="color" data-glass-key="glow3"></label>
+                <label>Background start<input type="color" data-glass-key="bg1"></label>
+                <label>Background end<input type="color" data-glass-key="bg2"></label>
+                <label>Text<input type="color" data-glass-key="text"></label>
+              </div>
+              <div class="nxc-glass-sliders">
+                <label>Blur <span id="glass-blur-value">22 px</span><input type="range" min="0" max="40" step="1" data-glass-key="blur"></label>
+                <label>Panel opacity <span id="glass-opacity-value">14%</span><input type="range" min="5" max="60" step="1" data-glass-key="opacity"></label>
+              </div>
+              <button type="button" onclick="resetGlassSettings()" class="btn-secondary text-xs mt-3">Reset glass to Frost</button>
+            </div>
+            <p class="nxc-theme-note">Themes change colour, corners, fonts and shadows only. Data, forms and every setting stay in the same place.</p>
+          </div>
+
           <!-- 1. Portable Backup & Restore (.nxp file format) -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="system">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">Portable .nxp Package Export & Restore</h3>
@@ -1366,7 +1424,7 @@
           </div>
 
           <!-- 2. Google Drive Cloud Backup Application -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="integrations">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">Google Drive Cloud Backup Integration</h3>
@@ -1396,7 +1454,7 @@
           </div>
 
           <!-- 3. SMTP Mail Server Configuration -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="integrations">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">SMTP Mail System Setup</h3>
@@ -1446,7 +1504,7 @@
           </div>
 
           <!-- 3b. Nexuzy Booking website integration (optional, hotel-owned) -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2" data-settings-group="integrations">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
                 <span class="text-xl"></span>
@@ -1592,7 +1650,7 @@
           </div>
 
           <!-- 4. Local Network & Connected Devices -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2" data-settings-group="network">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
                 <span class="text-xl"></span>
@@ -1907,7 +1965,7 @@
           </div>
 
           <!-- 5. System Health, Version & Updates -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2" data-settings-group="system">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
                 <span class="text-xl"></span>
@@ -1962,7 +2020,7 @@
           </div>
 
           <!-- 5b. About, Support & Uninstall -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2" data-settings-group="system">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
                 <span class="text-xl"></span>
@@ -1980,7 +2038,7 @@
           </div>
 
           <!-- 6. Staff Users & Access -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2" data-settings-group="access">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
                 <span class="text-xl"></span>
@@ -2000,7 +2058,7 @@
           </div>
 
           <!-- 6b. Hotel Logo & Branding -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="general">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <div>
@@ -2020,7 +2078,7 @@
           </div>
 
           <!-- 6c. Desktop Shortcut -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="general">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <div>
@@ -2035,7 +2093,7 @@
           </div>
 
           <!-- 7. Hotel Profile, Bank & UPI Info -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="general">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">Hotel Profile, Banking & Taxes</h3>
@@ -2090,7 +2148,7 @@
           </div>
 
           <!-- 7b. Tax Configuration & Guest Portal -->
-          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2" data-settings-group="general">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <div>
@@ -3060,10 +3118,10 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.2.7.2"></script>
-  <script src="notifications.js?v=1.2.6"></script>
-  <script src="connection-monitor.js?v=1.2.3"></script>
-  <script src="p0-ui.js?v=1.2.7.2"></script>
+  <script src="app.js?v=1.3.0"></script>
+  <script src="notifications.js?v=1.3.0"></script>
+  <script src="connection-monitor.js?v=1.3.0"></script>
+  <script src="p0-ui.js?v=1.3.0"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
@@ -3203,10 +3261,10 @@
     </div>
   </div>
 
-  <script src="admin-ui.js?v=1.2.3"></script>
-  <script src="roomqr-ui.js?v=1.2.3"></script>
-  <script src="inventory-ui.js?v=1.2.3"></script>
-  <script src="allocation-ui.js?v=1.2.3"></script>
+  <script src="admin-ui.js?v=1.3.0"></script>
+  <script src="roomqr-ui.js?v=1.3.0"></script>
+  <script src="inventory-ui.js?v=1.3.0"></script>
+  <script src="allocation-ui.js?v=1.3.0"></script>
   <script>
   (function () {
     var termsCache = null;

@@ -2,7 +2,7 @@
 //
 // Every new booking (front desk or Nexuzy Booking website) is written to the
 // property's notification inbox by the server. This file only reads it: it
-// polls the unread count, renders the panel and marks alerts as read.
+// polls the unread count, renders the panel, filters and marks alerts as read.
 // It never creates or edits a booking.
 
 (function () {
@@ -12,7 +12,11 @@
   let unread = 0;
   let open = false;
   let firstLoad = true;
+  let lastChecked = null;
+  let filter = localStorage.getItem('nexuzy_notification_filter') || 'all';
   const seen = new Set();
+
+  const FILTERS = ['all', 'unread', 'bookings', 'alerts'];
 
   function esc(value) {
     return String(value === null || value === undefined ? '' : value)
@@ -35,23 +39,89 @@
     return `${Math.round(hours / 24)} day(s) ago`;
   }
 
-  const SEVERITY = {
-    critical: 'border-l-rose-500 bg-rose-500/5',
-    warning: 'border-l-amber-500 bg-amber-500/5',
-    success: 'border-l-emerald-500 bg-emerald-500/5',
-    info: 'border-l-sky-500 bg-sky-500/5'
+  function dayGroup(value) {
+    const then = Date.parse(String(value || '').replace(' ', 'T') + 'Z');
+    if (!Number.isFinite(then)) return 'Earlier';
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const start = startOfToday.getTime();
+    if (then >= start) return 'Today';
+    if (then >= start - 86400000) return 'Yesterday';
+    return 'Earlier';
+  }
+
+  function clockTime(value) {
+    const then = Date.parse(String(value || '').replace(' ', 'T') + 'Z');
+    if (!Number.isFinite(then)) return '';
+    return new Date(then).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+
+  const SEVERITY_LABEL = {
+    critical: 'Urgent',
+    warning: 'Check',
+    success: 'Booking',
+    info: 'Update'
   };
+
+  function isBooking(n) {
+    return n.entity_type === 'reservation' ||
+      String(n.type || '').startsWith('booking') ||
+      String(n.type || '').startsWith('reservation');
+  }
+
+  function isAlert(n) {
+    return n.severity === 'critical' || n.severity === 'warning';
+  }
+
+  function matches(n) {
+    if (filter === 'unread') return Number(n.is_read) !== 1;
+    if (filter === 'bookings') return isBooking(n);
+    if (filter === 'alerts') return isAlert(n);
+    return true;
+  }
 
   function badge() {
     const el = document.getElementById('notification-badge');
-    if (!el) return;
-    el.textContent = unread > 99 ? '99+' : String(unread);
-    el.classList.toggle('hidden', unread <= 0);
+    if (el) {
+      el.textContent = unread > 99 ? '99+' : String(unread);
+      el.classList.toggle('hidden', unread <= 0);
+    }
+    const chip = document.getElementById('notification-unread-chip');
+    if (chip) {
+      chip.textContent = `${unread > 99 ? '99+' : unread} new`;
+      chip.classList.toggle('hidden', unread <= 0);
+    }
+    const bell = document.getElementById('notification-bell');
+    if (bell) {
+      bell.setAttribute('aria-label', unread > 0
+        ? `Notifications, ${unread} unread`
+        : 'Notifications, none unread');
+    }
   }
 
   function updateTitle() {
     const base = document.title.replace(/^\(\d+\+?\)\s*/, '');
     document.title = unread > 0 ? `(${unread > 99 ? '99+' : unread}) ${base}` : base;
+  }
+
+  function footer() {
+    const checked = document.getElementById('notification-last-checked');
+    if (checked) {
+      checked.textContent = lastChecked
+        ? `Checked ${lastChecked.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · every 45 s`
+        : 'Checking…';
+    }
+    const state = document.getElementById('notification-desktop-state');
+    if (state) {
+      const allowed = 'Notification' in window && Notification.permission === 'granted';
+      const blocked = 'Notification' in window && Notification.permission === 'denied';
+      state.textContent = allowed ? 'Desktop alerts on' : (blocked ? 'Desktop alerts blocked' : 'Desktop alerts off');
+    }
+    const permission = document.getElementById('notification-permission');
+    if (permission) {
+      const allowed = 'Notification' in window && Notification.permission === 'granted';
+      permission.classList.toggle('hidden', allowed);
+    }
   }
 
   function desktopAllowed() {
@@ -67,8 +137,7 @@
     if (permission !== 'granted') {
       permission = await Notification.requestPermission();
     }
-    const hint = document.getElementById('notification-permission');
-    if (hint) hint.classList.toggle('hidden', permission === 'granted');
+    footer();
     if (permission === 'granted') {
       try {
         new Notification('Desktop alerts are on', {
@@ -99,35 +168,79 @@
     });
   }
 
+  function renderFilters() {
+    const counts = {
+      unread: items.filter((n) => Number(n.is_read) !== 1).length,
+      bookings: items.filter(isBooking).length,
+      alerts: items.filter(isAlert).length
+    };
+    document.querySelectorAll('[data-notification-filter]').forEach((button) => {
+      const key = button.dataset.notificationFilter;
+      button.classList.toggle('is-active', key === filter);
+      const base = { all: 'All', unread: 'Unread', bookings: 'Bookings', alerts: 'Alerts' }[key] || key;
+      button.textContent = counts[key] ? `${base} (${counts[key] > 99 ? '99+' : counts[key]})` : base;
+    });
+  }
+
+  function row(n) {
+    const read = Number(n.is_read) === 1;
+    const severity = ['critical', 'warning', 'success', 'info'].includes(n.severity) ? n.severity : 'info';
+    return `
+      <button type="button" class="nxc-bell-row nxc-bell-row--${severity}${read ? ' is-read' : ''}" data-notification-id="${esc(n.id)}">
+        <span class="nxc-bell-row-head">
+          <span class="nxc-bell-row-title">${esc(n.title || 'Notification')}</span>
+          ${read ? '' : '<span class="nxc-bell-dot" aria-label="Unread"></span>'}
+        </span>
+        ${n.message ? `<span class="nxc-bell-row-body">${esc(n.message)}</span>` : ''}
+        <span class="nxc-bell-row-meta">
+          <span class="nxc-bell-tag">${esc(SEVERITY_LABEL[severity])}</span>
+          <span>${esc(when(n.created_at))}</span>
+        </span>
+      </button>`;
+  }
+
   function render() {
     badge();
     updateTitle();
+    renderFilters();
+    footer();
     const list = document.getElementById('notification-list');
     if (!list) return;
-    if (!items.length) {
-      list.innerHTML = '<div class="px-3 py-8 text-center text-xs text-slate-500">No booking notifications yet.</div>';
+
+    const visible = items.filter(matches);
+    if (!visible.length) {
+      const message = !items.length
+        ? 'No notifications yet. New bookings from the desk and your website appear here.'
+        : (filter === 'unread'
+          ? 'Everything is read. New alerts will appear here.'
+          : 'Nothing in this filter right now.');
+      list.innerHTML = `<div class="nxc-bell-empty">${esc(message)}</div>`;
       return;
     }
-    list.innerHTML = items.map((n) => {
-      const read = Number(n.is_read) === 1;
-      return `
-        <button type="button" onclick="openNotification('${esc(n.id)}')"
-          class="w-full text-left px-3 py-2.5 border-l-2 ${SEVERITY[n.severity] || SEVERITY.info} hover:bg-slate-800/60 transition ${read ? 'opacity-60' : ''}">
-          <div class="flex items-start justify-between gap-2">
-            <span class="text-[11px] font-bold text-white leading-snug">${esc(n.title)}</span>
-            ${read ? '' : '<span class="mt-1 w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0"></span>'}
-          </div>
-          ${n.message ? `<div class="text-[10px] text-slate-400 mt-1 whitespace-pre-line leading-snug">${esc(n.message)}</div>` : ''}
-          <div class="text-[9px] text-slate-500 mt-1">${esc(when(n.created_at))}</div>
-        </button>`;
+
+    const groups = ['Today', 'Yesterday', 'Earlier'];
+    list.innerHTML = groups.map((group) => {
+      const rows = visible.filter((n) => dayGroup(n.created_at) === group);
+      if (!rows.length) return '';
+      return `<div class="nxc-bell-group">
+        <div class="nxc-bell-group-label">${group}</div>
+        ${rows.map(row).join('')}
+      </div>`;
     }).join('');
+  }
+
+  function setFilter(next) {
+    filter = FILTERS.includes(next) ? next : 'all';
+    localStorage.setItem('nexuzy_notification_filter', filter);
+    render();
   }
 
   async function loadNotifications() {
     try {
-      const data = await api('/notifications?limit=25');
+      const data = await api('/notifications?limit=40');
       items = data.notifications || [];
       unread = Number(data.unread) || 0;
+      lastChecked = new Date();
       const fresh = items.filter((n) => !seen.has(n.id) && Number(n.is_read) !== 1);
       items.forEach((n) => seen.add(n.id));
       if (!firstLoad) notifyDesktop(fresh);
@@ -135,7 +248,12 @@
       render();
     } catch (err) {
       // The backend may still be starting; the next poll retries silently.
+      footer();
     }
+  }
+
+  function refreshNotifications() {
+    loadNotifications();
   }
 
   function toggleNotificationPanel(event) {
@@ -147,6 +265,7 @@
     panel.classList.toggle('hidden', !open);
     if (bell) bell.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
+      render();
       loadNotifications();
       if ('Notification' in window && Notification.permission === 'default') {
         requestDesktopNotifications();
@@ -200,12 +319,27 @@
     polling = setInterval(loadNotifications, POLL_MS);
   }
 
+  // Filters and rows are delegated, so re-rendering never loses a handler.
   document.addEventListener('click', (event) => {
+    const filterButton = event.target.closest('[data-notification-filter]');
+    if (filterButton) {
+      setFilter(filterButton.dataset.notificationFilter);
+      return;
+    }
+    const row = event.target.closest('[data-notification-id]');
+    if (row) {
+      openNotification(row.dataset.notificationId);
+      return;
+    }
     const panel = document.getElementById('notification-panel');
     const bell = document.getElementById('notification-bell');
     if (!panel || panel.classList.contains('hidden')) return;
     if (panel.contains(event.target) || (bell && bell.contains(event.target))) return;
     closeNotificationPanel();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeNotificationPanel();
   });
 
   // The app hides the header on the login/setup screens; polling simply fails
@@ -220,9 +354,11 @@
   });
 
   window.loadNotifications = loadNotifications;
+  window.refreshNotifications = refreshNotifications;
   window.toggleNotificationPanel = toggleNotificationPanel;
   window.openNotification = openNotification;
   window.markAllNotificationsRead = markAllNotificationsRead;
   window.requestDesktopNotifications = requestDesktopNotifications;
   window.startNotificationPolling = startNotificationPolling;
+  window.setNotificationFilter = setFilter;
 })();
