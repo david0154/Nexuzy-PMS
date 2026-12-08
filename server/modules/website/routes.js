@@ -83,6 +83,10 @@ router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), asy
     // restarts the app is pointing at a different database.
     database,
     logs,
+    // Live scheduler state: whether the automatic background sync is running in
+    // this process, when it last tried, and which properties passed the
+    // automatic connection check since the app opened.
+    auto_sync: sync.status(),
     warnings
   });
 });

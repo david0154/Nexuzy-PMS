@@ -140,7 +140,8 @@ async function startLiveUpdates() {
 // INITIALIZATION & FIRST-TIME SETUP CHECK
 // =========================================================
 document.addEventListener('DOMContentLoaded', () => {
-  applyTheme(localStorage.getItem('nexuzy_theme') === 'light' ? 'light' : 'dark');
+  // Concierge UI ships light by default; dark is opt-in and remembered.
+  applyTheme(localStorage.getItem('nexuzy_theme') === 'dark' ? 'dark' : 'light');
   initApp();
 });
 
@@ -692,7 +693,10 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') closeMoreMenu();
+  if (event.key === 'Escape') {
+    closeMoreMenu();
+    if (typeof closeSidebar === 'function') closeSidebar();
+  }
 });
 
 function switchTab(tabId) {
@@ -701,6 +705,8 @@ function switchTab(tabId) {
   if (!canAccessTab(tabId)) tabId = defaultTabForCurrentUser();
   activeTab = tabId;
   closeMoreMenu();
+  // On a phone the sidebar is an overlay; picking a module closes it.
+  if (typeof closeSidebar === 'function') closeSidebar();
 
   document.querySelectorAll('.tab-button').forEach(btn => {
     btn.classList.remove('active-tab');
@@ -801,7 +807,7 @@ function renderRoomRack(rooms) {
         <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-900/60 uppercase">${r.room_type_code}</span>
       </div>
       <div class="mt-2 text-[11px] truncate font-medium">
-        ${r.current_guest_name ? `👤 ${r.current_guest_name}` : statusText}
+        ${r.current_guest_name ? `${r.current_guest_name}` : statusText}
       </div>
       <div class="mt-1 flex items-center justify-between text-[10px] text-slate-400">
         <span>${r.floor || 'Floor 1'}</span>
@@ -1007,10 +1013,10 @@ function renderGroupCard(group, rooms, masterFolio, container) {
         </div>
         <div class="flex items-center space-x-2">
           <button onclick="handleBulkGroupCheckIn('${group.id}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-sm">
-            🛎️ Check In Selected
+            Check In Selected
           </button>
           <button onclick="handleBulkGroupCheckOut('${group.id}')" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold transition shadow-sm">
-            🚪 Check Out Selected
+            Check Out Selected
           </button>
         </div>
       </div>
@@ -2077,7 +2083,7 @@ function showKitchenAlert(tickets) {
   const extra = tickets.length > 1 ? ` +${tickets.length - 1} more` : '';
   banner.innerHTML = `
     <div class="flex items-start gap-3">
-      <span class="text-xl">🔔</span>
+      <span class="text-xl"></span>
       <div class="flex-1">
         <div class="text-xs font-black text-white">New kitchen order</div>
         <div class="text-[11px] text-amber-200 mt-0.5">${kitchenText(first.kot_number || 'New KOT')} · ${kitchenText(where)}${kitchenText(extra)}</div>
@@ -2101,7 +2107,7 @@ function showReadyAlert(tickets) {
   const extra = tickets.length > 1 ? ` +${tickets.length - 1} more` : '';
   banner.innerHTML = `
     <div class="flex items-start gap-3">
-      <span class="text-xl">🍽️</span>
+      <span class="text-xl"></span>
       <div class="flex-1">
         <div class="text-xs font-black text-white">Order ready to serve</div>
         <div class="text-[11px] text-emerald-200 mt-0.5">${kitchenText(first.kot_number || 'KOT')} · ${kitchenText(where)}${kitchenText(extra)}</div>
@@ -2124,7 +2130,7 @@ function showGuestRequestAlert(requests) {
   const extra = requests.length > 1 ? ` +${requests.length - 1} more` : '';
   banner.innerHTML = `
     <div class="flex items-start gap-3">
-      <span class="text-xl">🛎</span>
+      <span class="text-xl"></span>
       <div class="flex-1">
         <div class="text-xs font-black text-white">New guest request</div>
         <div class="text-[11px] text-amber-200 mt-0.5">Room ${kitchenText(first.room_number || '—')} · ${kitchenText(String(first.category || 'service').replace(/_/g, ' '))}${kitchenText(extra)}</div>
@@ -2461,16 +2467,16 @@ function renderFolioDetails(folio, entries, payments, refunds = [], invoice = nu
         ${isClosed
           ? `<span class="text-[11px] text-slate-400 border border-slate-700 rounded-lg px-3 py-1.5">Folio closed — reprint from the invoice PDF</span>`
           : `<button onclick="openAddChargeModal('${folio.id}')" class="btn-secondary text-xs">
-               ➕ Post Charge
+               Post Charge
              </button>
              <button onclick="openAddPaymentModal('${folio.id}')" class="btn-primary text-xs">
-               💵 Record Payment
+               Record Payment
              </button>`}
         <button onclick="generateTaxInvoice('${folio.id}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-sm">
-          🖨️ ${invoice ? 'View GST Invoice' : 'GST Tax Invoice'}
+          ${invoice ? 'View GST Invoice' : 'GST Tax Invoice'}
         </button>
         ${invoice ? `<button onclick="downloadAuthorizedFile('/folios/${folio.id}/invoice/pdf', '${invoice.invoice_number}.pdf')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded-lg text-xs font-bold border border-slate-700 transition">
-          ⬇️ Invoice PDF
+          Invoice PDF
         </button>` : ''}
       </div>
     </div>
@@ -2727,7 +2733,7 @@ async function loadCashierShiftData() {
       const s = shiftRes.shift;
       actionsContainer.innerHTML = `
         <button onclick="handleCloseShift()" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition">
-          🔒 Close Active Shift
+          Close Active Shift
         </button>
       `;
 
@@ -2768,7 +2774,7 @@ async function loadCashierShiftData() {
     } else {
       actionsContainer.innerHTML = `
         <button onclick="handleOpenShift()" class="btn-primary">
-          🔓 Open New Cashier Shift
+          Open New Cashier Shift
         </button>
       `;
       cardContainer.innerHTML = `
@@ -2891,7 +2897,7 @@ async function loadNightAuditData() {
         </div>
         <div>
           ${data.already_run_today 
-            ? `<span class="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-bold border border-emerald-500/30">✔ Today's Audit Already Completed</span>`
+            ? `<span class="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-bold border border-emerald-500/30">Today's Audit Already Completed</span>`
             : `<span class="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-bold border border-amber-500/30">Pending Night Audit Run</span>`}
         </div>
       </div>
@@ -3454,7 +3460,10 @@ async function handleSendTestEmail() {
     });
     alert(res.message);
   } catch (err) {
-    alert(err.message);
+    // The mail server's own reply explains a rejection (full mailbox, sending
+    // limit, sender not allowed); show it instead of only a summary.
+    const detail = err.data && err.data.detail ? `\n\nMail server said: ${err.data.detail}` : '';
+    alert(err.message + detail);
   }
 }
 
@@ -3571,11 +3580,40 @@ async function handleRestoreNxpFile() {
 // MODALS
 // =========================================================
 function applyTheme(theme) {
-  const light = theme === 'light';
+  const light = theme !== 'dark';
   document.body.classList.toggle('theme-light', light);
   localStorage.setItem('nexuzy_theme', light ? 'light' : 'dark');
   const button = document.getElementById('theme-toggle');
-  if (button) button.textContent = light ? '☀️ Light' : '🌙 Dark';
+  if (button) {
+    // The label names the theme the button switches to.
+    button.textContent = light ? 'Dark mode' : 'Light mode';
+    button.setAttribute('aria-pressed', light ? 'false' : 'true');
+    button.setAttribute('title', light ? 'Switch to the dark theme' : 'Switch to the light theme');
+  }
+}
+
+// =========================================================
+// SIDEBAR (narrow screens)
+// =========================================================
+function toggleSidebar(event) {
+  if (event) event.stopPropagation();
+  const sidebar = document.getElementById('ncui-sidebar');
+  const backdrop = document.getElementById('ncui-sidebar-backdrop');
+  const button = document.querySelector('.ncui-menu-btn');
+  if (!sidebar) return;
+  const willOpen = !sidebar.classList.contains('is-open');
+  sidebar.classList.toggle('is-open', willOpen);
+  if (backdrop) backdrop.classList.toggle('hidden', !willOpen);
+  if (button) button.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+}
+
+function closeSidebar() {
+  const sidebar = document.getElementById('ncui-sidebar');
+  const backdrop = document.getElementById('ncui-sidebar-backdrop');
+  const button = document.querySelector('.ncui-menu-btn');
+  if (sidebar) sidebar.classList.remove('is-open');
+  if (backdrop) backdrop.classList.add('hidden');
+  if (button) button.setAttribute('aria-expanded', 'false');
 }
 
 function toggleTheme() {
@@ -4409,7 +4447,7 @@ function filterInHouseTable() {
 }
 
 // ---------------------------------------------------------------------------
-// Nexuzy Booking website integration (Settings → Integrations)
+// Nexuzy Booking website integration (Settings Integrations)
 // The PMS makes every outbound call itself; the secret is shown only once.
 // ---------------------------------------------------------------------------
 
@@ -4520,17 +4558,24 @@ async function loadWebsiteIntegration() {
     // can never sign a request until it is reconnected. Saying "Enabled" would
     // hide that behind a permanently failing integration.
     const reconnect = Boolean(integration.reconnect_required);
+    const lastSuccess = integration.last_success_at ? String(integration.last_success_at) : '';
+    const lastFailure = integration.last_error_at ? String(integration.last_error_at) : '';
+    // A stored error is only current when nothing has succeeded after it. The
+    // badge used to say "last sync failed" for weeks after a later sync worked,
+    // which made a healthy integration look broken.
+    const failureCurrent = Boolean(integration.last_error)
+      && (!lastSuccess || !lastFailure || lastFailure >= lastSuccess);
     badge.textContent = reconnect
       ? 'Reconnect required'
       : (integration.enabled
-        ? (integration.last_error ? 'Enabled · last sync failed' : 'Enabled')
+        ? (failureCurrent ? 'Enabled · last sync failed' : (lastSuccess ? 'Enabled · synced' : 'Enabled'))
         : (connected ? 'Credentials saved · disabled' : 'Not connected'));
     badge.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold border ' + (
       reconnect
         ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-        : (integration.enabled && !integration.last_error
+        : (integration.enabled && !failureCurrent
           ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-          : (integration.last_error ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-slate-700 bg-slate-800 text-slate-300'))
+          : (failureCurrent ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-slate-700 bg-slate-800 text-slate-300'))
     );
 
     const keyEl = document.getElementById('website-key-id');
@@ -4550,7 +4595,29 @@ async function loadWebsiteIntegration() {
         ? 'These website credentials were saved on another computer, so this one cannot read them. Generate new credentials below and paste them into Nexuzy Booking to reconnect.'
         : (warnings.length
           ? ('Some settings data could not be read: ' + warnings.join(' · '))
-          : (integration.last_error || ''));
+          : (integration.last_error
+            ? (failureCurrent
+              ? integration.last_error
+              : `Earlier error (${lastFailure || 'time not recorded'}): ${integration.last_error}. A later sync succeeded.`)
+            : ''));
+    }
+
+    // Proof that the background scheduler is alive: without this line a saved
+    // error from a previous run looked like the current state after a restart.
+    const autoEl = document.getElementById('website-auto-sync');
+    if (autoEl) {
+      const auto = data.auto_sync || {};
+      if (auto.disabled) {
+        autoEl.textContent = 'Automatic sync is switched off on this server (NXB_DISABLE_WEBSITE_SYNC=1).';
+      } else if (!auto.started) {
+        autoEl.textContent = 'Automatic sync is not running in this process. Restart Nexuzy PMS.';
+      } else {
+        const when = auto.last_attempt_at
+          ? new Date(auto.last_attempt_at).toLocaleString()
+          : 'waiting for the first check';
+        const interval = integration.sync_interval || 10;
+        autoEl.textContent = `Automatic sync is running: it checks the connection and pulls website bookings every ${interval} seconds. Last check: ${when}.`;
+      }
     }
 
     // Persistence proof: the row lives in this database file and was last
@@ -4588,7 +4655,7 @@ async function loadWebsiteIntegration() {
     }
 
     const generateBtn = document.getElementById('website-generate-btn');
-    if (generateBtn) generateBtn.textContent = connected ? '🔑 Regenerate secret' : '🔑 Generate integration secret';
+    if (generateBtn) generateBtn.textContent = connected ? 'Regenerate secret' : 'Generate integration secret';
     const revokeBtn = document.getElementById('website-revoke-btn');
     if (revokeBtn) revokeBtn.style.display = connected ? '' : 'none';
 
@@ -4700,7 +4767,7 @@ function copyWebsiteSecret() {
   if (!value) return;
   value.select();
   if (navigator.clipboard) navigator.clipboard.writeText(value.value);
-  alert('Secret copied. Paste it into Nexuzy Booking → Settings → Nexuzy PMS.');
+  alert('Secret copied. Paste it into Nexuzy Booking Settings Nexuzy PMS.');
 }
 
 async function testWebsiteConnection() {

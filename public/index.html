@@ -10,9 +10,10 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.2.3">
+  <link rel="stylesheet" href="styles.css?v=1.2.9">
+  <link rel="stylesheet" href="ncui.css?v=1.2.9">
 </head>
-<body class="bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
+<body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
   <!-- ========================================================= -->
   <!-- 1ST TIME HOTEL SETUP WIZARD MODAL (If Not Initialized) -->
@@ -161,7 +162,7 @@
         <div id="setup-error" class="text-rose-400 text-xs hidden"></div>
 
         <button type="submit" class="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl transition text-sm shadow-xl shadow-indigo-600/30">
-          🚀 Complete Setup & Launch Property
+          Complete Setup & Launch Property
         </button>
       </form>
     </div>
@@ -198,106 +199,93 @@
   </div>
 
   <!-- MAIN APP WRAPPER -->
-  <div id="app-wrapper" class="flex-1 flex flex-col min-h-screen">
-    <!-- Top Header Bar -->
-    <header class="bg-slate-900/90 backdrop-blur border-b border-slate-800 sticky top-0 z-40 px-4 lg:px-8 py-2.5 flex items-center justify-between">
-      <div class="flex items-center space-x-3">
-        <img id="header-logo" src="/logo.png" alt="Nexuzy PMS Logo" class="h-9 w-auto object-contain">
-        <div>
-          <div class="flex items-center space-x-2">
-            <span id="header-prop-name" class="font-bold text-white tracking-tight leading-none text-base">Nexuzy PMS</span>
-            <span id="header-prop-code" class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">PMS</span>
+  <div id="app-wrapper" class="ncui-shell flex-1 min-h-screen">
+    <!-- CONCIERGE SHELL: navy sidebar + top bar -->
+    <aside id="ncui-sidebar" class="ncui-sidebar" aria-label="Main navigation">
+      <div class="ncui-brand">
+        <img id="header-logo" src="/logo.png" alt="Nexuzy PMS logo">
+        <span>
+          <span id="header-prop-name" class="ncui-brand-name">Nexuzy PMS</span>
+          <span class="ncui-brand-sub">Property management</span>
+        </span>
+      </div>
+
+      <nav class="ncui-nav" aria-label="Modules">
+        <div class="ncui-group-label">Overview</div>
+        <button type="button" onclick="switchTab('dashboard')" id="tab-btn-dashboard" class="tab-button active-tab">Dashboard</button>
+
+        <div class="ncui-group-label">Front office</div>
+        <button type="button" onclick="switchTab('frontdesk')" id="tab-btn-frontdesk" class="tab-button">Front Desk</button>
+        <button type="button" onclick="switchTab('groups')" id="tab-btn-groups" class="tab-button">Group Bookings <span class="ncui-nav-tag">Staggered</span></button>
+        <button type="button" onclick="switchTab('reservations')" id="tab-btn-reservations" class="tab-button">Reservations</button>
+        <button type="button" onclick="switchTab('rooms')" id="tab-btn-rooms" class="tab-button">Rooms &amp; HK</button>
+        <button type="button" onclick="switchTab('allocation')" id="tab-btn-allocation" class="tab-button">Room Allocation</button>
+        <button type="button" onclick="switchTab('roomqr')" id="tab-btn-roomqr" class="tab-button">Room QR</button>
+
+        <div class="ncui-group-label">Restaurant</div>
+        <button type="button" onclick="switchTab('restaurant')" id="tab-btn-restaurant" class="tab-button">Restaurant POS &amp; KDS</button>
+
+        <div class="ncui-group-label">Finance</div>
+        <button type="button" onclick="switchTab('folios')" id="tab-btn-folios" class="tab-button">Billing &amp; GST Folios</button>
+        <button type="button" onclick="switchTab('cashier')" id="tab-btn-cashier" class="tab-button">Cashier Shifts</button>
+        <button type="button" onclick="switchTab('expenses')" id="tab-btn-expenses" class="tab-button">Hotel Expenses</button>
+        <button type="button" onclick="switchTab('inventory')" id="tab-btn-inventory" class="tab-button">Inventory</button>
+
+        <div class="ncui-group-label">Administration</div>
+        <button type="button" onclick="switchTab('nightaudit')" id="tab-btn-nightaudit" class="tab-button">Night Audit</button>
+        <button type="button" onclick="switchTab('reports')" id="tab-btn-reports" class="tab-button">Reports &amp; Audit</button>
+        <button type="button" onclick="switchTab('settings')" id="tab-btn-settings" class="tab-button">Settings &amp; Backup</button>
+      </nav>
+
+      <div class="ncui-sidebar-foot">
+        <div>Property code <strong id="header-prop-code">PMS</strong></div>
+        <div>GSTIN <strong id="header-gstin">Optional</strong></div>
+      </div>
+    </aside>
+
+    <div id="ncui-sidebar-backdrop" class="ncui-sidebar-backdrop hidden" onclick="closeSidebar()"></div>
+
+    <div class="ncui-body">
+      <!-- Top bar: business date, alerts, theme, user -->
+      <header class="ncui-topbar">
+        <div class="ncui-topbar-left">
+          <button type="button" class="ncui-menu-btn" onclick="toggleSidebar(event)" aria-label="Open navigation" aria-controls="ncui-sidebar" aria-expanded="false">&#9776;</button>
+          <div class="ncui-business-date">
+            <span>Business date</span>
+            <strong id="header-business-date">Today</strong>
           </div>
-          <div class="text-[11px] text-slate-400 mt-0.5">GSTIN: <span id="header-gstin" class="font-mono text-slate-300">Optional</span></div>
+          <span class="ncui-business-date">
+            <span class="ncui-status-dot"></span>
+            <span>System online</span>
+          </span>
         </div>
-      </div>
 
-      <!-- Center Status Badges -->
-      <div class="hidden md:flex items-center space-x-3">
-        <div class="flex items-center space-x-1.5 px-3 py-1 bg-amber-500/10 border border-amber-500/20 rounded-lg text-amber-300 text-xs font-medium">
-          <span>📅</span>
-          <span>Business Date:</span>
-          <span id="header-business-date" class="font-bold font-mono">Today</span>
-        </div>
-        <div class="flex items-center space-x-1.5 px-3 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-300 text-xs font-medium">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>System Online</span>
-        </div>
-      </div>
-
-      <!-- User Profile & Actions -->
-      <div class="flex items-center space-x-3">
-        <div class="text-right hidden sm:block">
-          <div id="header-user-name" class="text-xs font-semibold text-white">Administrator</div>
-          <div id="header-user-role" class="text-[10px] uppercase tracking-wider text-indigo-400 font-bold">admin</div>
-        </div>
-        <div class="relative">
-          <button type="button" onclick="toggleNotificationPanel(event)" id="notification-bell" aria-haspopup="true" aria-expanded="false" class="relative px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-sm rounded-lg transition duration-150" title="Booking notifications">
-            🔔
-            <span id="notification-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold leading-[17px] text-center">0</span>
-          </button>
-          <div id="notification-panel" class="hidden absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] max-h-96 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl z-[150]">
-            <div class="sticky top-0 flex items-center justify-between px-3 py-2 border-b border-slate-800 bg-slate-900">
-              <span class="text-xs font-bold text-white">Booking notifications</span>
-              <button type="button" onclick="markAllNotificationsRead()" class="text-[10px] text-indigo-300 hover:text-indigo-200 font-semibold">Mark all read</button>
+        <div class="ncui-topbar-right">
+          <div class="relative">
+            <button type="button" onclick="toggleNotificationPanel(event)" id="notification-bell" aria-haspopup="true" aria-expanded="false" class="relative" title="Booking notifications">
+              Notifications
+              <span id="notification-badge" class="hidden absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold leading-[17px] text-center">0</span>
+            </button>
+            <div id="notification-panel" class="hidden absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] max-h-96 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl z-[150]">
+              <div class="sticky top-0 flex items-center justify-between px-3 py-2 border-b border-slate-800 bg-slate-900">
+                <span class="text-xs font-bold text-white">Booking notifications</span>
+                <button type="button" onclick="markAllNotificationsRead()" class="text-[10px] text-indigo-300 hover:text-indigo-200 font-semibold ncui-plain">Mark all read</button>
+              </div>
+              <div id="notification-permission" class="px-3 py-2 border-b border-slate-800 bg-sky-500/5">
+                <div class="text-[10px] text-sky-200 leading-snug mb-1.5">Turn on desktop alerts to be notified of new website bookings while this window is minimised.</div>
+                <button type="button" onclick="requestDesktopNotifications()" class="px-2 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-bold">Enable desktop alerts</button>
+              </div>
+              <div id="notification-list" class="divide-y divide-slate-800"></div>
             </div>
-            <div id="notification-permission" class="px-3 py-2 border-b border-slate-800 bg-sky-500/5">
-              <div class="text-[10px] text-sky-200 leading-snug mb-1.5">Turn on desktop alerts to be notified of new website bookings while this window is minimised.</div>
-              <button type="button" onclick="requestDesktopNotifications()" class="px-2 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-bold">Enable desktop alerts</button>
-            </div>
-            <div id="notification-list" class="divide-y divide-slate-800"></div>
           </div>
+          <button onclick="toggleTheme()" id="theme-toggle" title="Switch light or dark theme">Dark mode</button>
+          <div class="ncui-user">
+            <div id="header-user-name" class="ncui-user-name">Administrator</div>
+            <div id="header-user-role" class="ncui-user-role">admin</div>
+          </div>
+          <button onclick="handleLogout()" class="ncui-plain">Sign out</button>
         </div>
-        <button onclick="toggleTheme()" id="theme-toggle" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium rounded-lg transition duration-150" title="Switch light/dark theme">🌙 Dark</button>
-        <button onclick="handleLogout()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium rounded-lg transition duration-150">
-          Sign Out
-        </button>
-      </div>
-    </header>
-
-    <!-- Navigation Tabs Bar -->
-    <nav class="bg-slate-900 border-b border-slate-800 px-4 lg:px-8 flex overflow-x-auto no-scrollbar space-x-1 py-1.5 text-xs font-medium sticky top-[57px] z-30">
-      <button onclick="switchTab('dashboard')" id="tab-btn-dashboard" class="tab-button active-tab">
-        📊 Dashboard
-      </button>
-      <button onclick="switchTab('frontdesk')" id="tab-btn-frontdesk" class="tab-button">
-        🛎️ Front Desk
-      </button>
-      <button onclick="switchTab('groups')" id="tab-btn-groups" class="tab-button">
-        👥 Group Bookings <span class="ml-1 text-[10px] px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-bold">Staggered</span>
-      </button>
-      <button onclick="switchTab('reservations')" id="tab-btn-reservations" class="tab-button">
-        📅 Reservations
-      </button>
-      <button onclick="switchTab('rooms')" id="tab-btn-rooms" class="tab-button">
-        🛏️ Rooms & HK
-      </button>
-      <button onclick="switchTab('allocation')" id="tab-btn-allocation" class="tab-button">
-        🗂️ Room Allocation
-      </button>
-      <button onclick="switchTab('roomqr')" id="tab-btn-roomqr" class="tab-button">
-        📱 Room QR
-      </button>
-      <button onclick="switchTab('restaurant')" id="tab-btn-restaurant" class="tab-button">
-        🍽️ Restaurant POS & KDS
-      </button>
-      <button onclick="switchTab('folios')" id="tab-btn-folios" class="tab-button">
-        💳 Billing & GST Folios
-      </button>
-      <button type="button" id="nav-more-btn" onclick="toggleMoreMenu(event)" class="tab-button" aria-expanded="false" aria-controls="nav-more-menu">More ▾</button>
-    </nav>
-
-    <div id="nav-more-menu" class="nav-more-menu hidden" role="menu" aria-label="More sections">
-      <div class="px-2 py-1 text-[9px] uppercase tracking-wider font-bold text-slate-500">Finance &amp; operations</div>
-      <button type="button" onclick="switchTab('cashier')" id="tab-btn-cashier" class="tab-button w-full justify-start text-left">💵 Cashier Shifts</button>
-      <button type="button" onclick="switchTab('expenses')" id="tab-btn-expenses" class="tab-button w-full justify-start text-left">🧾 Hotel Expenses</button>
-      <button type="button" onclick="switchTab('inventory')" id="tab-btn-inventory" class="tab-button w-full justify-start text-left">📦 Inventory</button>
-      <div class="px-2 py-1 mt-1 text-[9px] uppercase tracking-wider font-bold text-slate-500">Administration</div>
-      <button type="button" onclick="switchTab('nightaudit')" id="tab-btn-nightaudit" class="tab-button w-full justify-start text-left">🌙 Night Audit</button>
-      <button type="button" onclick="switchTab('reports')" id="tab-btn-reports" class="tab-button w-full justify-start text-left">📈 Reports &amp; Audit</button>
-      <button type="button" onclick="switchTab('settings')" id="tab-btn-settings" class="tab-button w-full justify-start text-left">⚙️ Settings &amp; Backup</button>
-    </div>
-
+      </header>
     <!-- New kitchen order alert (guest QR / POS) -->
     <div id="kds-alert-banner" class="hidden fixed top-20 right-4 z-[120] w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-amber-500/50 bg-slate-900/95 p-3 shadow-2xl backdrop-blur"></div>
 
@@ -313,7 +301,7 @@
     </div>
 
     <!-- CONTENT CONTAINER -->
-    <main class="flex-1 p-4 lg:p-8 max-w-7xl mx-auto w-full">
+    <main class="ncui-main flex-1 w-full">
 
       <!-- ========================================================= -->
       <!-- TAB 1: DASHBOARD -->
@@ -327,19 +315,19 @@
           </div>
           <div class="flex flex-wrap gap-2">
             <button onclick="openWalkInModal()" class="btn-primary">
-              ⚡ Instant Walk-In
+              Instant Walk-In
             </button>
             <button onclick="openNewReservationModal()" class="btn-secondary">
-              ➕ New Reservation
+              New Reservation
             </button>
             <button onclick="openNewGroupModal()" class="btn-secondary">
-              👥 New Group
+              New Group
             </button>
             <button onclick="switchTab('restaurant')" class="btn-secondary">
-              🍽️ Open POS
+              Open POS
             </button>
             <button onclick="switchTab('nightaudit')" class="btn-secondary">
-              🌙 Night Audit
+              Night Audit
             </button>
           </div>
         </div>
@@ -419,7 +407,7 @@
             <p class="text-xs text-slate-400">Manage currently checked-in guests, departures, room moves, and checkouts</p>
           </div>
           <button onclick="openWalkInModal()" class="btn-primary">
-            ⚡ Walk-In Immediate Check-In
+            Walk-In Immediate Check-In
           </button>
         </div>
 
@@ -486,7 +474,7 @@
             <p class="text-xs text-slate-400">Independent room arrival & departure schedules under one master booking (PRD Section 7)</p>
           </div>
           <button onclick="openNewGroupModal()" class="btn-primary">
-            ➕ Create Group Booking
+            Create Group Booking
           </button>
         </div>
 
@@ -505,7 +493,7 @@
             <p class="text-xs text-slate-400">Advance bookings, deposits, and transactional double-booking protection</p>
           </div>
           <button onclick="openNewReservationModal()" class="btn-primary">
-            ➕ New Reservation
+            New Reservation
           </button>
         </div>
 
@@ -595,10 +583,10 @@
           </div>
           <div class="flex gap-2">
             <button onclick="openRoomManager()" data-perm="manage_rooms" class="btn-primary">
-              🛠️ Manage Rooms &amp; Types
+              Manage Rooms &amp; Types
             </button>
             <button onclick="openNewMaintenanceModal()" data-perm="raise_maintenance" class="btn-secondary">
-              🔧 Raise Maintenance Ticket
+              Raise Maintenance Ticket
             </button>
           </div>
         </div>
@@ -696,7 +684,7 @@
         <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           <div class="p-3 border-b border-slate-800 flex items-center justify-between">
             <div><h3 class="text-sm font-bold text-white">Occupancy timeline</h3><p class="text-[10px] text-slate-500">Rooms occupied or reserved across the next days.</p></div>
-            <div class="flex gap-2"><button onclick="shiftAllocationTimeline(-7)" class="btn-secondary text-[11px]">← 7 days</button><button onclick="shiftAllocationTimeline(7)" class="btn-secondary text-[11px]">7 days →</button></div>
+            <div class="flex gap-2"><button onclick="shiftAllocationTimeline(-7)" class="btn-secondary text-[11px]">7 days</button><button onclick="shiftAllocationTimeline(7)" class="btn-secondary text-[11px]">7 days </button></div>
           </div>
           <div id="alloc-timeline" class="overflow-x-auto p-3"></div>
         </div>
@@ -785,11 +773,11 @@
             <p class="text-xs text-slate-400">Independent restaurant billing, 5% GST, KOT generator & "Post to Room" support</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="openRestaurantTableManager()" data-perm="manage_tables" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold">🪑 Tables</button>
-            <button onclick="openMenuManager()" data-perm="manage_menu" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">📋 Manage Menu</button>
+            <button onclick="openRestaurantTableManager()" data-perm="manage_tables" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold">Tables</button>
+            <button onclick="openMenuManager()" data-perm="manage_menu" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Manage Menu</button>
             <button onclick="setPosSubTab('pos')" id="pos-btn-pos" data-perm="pos_order" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold">POS Order</button>
             <button onclick="setPosSubTab('kds')" id="pos-btn-kds" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Kitchen KDS Board</button>
-            <button onclick="setPosSubTab('bookings')" id="pos-btn-bookings" data-perm="table_bookings" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">📅 Advance Bookings</button>
+            <button onclick="setPosSubTab('bookings')" id="pos-btn-bookings" data-perm="table_bookings" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Advance Bookings</button>
           </div>
         </div>
 
@@ -857,14 +845,14 @@
 
             <div class="mt-4 space-y-2">
               <button onclick="handleSendToKitchen()" class="w-full py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-amber-600/20">
-                🍳 Send KOT to Kitchen
+                Send KOT to Kitchen
               </button>
               <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800">
                 <button onclick="openSettleDirectModal()" class="py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition">
-                  💵 Direct Bill (Cash/UPI)
+                  Direct Bill (Cash/UPI)
                 </button>
                 <button onclick="handlePostToRoom()" class="py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition">
-                  🏨 Post to Room
+                  Post to Room
                 </button>
               </div>
             </div>
@@ -877,7 +865,7 @@
             <h3 class="font-bold text-white text-base">Live Kitchen Order Tickets (KDS)</h3>
             <div class="flex items-center gap-2">
               <span class="text-[10px] text-emerald-300">Auto-refresh every 12s · sound enabled</span>
-              <button onclick="playKitchenChime()" type="button" class="px-3 py-1 bg-emerald-700/70 text-emerald-100 rounded text-xs hover:bg-emerald-600">🔔 Test sound</button>
+              <button onclick="playKitchenChime()" type="button" class="px-3 py-1 bg-emerald-700/70 text-emerald-100 rounded text-xs hover:bg-emerald-600">Test sound</button>
               <button onclick="loadKdsTickets()" class="px-3 py-1 bg-slate-800 text-slate-300 rounded text-xs hover:bg-slate-700">Refresh KDS</button>
             </div>
           </div>
@@ -890,7 +878,7 @@
         <div id="subtab-bookings" class="hidden">
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-              <h3 class="font-bold text-white text-sm mb-1">📅 Advance Table Booking</h3>
+              <h3 class="font-bold text-white text-sm mb-1">Advance Table Booking</h3>
               <p class="text-[11px] text-slate-400 mb-3">Take an advance, choose the payment mode, then the booking is confirmed automatically.</p>
               <form id="form-restaurant-booking" onsubmit="handleRestaurantBookingSubmit(event)" class="space-y-3">
                 <div class="grid grid-cols-2 gap-2">
@@ -1180,7 +1168,7 @@
             <p class="text-xs text-slate-400">Posts nightly room charges & taxes, reconciles totals, advances business date with idempotency</p>
           </div>
           <button onclick="executeNightAudit()" class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs shadow-lg shadow-indigo-600/30 transition">
-            🌙 Run Night Audit Now
+            Run Night Audit Now
           </button>
         </div>
 
@@ -1229,7 +1217,7 @@
               <h3 class="font-bold text-white text-sm">Performance &amp; Occupancy</h3>
               <p class="text-[11px] text-slate-400">ADR, RevPAR, reservation conversion, housekeeping and guest requests for the dates above.</p>
             </div>
-            <button onclick="downloadPerformanceCsv()" class="btn-secondary text-xs">⬇️ Export CSV</button>
+            <button onclick="downloadPerformanceCsv()" class="btn-secondary text-xs">Export CSV</button>
           </div>
           <div id="performance-summary" class="grid grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
             <div class="text-slate-500">Loading performance...</div>
@@ -1297,8 +1285,8 @@
             <h3 class="font-bold text-white text-sm">System Audit Trail Log</h3>
             <div class="flex items-center gap-2">
               <span class="text-xs text-slate-500">Immutable operations log</span>
-              <button type="button" onclick="exportAuditLog('csv')" class="btn-secondary text-xs">⬇ Export CSV</button>
-              <button type="button" onclick="exportAuditLog('json')" class="btn-secondary text-xs">⬇ JSON</button>
+              <button type="button" onclick="exportAuditLog('csv')" class="btn-secondary text-xs">Export CSV</button>
+              <button type="button" onclick="exportAuditLog('json')" class="btn-secondary text-xs">JSON</button>
             </div>
           </div>
           <div class="overflow-x-auto max-h-96">
@@ -1350,7 +1338,7 @@
           <!-- 1. Portable Backup & Restore (.nxp file format) -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
             <div class="flex items-center space-x-2">
-              <span class="text-xl">📦</span>
+              <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">Portable .nxp Package Export & Restore</h3>
             </div>
             <p class="text-xs text-slate-400">
@@ -1360,7 +1348,7 @@
             <div class="p-4 bg-slate-800/50 border border-slate-700 rounded-xl space-y-3">
               <div class="flex flex-wrap gap-3">
                 <button type="button" id="nxp-export-btn" onclick="downloadNxpBackup()" class="btn-primary inline-flex items-center">
-                  💾 Export & Download .nxp Package
+                  Export & Download .nxp Package
                 </button>
               </div>
               <p class="text-[11px] text-slate-400">Generates a verified, checksum-protected Nexuzy PMS Package file.</p>
@@ -1372,7 +1360,7 @@
               <p class="text-[11px] text-amber-300/80">A package carries the database only. The Nexuzy Booking connection is encrypted with a key that stays on the computer that made the backup, so after restoring on a different PC, reconnect the website under Settings › Integrations.</p>
               <input type="file" id="nxp-file-input" accept=".nxp,.json" class="block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-700 file:text-white hover:file:bg-slate-600">
               <button onclick="handleRestoreNxpFile()" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition">
-                📥 Upload & Restore Database
+                Upload & Restore Database
               </button>
             </div>
           </div>
@@ -1380,7 +1368,7 @@
           <!-- 2. Google Drive Cloud Backup Application -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
             <div class="flex items-center space-x-2">
-              <span class="text-xl">☁️</span>
+              <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">Google Drive Cloud Backup Integration</h3>
             </div>
             <p class="text-xs text-slate-400">
@@ -1400,7 +1388,7 @@
               <div class="flex gap-2 pt-2">
                 <button type="submit" class="btn-secondary text-xs">Save Drive Settings</button>
                 <button type="button" onclick="handleSyncGDriveNow()" class="btn-primary text-xs">
-                  ☁️ Sync to Google Drive Now
+                  Sync to Google Drive Now
                 </button>
               </div>
               <div id="gdrive-status-badge" class="text-[11px] text-slate-400 pt-1">Status: Checking...</div>
@@ -1410,7 +1398,7 @@
           <!-- 3. SMTP Mail Server Configuration -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
             <div class="flex items-center space-x-2">
-              <span class="text-xl">✉️</span>
+              <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">SMTP Mail System Setup</h3>
             </div>
             <p class="text-xs text-slate-400">
@@ -1461,7 +1449,7 @@
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
-                <span class="text-xl">🌐</span>
+                <span class="text-xl"></span>
                 <div>
                   <h3 class="font-bold text-white text-base">Nexuzy Booking Website</h3>
                   <p class="text-xs text-slate-400">Connect this PMS to your own hotel booking website. Outbound HTTPS only — no router port, no Nexuzy account.</p>
@@ -1475,7 +1463,7 @@
                 <div class="sm:col-span-2">
                   <label class="input-label">Website URL *</label>
                   <input type="url" id="website-base-url" class="input-field font-mono text-xs" placeholder="https://www.yourhotel.com">
-                  <p class="text-[10px] text-slate-500 pt-1">Copy this from Nexuzy Booking → Settings → API &amp; Integrations. HTTPS is required except on localhost.</p>
+                  <p class="text-[10px] text-slate-500 pt-1">Copy this from Nexuzy Booking Settings API &amp; Integrations. HTTPS is required except on localhost.</p>
                 </div>
                 <div>
                   <label class="input-label">Synchronisation interval (seconds)</label>
@@ -1514,27 +1502,28 @@
                   <label class="input-label">API secret from Nexuzy Booking</label>
                   <input type="password" id="website-secret-input" class="input-field font-mono text-xs" placeholder="Paste the secret shown once" autocomplete="new-password">
                 </div>
-                <p class="sm:col-span-2 text-[10px] text-slate-500">In Nexuzy Booking open <strong>Settings → API &amp; Integrations</strong>, click <strong>Add Nexuzy PMS</strong> for this hotel and copy the website URL, API key and secret. Saving connects the two systems and pulls this hotel's details, room rates and availability into the website.</p>
+                <p class="sm:col-span-2 text-[10px] text-slate-500">In Nexuzy Booking open <strong>Settings API &amp; Integrations</strong>, click <strong>Add Nexuzy PMS</strong> for this hotel and copy the website URL, API key and secret. Saving connects the two systems and pulls this hotel's details, room rates and availability into the website.</p>
               </div>
 
               <div class="flex flex-wrap gap-2 pt-1">
-                <button type="submit" class="btn-secondary text-xs">💾 Save integration</button>
-                <button type="button" onclick="connectWebsiteWithApiKey()" class="btn-primary text-xs">🔗 Connect with API key</button>
-                <button type="button" id="website-generate-btn" onclick="generateWebsiteSecret()" class="btn-secondary text-xs">🔑 Generate PMS-side secret</button>
-                <button type="button" onclick="testWebsiteConnection()" class="btn-secondary text-xs">🔌 Test connection</button>
-                <button type="button" onclick="syncWebsiteNow()" class="btn-secondary text-xs">🔄 Sync now</button>
+                <button type="submit" class="btn-secondary text-xs">Save integration</button>
+                <button type="button" onclick="connectWebsiteWithApiKey()" class="btn-primary text-xs">Connect with API key</button>
+                <button type="button" id="website-generate-btn" onclick="generateWebsiteSecret()" class="btn-secondary text-xs">Generate PMS-side secret</button>
+                <button type="button" onclick="testWebsiteConnection()" class="btn-secondary text-xs">Test connection</button>
+                <button type="button" onclick="syncWebsiteNow()" class="btn-secondary text-xs">Sync now</button>
                 <button type="button" id="website-revoke-btn" onclick="revokeWebsiteIntegration()" style="display:none" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition">Revoke</button>
               </div>
+              <p class="text-[10px] text-slate-500">While the app is open, the connection is verified and synchronised automatically: this hotel's details, room categories and availability are published, and website bookings are fetched, without pressing Test connection or Sync now. Those buttons only check immediately.</p>
             </form>
 
             <div id="website-secret-panel" class="hidden p-4 bg-amber-500/10 border border-amber-500/40 rounded-xl space-y-2">
               <p class="text-xs font-bold text-amber-200">Copy this secret now — it is shown only once.</p>
               <div class="flex flex-wrap gap-2">
                 <input type="text" id="website-secret-value" readonly onclick="this.select()" class="flex-1 min-w-[240px] px-3 py-2 rounded-lg bg-slate-950 border border-amber-500/40 font-mono text-[11px] text-amber-100">
-                <button type="button" onclick="copyWebsiteSecret()" class="btn-secondary text-xs">📋 Copy secret</button>
+                <button type="button" onclick="copyWebsiteSecret()" class="btn-secondary text-xs">Copy secret</button>
               </div>
               <p class="text-[11px] text-amber-200/80">Key ID: <span id="website-secret-key" class="font-mono"></span></p>
-              <p class="text-[11px] text-slate-400">Paste both values into Nexuzy Booking → Admin → Settings → Nexuzy PMS.</p>
+              <p class="text-[11px] text-slate-400">Paste both values into Nexuzy Booking Admin Settings Nexuzy PMS.</p>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
@@ -1555,6 +1544,7 @@
               </div>
             </div>
             <p id="website-last-error" class="text-[11px] text-rose-300"></p>
+            <p id="website-auto-sync" class="text-[10px] text-slate-500"></p>
 
             <div class="space-y-2 pt-2 border-t border-slate-800">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1605,7 +1595,7 @@
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
-                <span class="text-xl">📶</span>
+                <span class="text-xl"></span>
                 <div>
                   <h3 class="font-bold text-white text-base">Local Network &amp; Connected Devices</h3>
                   <p class="text-xs text-slate-400">Let other staff devices on the same private Wi-Fi use this PMS. Off by default.</p>
@@ -1629,7 +1619,7 @@
                     <label class="input-label">Network for staff &amp; guest QR (Wi-Fi or Ethernet)</label>
                     <select id="lan-interface" class="input-field text-xs"></select>
                   </div>
-                  <button type="button" onclick="applyLanInterface()" class="btn-secondary text-[11px]">✅ Use this network &amp; update QR</button>
+                  <button type="button" onclick="applyLanInterface()" class="btn-secondary text-[11px]">Use this network &amp; update QR</button>
                 </div>
                 <div class="text-[10px] text-slate-500">Sets the staff URL, guest URL, DNS records and new room QR codes to the selected adapter. Detected automatically at startup.</div>
               </div>
@@ -1653,16 +1643,16 @@
                   <div class="text-[10px] uppercase tracking-wider text-slate-400">Staff connection</div>
                   <div id="lan-staff-url" class="text-xs font-mono text-emerald-300 break-all">http://pms.hotel.nexuzy:5056</div>
                   <div class="flex gap-2 pt-1">
-                    <button type="button" onclick="copyStaffUrl()" class="btn-secondary text-[11px]">📋 Copy staff URL</button>
-                    <button type="button" onclick="openNetworkQr('staff')" class="btn-secondary text-[11px]">🔳 QR</button>
+                    <button type="button" onclick="copyStaffUrl()" class="btn-secondary text-[11px]">Copy staff URL</button>
+                    <button type="button" onclick="openNetworkQr('staff')" class="btn-secondary text-[11px]">QR</button>
                   </div>
                 </div>
                 <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-1">
                   <div class="text-[10px] uppercase tracking-wider text-slate-400">Guest connection</div>
                   <div id="lan-guest-url" class="text-xs font-mono text-amber-300 break-all">http://guest.hotel.nexuzy:3030</div>
                   <div class="flex gap-2 pt-1">
-                    <button type="button" onclick="copyGuestUrl()" class="btn-secondary text-[11px]">📋 Copy guest URL</button>
-                    <button type="button" onclick="openNetworkQr('guest')" class="btn-secondary text-[11px]">🔳 QR</button>
+                    <button type="button" onclick="copyGuestUrl()" class="btn-secondary text-[11px]">Copy guest URL</button>
+                    <button type="button" onclick="openNetworkQr('guest')" class="btn-secondary text-[11px]">QR</button>
                   </div>
                 </div>
               </div>
@@ -1670,7 +1660,7 @@
               <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="text-xs font-bold text-white">Windows Firewall</div>
-                  <button type="button" onclick="repairLanFirewall()" class="btn-secondary text-[11px]">🛡 Allow this app through (Administrator)</button>
+                  <button type="button" onclick="repairLanFirewall()" class="btn-secondary text-[11px]">Allow this app through (Administrator)</button>
                 </div>
                 <div id="lan-firewall-status" class="text-[11px] text-slate-400">Checking Windows Firewall…</div>
               </div>
@@ -1678,7 +1668,7 @@
               <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="text-xs font-bold text-white">Local DNS status</div>
-                  <button type="button" onclick="loadLanDnsStatus()" class="btn-secondary text-[11px]">🔄 Check DNS</button>
+                  <button type="button" onclick="loadLanDnsStatus()" class="btn-secondary text-[11px]">Check DNS</button>
                 </div>
                 <div id="lan-dns-status" class="text-[11px] text-slate-400">Checking hostnames...</div>
               </div>
@@ -1687,7 +1677,7 @@
               <div class="p-4 bg-slate-900 border border-indigo-500/30 rounded-xl space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex items-center space-x-2">
-                    <span class="text-lg">🌐</span>
+                    <span class="text-lg"></span>
                     <div>
                       <h4 class="text-sm font-bold text-white">Built-in DNS Server</h4>
                       <p class="text-[11px] text-slate-400">Authoritative local zones, forwarding, filtering and cache — runs inside Nexuzy PMS.</p>
@@ -1697,13 +1687,13 @@
                 </div>
 
                 <div class="flex flex-wrap gap-2">
-                  <button type="button" onclick="dnsAction('start')" class="btn-secondary text-[11px]">▶ Start DNS</button>
-                  <button type="button" onclick="retryDnsPort()" class="btn-secondary text-[11px]" title="Find the program holding the DNS port, then start DNS if it is free">🔎 Find port 53 owner &amp; retry</button>
-                  <button type="button" onclick="dnsAction('stop')" class="btn-secondary text-[11px]">⏹ Stop DNS</button>
-                  <button type="button" onclick="dnsAction('restart')" class="btn-secondary text-[11px]">🔄 Restart DNS</button>
-                  <button type="button" onclick="runDnsDiagnostics()" class="btn-secondary text-[11px]">🔍 DNS diagnostics</button>
-                  <button type="button" onclick="clearDnsCache()" class="btn-secondary text-[11px]">🧹 Clear cache</button>
-                  <button type="button" onclick="validateDnsConfig()" class="btn-secondary text-[11px]">✅ Validate config</button>
+                  <button type="button" onclick="dnsAction('start')" class="btn-secondary text-[11px]">Start DNS</button>
+                  <button type="button" onclick="retryDnsPort()" class="btn-secondary text-[11px]" title="Find the program holding the DNS port, then start DNS if it is free">Find port 53 owner &amp; retry</button>
+                  <button type="button" onclick="dnsAction('stop')" class="btn-secondary text-[11px]">Stop DNS</button>
+                  <button type="button" onclick="dnsAction('restart')" class="btn-secondary text-[11px]">Restart DNS</button>
+                  <button type="button" onclick="runDnsDiagnostics()" class="btn-secondary text-[11px]">DNS diagnostics</button>
+                  <button type="button" onclick="clearDnsCache()" class="btn-secondary text-[11px]">Clear cache</button>
+                  <button type="button" onclick="validateDnsConfig()" class="btn-secondary text-[11px]">Validate config</button>
                 </div>
                 <div id="dns-server-line" class="text-[11px] text-slate-400">Loading DNS status...</div>
                 <div id="dns-metrics" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]"></div>
@@ -1808,8 +1798,8 @@
                 <details class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
                   <summary class="cursor-pointer text-xs font-bold text-white">Backup, export and import</summary>
                   <div class="mt-3 flex flex-wrap gap-2">
-                    <button type="button" onclick="exportDnsConfig()" class="btn-secondary text-[11px]">⬇ Export DNS configuration</button>
-                    <button type="button" onclick="importDnsConfig()" class="btn-primary text-[11px]">⬆ Import backup</button>
+                    <button type="button" onclick="exportDnsConfig()" class="btn-secondary text-[11px]">Export DNS configuration</button>
+                    <button type="button" onclick="importDnsConfig()" class="btn-primary text-[11px]">Import backup</button>
                     <input type="file" id="dns-import-file" accept="application/json,.json" class="hidden" onchange="importDnsConfig(this)">
                   </div>
                   <p class="text-[10px] text-slate-500 mt-1">JSON backup includes zones, records, allow/block lists, blocklist sources and the DNS configuration. Importing merges without deleting existing records.</p>
@@ -1831,7 +1821,7 @@
 
               <div id="lan-warnings" class="text-[11px] text-amber-300 space-y-1"></div>
               <div class="flex flex-wrap items-center gap-2">
-                <button type="button" onclick="runLanDiagnostics()" class="btn-secondary text-xs">🔍 Test LAN Connection</button>
+                <button type="button" onclick="runLanDiagnostics()" class="btn-secondary text-xs">Test LAN Connection</button>
                 <span class="text-[11px] text-slate-500">Checks the listener, LAN URL and Windows firewall rule.</span>
               </div>
               <div id="lan-diagnostics" class="space-y-1.5 text-[11px]"></div>
@@ -1843,9 +1833,9 @@
                 </div>
                 <div class="flex flex-col sm:flex-row gap-2">
                   <select id="lan-url" class="input-field font-mono text-xs flex-1"></select>
-                  <button type="button" onclick="copyLanUrl()" class="btn-secondary text-xs whitespace-nowrap">📋 Copy URL</button>
-                  <button type="button" onclick="showLanQr()" class="btn-secondary text-xs whitespace-nowrap">🔳 Show QR</button>
-                  <button type="button" onclick="showAllNetworkQr()" class="btn-secondary text-xs whitespace-nowrap">🔳 QR for every network</button>
+                  <button type="button" onclick="copyLanUrl()" class="btn-secondary text-xs whitespace-nowrap">Copy URL</button>
+                  <button type="button" onclick="showLanQr()" class="btn-secondary text-xs whitespace-nowrap">Show QR</button>
+                  <button type="button" onclick="showAllNetworkQr()" class="btn-secondary text-xs whitespace-nowrap">QR for every network</button>
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-900/60 border border-slate-700 rounded-xl">
                   <div class="pr-2">
@@ -1920,7 +1910,7 @@
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
-                <span class="text-xl">🩺</span>
+                <span class="text-xl"></span>
                 <div>
                   <h3 class="font-bold text-white text-base">System Health, Version &amp; Updates</h3>
                   <p class="text-xs text-slate-400">Database, storage, backups, email and release status</p>
@@ -1975,7 +1965,7 @@
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
-                <span class="text-xl">💜</span>
+                <span class="text-xl"></span>
                 <div>
                   <h3 class="font-bold text-white text-base">About, Support &amp; Uninstall</h3>
                   <p class="text-xs text-slate-400">Developer details, donation options, app information and removal</p>
@@ -1984,7 +1974,7 @@
             </div>
             <div id="about-app-container" class="text-xs text-slate-500">Loading app details...</div>
             <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800">
-              <button type="button" onclick="openTermsModal(true)" class="btn-secondary text-xs">📄 Terms of Use, License &amp; Developer</button>
+              <button type="button" onclick="openTermsModal(true)" class="btn-secondary text-xs">Terms of Use, License &amp; Developer</button>
               <span class="text-[11px] text-slate-500">MIT License · Nexuzy Lab · Lead developer David · nexuzy.in · pms.nexuzy.in</span>
             </div>
           </div>
@@ -1993,14 +1983,14 @@
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center space-x-2">
-                <span class="text-xl">👥</span>
+                <span class="text-xl"></span>
                 <div>
                   <h3 class="font-bold text-white text-base">Staff Users &amp; Access</h3>
                   <p class="text-xs text-slate-400">Add staff, assign roles, reset passwords and revoke access</p>
                 </div>
               </div>
               <div class="flex gap-2">
-                <button onclick="openUserManager()" class="btn-primary text-xs">➕ Add Staff User</button>
+                <button onclick="openUserManager()" class="btn-primary text-xs">Add Staff User</button>
                 <button onclick="openUserManager()" class="btn-secondary text-xs">Manage Users</button>
               </div>
             </div>
@@ -2012,7 +2002,7 @@
           <!-- 6b. Hotel Logo & Branding -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
             <div class="flex items-center space-x-2">
-              <span class="text-xl">🏷️</span>
+              <span class="text-xl"></span>
               <div>
                 <h3 class="font-bold text-white text-base">Hotel Logo &amp; Branding</h3>
                 <p class="text-xs text-slate-400">Your own logo appears in the app header and on every PDF bill.</p>
@@ -2032,7 +2022,7 @@
           <!-- 6c. Desktop Shortcut -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
             <div class="flex items-center space-x-2">
-              <span class="text-xl">🖥️</span>
+              <span class="text-xl"></span>
               <div>
                 <h3 class="font-bold text-white text-base">Desktop Shortcut</h3>
                 <p class="text-xs text-slate-400">Create a one-click launcher that starts the PMS and opens it in its own app window (Windows, Linux or macOS) — no browser address bar.</p>
@@ -2047,7 +2037,7 @@
           <!-- 7. Hotel Profile, Bank & UPI Info -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
             <div class="flex items-center space-x-2">
-              <span class="text-xl">🏨</span>
+              <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">Hotel Profile, Banking & Taxes</h3>
             </div>
             <p class="text-xs text-slate-400">
@@ -2102,7 +2092,7 @@
           <!-- 7b. Tax Configuration & Guest Portal -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
             <div class="flex items-center space-x-2">
-              <span class="text-xl">🧮</span>
+              <span class="text-xl"></span>
               <div>
                 <h3 class="font-bold text-white text-base">Tax Configuration &amp; Guest Portal</h3>
                 <p class="text-xs text-slate-400">Room GST, restaurant GST (off by default), local tax, rounding and room-wise guest services.</p>
@@ -2213,6 +2203,7 @@
         Lead Developer: David (<a href="mailto:david@nexuzy.in" class="text-indigo-400 hover:underline">david@nexuzy.in</a>) &middot; <a href="https://nexuzy.in" target="_blank" class="text-indigo-400 hover:underline">nexuzy.in</a>
       </div>
     </footer>
+    </div><!-- /.ncui-body -->
   </div>
 
   <!-- ========================================================= -->
@@ -2223,7 +2214,7 @@
   <div id="modal-walkin" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
       <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
-        <h3 class="font-bold text-white text-base">⚡ Instant Walk-In Check-In</h3>
+        <h3 class="font-bold text-white text-base">Instant Walk-In Check-In</h3>
         <button onclick="closeModal('modal-walkin')" class="text-slate-500 hover:text-white">&times;</button>
       </div>
       <form id="form-walkin" onsubmit="handleWalkInSubmit(event)" class="space-y-3">
@@ -2283,7 +2274,7 @@
   <div id="modal-reservation" class="modal-backdrop hidden">
     <div class="modal-box max-w-2xl max-h-[92vh] overflow-y-auto">
       <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
-        <h3 class="font-bold text-white text-base">➕ Create Individual Reservation</h3>
+        <h3 class="font-bold text-white text-base">Create Individual Reservation</h3>
         <button onclick="closeModal('modal-reservation')" class="text-slate-500 hover:text-white">&times;</button>
       </div>
       <form id="form-reservation" onsubmit="handleReservationSubmit(event)" class="space-y-3">
@@ -2426,7 +2417,7 @@
     <div class="modal-box max-w-lg">
       <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
         <div>
-          <h3 class="font-bold text-white text-base">🔧 Raise Maintenance Ticket</h3>
+          <h3 class="font-bold text-white text-base">Raise Maintenance Ticket</h3>
           <p class="text-xs text-slate-400">Report a fault. A blocking issue takes the room out of sale until it is resolved.</p>
         </div>
         <button onclick="closeModal('modal-maintenance')" class="text-slate-500 hover:text-white">&times;</button>
@@ -2483,7 +2474,7 @@
     <div class="modal-box max-w-2xl">
       <div class="flex justify-between items-start mb-4 pb-2 border-b border-slate-800">
         <div>
-          <h3 class="font-bold text-white text-base">✏️ Edit OTA Booking</h3>
+          <h3 class="font-bold text-white text-base">Edit OTA Booking</h3>
           <p class="text-xs text-slate-400 mt-1" id="ota-edit-booking"></p>
         </div>
         <button onclick="closeModal('modal-ota-edit')" class="text-slate-500 hover:text-white">&times;</button>
@@ -2599,7 +2590,7 @@
     <div class="modal-box max-w-xl">
       <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
         <div>
-          <h3 class="font-bold text-white text-base">👥 Create Master Group Reservation</h3>
+          <h3 class="font-bold text-white text-base">Create Master Group Reservation</h3>
           <p class="text-xs text-slate-400">Supports staggered arrival & departure dates per room</p>
         </div>
         <button onclick="closeModal('modal-group')" class="text-slate-500 hover:text-white">&times;</button>
@@ -2668,8 +2659,8 @@
       <div class="flex justify-between items-center pb-3 border-b border-slate-200 print:hidden">
         <h3 id="invoice-modal-title" class="font-bold text-slate-800 text-sm">Tax Invoice Preview (India GST Compliant)</h3>
         <div class="flex gap-2">
-          <button id="invoice-download-pdf" onclick="downloadInvoicePdf()" class="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-semibold hidden">⬇️ Download PDF</button>
-          <button onclick="window.print()" class="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-semibold">🖨️ Print</button>
+          <button id="invoice-download-pdf" onclick="downloadInvoicePdf()" class="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-semibold hidden">Download PDF</button>
+          <button onclick="window.print()" class="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-semibold">Print</button>
           <button onclick="closeModal('modal-invoice')" class="px-2 py-1 bg-slate-200 text-slate-700 rounded text-xs">&times;</button>
         </div>
       </div>
@@ -2718,7 +2709,7 @@
   <div id="modal-add-charge" class="modal-backdrop hidden">
     <div class="modal-box max-w-md">
       <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
-        <h3 class="font-bold text-white text-base">➕ Post Charge to Folio</h3>
+        <h3 class="font-bold text-white text-base">Post Charge to Folio</h3>
         <button onclick="closeModal('modal-add-charge')" class="text-slate-500 hover:text-white">&times;</button>
       </div>
       <form id="form-add-charge" onsubmit="handleAddChargeSubmit(event)" class="space-y-3">
@@ -2772,7 +2763,7 @@
   <div id="modal-add-payment" class="modal-backdrop hidden">
     <div class="modal-box max-w-md">
       <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
-        <h3 class="font-bold text-white text-base">💵 Receive Payment on Folio</h3>
+        <h3 class="font-bold text-white text-base">Receive Payment on Folio</h3>
         <button onclick="closeModal('modal-add-payment')" class="text-slate-500 hover:text-white">&times;</button>
       </div>
       <form id="form-add-payment" onsubmit="handleAddPaymentSubmit(event)" class="space-y-3">

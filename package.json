@@ -1,6 +1,6 @@
 {
   "name": "nexuzy-pms",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "description": "Nexuzy PMS - Open-source Property, Restaurant, Bar, POS & Operations Management System",
   "main": "server/index.js",
   "scripts": {

@@ -144,9 +144,9 @@ function renderReservationManage(data) {
     </div>` : ''}
 
     <div class="mt-4 flex flex-wrap gap-2">
-      <button onclick="downloadReservationBill('${r.id}')" class="btn-secondary text-xs">⬇️ Bill PDF</button>
-      <button onclick="whatsappReservationBill('${r.id}')" class="btn-secondary text-xs">💬 WhatsApp Bill</button>
-      ${!['checked_out', 'cancelled', 'no_show', 'checked_in'].includes(r.status) ? `<button onclick="extendReservation('${r.id}')" class="btn-secondary text-xs">🌙 Extend Booking</button>` : ''}
+      <button onclick="downloadReservationBill('${r.id}')" class="btn-secondary text-xs">Bill PDF</button>
+      <button onclick="whatsappReservationBill('${r.id}')" class="btn-secondary text-xs">WhatsApp Bill</button>
+      ${!['checked_out', 'cancelled', 'no_show', 'checked_in'].includes(r.status) ? `<button onclick="extendReservation('${r.id}')" class="btn-secondary text-xs">Extend Booking</button>` : ''}
       ${['awaiting_advance', 'tentative', 'enquiry'].includes(r.status) ? `<button onclick="reservationConfirmBooking()" class="btn-primary text-xs">Confirm Booking</button>` : ''}
       ${['cancelled', 'no_show'].includes(r.status) ? `<button onclick="reservationReinstate()" class="btn-secondary text-xs">Reinstate Booking</button>` : ''}
       ${!['cancelled', 'checked_out', 'checked_in'].includes(r.status) ? `<button onclick="handleCancelReservation('${r.id}')" class="px-3 py-2 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg text-xs font-bold border border-rose-500/30">Cancel Booking</button>` : ''}
@@ -291,7 +291,7 @@ function renderBookingDocument(doc) {
         <div class="text-[10px] uppercase font-bold text-slate-500">Booking</div>
         <div class="font-mono text-slate-900">${p.booking ? p.booking.reference : ''}</div>
         <div class="text-slate-600">${p.booking ? p.booking.room_type : ''} ${p.booking && p.booking.room_number ? '(Room ' + p.booking.room_number + ')' : ''}</div>
-        <div class="text-slate-600">${p.booking ? p.booking.check_in_date + ' → ' + p.booking.check_out_date + ' · ' + p.booking.nights + ' night(s)' : ''}</div>
+        <div class="text-slate-600">${p.booking ? p.booking.check_in_date + ' ' + p.booking.check_out_date + ' · ' + p.booking.nights + ' night(s)' : ''}</div>
       </div>
     </div>
     <table class="w-full text-xs my-2 border-t border-slate-200">
@@ -378,7 +378,7 @@ function renderCheckoutPreview(preview) {
           <h4 class="text-base font-black text-white">Room ${preview.stay.room_number} · ${preview.stay.guest.name}</h4>
           <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${preview.bill_confirmed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">${preview.bill_confirmed ? 'Bill confirmed' : 'Awaiting bill confirmation'}</span>
         </div>
-        <p class="text-xs text-slate-400 mt-1">${preview.stay.room_type_name} · ${String(preview.stay.check_in_time).slice(0, 16)} → ${preview.stay.expected_check_out} · ${preview.stay.billable_nights || preview.stay.nights} night(s)${preview.stay.early_checkout ? ` <span class="text-amber-300">(early check-out, booked ${preview.stay.nights})</span>` : ''}</p>
+        <p class="text-xs text-slate-400 mt-1">${preview.stay.room_type_name} · ${String(preview.stay.check_in_time).slice(0, 16)} ${preview.stay.expected_check_out} · ${preview.stay.billable_nights || preview.stay.nights} night(s)${preview.stay.early_checkout ? ` <span class="text-amber-300">(early check-out, booked ${preview.stay.nights})</span>` : ''}</p>
         ${preview.stay.booking_reference ? `<p class="text-[11px] text-slate-500 font-mono mt-0.5">Booking ${preview.stay.booking_reference}</p>` : ''}
       </div>
       <div class="text-right">
@@ -486,13 +486,13 @@ function renderCheckoutPreview(preview) {
     ${preview.existing_invoice ? `<div class="mt-3 p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-[11px] text-emerald-300">Final invoice already issued: <span class="font-mono font-bold">${preview.existing_invoice.invoice_number}</span></div>` : ''}
 
     <div class="mt-4 flex flex-wrap gap-2">
-      ${!preview.bill_confirmed ? `<button onclick="confirmCheckoutBill()" class="btn-primary text-xs">✅ Confirm Bill Preview</button>` : `<span class="px-3 py-2 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 rounded-lg text-xs font-bold">Bill confirmed by staff</span>`}
-      <button onclick="openAddChargeModal('${preview.folio.id}')" class="btn-secondary text-xs">🧺 Add Laundry / Room Service</button>
-      <button onclick="openAddPaymentModal('${preview.folio.id}')" class="btn-secondary text-xs">💵 Partial / Advance Payment</button>
-      <button onclick="whatsappStayBillPdf('${preview.stay.id}', '${preview.folio.id}', ${Boolean(preview.existing_invoice)})" class="btn-secondary text-xs">💬 WhatsApp PDF Bill</button>
+      ${!preview.bill_confirmed ? `<button onclick="confirmCheckoutBill()" class="btn-primary text-xs">Confirm Bill Preview</button>` : `<span class="px-3 py-2 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 rounded-lg text-xs font-bold">Bill confirmed by staff</span>`}
+      <button onclick="openAddChargeModal('${preview.folio.id}')" class="btn-secondary text-xs">Add Laundry / Room Service</button>
+      <button onclick="openAddPaymentModal('${preview.folio.id}')" class="btn-secondary text-xs">Partial / Advance Payment</button>
+      <button onclick="whatsappStayBillPdf('${preview.stay.id}', '${preview.folio.id}', ${Boolean(preview.existing_invoice)})" class="btn-secondary text-xs">WhatsApp PDF Bill</button>
       <button onclick="whatsappStayBill('${preview.stay.id}')" class="btn-secondary text-xs">WhatsApp text only</button>
-      ${preview.bill_confirmed ? `<button onclick="generateCheckoutInvoice()" class="btn-secondary text-xs">🧾 ${preview.existing_invoice ? 'View Final Invoice' : 'Generate Final Invoice'}</button>` : ''}
-      <button onclick="completeCheckout()" class="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold">🚪 Complete Checkout</button>
+      ${preview.bill_confirmed ? `<button onclick="generateCheckoutInvoice()" class="btn-secondary text-xs">${preview.existing_invoice ? 'View Final Invoice' : 'Generate Final Invoice'}</button>` : ''}
+      <button onclick="completeCheckout()" class="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold">Complete Checkout</button>
     </div>
   `;
 }
@@ -665,7 +665,7 @@ async function loadNetworkSettings() {
       httpsButton.textContent = secure ? 'Turn HTTPS off' : 'Enable HTTPS';
       httpsButton.disabled = false;
     }
-    document.getElementById('lan-warnings').innerHTML = (status.warnings || []).map(w => `<div>⚠ ${w}</div>`).join('');
+    document.getElementById('lan-warnings').innerHTML = (status.warnings || []).map(w => `<div>${w}</div>`).join('');
     const hostnameNote = document.getElementById('lan-hostname-note');
     if (hostnameNote) hostnameNote.textContent = status.hostname_note || '';
     renderLanNetworks(status);
@@ -800,10 +800,10 @@ async function loadLanFirewall() {
     }
     if (data.covers_app) {
       box.className = 'text-[11px] text-emerald-300';
-      box.textContent = `✅ ${data.note}`;
+      box.textContent = `${data.note}`;
     } else {
       box.className = 'text-[11px] text-amber-300';
-      box.textContent = `⚠ ${data.note} Running as: ${data.exec_path || 'unknown'}`;
+      box.textContent = `${data.note} Running as: ${data.exec_path || 'unknown'}`;
     }
   } catch (err) {
     box.textContent = err.message;
@@ -902,7 +902,7 @@ async function loadLanDnsStatus() {
     const data = await api('/network/dns');
     const line = (label, item) => {
       const ok = item && item.ok;
-      return `<div class="${ok ? 'text-emerald-300' : 'text-amber-300'}">${ok ? '✅' : '⚠'} <strong>${label}</strong> → ${item && item.resolved && item.resolved.length ? item.resolved.join(', ') : 'not resolved'}</div>`;
+      return `<div class="${ok ? 'text-emerald-300' : 'text-amber-300'}">${ok ? '' : ''} <strong>${label}</strong> ${item && item.resolved && item.resolved.length ? item.resolved.join(', ') : 'not resolved'}</div>`;
     };
     const guidance = (data.guidance || []).length
       ? `<div class="mt-1 space-y-0.5 text-slate-400">${data.guidance.map(g => `<div>• ${g}</div>`).join('')}</div>`
@@ -956,10 +956,10 @@ async function loadDnsPanel() {
       : '';
     const fallback = status.port_fallback;
     const fallbackLine = fallback
-      ? `<div class="text-amber-300">⚠ Port ${dnsEscape(fallback.from)} is busy; DNS is answering on port ${dnsEscape(fallback.to)}. Point the router/DHCP DNS at ${dnsEscape(status.lan_ip || 'this computer')} port ${dnsEscape(fallback.to)}, or close the program using port ${dnsEscape(fallback.from)}.</div>`
+      ? `<div class="text-amber-300">Port ${dnsEscape(fallback.from)} is busy; DNS is answering on port ${dnsEscape(fallback.to)}. Point the router/DHCP DNS at ${dnsEscape(status.lan_ip || 'this computer')} port ${dnsEscape(fallback.to)}, or close the program using port ${dnsEscape(fallback.from)}.</div>`
       : '';
     document.getElementById('dns-server-line').innerHTML = `
-      <div class="${status.last_error ? 'text-amber-300' : 'text-slate-400'}">${status.last_error ? `⚠ ${dnsEscape(status.last_error)}` : `Listening on ${dnsEscape(listen)} (UDP + TCP) · zone hotel.nexuzy · ${status.zones} zone(s), ${status.records} record(s)`}</div>
+      <div class="${status.last_error ? 'text-amber-300' : 'text-slate-400'}">${status.last_error ? `${dnsEscape(status.last_error)}` : `Listening on ${dnsEscape(listen)} (UDP + TCP) · zone hotel.nexuzy · ${status.zones} zone(s), ${status.records} record(s)`}</div>
       ${ownerLine}
       ${fallbackLine}
       <div class="text-slate-500">LAN IP ${dnsEscape(status.lan_ip || 'not detected')} · upstream ${dnsEscape(status.upstream_protocol)} · ${status.running ? `uptime ${status.uptime_seconds}s` : 'not serving'}${status.port_conflict ? ' · port conflict' : ''}</div>`;
@@ -1012,7 +1012,7 @@ async function loadDnsPanel() {
     document.getElementById('dns-filters-list').innerHTML = (filters.filters || []).length
       ? filters.filters.map(filter => `
         <div class="flex items-center justify-between gap-2 p-1.5 bg-slate-900/60 border border-slate-700 rounded">
-          <span class="font-mono ${filter.kind === 'allow' ? 'text-emerald-300' : 'text-rose-300'}">${filter.is_active ? '' : '⏸ '}${dnsEscape(filter.pattern)} <span class="text-slate-500">(${dnsEscape(filter.source)})</span></span>
+          <span class="font-mono ${filter.kind === 'allow' ? 'text-emerald-300' : 'text-rose-300'}">${filter.is_active ? '' : ''}${dnsEscape(filter.pattern)} <span class="text-slate-500">(${dnsEscape(filter.source)})</span></span>
           <span class="flex gap-1">
             <button onclick="toggleDnsFilter('${filter.id}', ${filter.is_active ? 'false' : 'true'})" class="px-1.5 py-0.5 bg-slate-700/60 rounded text-[10px]">${filter.is_active ? 'Disable' : 'Enable'}</button>
             <button onclick="deleteDnsFilter('${filter.id}')" class="px-1.5 py-0.5 bg-rose-600/20 text-rose-300 rounded text-[10px]">Delete</button>
@@ -1364,7 +1364,7 @@ async function runDnsDiagnostics() {
   try {
     const data = await api('/dns/diagnostics', { method: 'POST', body: '{}' });
     box.innerHTML = (data.checks || []).map(check =>
-      `<div class="${check.ok ? 'text-emerald-300' : 'text-amber-300'}">${check.ok ? '✅' : '⚠'} <strong>${dnsEscape(check.name)}</strong> — ${dnsEscape(check.detail)}</div>`
+      `<div class="${check.ok ? 'text-emerald-300' : 'text-amber-300'}">${check.ok ? '' : ''} <strong>${dnsEscape(check.name)}</strong> — ${dnsEscape(check.detail)}</div>`
     ).join('');
   } catch (err) {
     box.innerHTML = `<div class="text-rose-300">${dnsEscape(err.message)}</div>`;
@@ -1376,8 +1376,8 @@ async function validateDnsConfig() {
     const data = await api('/dns/validate', { method: 'POST', body: '{}' });
     const box = document.getElementById('dns-diagnostics');
     box.innerHTML = data.valid
-      ? '<div class="text-emerald-300">✅ DNS configuration is valid.</div>'
-      : data.issues.map(issue => `<div class="text-amber-300">⚠ ${dnsEscape(issue)}</div>`).join('');
+      ? '<div class="text-emerald-300">DNS configuration is valid.</div>'
+      : data.issues.map(issue => `<div class="text-amber-300">${dnsEscape(issue)}</div>`).join('');
   } catch (err) {
     alert(err.message);
   }

@@ -1371,11 +1371,41 @@ async function handleEvent(propertyId, event) {
 
 const runtime = {
   timer: null,
+  started: false,
   running: false,
+  runStartedAt: 0,
+  lastAttemptAt: null,
   failures: new Map(),
   lastAvailability: new Map(),
-  lastCatalogue: new Map()
+  lastCatalogue: new Map(),
+  // Properties whose saved connection has been verified since this app opened.
+  handshaked: new Set()
 };
+
+/**
+ * Verifies the saved credentials with the website once per app run. This is the
+ * step staff used to have to trigger with "Test connection" after every
+ * restart: without it the first pull could fail with a stale key and nothing
+ * retried in a useful way. A successful verification also drops the catalogue
+ * caches, so the hotel profile, room categories and availability are published
+ * again on the same tick.
+ */
+async function verifyConnection(row) {
+  const propertyId = row.property_id;
+  if (runtime.handshaked.has(propertyId)) return true;
+  const result = await callWebsite(row, 'handshake', {});
+  if (!result.ok) {
+    await markError(propertyId, result.error || 'Connection could not be verified');
+    await logSync(propertyId, 'outbound', 'handshake', 'failed', result.error);
+    return false;
+  }
+  runtime.handshaked.add(propertyId);
+  runtime.lastCatalogue.delete(propertyId);
+  runtime.lastAvailability.delete(propertyId);
+  await markSuccess(propertyId);
+  await logSync(propertyId, 'outbound', 'handshake', 'ok', 'Connection verified automatically');
+  return true;
+}
 
 async function processProperty(row) {
   const propertyId = row.property_id;
@@ -1384,9 +1414,19 @@ async function processProperty(row) {
   const backoffUntil = runtime.lastAvailability.get(`${propertyId}:backoff`) || 0;
   if (Date.now() < backoffUntil) return;
 
+  // Automatic "test connection" on the first pass after the app opens, and
+  // again after a failure, instead of waiting for the administrator to click.
+  if (!(await verifyConnection(row))) {
+    runtime.lastAvailability.set(`${propertyId}:backoff`, Date.now() + 20000);
+    return;
+  }
+
   const pull = await callWebsite(row, 'pull', { limit: 25 });
   if (!pull.ok) {
     runtime.failures.set(propertyId, Math.min(failures + 1, 5));
+    // Force a fresh handshake before the next attempt: a restarted website, a
+    // rotated key or a dropped session is fixed by verifying first.
+    runtime.handshaked.delete(propertyId);
     const wait = Math.min(300, Math.pow(2, failures + 1) * 10) * 1000;
     runtime.lastAvailability.set(`${propertyId}:backoff`, Date.now() + wait);
     await markError(propertyId, pull.error || 'Pull failed');
@@ -1432,8 +1472,17 @@ async function processProperty(row) {
 }
 
 async function tick() {
-  if (runtime.running) return;
+  if (runtime.running) {
+    // One slow request must not switch automatic synchronisation off until the
+    // next restart: every network call already times out after 20 s, so a pass
+    // still running after three minutes has died somewhere and is replaced.
+    if (Date.now() - runtime.runStartedAt < 180000) return;
+    console.warn('Website sync pass overran its time budget; starting a new pass.');
+    runtime.running = false;
+  }
   runtime.running = true;
+  runtime.runStartedAt = Date.now();
+  runtime.lastAttemptAt = new Date().toISOString();
   try {
     await ensureSchema();
     const rows = await db.all('SELECT * FROM website_integration WHERE is_enabled = 1');
@@ -1457,26 +1506,50 @@ async function tick() {
   }
 }
 
-function schedule() {
+function schedule(delay = 10000) {
   if (runtime.timer) return;
-  runtime.timer = setTimeout(async () => {
+  runtime.timer = setTimeout(() => {
     runtime.timer = null;
-    await tick();
-    schedule();
-  }, 10000);
+    // Always queue the next pass, even if this one throws: a single unexpected
+    // error must not stop website synchronisation until the next restart.
+    Promise.resolve()
+      .then(() => tick())
+      .catch((err) => console.error('Website sync tick error:', err.message))
+      .then(() => schedule());
+  }, delay);
   if (runtime.timer.unref) runtime.timer.unref();
 }
 
 function start() {
-  if (process.env.NXB_DISABLE_WEBSITE_SYNC === '1') return;
-  schedule();
+  if (process.env.NXB_DISABLE_WEBSITE_SYNC === '1') {
+    console.warn('Website synchronisation is disabled by NXB_DISABLE_WEBSITE_SYNC=1.');
+    return;
+  }
+  runtime.started = true;
+  // One pass shortly after boot, so a connected hotel starts receiving website
+  // bookings and publishing availability by itself when the app opens.
+  schedule(1500);
+  console.log('Website synchronisation scheduler started; first automatic check in 1.5 s.');
 }
 
 function stop() {
+  runtime.started = false;
   if (runtime.timer) {
     clearTimeout(runtime.timer);
     runtime.timer = null;
   }
+}
+
+// What the Integrations panel shows, so "is automatic sync really running?" is
+// answered by the process itself instead of by a stored error from yesterday.
+function status() {
+  return {
+    started: runtime.started,
+    running: runtime.running,
+    disabled: process.env.NXB_DISABLE_WEBSITE_SYNC === '1',
+    last_attempt_at: runtime.lastAttemptAt,
+    verified_properties: Array.from(runtime.handshaked)
+  };
 }
 
 async function testConnection(propertyId) {
@@ -1566,5 +1639,6 @@ module.exports = {
   handleEvent,
   start,
   stop,
+  status,
   tick
 };

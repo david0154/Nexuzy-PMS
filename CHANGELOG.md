@@ -4,6 +4,68 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.2.9] — 2026-12-08
+
+### Changed — Nexuzy Concierge UI
+
+- **A new interface across every module.** The horizontal tab bar with emoji
+  icons is replaced by a 248 px navy sidebar grouping the 15 modules as
+  Overview, Front office, Restaurant, Finance and Administration, with a top bar
+  carrying the business date, notifications, theme switch and signed-in user.
+- **One design system, `public/ncui.css`:** navy `#0F1B2D`, ivory `#F6F4EF`,
+  brass `#B8893B`, 8 px spacing, 10 px buttons, 14 px cards, status chips that
+  pair a colour with a text label. The existing Tailwind utilities are mapped
+  onto those tokens, so screens the JavaScript renders pick up the palette
+  without rewriting their markup.
+- **Typography:** Fraunces for screen titles and KPI figures, Inter for body and
+  controls. Both latin subsets ship in `public/fonts/` (SIL OFL, see
+  `public/fonts/OFL.txt`) so the interface stays offline-capable.
+- **Light theme is now the default** and dark is opt-in and remembered; the
+  switch sits in the top bar instead of the header tab strip.
+- **Emoji removed from navigation and buttons**, controls are at least 44 px
+  high, focus outlines are visible, and the sidebar collapses into an overlay
+  menu below 960 px.
+- `styles.css` is cache-busted to 1.2.9 and the new sheet is loaded after it.
+
+### Fixed — mail delivery and automatic website start
+
+- **The website connection starts by itself when the PMS opens.** The first sync
+  pass now runs about a second after boot, re-verifies the saved credentials
+  (the automatic equivalent of *Test connection*), pulls queued website
+  bookings and republishes the hotel profile, room categories and availability.
+  Restarting the app no longer leaves the integration idle until someone presses
+  *Test connection* and *Sync now*.
+- **A failed pull re-verifies the connection before retrying.** A restarted
+  website, a rotated key or a dropped session therefore recovers on its own
+  instead of waiting for manual intervention.
+- **The synchronisation loop always reschedules**, so one unexpected error can
+  no longer stop website sync until the next restart.
+- **Gmail App Passwords work when pasted with their spaces.** Google shows the
+  16-character password as four groups; the spaces are now removed for
+  `smtp.gmail.com`/Google Workspace hosts, and the login error names the App
+  Password requirement instead of blaming the normal password.
+- **A wrong mail port is corrected instead of failing.** When the configured
+  port cannot be reached or answers with a TLS protocol error, the test tries the
+  other standard setting once (465 ↔ 587), then saves the setting that worked so
+  document emails use it too.
+- **Saving SMTP settings with an empty password field keeps the saved password**
+  instead of wiping it, and a TLS protocol error now has its own explanation.
+- **Test email and document email reach the recipient again.** The SMTP
+  envelope was built with the sender only, so nodemailer answered "No
+  recipients defined" even though a recipient was typed. The envelope is now
+  derived from the message headers, so `To` is always carried.
+- **The Integrations panel says whether automatic sync is really running**
+  (last automatic check, interval) and no longer shows "last sync failed" for a
+  stored error that a later successful sync already cleared. A slow pass can no
+  longer switch the background scheduler off until the next restart.
+- **A rejected sender or recipient names both addresses and quotes the mail
+  server's own reply** (for example "550 5.1.1 User unknown"), instead of showing
+  an empty address. The test screen prints that reply, so a mailbox that was
+  deleted, is full, or hit a sending limit is visible at once. Addresses entered
+  as `Name <mailbox>` are reduced to the bare mailbox for the SMTP envelope.
+- The old `More ▾` dropdown and its per-section headings are gone; role-based
+  access still hides modules a staff member cannot open.
+
 ## [1.2.8] — 2026-12-07
 
 ### Fixed — the guest's advance keeps its real payment method

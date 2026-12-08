@@ -312,12 +312,16 @@ router.post('/smtp', authenticateToken, requireRoles('admin'), async (req, res) 
   try {
     const { host, port = 587, secure = false, user, pass, from_email } = req.body;
 
-    // Retain existing password if masked
+    // Retain the saved password when the field is masked or left empty: the
+    // form never shows the real value, so a blank field means "unchanged" and
+    // must not wipe a working mailbox password.
     let finalPass = pass;
-    if (pass === '••••••••') {
+    if (pass === '••••••••' || !String(pass === undefined || pass === null ? '' : pass).trim()) {
       const existing = await db.get("SELECT setting_value FROM system_settings WHERE setting_key = 'smtp_config'");
       if (existing) {
-        finalPass = JSON.parse(existing.setting_value).pass;
+        try {
+          finalPass = JSON.parse(existing.setting_value).pass || '';
+        } catch (err) { /* a corrupt row must not block saving */ }
       }
     }
 
@@ -364,26 +368,35 @@ router.post('/test-email', authenticateToken, requireRoles('admin'), async (req,
       return res.status(400).json({ success: false, error: 'Please configure SMTP settings first.' });
     }
 
-    const config = normalizeSmtpConfig(JSON.parse(smtpRow.setting_value));
-    if (!config.host || !config.user) {
+    const stored = normalizeSmtpConfig(JSON.parse(smtpRow.setting_value));
+    if (!stored.host || !stored.user) {
       return res.status(400).json({ success: false, error: 'SMTP host and username are missing.' });
     }
-    if (!config.pass) {
+    if (!stored.pass) {
       return res.status(400).json({ success: false, error: 'The SMTP password is missing. Re-enter the mailbox password and save.' });
     }
 
     // Verify the connection and login first, so a credential or port problem is
-    // reported as such instead of as a generic send failure.
+    // reported as such instead of as a generic send failure. verifySmtp also
+    // reports the security setting that worked, so the fix is saved once and
+    // later document emails use it without retrying.
+    let config = stored;
     try {
-      await verifySmtp(config);
+      config = await verifySmtp(stored);
     } catch (err) {
       console.error('Mail verify error:', err);
       return res.status(400).json({
         success: false,
-        error: describeSmtpError(err, config),
-        smtp: { host: config.host, port: config.port, secure: config.secure },
+        error: describeSmtpError(err, stored),
+        smtp: { host: stored.host, port: stored.port, secure: stored.secure },
         detail: err.message
       });
+    }
+    if (config.port !== stored.port || config.secure !== stored.secure) {
+      await db.run(
+        "INSERT OR REPLACE INTO system_settings (setting_key, setting_value, updated_at) VALUES ('smtp_config', ?, CURRENT_TIMESTAMP)",
+        [JSON.stringify(config)]
+      );
     }
 
     const prop = await db.get('SELECT name FROM properties WHERE id = ?', [req.user.property_id]);
@@ -405,14 +418,23 @@ router.post('/test-email', authenticateToken, requireRoles('admin'), async (req,
       `
     });
 
+    const switched = config.port !== stored.port
+      ? ` The working setting was port ${config.port}${config.secure ? ' with SSL/TLS' : ' with STARTTLS'}, and it has been saved.`
+      : '';
     res.json({
       success: true,
-      message: `Test email sent successfully to ${target_email}!`,
+      message: `Test email sent successfully to ${target_email}!${switched}`,
       smtp: { host: config.host, port: config.port, secure: config.secure }
     });
   } catch (err) {
     console.error('Mail test error:', err);
-    res.status(400).json({ success: false, error: describeSmtpError(err), detail: err.message });
+    res.status(400).json({
+      success: false,
+      // Name the addresses the server saw, and keep its own reply in detail so
+      // the screen can show why a message that worked before was rejected.
+      error: describeSmtpError(err, { from_email: err.mailFrom, to: err.mailTo }),
+      detail: err.message
+    });
   }
 });
 
