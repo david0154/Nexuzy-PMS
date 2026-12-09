@@ -1,0 +1,19 @@
+# Never copy host build output or local state into the image: `COPY . .`
+# otherwise overwrites the Linux node_modules installed in the build stage with
+# the host's binaries, and ships the database, backups and 200 MB of dist files.
+node_modules
+dist
+data
+backups
+.git
+.gitignore
+*.log
+.env
+.env.*
+!.env.example
+npm-debug.log*
+installer/build
+installer/build-cross
+test
+docs/screenshots
+theme-light-*.png

@@ -1,0 +1,438 @@
+/* Nexuzy PMS Styling */
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
+
+/* Tab button styling */
+.tab-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5rem 0.85rem;
+  border-radius: 0.65rem;
+  color: #94a3b8;
+  font-weight: 500;
+  transition: all 0.15s ease-in-out;
+  white-space: nowrap;
+}
+
+.tab-button:hover {
+  color: #ffffff;
+  background-color: #1e293b;
+}
+
+.tab-button.active-tab {
+  color: #ffffff;
+  background-color: #4f46e5;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+}
+
+/* Stat card */
+.stat-card {
+  background-color: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 1rem;
+  padding: 1rem;
+}
+
+/* Standard Buttons */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1rem;
+  background-color: #4f46e5;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 0.75rem;
+  transition: all 0.15s ease-in-out;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+}
+
+.btn-primary:hover {
+  background-color: #4338ca;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1rem;
+  background-color: #1e293b;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 0.75rem;
+  transition: all 0.15s ease-in-out;
+}
+
+.btn-secondary:hover {
+  background-color: #334155;
+  color: #ffffff;
+}
+
+/* Modal styling */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(2, 6, 23, 0.75);
+  backdrop-filter: blur(4px);
+  padding: 1rem;
+}
+
+.modal-box {
+  background-color: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 1.25rem;
+  padding: 1.5rem;
+  width: 100%;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+}
+
+.input-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #94a3b8;
+  margin-bottom: 0.25rem;
+}
+
+.input-field {
+  width: 100%;
+  padding: 0.5rem 0.85rem;
+  background-color: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 0.75rem;
+  color: #ffffff;
+  font-size: 0.75rem;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.input-field:focus {
+  border-color: #6366f1;
+}
+
+/* Navigation "More" dropdown: fixed so the horizontally scrolling tab bar cannot clip it.
+   It must be fully opaque: a transparent panel over page content is unreadable. */
+.nav-more-menu {
+  position: fixed;
+  top: 108px;
+  right: 14px;
+  z-index: 300;
+  width: 224px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding: 0.35rem;
+  background-color: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 0.75rem;
+  box-shadow: 0 18px 40px rgba(2, 6, 23, 0.65), 0 2px 6px rgba(2, 6, 23, 0.4);
+  color: #e2e8f0;
+}
+
+.nav-more-menu .tab-button {
+  background-color: transparent;
+  color: #cbd5e1;
+}
+
+.nav-more-menu .tab-button:hover {
+  background-color: #1e293b;
+  color: #ffffff;
+}
+
+.nav-more-menu .tab-button {
+  display: flex;
+  width: 100%;
+  font-size: 11px;
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+
+/* Role based access hides tabs with .hidden; the flex rules above would
+   otherwise keep a hidden tab visible. */
+.tab-button.hidden {
+  display: none !important;
+}
+
+@media (max-width: 640px) {
+  .nav-more-menu { right: 8px; width: min(224px, calc(100vw - 16px)); }
+}
+
+html:not([data-ui-theme]) body.theme-light .nav-more-menu {
+  background-color: #ffffff !important;
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22) !important;
+  color: #0f172a !important;
+}
+
+html:not([data-ui-theme]) body.theme-light .nav-more-menu .tab-button {
+  background-color: transparent !important;
+  color: #334155 !important;
+}
+
+html:not([data-ui-theme]) body.theme-light .nav-more-menu .tab-button:hover {
+  background-color: #eef2ff !important;
+  color: #312e81 !important;
+}
+
+/* =========================================================
+   LIGHT THEME
+   The interface is authored with dark Tailwind utilities. Light mode maps
+   those utilities onto a paper palette: white surfaces, slate ink and deeper
+   accent colours, so every card, chip, badge and form control stays readable.
+   Attribute selectors are used so every opacity variant (bg-slate-800/60,
+   bg-emerald-500/20, ...) is covered without listing each value.
+   ========================================================= */
+html:not([data-ui-theme]) body.theme-light {
+  background-color: #eef2f7 !important;
+  color: #0f172a !important;
+}
+
+/* Surfaces: cards, panels, header, modals. Solid shades are page surfaces and
+   become white; the translucent shades are nested rows and chips and become a
+   soft grey so they stay visible on top of a white card. */
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-950"]:not([class*="bg-slate-950/"]),
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-900"]:not([class*="bg-slate-900/"]),
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-800"]:not([class*="bg-slate-800/"]),
+html:not([data-ui-theme]) body.theme-light .stat-card,
+html:not([data-ui-theme]) body.theme-light .modal-box {
+  background-color: #ffffff !important;
+  border-color: #dfe6ef !important;
+  color: #0f172a !important;
+}
+
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-950/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-900/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-800/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-700/"] {
+  background-color: #f4f6fa !important;
+  border-color: #e3e9f1 !important;
+}
+
+/* Deep accent fills (room rack tiles) become pastel tiles. */
+html:not([data-ui-theme]) body.theme-light [class*="bg-indigo-950/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-indigo-900/"] { background-color: #e0e7ff !important; border-color: #c7d2fe !important; }
+html:not([data-ui-theme]) body.theme-light [class*="bg-emerald-950/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-emerald-900/"] { background-color: #d1fae5 !important; border-color: #a7f3d0 !important; }
+html:not([data-ui-theme]) body.theme-light [class*="bg-amber-950/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-amber-900/"] { background-color: #fef3c7 !important; border-color: #fde68a !important; }
+html:not([data-ui-theme]) body.theme-light [class*="bg-rose-950/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-rose-900/"] { background-color: #ffe4e6 !important; border-color: #fecdd3 !important; }
+html:not([data-ui-theme]) body.theme-light [class*="bg-sky-950/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-sky-900/"] { background-color: #e0f2fe !important; border-color: #bae6fd !important; }
+html:not([data-ui-theme]) body.theme-light [class*="bg-violet-950/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-purple-950/"] { background-color: #ede9fe !important; border-color: #ddd6fe !important; }
+html:not([data-ui-theme]) body.theme-light [class*="bg-teal-950/"] { background-color: #ccfbf1 !important; border-color: #99f6e4 !important; }
+
+html:not([data-ui-theme]) body.theme-light header,
+html:not([data-ui-theme]) body.theme-light footer,
+html:not([data-ui-theme]) body.theme-light nav {
+  background-color: #ffffff !important;
+  border-color: #dfe6ef !important;
+}
+
+/* Muted fills and chips */
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-7"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-6"] {
+  background-color: #e5eaf2 !important;
+  border-color: #d3dbe6 !important;
+  color: #334155 !important;
+}
+
+html:not([data-ui-theme]) body.theme-light [class*="hover:bg-slate-"]:hover {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+/* Borders and dividers */
+html:not([data-ui-theme]) body.theme-light [class*="border-slate-"] {
+  border-color: #dbe3ec !important;
+}
+
+html:not([data-ui-theme]) body.theme-light .divide-slate-800 > :not([hidden]) ~ :not([hidden]),
+html:not([data-ui-theme]) body.theme-light .divide-slate-700 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e4eaf2 !important;
+}
+
+/* Ink */
+html:not([data-ui-theme]) body.theme-light [class*="text-slate-9"],
+html:not([data-ui-theme]) body.theme-light [class*="text-slate-8"] {
+  color: #0f172a !important;
+}
+
+html:not([data-ui-theme]) body.theme-light [class*="text-slate-3"],
+html:not([data-ui-theme]) body.theme-light [class*="text-slate-2"],
+html:not([data-ui-theme]) body.theme-light [class*="text-slate-1"] {
+  color: #243247 !important;
+}
+
+html:not([data-ui-theme]) body.theme-light [class*="text-slate-6"],
+html:not([data-ui-theme]) body.theme-light [class*="text-slate-5"],
+html:not([data-ui-theme]) body.theme-light [class*="text-slate-4"] {
+  color: #5a6b82 !important;
+}
+
+/* White text becomes ink, except on solid coloured buttons/badges. */
+html:not([data-ui-theme]) body.theme-light [class*="text-white"]:not([class*="bg-indigo"]):not([class*="bg-emerald"]):not([class*="bg-rose"]):not([class*="bg-amber"]):not([class*="bg-sky"]):not([class*="bg-violet"]):not([class*="bg-purple"]):not([class*="bg-teal"]):not(.active-tab) {
+  color: #0f172a !important;
+}
+
+/* Accent text: the dark-theme pastels are unreadable on white. */
+html:not([data-ui-theme]) body.theme-light [class*="text-emerald-3"],
+html:not([data-ui-theme]) body.theme-light [class*="text-emerald-4"],
+html:not([data-ui-theme]) body.theme-light [class*="text-emerald-5"] { color: #047857 !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="text-rose-2"],
+html:not([data-ui-theme]) body.theme-light [class*="text-rose-3"],
+html:not([data-ui-theme]) body.theme-light [class*="text-rose-4"],
+html:not([data-ui-theme]) body.theme-light [class*="text-rose-5"] { color: #be123c !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="text-amber-2"],
+html:not([data-ui-theme]) body.theme-light [class*="text-amber-3"],
+html:not([data-ui-theme]) body.theme-light [class*="text-amber-4"] { color: #a16207 !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="text-indigo-2"],
+html:not([data-ui-theme]) body.theme-light [class*="text-indigo-3"],
+html:not([data-ui-theme]) body.theme-light [class*="text-indigo-4"] { color: #4338ca !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="text-sky-2"],
+html:not([data-ui-theme]) body.theme-light [class*="text-sky-3"],
+html:not([data-ui-theme]) body.theme-light [class*="text-sky-4"] { color: #0369a1 !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="text-teal-3"] { color: #0f766e !important; }
+html:not([data-ui-theme]) body.theme-light [class*="text-violet-3"],
+html:not([data-ui-theme]) body.theme-light [class*="text-purple-3"] { color: #6d28d9 !important; }
+
+/* Tinted status fills become soft pastels with a readable label. */
+html:not([data-ui-theme]) body.theme-light [class*="bg-emerald-500/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-emerald-600/"] { background-color: #d1fae5 !important; color: #065f46 !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="bg-rose-500/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-rose-600/"] { background-color: #ffe4e6 !important; color: #9f1239 !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="bg-amber-500/"] { background-color: #fef3c7 !important; color: #92400e !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="bg-indigo-500/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-indigo-600/"] { background-color: #e0e7ff !important; color: #3730a3 !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="bg-sky-500/"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-sky-600/"] { background-color: #e0f2fe !important; color: #075985 !important; }
+
+html:not([data-ui-theme]) body.theme-light [class*="border-emerald-5"] { border-color: #a7f3d0 !important; }
+html:not([data-ui-theme]) body.theme-light [class*="border-rose-5"] { border-color: #fecdd3 !important; }
+html:not([data-ui-theme]) body.theme-light [class*="border-amber-5"] { border-color: #fde68a !important; }
+html:not([data-ui-theme]) body.theme-light [class*="border-sky-5"] { border-color: #bae6fd !important; }
+html:not([data-ui-theme]) body.theme-light [class*="border-indigo-5"] { border-color: #c7d2fe !important; }
+
+/* Form controls keep a white field with clear ink. */
+html:not([data-ui-theme]) body.theme-light input,
+html:not([data-ui-theme]) body.theme-light select,
+html:not([data-ui-theme]) body.theme-light textarea {
+  background-color: #ffffff !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+html:not([data-ui-theme]) body.theme-light input::placeholder,
+html:not([data-ui-theme]) body.theme-light textarea::placeholder {
+  color: #8a99ad !important;
+}
+
+/* Form labels are a custom class, not a utility, so they need their own ink. */
+html:not([data-ui-theme]) body.theme-light .input-label {
+  color: #475569 !important;
+}
+
+html:not([data-ui-theme]) body.theme-light option {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+html:not([data-ui-theme]) body.theme-light select option:checked {
+  background-color: #e0e7ff;
+  color: #1e1b4b;
+}
+
+/* Buttons and tabs */
+html:not([data-ui-theme]) body.theme-light .btn-primary { color: #ffffff !important; }
+
+html:not([data-ui-theme]) body.theme-light .btn-secondary,
+html:not([data-ui-theme]) body.theme-light .input-field {
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #1e293b !important;
+}
+
+html:not([data-ui-theme]) body.theme-light .btn-secondary:hover {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+html:not([data-ui-theme]) body.theme-light .tab-button {
+  background-color: transparent !important;
+  color: #475569 !important;
+}
+
+html:not([data-ui-theme]) body.theme-light .tab-button:hover {
+  background-color: #e8edf6 !important;
+  color: #1e293b !important;
+}
+
+html:not([data-ui-theme]) body.theme-light .tab-button.active-tab {
+  background-color: #4f46e5 !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28) !important;
+}
+
+/* White cards on a light page need a hint of elevation to read as cards. */
+html:not([data-ui-theme]) body.theme-light .stat-card,
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-9"][class*="rounded-2xl"],
+html:not([data-ui-theme]) body.theme-light [class*="bg-slate-8"][class*="rounded-2xl"],
+html:not([data-ui-theme]) body.theme-light .modal-box {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 6px 18px rgba(15, 23, 42, 0.05) !important;
+}
+
+html:not([data-ui-theme]) body.theme-light .modal-backdrop {
+  background-color: rgba(15, 23, 42, 0.35) !important;
+}
+
+/* Print styling */
+@media print {
+  body {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+  header, nav, footer, button, .modal-backdrop {
+    display: none !important;
+  }
+  #modal-invoice {
+    display: block !important;
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
+  .modal-box {
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+}

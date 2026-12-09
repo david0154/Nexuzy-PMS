@@ -1,0 +1,200 @@
+const express = require('express');
+const cors = require('cors');
+const path = require('path');
+const pkg = require('../package.json');
+const db = require('./config/database');
+const network = require('./modules/network/service');
+const realtime = require('./realtime');
+const perfCompression = require('./middleware/perf');
+
+const authRoutes = require('./modules/auth/routes');
+const propertyRoutes = require('./modules/properties/routes');
+const roomRoutes = require('./modules/rooms/routes');
+const reservationRoutes = require('./modules/reservations/routes');
+const groupRoutes = require('./modules/groups/routes');
+const stayRoutes = require('./modules/stays/routes');
+const folioRoutes = require('./modules/folios/routes');
+const restaurantRoutes = require('./modules/restaurant/routes');
+const housekeepingRoutes = require('./modules/housekeeping/routes');
+const maintenanceRoutes = require('./modules/maintenance/routes');
+const cashierRoutes = require('./modules/cashier/routes');
+const inventoryRoutes = require('./modules/inventory/routes');
+const nightAuditRoutes = require('./modules/night-audit/routes');
+const reportRoutes = require('./modules/reports/routes');
+const setupRoutes = require('./modules/setup/routes');
+const backupRoutes = require('./modules/backup/routes');
+const settingsRoutes = require('./modules/settings/routes');
+const networkRoutes = require('./modules/network/routes');
+const dnsRoutes = require('./modules/dns/routes');
+const systemRoutes = require('./modules/system/routes');
+const expenseRoutes = require('./modules/expenses/routes');
+const purchasingRoutes = require('./modules/purchasing/routes');
+const roomQrRoutes = require('./modules/roomqr/routes');
+const allocationRoutes = require('./modules/allocation/routes');
+const websiteRoutes = require('./modules/website/routes');
+const notificationRoutes = require('./modules/notifications/routes');
+const { guestRouter, staffRouter } = require('./modules/guest/routes');
+
+const app = express();
+app.disable('x-powered-by');
+
+// The UI is served by this same server. Only enable CORS for an explicitly
+// configured origin; a wildcard is not an access-control mechanism.
+if (process.env.CORS_ORIGIN) {
+  app.use(cors({ origin: process.env.CORS_ORIGIN.split(',').map(o => o.trim()), credentials: true }));
+}
+
+// Logos arrive as base64 data URLs, which add roughly 33% overhead. A 1.5 MB
+// image therefore needs a little over 2 MB of JSON; 8 MB leaves room for the
+// rest of the setup payload without rejecting a valid logo.
+app.use(express.json({ limit: '8mb' }));
+app.use(express.urlencoded({ extended: true, limit: '8mb' }));
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+// Compress text and JSON bodies. A screen opens faster on a LAN device and a
+// phone uses less of the hotel Wi-Fi for the same data.
+app.use(perfCompression);
+
+// Reject public/non-private clients and remote clients while LAN mode is off.
+app.use(network.lanGuard);
+
+// Health Check
+app.get('/api/health', async (req, res) => {
+  let database = 'ok';
+  try {
+    await db.get('SELECT 1 AS ok');
+  } catch (err) {
+    database = 'failed';
+  }
+  res.status(database === 'ok' ? 200 : 503).json({
+    status: database === 'ok' ? 'healthy' : 'degraded',
+    product: 'Nexuzy PMS',
+    version: pkg.version,
+    developer: 'Nexuzy Lab',
+    database,
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Live screen updates. Every successful write is published to the other
+// browsers of the same hotel, so a room rack, folio or KOT list does not wait
+// for the next navigation to show what a colleague has just done. The caller's
+// own browser is told which client made the change so it can skip its event.
+app.use('/api/v1', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  res.on('finish', () => {
+    if (res.statusCode < 200 || res.statusCode >= 300) return;
+    if (!req.user || !req.user.property_id) return;
+    const entity = req.originalUrl.split('?')[0].replace(/^\/api\/v1\//, '').split('/')[0] || null;
+    realtime.publish({
+      propertyId: req.user.property_id,
+      entity,
+      action: req.method,
+      userId: req.user.id,
+      origin: req.get('x-client-id') || null
+    });
+  });
+  next();
+});
+
+// Mount API v1 Routes
+app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/properties', propertyRoutes);
+app.use('/api/v1/rooms', roomRoutes);
+app.use('/api/v1/reservations', reservationRoutes);
+app.use('/api/v1/groups', groupRoutes);
+app.use('/api/v1/stays', stayRoutes);
+app.use('/api/v1/folios', folioRoutes);
+app.use('/api/v1/restaurant', restaurantRoutes);
+app.use('/api/v1/housekeeping', housekeepingRoutes);
+app.use('/api/v1/maintenance', maintenanceRoutes);
+app.use('/api/v1/cashier', cashierRoutes);
+app.use('/api/v1/inventory', inventoryRoutes);
+app.use('/api/v1/night-audit', nightAuditRoutes);
+app.use('/api/v1/reports', reportRoutes);
+app.use('/api/v1/setup', setupRoutes);
+app.use('/api/v1/backup', backupRoutes);
+app.use('/api/v1/settings', settingsRoutes);
+app.use('/api/v1/network', networkRoutes);
+app.use('/api/v1/dns', dnsRoutes);
+app.use('/api/v1/system', systemRoutes);
+app.use('/api/v1/expenses', expenseRoutes);
+app.use('/api/v1/purchasing', purchasingRoutes);
+app.use('/api/v1/room-qr', roomQrRoutes);
+app.use('/api/v1/allocation', allocationRoutes);
+// Nexuzy Booking website integration (optional, administrator-configured).
+app.use('/api/v1/website', websiteRoutes);
+app.use('/api/v1/notifications', notificationRoutes);
+app.use('/api/v1/guest-room', guestRouter);
+app.use('/api/v1', staffRouter);
+
+// Hotel logo uploads live beside the database so .nxp backups and data moves
+// keep the branding with the property.
+const dataPath = process.env.DB_PATH
+  ? path.dirname(process.env.DB_PATH)
+  : path.join(__dirname, '..', 'data');
+app.use('/uploads', express.static(path.join(dataPath, 'uploads'), { index: false, dotfiles: 'deny', maxAge: '1h' }));
+
+// A printed room poster must always open the guest portal, even when the
+// isolated guest listener (port 3030) could not start on this computer.
+app.get('/room/:roomNumber', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'guest-room.html')));
+
+// Serve static frontend in production / build
+const staticPath = path.join(__dirname, '..', 'public');
+app.use(express.static(staticPath, {
+  setHeaders(res, filePath) {
+    // HTML must always be fresh after an update; static assets can be reused
+    // briefly instead of re-downloaded on every screen.
+    if (String(filePath).endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+    else res.setHeader('Cache-Control', 'public, max-age=3600');
+  }
+}));
+
+// Stable staff entry URLs. Every department uses the same staff hostname; these
+// paths only open the right screen.
+const STAFF_ENTRY = {
+  '/kitchen': '/index.html?tab=restaurant&sub=kds',
+  '/reception': '/index.html?tab=dashboard',
+  '/service': '/index.html?tab=roomqr'
+};
+for (const [entry, target] of Object.entries(STAFF_ENTRY)) {
+  app.get(entry, (req, res) => res.redirect(target));
+}
+
+// Fallback to index.html for SPA client navigation
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ success: false, error: 'Endpoint not found' });
+  }
+  const indexPath = path.join(staticPath, 'index.html');
+  res.sendFile(indexPath, (err) => {
+    if (err) next();
+  });
+});
+
+// Central error handler. Body-parser errors must return JSON too, otherwise the
+// browser reports a confusing "Unexpected token '<'" instead of the real cause.
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({
+      success: false,
+      error: 'The uploaded image is too large. Use a PNG, JPG or WebP under 1.5 MB.'
+    });
+  }
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, error: 'Invalid request body.' });
+  }
+  console.error('Unhandled Server Error:', err);
+  res.status(500).json({
+    success: false,
+    error: err.message || 'Internal Server Error'
+  });
+});
+
+module.exports = app;

@@ -1,0 +1,865 @@
+/* =========================================================
+   Nexuzy Concierge UI (NCUI)
+   One design system for every screen: calm navy, warm ivory, brass accent.
+   Loaded after styles.css so it owns the palette; markup keeps its Tailwind
+   utilities and this file maps them onto the Concierge tokens.
+
+   Themes: the app ships light (ivory) by default. The Dark toggle adds
+   nothing to <body> for light and removes .theme-light for dark, so dark
+   surfaces are defined under body:not(.theme-light).
+   ========================================================= */
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('fonts/inter-latin.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Fraunces';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('fonts/fraunces-latin.woff2') format('woff2');
+}
+
+/* ---------- Tokens ---------- */
+:root {
+  --navy: #0F1B2D;
+  --navy-hover: #16253D;
+  --navy-active: #1D2F4D;
+  --brass: #B8893B;
+  --brass-hover: #A37730;
+  --brass-soft: #F3DFB8;
+  --brass-line: #D9B36A;
+  --ivory: #F6F4EF;
+  --surface: #FFFFFF;
+  --surface-alt: #FBF9F4;
+  --border: #D9D3C4;
+  --border-strong: #C6BFAE;
+  --text: #1B2433;
+  --muted: #4B5563;
+  --on-navy: #C9D1DD;
+  --on-navy-label: #9AA7BA;
+  --ok-bg: #DDEFEA;
+  --ok-text: #0F5A4A;
+  --warn-bg: #FBE9D0;
+  --warn-text: #7A4A00;
+  --neutral-bg: #F1EDE3;
+  --danger-bg: #F6DCDC;
+  --danger-text: #8A2020;
+  --font-body: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: Fraunces, Georgia, 'Times New Roman', serif;
+  --radius-btn: 10px;
+  --radius-card: 14px;
+  --shadow-card: 0 1px 2px rgba(27, 36, 51, 0.04);
+}
+
+/* ---------- Base ---------- */
+html { background: var(--ivory); }
+
+body {
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--ivory);
+  -webkit-font-smoothing: antialiased;
+}
+
+body.theme-light {
+  background-color: var(--ivory) !important;
+  color: var(--text) !important;
+}
+
+h1, h2, h3, .ncui-display {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::selection { background: var(--brass-soft); color: var(--text); }
+
+/* ---------- Shell ---------- */
+#app-wrapper.ncui-shell {
+  display: flex;
+  align-items: stretch;
+  min-height: 100vh;
+  width: 100%;
+  background: var(--ivory);
+}
+
+.ncui-sidebar {
+  flex: 0 0 248px;
+  width: 248px;
+  background: var(--navy);
+  color: var(--on-navy);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 20px 14px 16px;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  z-index: 60;
+}
+
+.ncui-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 16px;
+  border-bottom: 1px solid rgba(201, 209, 221, 0.14);
+  margin-bottom: 4px;
+}
+
+.ncui-brand img {
+  height: 34px;
+  width: 34px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ncui-brand-name {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 1.15;
+  color: #F6F4EF;
+  display: block;
+}
+
+.ncui-brand-sub {
+  font-size: 11px;
+  color: var(--on-navy-label);
+  letter-spacing: 0.02em;
+}
+
+.ncui-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+
+.ncui-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--on-navy-label);
+  padding: 14px 12px 6px;
+}
+
+.ncui-sidebar-foot {
+  margin-top: auto;
+  padding: 14px 12px 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--on-navy-label);
+  border-top: 1px solid rgba(201, 209, 221, 0.14);
+}
+
+.ncui-sidebar-foot strong { color: var(--on-navy); font-weight: 600; }
+
+/* Sidebar navigation items reuse .tab-button so switchTab() keeps working. */
+.ncui-nav .tab-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 40px;
+  padding: 10px 12px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-navy);
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  font-weight: 500;
+  text-align: left;
+  white-space: normal;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  box-shadow: none;
+}
+
+.ncui-nav .tab-button:hover {
+  background: var(--navy-hover);
+  color: #FFFFFF;
+}
+
+.ncui-nav .tab-button.active-tab {
+  background: var(--navy-active);
+  border-left-color: var(--brass);
+  color: #FFFFFF;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.ncui-nav .tab-button .ncui-nav-tag {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(184, 137, 59, 0.22);
+  color: #E7C98D;
+}
+
+.ncui-nav .tab-button.hidden { display: none !important; }
+
+/* Main column */
+.ncui-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--ivory);
+}
+
+.ncui-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+body.theme-light .ncui-topbar,
+body.theme-light .ncui-main + footer {
+  background-color: var(--surface) !important;
+  border-color: var(--border) !important;
+}
+
+.ncui-topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ncui-topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.ncui-menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.ncui-business-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ncui-business-date strong { color: var(--text); font-weight: 600; }
+
+.ncui-status-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--ok-text);
+  display: inline-block;
+}
+
+.ncui-user { text-align: right; line-height: 1.25; }
+.ncui-user-name { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.ncui-user-role { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+
+.ncui-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 28px 32px 40px;
+}
+
+/* ---------- Typography helpers ---------- */
+.ncui-page-title {
+  font-family: var(--font-display);
+  font-size: 30px;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+/* Section headings the app writes as text-lg font-bold text-white. */
+body.theme-light .ncui-main h2,
+body.theme-light .ncui-main h3 {
+  color: var(--text) !important;
+  letter-spacing: -0.005em;
+}
+
+/* ---------- Cards ---------- */
+.ncui-main .stat-card,
+.ncui-main .modal-box,
+.ncui-main > section > div[class*='rounded-2xl'],
+.ncui-main > section > div[class*='rounded-xl'] {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+.stat-card {
+  padding: 20px;
+  min-height: 108px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+/* KPI number: large serif numeral per the design system. */
+body.theme-light .stat-card > div:nth-child(2),
+body:not(.theme-light) .stat-card > div:nth-child(2) {
+  font-family: var(--font-display);
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--text) !important;
+  margin-top: 4px;
+}
+
+.stat-card > div:first-child {
+  font-size: 13px !important;
+  color: var(--muted) !important;
+  font-weight: 500;
+}
+
+/* Status figures keep their ink: the label already carries the meaning. */
+.stat-card > div:nth-child(3) { color: var(--muted) !important; }
+.stat-card > div:nth-child(3) .text-white,
+.stat-card > div:nth-child(3) [class*='text-'] { color: var(--text) !important; }
+
+/* ---------- Buttons ---------- */
+.btn-primary,
+.btn-secondary,
+.ncui-main button:not(.tab-button):not(.ncui-plain),
+.ncui-topbar button:not(.ncui-plain) {
+  min-height: 44px;
+  font-family: var(--font-body);
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-btn);
+  background: var(--brass);
+  color: #1B2433;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.05s ease;
+  box-shadow: none;
+}
+
+.btn-primary:hover { background: var(--brass-hover); }
+.btn-primary:active { transform: translateY(1px); }
+.btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-secondary:hover { background: var(--surface-alt); border-color: var(--muted); }
+.btn-secondary.is-active { background: var(--navy); border-color: var(--navy); color: #FFFFFF; }
+
+body.theme-light .btn-primary { background-color: var(--brass) !important; color: #1B2433 !important; }
+body.theme-light .btn-secondary { background-color: var(--surface) !important; color: var(--text) !important; border-color: var(--border-strong) !important; }
+
+/* ---------- Forms ---------- */
+.input-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-bottom: 6px;
+  letter-spacing: 0.01em;
+}
+
+.input-field,
+.ncui-main input:not([type='checkbox']):not([type='radio']):not([type='range']),
+.ncui-main select,
+.ncui-main textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-btn);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.input-field::placeholder,
+.ncui-main input::placeholder,
+.ncui-main textarea::placeholder { color: #9AA0AA; }
+
+.input-field:focus,
+.ncui-main input:focus,
+.ncui-main select:focus,
+.ncui-main textarea:focus {
+  outline: none;
+  border-color: var(--brass);
+  box-shadow: 0 0 0 3px rgba(184, 137, 59, 0.18);
+}
+
+body.theme-light .input-field,
+body.theme-light .ncui-main input:not([type='checkbox']):not([type='radio']):not([type='range']),
+body.theme-light .ncui-main select,
+body.theme-light .ncui-main textarea {
+  background-color: var(--surface) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+
+.ncui-main input[type='checkbox'],
+.ncui-main input[type='radio'] { accent-color: var(--brass); width: 18px; height: 18px; }
+
+/* ---------- Tables ---------- */
+/* Anything monospace (key ids, invoice numbers, dates) and any inline white
+   colour left over from the dark layout must still read on paper surfaces. */
+body.theme-light .ncui-main pre,
+body.theme-light .ncui-main code,
+body.theme-light .ncui-main kbd,
+body.theme-light .ncui-main samp,
+body.theme-light .ncui-main .font-mono {
+  color: var(--text) !important;
+}
+
+body.theme-light .ncui-main [style*="color: #fff"],
+body.theme-light .ncui-main [style*="color:#fff"],
+body.theme-light .ncui-main [style*="color: #ffffff"],
+body.theme-light .ncui-main [style*="color:#ffffff"] {
+  color: var(--text) !important;
+}
+
+.ncui-main table { width: 100%; border-collapse: collapse; font-size: 14px; }
+
+.ncui-main thead th {
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.ncui-main tbody td {
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: middle;
+}
+
+.ncui-main tbody tr:last-child td { border-bottom: 0; }
+.ncui-main tbody tr:hover td { background: var(--surface-alt); }
+
+/* Tables scroll inside their own box instead of breaking the page. */
+.ncui-table-scroll { overflow-x: auto; }
+
+/* ---------- Chips and status ---------- */
+.ncui-chip,
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  border: 1px solid transparent;
+}
+
+.ncui-chip--ok { background: var(--ok-bg); color: var(--ok-text); border-color: #BFE0D6; }
+.ncui-chip--warn { background: var(--warn-bg); color: var(--warn-text); border-color: #EFD3A6; }
+.ncui-chip--neutral { background: var(--neutral-bg); color: var(--text); border-color: var(--border); }
+.ncui-chip--danger { background: var(--danger-bg); color: var(--danger-text); border-color: #E7BFBF; }
+
+/* ---------- Banners ---------- */
+#kds-alert-banner {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--brass-line) !important;
+  background: var(--brass-soft) !important;
+  color: var(--text) !important;
+}
+
+#update-banner {
+  background: var(--surface) !important;
+  border-bottom: 1px solid var(--border-strong) !important;
+  color: var(--text) !important;
+}
+
+#update-banner-text { color: var(--text) !important; }
+
+/* ---------- Progress ---------- */
+.ncui-progress { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.ncui-progress > span { display: block; height: 100%; border-radius: 4px; background: var(--navy); }
+
+/* =========================================================
+   Light theme: map the dark-authored Tailwind utilities onto the
+   Concierge paper palette. Overrides styles.css, which loads first.
+   ========================================================= */
+body.theme-light .ncui-main,
+body.theme-light .ncui-body { background: var(--ivory) !important; }
+
+body.theme-light [class*='bg-slate-950']:not([class*='bg-slate-950/']),
+body.theme-light [class*='bg-slate-900']:not([class*='bg-slate-900/']),
+body.theme-light [class*='bg-slate-800']:not([class*='bg-slate-800/']) {
+  background-color: var(--surface) !important;
+  border-color: var(--border) !important;
+  color: var(--text) !important;
+}
+
+body.theme-light [class*='bg-slate-950/'],
+body.theme-light [class*='bg-slate-900/'],
+body.theme-light [class*='bg-slate-800/'],
+body.theme-light [class*='bg-slate-700/'] {
+  background-color: var(--surface-alt) !important;
+  border-color: var(--border) !important;
+}
+
+body.theme-light [class*='bg-slate-700']:not([class*='bg-slate-700/']),
+body.theme-light [class*='bg-slate-600'] {
+  background-color: var(--neutral-bg) !important;
+  border-color: var(--border) !important;
+  color: var(--text) !important;
+}
+
+body.theme-light [class*='border-slate-'] { border-color: var(--border) !important; }
+body.theme-light .divide-slate-800 > :not([hidden]) ~ :not([hidden]),
+body.theme-light .divide-slate-700 > :not([hidden]) ~ :not([hidden]) { border-color: var(--border) !important; }
+
+body.theme-light [class*='text-slate-9'],
+body.theme-light [class*='text-slate-8'],
+body.theme-light [class*='text-white'] {
+  color: var(--text) !important;
+}
+
+body.theme-light [class*='text-slate-7'],
+body.theme-light [class*='text-slate-6'],
+body.theme-light [class*='text-slate-5'],
+body.theme-light [class*='text-slate-4'],
+body.theme-light [class*='text-slate-3'] {
+  color: var(--muted) !important;
+}
+
+/* Accent: indigo in the old palette becomes brass/navy. */
+body.theme-light [class*='text-indigo-2'],
+body.theme-light [class*='text-indigo-3'],
+body.theme-light [class*='text-indigo-4'] { color: var(--brass-hover) !important; }
+
+body.theme-light [class*='bg-indigo-600']:not([class*='bg-indigo-600/']),
+body.theme-light [class*='bg-indigo-500']:not([class*='bg-indigo-500/']) {
+  background-color: var(--brass) !important;
+  color: #1B2433 !important;
+  border-color: var(--brass) !important;
+}
+
+body.theme-light [class*='bg-indigo-500/'],
+body.theme-light [class*='bg-indigo-600/'],
+body.theme-light [class*='bg-indigo-900/'],
+body.theme-light [class*='bg-indigo-950/'] {
+  background-color: var(--neutral-bg) !important;
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+}
+
+/* Status fills: always a soft tint plus a readable label. */
+body.theme-light [class*='bg-emerald-500/'],
+body.theme-light [class*='bg-emerald-600/'],
+body.theme-light [class*='bg-emerald-900/'],
+body.theme-light [class*='bg-emerald-950/'] {
+  background-color: var(--ok-bg) !important;
+  color: var(--ok-text) !important;
+  border-color: #BFE0D6 !important;
+}
+
+body.theme-light [class*='bg-amber-500/'],
+body.theme-light [class*='bg-amber-900/'],
+body.theme-light [class*='bg-amber-950/'] {
+  background-color: var(--warn-bg) !important;
+  color: var(--warn-text) !important;
+  border-color: #EFD3A6 !important;
+}
+
+body.theme-light [class*='bg-rose-500/'],
+body.theme-light [class*='bg-rose-900/'],
+body.theme-light [class*='bg-rose-950/'] {
+  background-color: var(--danger-bg) !important;
+  color: var(--danger-text) !important;
+  border-color: #E7BFBF !important;
+}
+
+body.theme-light [class*='bg-sky-500/'],
+body.theme-light [class*='bg-sky-900/'],
+body.theme-light [class*='bg-sky-950/'] {
+  background-color: #E4EDF5 !important;
+  color: #1F4B6E !important;
+  border-color: #C9DBEA !important;
+}
+
+body.theme-light [class*='text-emerald-3'],
+body.theme-light [class*='text-emerald-4'],
+body.theme-light [class*='text-emerald-5'] { color: var(--ok-text) !important; }
+
+body.theme-light [class*='text-amber-2'],
+body.theme-light [class*='text-amber-3'],
+body.theme-light [class*='text-amber-4'] { color: var(--warn-text) !important; }
+
+body.theme-light [class*='text-rose-2'],
+body.theme-light [class*='text-rose-3'],
+body.theme-light [class*='text-rose-4'] { color: var(--danger-text) !important; }
+
+body.theme-light [class*='border-emerald-5'] { border-color: #BFE0D6 !important; }
+body.theme-light [class*='border-amber-5'] { border-color: #EFD3A6 !important; }
+body.theme-light [class*='border-rose-5'] { border-color: #E7BFBF !important; }
+body.theme-light [class*='border-indigo-5'] { border-color: var(--brass-line) !important; }
+
+/* Header controls in the top bar stay quiet, pill-shaped and 40px. */
+.ncui-topbar #theme-toggle,
+.ncui-topbar #notification-bell,
+.ncui-topbar .ncui-plain {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ncui-topbar #theme-toggle:hover,
+.ncui-topbar #notification-bell:hover,
+.ncui-topbar .ncui-plain:hover { background: var(--surface-alt); }
+
+body.theme-light .ncui-topbar #theme-toggle,
+body.theme-light .ncui-topbar #notification-bell,
+body.theme-light .ncui-topbar .ncui-plain {
+  background-color: var(--surface) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+
+/* Notification dropdown */
+#notification-panel {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-strong) !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  box-shadow: 0 18px 40px rgba(15, 27, 45, 0.16);
+}
+
+/* ---------- Dark theme (opt-in) ---------- */
+body:not(.theme-light) {
+  --ivory: #0B1422;
+  --surface: #14233A;
+  --surface-alt: #172A44;
+  --border: #25364F;
+  --border-strong: #33486A;
+  --text: #F1EEE6;
+  --muted: #A8B3C4;
+  --neutral-bg: #1B2B44;
+  --brass: #D2A24E;
+  --brass-hover: #E0B464;
+  background: #0B1422 !important;
+  color: var(--text) !important;
+}
+
+body:not(.theme-light) .ncui-body,
+body:not(.theme-light) .ncui-main { background: #0B1422 !important; }
+
+body:not(.theme-light) .ncui-topbar {
+  background: #0F1B2D !important;
+  border-color: #25364F !important;
+}
+
+body:not(.theme-light) .ncui-main > section > div[class*='rounded'],
+body:not(.theme-light) .stat-card,
+body:not(.theme-light) .modal-box {
+  background: #14233A !important;
+  border-color: #25364F !important;
+  color: var(--text) !important;
+}
+
+body:not(.theme-light) .ncui-main tbody td,
+body:not(.theme-light) .ncui-main thead th { border-color: #25364F; color: var(--text); }
+
+body:not(.theme-light) .ncui-topbar #theme-toggle,
+body:not(.theme-light) .ncui-topbar #notification-bell,
+body:not(.theme-light) .ncui-topbar .ncui-plain {
+  background: #14233A !important;
+  border-color: #33486A !important;
+  color: var(--text) !important;
+}
+
+body:not(.theme-light) .btn-primary { background: var(--brass) !important; color: #0B1422 !important; }
+
+/* ---------- Footer ---------- */
+.ncui-main + footer {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+body.theme-light .ncui-main + footer { color: var(--muted) !important; }
+body.theme-light .ncui-main + footer a { color: var(--brass-hover) !important; }
+
+/* ---------- Modals ---------- */
+.modal-box {
+  background: var(--surface) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--radius-card) !important;
+  color: var(--text) !important;
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1100px) {
+  .ncui-main { padding: 20px 20px 32px; }
+  .ncui-page-title { font-size: 26px; }
+}
+
+@media (max-width: 960px) {
+  #app-wrapper.ncui-shell { display: block; }
+
+  .ncui-menu-btn { display: inline-flex; }
+
+  .ncui-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: 272px;
+    height: 100vh;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    box-shadow: 0 20px 50px rgba(11, 20, 34, 0.35);
+  }
+
+  .ncui-sidebar.is-open { transform: translateX(0); }
+
+  .ncui-sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(11, 20, 34, 0.45);
+    z-index: 55;
+  }
+
+  .ncui-topbar { padding: 10px 14px; }
+  .ncui-main { padding: 16px 14px 28px; }
+  .ncui-user { display: none; }
+}
+
+@media (max-width: 640px) {
+  body { font-size: 14px; }
+  .ncui-business-date { display: none; }
+  .stat-card { padding: 16px; min-height: 96px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+/* ---------- Final overrides for rules styles.css marks !important ---------- */
+/* styles.css paints every <nav> white for the old top tab bar; the Concierge
+   sidebar is navy, so its nav must stay transparent. */
+body.theme-light .ncui-sidebar,
+body.theme-light .ncui-nav,
+body:not(.theme-light) .ncui-sidebar,
+body:not(.theme-light) .ncui-nav {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+body.theme-light .ncui-sidebar { background-color: var(--navy) !important; }
+body:not(.theme-light) .ncui-sidebar { background-color: var(--navy) !important; }
+
+body.theme-light .ncui-nav .tab-button,
+body:not(.theme-light) .ncui-nav .tab-button {
+  background-color: transparent !important;
+  color: var(--on-navy) !important;
+  box-shadow: none !important;
+}
+
+body.theme-light .ncui-nav .tab-button:hover,
+body:not(.theme-light) .ncui-nav .tab-button:hover {
+  background-color: var(--navy-hover) !important;
+  color: #FFFFFF !important;
+}
+
+body.theme-light .ncui-nav .tab-button.active-tab,
+body:not(.theme-light) .ncui-nav .tab-button.active-tab {
+  background-color: var(--navy-active) !important;
+  color: #FFFFFF !important;
+  box-shadow: none !important;
+  border-left-color: var(--brass) !important;
+}
+
+/* Cards: a 1px border does the work; no heavy drop shadow. */
+body.theme-light .stat-card,
+body.theme-light .modal-box,
+body.theme-light .ncui-main [class*='rounded-2xl'] {
+  box-shadow: var(--shadow-card) !important;
+}
+
+body.theme-light .btn-primary { color: #1B2433 !important; }
+
+body.theme-light .input-label { color: var(--muted) !important; }
+
+body.theme-light .ncui-topbar #theme-toggle,
+body.theme-light .ncui-topbar #notification-bell,
+body.theme-light .ncui-topbar .ncui-plain {
+  background-color: var(--surface) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+  box-shadow: none !important;
+}
+

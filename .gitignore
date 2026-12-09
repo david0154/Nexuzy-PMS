@@ -1,0 +1,43 @@
+# Dependencies and modules
+node_modules/
+**/node_modules/
+vendor/
+**/vendor/
+bower_components/
+.venv/
+venv/
+__pycache__/
+
+# Generated builds
+dist/
+build/
+release/
+out/
+installer/build-cross/
+**/.next/
+coverage/
+
+# Temporary and cache files
+*.log
+*.tmp
+*.cache
+.cache/
+temp/
+tmp/
+
+# Secrets and environment
+.env
+.env.*
+!.env.example
+
+# Local databases and user data
+*.db
+*.sqlite
+*.sqlite3
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

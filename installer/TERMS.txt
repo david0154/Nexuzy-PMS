@@ -1,0 +1,52 @@
+Nexuzy PMS — Terms of Use, License & Developer
+==============================================
+
+License
+-------
+Nexuzy PMS is released under the MIT License (see LICENSE). You may use, copy,
+modify and distribute it, provided the copyright notice and the permission
+notice are included in all copies or substantial portions of the software. The
+software is provided "as is", without warranty of any kind, express or implied,
+including merchantability, fitness for a particular purpose and non-infringement.
+
+Your data
+---------
+The hotel owns the database, uploads and backups stored on this computer. Take
+backups before upgrading. Nexuzy Lab has no access to your data and does not
+host it.
+
+Private network only
+--------------------
+This build serves plain HTTP for the hotel LAN. Do not expose its ports to the
+public internet and do not port-forward it from the router. Only private-network
+clients are accepted; public internet addresses are refused.
+
+Financial records
+-----------------
+Invoices, taxes, GST and payment records follow the values you enter. Verify tax
+rates, invoice details and the statutory requirements for your property before
+issuing documents to guests.
+
+Updates
+-------
+The app checks the public GitHub releases page for a newer version when asked.
+Take a backup before installing an update.
+
+No warranty / limitation of liability
+-------------------------------------
+To the maximum extent permitted by law, the authors and copyright holders are
+not liable for any claim, damages or other liability arising from the use of the
+software, or from data loss, network problems, power loss or hardware failure.
+
+By continuing the installation you confirm that you are authorised to install and
+operate this software for the property and that you accept these terms and the
+MIT License.
+
+Developer
+---------
+Company: Nexuzy Lab
+Lead developer: David
+Email: david@nexuzy.in
+Company website: https://nexuzy.in
+Application website: https://pms.nexuzy.in
+Source: https://github.com/david0154/Nexuzy-PMS

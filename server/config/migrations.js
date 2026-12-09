@@ -1,0 +1,534 @@
+// Additive, idempotent schema migrations.
+// schema.sql covers fresh installs; this module upgrades databases created by
+// earlier Nexuzy PMS releases without touching existing rows.
+
+const db = require('./database');
+
+const COLUMNS = {
+  properties: [
+    ['require_advance_for_confirmation', 'INTEGER DEFAULT 0'],
+    ['advance_percentage', 'REAL DEFAULT 30.0'],
+    ['advance_due_days', 'INTEGER DEFAULT 3'],
+    ['invoice_prefix', "TEXT DEFAULT 'INV'"],
+    // Owner/manager signature image and caption printed on every PDF bill.
+    ['signature_url', 'TEXT'],
+    ['signatory_name', 'TEXT'],
+    ['signatory_title', 'TEXT'],
+    // Optional note printed on every bill PDF; blank prints nothing.
+    ['bill_note', 'TEXT'],
+    // Editable terms printed on advance and checkout bills.
+    ['invoice_terms', 'TEXT'],
+    // Invoice reference PREFIX-DATE-SEQUENCE settings.
+    ['invoice_date_format', "TEXT DEFAULT 'DDMMYYYY'"],
+    ['invoice_sequence_padding', 'INTEGER DEFAULT 3'],
+    ['invoice_start_number', 'INTEGER DEFAULT 1'],
+    ['invoice_reset', "TEXT DEFAULT 'daily'"],
+    ['phone_country_code', "TEXT DEFAULT '91'"],
+    ['restaurant_tax_enabled', 'INTEGER DEFAULT 0'],
+    ['local_tax_enabled', 'INTEGER DEFAULT 0'],
+    ['local_tax_name', "TEXT DEFAULT 'Local Tax'"],
+    ['local_tax_amount', 'REAL DEFAULT 0'],
+    ['local_tax_max_guests', 'INTEGER DEFAULT 0'],
+    ['local_tax_calculation_type', "TEXT DEFAULT 'per_person_per_night'"],
+    ['local_tax_rounding_mode', "TEXT DEFAULT 'none'"],
+    ['rounding_enabled', 'INTEGER DEFAULT 0'],
+    ['room_qr_enabled', 'INTEGER DEFAULT 1'],
+    ['guest_portal_enabled', 'INTEGER DEFAULT 1'],
+    ['guest_order_enabled', 'INTEGER DEFAULT 1'],
+    ['guest_bill_enabled', 'INTEGER DEFAULT 1'],
+    ['guest_service_enabled', 'INTEGER DEFAULT 1'],
+    ['guest_help_enabled', 'INTEGER DEFAULT 1'],
+    ['lan_guest_url', 'TEXT'],
+    ['wifi_instructions', 'TEXT'],
+    ['wifi_name', 'TEXT'],
+    ['wifi_password', 'TEXT'],
+    ['reception_contact', 'TEXT'],
+    ['emergency_contact', 'TEXT'],
+    ['room_assignment_mode', "TEXT DEFAULT 'manual'"],
+    ['auto_assign_on_booking', 'INTEGER DEFAULT 0'],
+    ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],
+    ['require_inspected_for_checkin', 'INTEGER DEFAULT 1']
+  ],
+  payment_refunds: [
+    ['restaurant_booking_id', 'TEXT']
+  ],
+  restaurant_bookings: [
+    ['idempotency_key', 'TEXT']
+  ],
+  restaurant_tables: [
+    ['is_active', 'INTEGER DEFAULT 1']
+  ],
+  stays: [
+    ['checked_in_by', 'TEXT'],
+    ['checked_out_by', 'TEXT']
+  ],
+  folios: [
+    ['closed_at', 'DATETIME'],
+    ['closed_by', 'TEXT'],
+    ['invoice_id', 'TEXT']
+  ],
+  invoices: [
+    ['document_type', "TEXT DEFAULT 'tax_invoice'"],
+    ['place_of_supply', 'TEXT'],
+    ['tax_breakdown', 'TEXT'],
+    ['snapshot_id', 'TEXT'],
+    ['confirmed_by', 'TEXT'],
+    ['confirmed_at', 'DATETIME'],
+    ['is_locked', 'INTEGER DEFAULT 0'],
+    ['notes', 'TEXT']
+  ],
+  restaurant_orders: [
+    ['outlet_id', 'TEXT'],
+    ['bill_number', 'TEXT'],
+    ['payment_status', "TEXT DEFAULT 'unpaid'"],
+    ['posted_folio_id', 'TEXT'],
+    ['idempotency_key', 'TEXT'],
+    ['guest_name', 'TEXT'],
+    ['guest_instructions', 'TEXT'],
+    ['discount_amount', 'REAL DEFAULT 0'],
+    ['updated_at', 'DATETIME']
+  ],
+  order_items: [
+    ['addons_json', 'TEXT'],
+    ['kot_round', 'INTEGER DEFAULT 0']
+  ],
+  kitchen_tickets: [
+    ['print_count', 'INTEGER DEFAULT 0'],
+    ['printed_at', 'DATETIME'],
+    ['cancel_reason', 'TEXT'],
+    ['created_by', 'TEXT'],
+    ['guest_instructions', 'TEXT']
+  ],
+  folio_entries: [
+    ['idempotency_key', 'TEXT']
+  ],
+  audit_logs: [
+    ['before_value', 'TEXT'],
+    ['after_value', 'TEXT'],
+    ['device', 'TEXT']
+  ],
+  stock_movements: [
+    ['property_id', 'TEXT'],
+    ['unit_cost', 'REAL'],
+    ['previous_stock', 'REAL'],
+    ['new_stock', 'REAL'],
+    ['movement_group', 'TEXT'],
+    ['approved_by', 'TEXT']
+  ],
+  guest_requests: [
+    ['resolution_notes', 'TEXT'],
+    ['updated_at', 'DATETIME'],
+    ['completed_at', 'DATETIME']
+  ],
+  guest_sessions: [
+    ['token_prefix', 'TEXT'],
+    ['created_ip', 'TEXT']
+  ],
+  document_sequences: [
+    ['period_key', 'TEXT']
+  ],
+  rooms: [
+    ['bed_type', "TEXT DEFAULT 'queen'"],
+    ['ac_type', "TEXT DEFAULT 'ac'"],
+    ['smoking_allowed', 'INTEGER DEFAULT 0'],
+    ['accessible', 'INTEGER DEFAULT 0'],
+    ['view_type', 'TEXT'],
+    ['max_occupancy', 'INTEGER']
+  ],
+  reservations: [
+    ['confirmation_required', 'INTEGER DEFAULT 0'],
+    ['total_amount', 'REAL DEFAULT 0'],
+    ['advance_required', 'REAL DEFAULT 0'],
+    ['advance_due_date', 'TEXT'],
+    ['payment_status', "TEXT DEFAULT 'unpaid'"],
+    ['rate_plan', "TEXT DEFAULT 'standard'"],
+    ['cancellation_reason', 'TEXT'],
+    ['cancelled_at', 'DATETIME'],
+    ['cancelled_by', 'TEXT'],
+    ['refunded_amount', 'REAL DEFAULT 0'],
+    ['confirmed_at', 'DATETIME'],
+    ['confirmed_by', 'TEXT'],
+    ['updated_at', 'DATETIME'],
+    ['version', 'INTEGER DEFAULT 1'],
+    ['bed_preference', 'TEXT'],
+    ['ac_preference', "TEXT DEFAULT 'any'"],
+    ['floor_preference', 'TEXT'],
+    ['accessibility_required', 'INTEGER DEFAULT 0'],
+    ['smoking_preference', "TEXT DEFAULT 'any'"],
+    ['amenities_preference', 'TEXT'],
+    ['assignment_mode', "TEXT DEFAULT 'manual'"],
+    ['assignment_reason', 'TEXT'],
+    ['preference_notes', 'TEXT'],
+    ['room_count', 'INTEGER DEFAULT 1'],
+    ['ota_platform_name', 'TEXT'],
+    ['ota_reference', 'TEXT'],
+    ['ota_booking_status', 'TEXT'],
+    ['ota_booking_date', 'TEXT'],
+    ['ota_payment_status', 'TEXT'],
+    ['ota_paid_amount', 'REAL DEFAULT 0'],
+    ['ota_total_amount', 'REAL DEFAULT 0'],
+    ['ota_additional_charges', 'REAL DEFAULT 0'],
+    ['ota_discount', 'REAL DEFAULT 0'],
+    ['hotel_received_amount', 'REAL DEFAULT 0'],
+    ['ota_commission_type', 'TEXT'],
+    ['ota_commission_rate', 'REAL DEFAULT 0'],
+    ['ota_commission_amount', 'REAL DEFAULT 0'],
+    ['expected_settlement', 'REAL DEFAULT 0'],
+    ['actual_settlement', 'REAL DEFAULT 0'],
+    ['settlement_status', "TEXT DEFAULT 'not_settled'"],
+    ['settlement_date', 'TEXT'],
+    ['settlement_reference', 'TEXT'],
+    ['settlement_notes', 'TEXT'],
+    ['ota_booking_notes', 'TEXT'],
+    ['ota_payment_method', 'TEXT'],
+    ['ota_payment_reference', 'TEXT'],
+    ['ota_payment_date', 'TEXT'],
+    ['hotel_collection_status', "TEXT DEFAULT 'not_received'"],
+    ['internal_notes', 'TEXT'],
+    ['ota_modified_at', 'DATETIME'],
+    ['local_tax_estimate', 'REAL DEFAULT 0'],
+    ['tax_snapshot', 'TEXT'],
+    ['website_booking_id', 'TEXT'],
+    ['website_reference', 'TEXT'],
+    ['website_method', 'TEXT'],
+    ['website_sync_status', 'TEXT']
+  ],
+  payments: [
+    ['restaurant_order_id', 'TEXT'],
+    ['restaurant_booking_id', 'TEXT'],
+    ['status', "TEXT DEFAULT 'posted'"],
+    ['idempotency_key', 'TEXT'],
+    ['reversed_at', 'DATETIME'],
+    ['reversal_reason', 'TEXT'],
+    ['device', 'TEXT']
+  ]
+};
+
+const INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_payments_idempotency ON payments(property_id, idempotency_key)',
+  'CREATE INDEX IF NOT EXISTS idx_booking_documents_reservation ON booking_documents(reservation_id)',
+  'CREATE INDEX IF NOT EXISTS idx_checkout_snapshots_stay ON checkout_snapshots(stay_id)',
+  'CREATE INDEX IF NOT EXISTS idx_lan_sessions_active ON lan_sessions(is_active, last_seen_at)',
+  'CREATE INDEX IF NOT EXISTS idx_lan_devices_property ON lan_devices(property_id, authorization_status)',
+  'CREATE INDEX IF NOT EXISTS idx_lan_devices_ip ON lan_devices(property_id, ip_address)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_records_zone ON dns_records(zone_id, name, type)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_records_name ON dns_records(name, type)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_filters_kind ON dns_filters(kind, pattern)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_filters_source ON dns_filters(source)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_logs_created ON dns_query_logs(created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_dns_logs_domain ON dns_query_logs(domain)',
+  'CREATE INDEX IF NOT EXISTS idx_folio_entries_folio ON folio_entries(folio_id)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_room_dates ON reservations(assigned_room_id, check_in_date, check_out_date)',
+  'CREATE INDEX IF NOT EXISTS idx_folio_entries_idempotency ON folio_entries(folio_id, idempotency_key)',
+  'CREATE INDEX IF NOT EXISTS idx_hotel_expenses_property_date ON hotel_expenses(property_id, expense_date)',
+  'CREATE INDEX IF NOT EXISTS idx_restaurant_bookings_property_date ON restaurant_bookings(property_id, booking_date)',
+  'CREATE INDEX IF NOT EXISTS idx_payments_restaurant_booking ON payments(restaurant_booking_id)',
+  'CREATE INDEX IF NOT EXISTS idx_folio_entries_date ON folio_entries(date)',
+  'CREATE INDEX IF NOT EXISTS idx_restaurant_orders_settled ON restaurant_orders(status, settled_at)',
+  'CREATE INDEX IF NOT EXISTS idx_hotel_expenses_status_date ON hotel_expenses(status, expense_date)',
+  'CREATE INDEX IF NOT EXISTS idx_payments_created ON payments(created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_rooms_operational ON rooms(operational_status)',
+  'CREATE INDEX IF NOT EXISTS idx_stays_status_out ON stays(status, expected_check_out)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_checkin ON reservations(check_in_date)',
+  'CREATE INDEX IF NOT EXISTS idx_stock_items_property ON stock_items(property_id)',
+  'CREATE INDEX IF NOT EXISTS idx_stock_movements_item ON stock_movements(stock_item_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_stock_movements_property ON stock_movements(property_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_room_qr_property ON room_qr_codes(property_id, is_active)',
+  'CREATE INDEX IF NOT EXISTS idx_guest_sessions_stay ON guest_sessions(stay_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_guest_sessions_token ON guest_sessions(token_hash)',
+  'CREATE INDEX IF NOT EXISTS idx_guest_requests_property ON guest_requests(property_id, status, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_guest_requests_stay ON guest_requests(stay_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_suppliers_property ON suppliers(property_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_purchase_orders_property ON purchase_orders(property_id, order_date)',
+  'CREATE INDEX IF NOT EXISTS idx_purchase_order_items_po ON purchase_order_items(purchase_order_id)',
+  'CREATE INDEX IF NOT EXISTS idx_menu_addons_item ON menu_addons(menu_item_id)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_items_unique_name ON stock_items(property_id, name COLLATE NOCASE)',
+  'CREATE INDEX IF NOT EXISTS idx_room_allocations_room ON room_allocations(property_id, room_id, allocation_status)',
+  'CREATE INDEX IF NOT EXISTS idx_room_allocations_reservation ON room_allocations(reservation_id, allocation_status)',
+  'CREATE INDEX IF NOT EXISTS idx_room_allocations_stay ON room_allocations(stay_id, allocation_status)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_room_type_dates ON reservations(property_id, room_type_id, check_in_date, check_out_date)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_ota_source ON reservations(property_id, booking_source, ota_reference)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_ota_settlement ON reservations(property_id, settlement_status)',
+  'CREATE INDEX IF NOT EXISTS idx_ota_settlements_reservation ON ota_settlements(reservation_id)',
+  'CREATE INDEX IF NOT EXISTS idx_ota_settlements_property ON ota_settlements(property_id, settlement_date)',
+  'CREATE INDEX IF NOT EXISTS idx_notifications_property ON notifications(property_id, is_read, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_notifications_entity ON notifications(property_id, entity_type, entity_id)',
+  'CREATE INDEX IF NOT EXISTS idx_kitchen_tickets_orders ON kitchen_tickets(order_id, round_number)',
+  // Hot list screens: every one of these filters by property and a status or a
+  // date. Without the index SQLite reads the whole table on each screen open,
+  // which is what made a busy hotel's PMS feel slow.
+  'CREATE INDEX IF NOT EXISTS idx_stays_property_status ON stays(property_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_stays_property_checkout ON stays(property_id, expected_check_out)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_property_status ON reservations(property_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_reservations_property_checkin ON reservations(property_id, check_in_date)',
+  'CREATE INDEX IF NOT EXISTS idx_folios_property_status ON folios(property_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_folios_stay ON folios(stay_id)',
+  'CREATE INDEX IF NOT EXISTS idx_guests_property_phone ON guests(property_id, phone)',
+  'CREATE INDEX IF NOT EXISTS idx_guests_property_name ON guests(property_id, first_name, last_name)',
+  'CREATE INDEX IF NOT EXISTS idx_rooms_property_status ON rooms(property_id, operational_status)',
+  'CREATE INDEX IF NOT EXISTS idx_room_types_property ON room_types(property_id)',
+  'CREATE INDEX IF NOT EXISTS idx_restaurant_orders_property_status ON restaurant_orders(property_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_restaurant_orders_property_created ON restaurant_orders(property_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)',
+  'CREATE INDEX IF NOT EXISTS idx_housekeeping_tasks_property ON housekeeping_tasks(property_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_maintenance_tickets_property ON maintenance_tickets(property_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_menu_items_property ON menu_items(property_id, category_id)',
+  'CREATE INDEX IF NOT EXISTS idx_payments_property_created ON payments(property_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_audit_logs_property_created ON audit_logs(property_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_job_queue_due ON job_queue(status, run_at)'
+];
+
+// A property may register an OTA reference only once per platform, ignoring
+// case and surrounding whitespace. Cancelled bookings keep their row and its
+// reference, so the constraint still blocks a silent overwrite.
+const OTA_UNIQUE_INDEX =
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_reservations_ota_unique
+   ON reservations(property_id, booking_source,
+                  lower(trim(ota_reference)),
+                  lower(trim(COALESCE(ota_platform_name, ''))))
+   WHERE ota_reference IS NOT NULL AND trim(ota_reference) != ''`;
+
+// Obsolete local-tax date activation fields. Dropped where the SQLite build
+// supports it; leaving them on an old build is harmless because nothing reads
+// them any more.
+const OBSOLETE_COLUMNS = [
+  ['properties', 'local_tax_start_date'],
+  ['properties', 'local_tax_end_date']
+];
+
+async function tableExists(table) {
+  const row = await db.get(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    [table]
+  );
+  return Boolean(row);
+}
+
+async function applyMigrations() {
+  // Fresh databases created before this release may not have the allocation
+  // ledger in schema.sql when restored from an older package.
+  await db.exec(`CREATE TABLE IF NOT EXISTS room_allocations (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    reservation_id TEXT,
+    stay_id TEXT,
+    room_id TEXT NOT NULL,
+    guest_id TEXT,
+    previous_room_id TEXT,
+    allocation_status TEXT NOT NULL DEFAULT 'assigned',
+    assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    assigned_by TEXT,
+    released_at DATETIME,
+    released_by TEXT,
+    release_reason TEXT,
+    allocation_reason TEXT
+  )`);
+  // LAN Manager device registry (new in 1.2.2). Additive on every install.
+  await db.exec(`CREATE TABLE IF NOT EXISTS lan_devices (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    device_name TEXT NOT NULL,
+    device_type TEXT DEFAULT 'staff',
+    ip_address TEXT,
+    mac_address TEXT,
+    assigned_role TEXT,
+    authorization_status TEXT DEFAULT 'authorized',
+    last_seen DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  // Built-in DNS server (new in 1.2.2). Configuration lives in system_settings.
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_zones (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    ttl INTEGER DEFAULT 300,
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_records (
+    id TEXT PRIMARY KEY,
+    zone_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    content TEXT NOT NULL,
+    ttl INTEGER,
+    priority INTEGER,
+    weight INTEGER,
+    port INTEGER,
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (zone_id) REFERENCES dns_zones(id) ON DELETE CASCADE
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_filters (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'block',
+    pattern TEXT NOT NULL,
+    source TEXT DEFAULT 'manual',
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_blocklist_sources (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    url TEXT NOT NULL,
+    is_active INTEGER DEFAULT 1,
+    entry_count INTEGER DEFAULT 0,
+    last_updated DATETIME,
+    last_error TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS dns_query_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_ip TEXT,
+    domain TEXT NOT NULL,
+    qtype TEXT,
+    action TEXT NOT NULL,
+    rcode INTEGER DEFAULT 0,
+    latency_ms INTEGER,
+    upstream TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  // Nexuzy Booking website integration (new in 1.3.0). One row per property.
+  // The integration is inert until an administrator enables it.
+  await db.exec(`CREATE TABLE IF NOT EXISTS website_integration (
+    property_id TEXT PRIMARY KEY,
+    is_enabled INTEGER DEFAULT 0,
+    base_url TEXT,
+    key_id TEXT,
+    secret_enc TEXT,
+    secret_hash TEXT,
+    secret_hint TEXT,
+    permissions TEXT,
+    sync_interval INTEGER DEFAULT 10,
+    availability_days INTEGER DEFAULT 90,
+    availability_enabled INTEGER DEFAULT 1,
+    reservation_enabled INTEGER DEFAULT 1,
+    payment_enabled INTEGER DEFAULT 1,
+    last_success_at DATETIME,
+    last_error TEXT,
+    last_error_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS website_sync_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    property_id TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    event_id TEXT,
+    status TEXT NOT NULL DEFAULT 'ok',
+    detail TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.run('CREATE INDEX IF NOT EXISTS idx_website_sync_log_property ON website_sync_log(property_id, created_at)');
+
+  const applied = [];
+  for (const [table, columns] of Object.entries(COLUMNS)) {
+    if (!(await tableExists(table))) continue;
+    const existing = await db.all(`PRAGMA table_info("${table}")`);
+    const names = new Set(existing.map(c => c.name));
+    for (const [name, definition] of columns) {
+      if (names.has(name)) continue;
+      await db.run(`ALTER TABLE "${table}" ADD COLUMN "${name}" ${definition}`);
+      applied.push(`${table}.${name}`);
+    }
+  }
+
+  // An installation that had the legacy "round to nearest rupee" flag enabled
+  // keeps that behaviour when the rounding mode column is first added.
+  if (applied.includes('properties.local_tax_rounding_mode')) {
+    await db.run(
+      "UPDATE properties SET local_tax_rounding_mode = 'round_final' WHERE COALESCE(rounding_enabled, 0) = 1 AND local_tax_rounding_mode = 'none'"
+    );
+  }
+
+  // Hotel timing defaults changed to 10:00 check-in and 09:30 check-out. A
+  // property still on the old defaults is moved once; a hotel that already set
+  // its own times keeps them, and the marker stops a later 14:00 choice from
+  // being overwritten on the next start.
+  const timesMarker = await db.get(
+    "SELECT setting_value FROM system_settings WHERE setting_key = 'default_bill_times_v2'"
+  ).catch(() => null);
+  if (!timesMarker) {
+    await db.run("UPDATE properties SET checkin_time = '10:00' WHERE checkin_time IS NULL OR checkin_time = '' OR checkin_time = '14:00'");
+    await db.run("UPDATE properties SET checkout_time = '09:30' WHERE checkout_time IS NULL OR checkout_time = '' OR checkout_time = '11:00'");
+    await db.run(
+      "INSERT OR REPLACE INTO system_settings (setting_key, setting_value, updated_at) VALUES ('default_bill_times_v2', 'done', CURRENT_TIMESTAMP)"
+    ).catch(() => {});
+  }
+
+  // OTA settlement ledger is additive and safe on every existing install.
+  await db.exec(`CREATE TABLE IF NOT EXISTS ota_settlements (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    reservation_id TEXT NOT NULL,
+    amount REAL NOT NULL,
+    settlement_date TEXT,
+    reference TEXT,
+    notes TEXT,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  // Staff notification inbox. Additive: existing alerts are never rewritten.
+  await db.exec(`CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT,
+    severity TEXT DEFAULT 'info',
+    entity_type TEXT,
+    entity_id TEXT,
+    link TEXT,
+    metadata TEXT,
+    is_read INTEGER DEFAULT 0,
+    read_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  for (const [table, column] of OBSOLETE_COLUMNS) {
+    if (!(await tableExists(table))) continue;
+    const existing = await db.all(`PRAGMA table_info("${table}")`);
+    if (!existing.some(c => c.name === column)) continue;
+    try {
+      await db.run(`ALTER TABLE "${table}" DROP COLUMN "${column}"`);
+      applied.push(`${table}.${column} (removed)`);
+    } catch (err) {
+      // SQLite before 3.35 cannot drop a column. The field is no longer read,
+      // so the upgrade is still safe.
+      console.warn(`Local tax date column ${table}.${column} left in place: ${err.message}`);
+    }
+  }
+
+  // One round trip to the database engine instead of one per index. A startup
+  // with 60 indexes used to queue 60 separate statements; on a slow disk that
+  // was a visible wait before the window opened.
+  const indexStatements = [...INDEXES, OTA_UNIQUE_INDEX];
+  try {
+    await db.exec(`${indexStatements.join(';\n')};`);
+  } catch (err) {
+    // Older SQLite builds, a restored schema with duplicate OTA references, or
+    // one invalid statement must never block startup: retry one at a time so
+    // every index that can be created still is.
+    for (const sql of indexStatements) {
+      try {
+        await db.run(sql);
+      } catch (inner) {
+        if (!/already exists/i.test(inner.message)) {
+          console.warn(`Migration index warning: ${inner.message}`);
+        }
+      }
+    }
+  }
+
+  if (applied.length) {
+    console.log(`✓ Applied ${applied.length} additive schema migration(s)`);
+  }
+  return applied;
+}
+
+module.exports = { applyMigrations, COLUMNS };

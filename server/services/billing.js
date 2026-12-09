@@ -1,0 +1,980 @@
+// Financial posting rules shared by reservations, folios, checkout and restaurant.
+// Posted financial rows are never edited: corrections are new reversal/refund
+// rows. Folio balances are always recomputed from the ledger so retries and
+// concurrent devices cannot drift the stored totals.
+
+const { v4: uuidv4 } = require('uuid');
+const { nextDocumentNumber, insertDocument } = require('./documents');
+
+function round2(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function dateOnly(value) {
+  const text = String(value || '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null;
+}
+
+function addDays(isoDate, days) {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function nightsBetweenDates(from, to) {
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const end = Date.parse(`${to}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.round((end - start) / 86400000);
+}
+
+// Nights that can be billed. The booked departure sets the default; an earlier
+// requested check-out date shortens the stay, and it can never bill past the
+// booked departure.
+function billableNights(stay, checkoutDate = null) {
+  const checkIn = dateOnly(stay.check_in_time);
+  const expectedOut = dateOnly(stay.expected_check_out);
+  if (!checkIn || !expectedOut) return 1;
+  const booked = Math.max(1, nightsBetweenDates(checkIn, expectedOut));
+  const requested = dateOnly(checkoutDate);
+  if (!requested) return booked;
+  return Math.min(booked, Math.max(1, nightsBetweenDates(checkIn, requested)));
+}
+
+// The room-rent rate already on the folio wins, so a late-night projection is
+// priced exactly like the night audit rows that will replace it.
+function roomRentRates(entries, stay) {
+  const posted = (entries || []).filter(e => e.department === 'room_rent' && Number(e.total_amount) > 0);
+  const last = posted[posted.length - 1] || {};
+  const rate = Number(last.unit_price !== undefined ? last.unit_price : (stay.nightly_rate || 0)) || 0;
+  const taxRate = Number(
+    last.tax_rate !== undefined
+      ? last.tax_rate
+      : (stay.room_tax_rate !== undefined ? stay.room_tax_rate : (stay.default_room_tax_rate || 0))
+  ) || 0;
+  return {
+    rate,
+    taxRate,
+    postedNights: posted.reduce((sum, e) => sum + Number(e.quantity || 0), 0)
+  };
+}
+
+async function recalcFolio(conn, folioId) {
+  const charges = await conn.get(
+    'SELECT COALESCE(SUM(total_amount), 0) AS total FROM folio_entries WHERE folio_id = ?',
+    [folioId]
+  );
+  const payments = await conn.get(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+     WHERE folio_id = ? AND COALESCE(status, 'posted') = 'posted'`,
+    [folioId]
+  );
+  const refunds = await conn.get(
+    'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_refunds WHERE folio_id = ?',
+    [folioId]
+  ).catch(() => ({ total: 0 }));
+
+  const totalCharges = round2(charges.total);
+  const totalPayments = round2(Number(payments.total) - Number(refunds.total));
+  const balance = round2(totalCharges - totalPayments);
+
+  await conn.run(
+    `UPDATE folios
+     SET total_charges = ?, total_payments = ?, balance = ?,
+         status = CASE
+           WHEN status = 'closed' THEN 'closed'
+           WHEN ? > 0 THEN 'open'
+           ELSE 'settled'
+         END
+     WHERE id = ?`,
+    [totalCharges, totalPayments, balance, Math.abs(balance) > 0.004 ? 1 : 0, folioId]
+  );
+
+  return { totalCharges, totalPayments, balance };
+}
+
+async function findDuplicatePayment(conn, propertyId, idempotencyKey) {
+  if (!idempotencyKey) return null;
+  return conn.get(
+    `SELECT * FROM payments
+     WHERE property_id = ? AND idempotency_key = ?
+     ORDER BY created_at ASC LIMIT 1`,
+    [propertyId, idempotencyKey]
+  );
+}
+
+// Records a payment exactly once. Returns duplicate:true instead of posting a
+// second charge when the same idempotency key is replayed by a retrying device.
+async function recordPayment(conn, {
+  propertyId,
+  folioId = null,
+  reservationId = null,
+  groupId = null,
+  restaurantOrderId = null,
+  restaurantBookingId = null,
+  amount,
+  paymentMethod,
+  paymentType = 'settlement',
+  cashierId,
+  transactionRef = null,
+  notes = null,
+  idempotencyKey = null,
+  device = null,
+  receiptType = 'payment_receipt',
+  receiptPayload = null
+}) {
+  const duplicate = await findDuplicatePayment(conn, propertyId, idempotencyKey);
+  if (duplicate) return { payment: duplicate, duplicate: true };
+
+  const payAmount = round2(amount);
+  if (!(payAmount > 0)) throw new Error('Valid payment amount required');
+  if (!paymentMethod) throw new Error('Payment method is required');
+
+  const paymentId = uuidv4();
+  const receiptNo = await nextDocumentNumber(conn, propertyId, receiptType);
+
+  await conn.run(
+    `INSERT INTO payments
+     (id, receipt_number, property_id, folio_id, reservation_id, group_id, amount,
+      payment_method, payment_type, cashier_id, transaction_ref, notes, status,
+      idempotency_key, restaurant_order_id, restaurant_booking_id, device)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?)`,
+    [
+      paymentId, receiptNo, propertyId, folioId, reservationId, groupId, payAmount,
+      paymentMethod, paymentType, cashierId || null, transactionRef, notes,
+      idempotencyKey, restaurantOrderId, restaurantBookingId, device
+    ]
+  );
+
+  let receiptDocumentId = null;
+  if (receiptType === 'advance_receipt' || receiptType === 'payment_receipt') {
+    receiptDocumentId = await insertDocument(conn, {
+      propertyId,
+      reservationId,
+      groupId,
+      folioId,
+      documentType: receiptType,
+      documentNumber: receiptNo,
+      payload: receiptPayload || {
+        document_label: receiptType === 'advance_receipt' ? 'ADVANCE PAYMENT RECEIPT' : 'PAYMENT RECEIPT',
+        is_tax_invoice: false,
+        disclaimer: 'This document acknowledges money received. It is not a tax invoice.',
+        amount: payAmount,
+        payment_method: paymentMethod,
+        transaction_ref: transactionRef,
+        received_at: new Date().toISOString()
+      },
+      totalAmount: payAmount,
+      issuedBy: cashierId
+    });
+  }
+
+  if (folioId) await recalcFolio(conn, folioId);
+
+  if (reservationId) {
+    const advance = await conn.get(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+       WHERE reservation_id = ? AND payment_type = 'advance_deposit'
+         AND COALESCE(status, 'posted') = 'posted'`,
+      [reservationId]
+    );
+    const refunded = await conn.get(
+      'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_refunds WHERE reservation_id = ?',
+      [reservationId]
+    ).catch(() => ({ total: 0 }));
+    const netAdvance = round2(Number(advance.total) - Number(refunded.total));
+    const reservation = await conn.get('SELECT * FROM reservations WHERE id = ?', [reservationId]);
+    if (reservation) {
+      const total = Number(reservation.total_amount) || 0;
+      const paymentStatus = netAdvance <= 0
+        ? 'unpaid'
+        : (total > 0 && netAdvance >= total - 0.004 ? 'fully_prepaid' : 'partially_paid');
+      const autoConfirm = ['awaiting_advance', 'tentative'].includes(reservation.status) &&
+        Number(reservation.advance_required || 0) > 0 &&
+        netAdvance >= Number(reservation.advance_required) - 0.004;
+      await conn.run(
+        `UPDATE reservations
+         SET deposit_paid = ?, payment_status = ?, updated_at = CURRENT_TIMESTAMP,
+             status = CASE WHEN ? = 1 THEN 'confirmed' ELSE status END,
+             confirmed_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE confirmed_at END
+         WHERE id = ?`,
+        [netAdvance, paymentStatus, autoConfirm ? 1 : 0, autoConfirm ? 1 : 0, reservationId]
+      );
+    }
+  }
+
+  return {
+    payment: {
+      id: paymentId,
+      receipt_number: receiptNo,
+      amount: payAmount,
+      payment_method: paymentMethod,
+      receipt_document_id: receiptDocumentId
+    },
+    duplicate: false
+  };
+}
+
+function taxBreakdown(entries) {
+  const map = new Map();
+  for (const entry of entries) {
+    const rate = Number(entry.tax_rate || 0);
+    const current = map.get(rate) || { tax_rate: rate, taxable_value: 0, tax_amount: 0 };
+    current.taxable_value = round2(current.taxable_value + Number(entry.quantity) * Number(entry.unit_price));
+    current.tax_amount = round2(current.tax_amount + Number(entry.tax_amount || 0));
+    map.set(rate, current);
+  }
+  return Array.from(map.values())
+    .map(row => ({
+      ...row,
+      cgst: round2(row.tax_amount / 2),
+      sgst: round2(row.tax_amount / 2)
+    }))
+    .sort((a, b) => a.tax_rate - b.tax_rate);
+}
+
+async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {}) {
+  const scopeParams = [stayId];
+  let propertyScope = '';
+  if (propertyId) {
+    propertyScope = ' AND s.property_id = ?';
+    scopeParams.push(propertyId);
+  }
+  const stay = await conn.get(
+    `SELECT s.*, r.room_number, r.floor, rt.name AS room_type_name, rt.tax_rate AS room_tax_rate,
+            g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name,
+            g.phone AS guest_phone, g.email AS guest_email, g.address AS guest_address,
+            g.gstin AS guest_gstin, g.company_name AS guest_company,
+            f.id AS folio_id, f.folio_number, f.status AS folio_status, f.invoice_id,
+            p.name AS property_name, p.address AS property_address, p.city AS property_city,
+            p.state AS property_state, p.gstin AS property_gstin, p.phone AS property_phone,
+            p.email AS property_email, p.currency_symbol, p.default_room_tax_rate,
+            p.default_restaurant_tax_rate, p.restaurant_tax_enabled, p.local_tax_enabled,
+            p.local_tax_name, p.local_tax_amount, p.local_tax_max_guests,
+            p.local_tax_calculation_type, p.local_tax_rounding_mode, p.rounding_enabled,
+            p.logo_url, p.upi_id, p.phone_country_code,
+            res.booking_reference
+     FROM stays s
+     JOIN rooms r ON s.room_id = r.id
+     JOIN room_types rt ON r.room_type_id = rt.id
+     JOIN guests g ON s.primary_guest_id = g.id
+     LEFT JOIN folios f ON f.stay_id = s.id
+     LEFT JOIN reservations res ON s.reservation_id = res.id
+     JOIN properties p ON s.property_id = p.id
+     WHERE s.id = ?${propertyScope}`,
+    scopeParams
+  );
+  if (!stay) return null;
+  if (!stay.folio_id) throw new Error('Active folio not found for this stay');
+
+  const postedEntries = await conn.all(
+    'SELECT * FROM folio_entries WHERE folio_id = ? ORDER BY date ASC, created_at ASC',
+    [stay.folio_id]
+  );
+  const payments = await conn.all(
+    `SELECT p.*, u.full_name AS cashier_name FROM payments p
+     LEFT JOIN users u ON p.cashier_id = u.id
+     WHERE p.folio_id = ? AND COALESCE(p.status, 'posted') = 'posted'
+     ORDER BY p.created_at ASC`,
+    [stay.folio_id]
+  );
+  const refunds = await conn.all(
+    'SELECT * FROM payment_refunds WHERE folio_id = ? ORDER BY created_at ASC',
+    [stay.folio_id]
+  ).catch(() => []);
+
+  const postedRestaurant = await conn.all(
+    `SELECT DISTINCT ro.id, ro.order_number, ro.order_type, ro.total_amount, ro.status,
+            ro.settled_at, fe.id AS folio_entry_id, fe.total_amount AS folio_charge,
+            fe.description
+     FROM folio_entries fe
+     JOIN restaurant_orders ro ON fe.reference_id = ro.id
+     WHERE fe.folio_id = ? AND fe.reference_type = 'restaurant_order'
+     ORDER BY ro.settled_at DESC`,
+    [stay.folio_id]
+  );
+
+  // Bills paid directly in the outlet are shown for transparency only. They are
+  // excluded from payable charges because they never entered this folio.
+  const separateRestaurant = await conn.all(
+    `SELECT id, order_number, order_type, total_amount, settlement_method, bill_number, settled_at
+     FROM restaurant_orders
+     WHERE status = 'settled'
+       AND (
+         (room_id = ? AND date(settled_at) >= date(?) AND date(settled_at) <= date(?))
+         OR stay_id = ?
+       )
+     ORDER BY settled_at DESC`,
+    [stay.room_id, stay.check_in_time, stay.actual_check_out_time || stay.expected_check_out, stayId]
+  );
+
+  const existingInvoice = await conn.get(
+    "SELECT * FROM invoices WHERE folio_id = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 1",
+    [stay.folio_id]
+  );
+  const confirmedSnapshot = await conn.get(
+    "SELECT * FROM checkout_snapshots WHERE stay_id = ? AND status = 'confirmed' ORDER BY confirmed_at DESC LIMIT 1",
+    [stayId]
+  );
+
+  const checkInDate = dateOnly(stay.check_in_time);
+  const nights = Math.max(1, nightsBetweenDates(checkInDate, dateOnly(stay.expected_check_out)));
+  const targetNights = billableNights(stay, options.checkout_date);
+  const { rate: roomRate, taxRate: roomTaxRate, postedNights } = roomRentRates(postedEntries, stay);
+  const pendingNights = Math.max(0, targetNights - postedNights);
+  const excessNights = Math.max(0, postedNights - targetNights);
+  const nightTax = round2(roomRate * (roomTaxRate / 100));
+
+  // The night audit posts one night at a time, so a two-night booking often sits
+  // on the folio with a single night of rent. The bill previews the nights not
+  // yet posted, and shows an early-check-out credit for nights not stayed, so
+  // the payable amount always covers the stay being settled.
+  const entries = postedEntries.slice();
+  if (pendingNights > 0) {
+    entries.push({
+      id: `projected-room-${stay.id}`,
+      folio_id: stay.folio_id,
+      date: null,
+      department: 'room_rent',
+      description: `Room rent - ${pendingNights} night(s) of ${targetNights}-night stay`,
+      quantity: pendingNights,
+      unit_price: roomRate,
+      tax_rate: roomTaxRate,
+      tax_amount: round2(nightTax * pendingNights),
+      total_amount: round2((roomRate + nightTax) * pendingNights),
+      pending: true
+    });
+  }
+  if (excessNights > 0) {
+    const credit = round2((roomRate + nightTax) * excessNights);
+    entries.push({
+      id: `early-checkout-adjust-${stay.id}`,
+      folio_id: stay.folio_id,
+      date: null,
+      department: 'room_rent',
+      description: `Early check-out adjustment - ${excessNights} night(s) not stayed`,
+      quantity: 1,
+      unit_price: -round2(roomRate * excessNights),
+      tax_rate: roomTaxRate,
+      tax_amount: -round2(nightTax * excessNights),
+      total_amount: -credit,
+      pending: true
+    });
+  }
+
+  // Food names for each posted order, shown under the order in the bill preview.
+  const postedRestaurantDetails = await restaurantOrderDetails(conn, stay.folio_id);
+  const itemsByOrder = new Map(postedRestaurantDetails.map(o => [o.order_number, o.items]));
+
+  const totals = entries.reduce((acc, e) => {
+    acc.gross = round2(acc.gross + Number(e.total_amount || 0));
+    acc.tax = round2(acc.tax + Number(e.tax_amount || 0));
+    acc.net = round2(acc.net + Number(e.quantity) * Number(e.unit_price));
+    if (Number(e.total_amount) < 0) acc.adjustments = round2(acc.adjustments + Number(e.total_amount));
+    return acc;
+  }, { gross: 0, tax: 0, net: 0, adjustments: 0 });
+
+  const paid = round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0));
+  const refunded = round2(refunds.reduce((s, r) => s + Number(r.amount || 0), 0));
+  const balance = round2(totals.gross - paid + refunded);
+
+  const restaurantEntries = entries.filter(e => ['restaurant', 'room_service'].includes(e.department));
+  const roomEntries = entries.filter(e => e.department === 'room_rent');
+  const localTaxEntries = entries.filter(e => e.department === 'local_tax');
+  const roundingEntries = entries.filter(e => e.department === 'rounding');
+  const settledOther = entries.filter(e => !['room_rent', 'restaurant', 'room_service', 'local_tax', 'rounding'].includes(e.department));
+  const advancePaid = round2(payments
+    .filter(p => p.payment_type === 'advance_deposit')
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0));
+  const settlementPaid = round2(payments
+    .filter(p => p.payment_type !== 'advance_deposit')
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0));
+  const netBalance = round2(totals.gross - paid + refunded);
+  const localTaxRoundingMode = stay.local_tax_rounding_mode
+    || (Number(stay.rounding_enabled) === 1 ? 'round_final' : 'none');
+  const roundingEnabled = localTaxRoundingMode === 'round_final';
+  const roundingPreview = roundingEnabled && netBalance > 0.004
+    ? { enabled: true, rounded_payable: Math.round(netBalance), adjustment: round2(Math.round(netBalance) - netBalance) }
+    : { enabled: roundingEnabled, rounded_payable: netBalance, adjustment: 0 };
+
+  return {
+    stay: {
+      id: stay.id,
+      stay_number: stay.stay_number,
+      booking_reference: stay.booking_reference,
+      room_number: stay.room_number,
+      room_type_name: stay.room_type_name,
+      floor: stay.floor,
+      check_in_time: stay.check_in_time,
+      expected_check_out: stay.expected_check_out,
+      nights,
+      billable_nights: targetNights,
+      pending_room_nights: pendingNights,
+      early_checkout: targetNights < nights,
+      nightly_rate: stay.nightly_rate,
+      adults: stay.adults,
+      children: stay.children,
+      guest: {
+        name: stay.guest_name,
+        phone: stay.guest_phone,
+        email: stay.guest_email,
+        address: stay.guest_address,
+        gstin: stay.guest_gstin,
+        company: stay.guest_company
+      }
+    },
+    property: {
+      name: stay.property_name,
+      address: stay.property_address,
+      city: stay.property_city,
+      state: stay.property_state,
+      gstin: stay.property_gstin,
+      phone: stay.property_phone,
+      email: stay.property_email,
+      currency_symbol: stay.currency_symbol || '₹',
+      logo_url: stay.logo_url,
+      upi_id: stay.upi_id,
+      phone_country_code: stay.phone_country_code
+    },
+    folio: {
+      id: stay.folio_id,
+      folio_number: stay.folio_number,
+      status: stay.folio_status,
+      invoice_id: stay.invoice_id
+    },
+    entries,
+    payments,
+    refunds,
+    tax_breakdown: taxBreakdown(entries),
+    restaurant: {
+      posted_to_room: postedRestaurant.map(o => ({
+        ...o,
+        included_in_bill: true,
+        items: itemsByOrder.get(o.order_number) || []
+      })),
+      paid_separately: separateRestaurant.map(o => ({ ...o, included_in_bill: false, informational_only: true })),
+      posted_total: round2(postedRestaurant.reduce((s, o) => s + Number(o.folio_charge || 0), 0)),
+      separate_total: round2(separateRestaurant.reduce((s, o) => s + Number(o.total_amount || 0), 0))
+    },
+    totals: {
+      room_charges: round2(entries.filter(e => e.department === 'room_rent').reduce((s, e) => s + Number(e.total_amount || 0), 0)),
+      room_charges_net: round2(roomEntries.reduce((s, e) => s + Number(e.quantity) * Number(e.unit_price), 0)),
+      room_tax: round2(roomEntries.reduce((s, e) => s + Number(e.tax_amount || 0), 0)),
+      restaurant_charges: round2(restaurantEntries.reduce((s, e) => s + Number(e.total_amount || 0), 0)),
+      restaurant_charges_net: round2(restaurantEntries.reduce((s, e) => s + Number(e.quantity) * Number(e.unit_price), 0)),
+      restaurant_tax: round2(restaurantEntries.reduce((s, e) => s + Number(e.tax_amount || 0), 0)),
+      local_tax: round2(localTaxEntries.reduce((s, e) => s + Number(e.total_amount || 0), 0)),
+      local_tax_name: stay.local_tax_name || 'Local Tax',
+      rounding_adjustment: round2(roundingEntries.reduce((s, e) => s + Number(e.total_amount || 0), 0)),
+      other_charges: round2(settledOther.reduce((s, e) => s + Number(e.total_amount || 0), 0)),
+      gross_charges: totals.gross,
+      net_charges: totals.net,
+      discounts_adjustments: totals.adjustments,
+      total_tax: totals.tax,
+      total_payments: paid,
+      advance_payments: advancePaid,
+      previous_payments: settlementPaid,
+      total_refunds: refunded,
+      balance_due: balance > 0 ? balance : 0,
+      refund_due: balance < 0 ? Math.abs(balance) : 0,
+      balance,
+      rounding_preview: roundingPreview
+    },
+    tax_config: {
+      room_tax_rate: Number(stay.default_room_tax_rate || 0),
+      restaurant_tax_enabled: Number(stay.restaurant_tax_enabled) === 1,
+      restaurant_tax_rate: Number(stay.default_restaurant_tax_rate || 0),
+      local_tax_enabled: Number(stay.local_tax_enabled) === 1,
+      local_tax_name: stay.local_tax_name || 'Local Tax',
+      local_tax_amount: Number(stay.local_tax_amount || 0),
+      local_tax_max_guests: Number(stay.local_tax_max_guests || 0),
+      local_tax_calculation_type: stay.local_tax_calculation_type || 'per_person_per_night',
+      local_tax_rounding_mode: localTaxRoundingMode,
+      rounding_enabled: roundingEnabled
+    },
+    existing_invoice: existingInvoice || null,
+    confirmed_snapshot: confirmedSnapshot || null,
+    bill_confirmed: Boolean(confirmedSnapshot),
+    checkout_date: dateOnly(options.checkout_date) || null,
+    billable_nights: targetNights
+  };
+}
+
+// Printable form of a checkout bill taken from the live folio ledger. It is
+// used when a completed checkout does not have its locked GST invoice yet, so
+// the guest always receives the full amount actually payable instead of the
+// reservation's advance estimate.
+function checkoutBillPayload(preview) {
+  const totals = preview.totals || {};
+  const stay = preview.stay || {};
+  const guest = stay.guest || {};
+  const tax = round2(totals.total_tax);
+  const cgst = round2(tax / 2);
+  const sgst = round2(tax - cgst);
+  const localTax = round2(totals.local_tax);
+  const items = (preview.entries || []).map((entry, index) => ({
+    id: entry.id || `checkout-line-${index + 1}`,
+    date: entry.date || null,
+    department: entry.department,
+    description: entry.description,
+    quantity: Number(entry.quantity) || 0,
+    unit_price: Number(entry.unit_price) || 0,
+    tax_rate: Number(entry.tax_rate) || 0,
+    tax_amount: round2(entry.tax_amount),
+    total_amount: round2(entry.total_amount)
+  }));
+
+  return {
+    invoice_number: (preview.folio && preview.folio.folio_number) || stay.stay_number || 'CHECKOUT',
+    date: dateOnly(stay.actual_check_out_time) || dateOnly(stay.expected_check_out) || new Date().toISOString().slice(0, 10),
+    document_label: 'CHECKOUT BILL',
+    is_tax_invoice: false,
+    disclaimer: 'Complete bill for the stay. The GST tax invoice is issued by the hotel billing desk.',
+    property: preview.property || null,
+    customer: {
+      name: guest.name || 'Guest',
+      company: guest.company || null,
+      gstin: guest.gstin || null,
+      phone: guest.phone || null,
+      email: guest.email || null
+    },
+    room_number: stay.room_number || null,
+    stay_number: stay.stay_number || null,
+    folio_number: preview.folio ? preview.folio.folio_number : null,
+    booking_reference: stay.booking_reference || null,
+    items,
+    subtotal: round2(totals.net_charges),
+    taxable_value: round2(Math.max(0, Number(totals.net_charges) - localTax)),
+    cgst,
+    sgst,
+    total_tax: tax,
+    grand_total: round2(totals.gross_charges),
+    paid_amount: round2(totals.total_payments),
+    balance_due: round2(totals.balance_due),
+    refund_due: round2(totals.refund_due),
+    tax_breakdown: preview.tax_breakdown || [],
+    currency_symbol: (preview.property && preview.property.currency_symbol) || '₹'
+  };
+}
+
+async function confirmCheckoutPreview(conn, { propertyId, stayId, preview, userId, notes = null }) {
+  const totalTax = preview.totals.total_tax;
+  const id = uuidv4();
+  const snapshot = await conn.get(
+    "SELECT id FROM checkout_snapshots WHERE stay_id = ? AND status = 'confirmed'",
+    [stayId]
+  );
+  if (snapshot) {
+    await conn.run("UPDATE checkout_snapshots SET status = 'cancelled' WHERE id = ?", [snapshot.id]);
+  }
+  await conn.run(
+    `INSERT INTO checkout_snapshots
+     (id, property_id, stay_id, folio_id, snapshot_json, total_charges, total_tax,
+      total_payments, balance, refund_due, status, confirmed_by, confirmed_at, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, CURRENT_TIMESTAMP, ?)`,
+    [
+      id, propertyId, stayId, preview.folio.id, JSON.stringify(preview),
+      preview.totals.gross_charges, totalTax, preview.totals.total_payments,
+      preview.totals.balance, preview.totals.refund_due, userId, notes
+    ]
+  );
+  return conn.get('SELECT * FROM checkout_snapshots WHERE id = ?', [id]);
+}
+
+async function restaurantOrderDetails(conn, folioId) {
+  // Each order is printed with its food items and the stay / advance-booking
+  // reference it belongs to, so the paper bill can be traced back in the app.
+  const rows = await conn.all(
+    `SELECT ro.id, ro.order_number, ro.total_amount, ro.settled_at,
+            st.stay_number, res.booking_reference, rm.room_number,
+            oi.item_name, oi.quantity, oi.unit_price, oi.total_amount AS line_total
+     FROM folio_entries fe
+     JOIN restaurant_orders ro ON fe.reference_id = ro.id
+     LEFT JOIN stays st ON ro.stay_id = st.id
+     LEFT JOIN reservations res ON st.reservation_id = res.id
+     LEFT JOIN rooms rm ON ro.room_id = rm.id
+     LEFT JOIN order_items oi ON oi.order_id = ro.id
+     WHERE fe.folio_id = ? AND fe.reference_type = 'restaurant_order'
+     ORDER BY ro.settled_at ASC, oi.created_at ASC`,
+    [folioId]
+  ).catch(() => []);
+  const byOrder = new Map();
+  for (const row of rows) {
+    if (!byOrder.has(row.id)) {
+      byOrder.set(row.id, {
+        order_number: row.order_number,
+        total_amount: row.total_amount,
+        settled_at: row.settled_at,
+        stay_number: row.stay_number,
+        booking_reference: row.booking_reference,
+        room_number: row.room_number,
+        items: []
+      });
+    }
+    if (row.item_name) {
+      byOrder.get(row.id).items.push({
+        item_name: row.item_name,
+        quantity: row.quantity,
+        unit_price: row.unit_price,
+        total_amount: row.line_total
+      });
+    }
+  }
+  return [...byOrder.values()];
+}
+
+// A restaurant order is billed once, as its food items. Printing the order-level
+// ledger row next to the itemised order block made the same money appear twice
+// on the guest bill.
+async function displayInvoiceItems(conn, entries) {
+  const result = [];
+  for (const entry of entries) {
+    if (entry.reference_type === 'restaurant_order' && entry.reference_id) {
+      const items = await conn.all(
+        `SELECT item_name, quantity, unit_price, total_amount
+         FROM order_items WHERE order_id = ? ORDER BY created_at ASC`,
+        [entry.reference_id]
+      ).catch(() => []);
+      if (items.length) {
+        for (const item of items) {
+          const quantity = Number(item.quantity) || 1;
+          const unitPrice = Number(item.unit_price) || 0;
+          result.push({
+            ...entry,
+            description: item.item_name,
+            quantity,
+            unit_price: unitPrice,
+            tax_rate: 0,
+            tax_amount: 0,
+            total_amount: item.total_amount !== undefined && item.total_amount !== null
+              ? Number(item.total_amount)
+              : round2(quantity * unitPrice)
+          });
+        }
+        continue;
+      }
+    }
+    result.push(entry);
+  }
+  return result;
+}
+
+async function getInvoiceResponse(conn, invoiceId) {
+  const invoice = await conn.get('SELECT * FROM invoices WHERE id = ?', [invoiceId]);
+  if (!invoice) return null;
+  const entries = await conn.all(
+    'SELECT * FROM folio_entries WHERE folio_id = ? ORDER BY date ASC, created_at ASC',
+    [invoice.folio_id]
+  );
+  const context = await conn.get(
+    `SELECT f.folio_number, g.first_name, g.last_name, g.gstin AS guest_gstin,
+            g.company_name, g.phone AS guest_phone, s.stay_number, r.room_number,
+            p.name AS property_name, p.address AS property_address, p.city AS property_city,
+            p.state AS property_state, p.gstin AS property_gstin, p.phone AS property_phone,
+            p.email AS property_email, p.currency_symbol, p.logo_url,
+            p.bank_name, p.bank_account_number, p.bank_ifsc, p.upi_id
+     FROM folios f
+     LEFT JOIN stays s ON f.stay_id = s.id
+     LEFT JOIN rooms r ON s.room_id = r.id
+     LEFT JOIN guests g ON s.primary_guest_id = g.id
+     JOIN properties p ON f.property_id = p.id
+     WHERE f.id = ?`,
+    [invoice.folio_id]
+  );
+  return {
+    ...invoice,
+    room_number: context ? context.room_number : null,
+    date: invoice.invoice_date,
+    document_type: invoice.document_type || 'tax_invoice',
+    is_tax_invoice: true,
+    property: context ? {
+      name: context.property_name,
+      address: context.property_address,
+      city: context.property_city,
+      state: context.property_state,
+      gstin: context.property_gstin,
+      phone: context.property_phone,
+      email: context.property_email,
+      currency_symbol: context.currency_symbol,
+      logo_url: context.logo_url,
+      bank_name: context.bank_name,
+      bank_account_number: context.bank_account_number,
+      bank_ifsc: context.bank_ifsc,
+      upi_id: context.upi_id
+    } : null,
+    customer: {
+      name: context ? (`${context.first_name || ''} ${context.last_name || ''}`.trim() || context.company_name || 'Guest') : 'Guest',
+      company: context ? context.company_name : null,
+      gstin: context ? context.guest_gstin : null,
+      phone: context ? context.guest_phone : null
+    },
+    folio_number: context ? context.folio_number : null,
+    stay_number: context ? context.stay_number : null,
+    restaurant_orders: await restaurantOrderDetails(conn, invoice.folio_id),
+    items: await displayInvoiceItems(conn, entries),
+    taxable_value: round2((invoice.tax_breakdown ? JSON.parse(invoice.tax_breakdown) : []).reduce((sum, row) => sum + Number(row.taxable_value || 0), 0)),
+    cgst: invoice.cgst_amount,
+    sgst: invoice.sgst_amount,
+    total_tax: invoice.total_tax,
+    grand_total: invoice.grand_total,
+    paid_amount: invoice.paid_amount,
+    balance_due: invoice.balance_due,
+    tax_breakdown: invoice.tax_breakdown ? JSON.parse(invoice.tax_breakdown) : []
+  };
+}
+
+async function createFolioInvoice(conn, {
+  propertyId,
+  folioId,
+  userId,
+  snapshotId = null,
+  allowDuplicate = false
+}) {
+  const existing = await conn.get(
+    `SELECT * FROM invoices
+     WHERE folio_id = ? AND invoice_type = 'tax_invoice' AND status != 'cancelled'
+     ORDER BY created_at DESC LIMIT 1`,
+    [folioId]
+  );
+  if (existing && existing.is_locked && !allowDuplicate) {
+    return { invoice: await getInvoiceResponse(conn, existing.id), duplicate: true };
+  }
+
+  const folio = await conn.get('SELECT * FROM folios WHERE id = ?', [folioId]);
+  if (!folio) throw new Error('Folio not found');
+
+  const entries = await conn.all(
+    'SELECT * FROM folio_entries WHERE folio_id = ? ORDER BY date ASC, created_at ASC',
+    [folioId]
+  );
+  if (!entries.length) throw new Error('Cannot invoice an empty folio');
+
+  const payments = await conn.get(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+     WHERE folio_id = ? AND COALESCE(status, 'posted') = 'posted'`,
+    [folioId]
+  );
+  const refunds = await conn.get(
+    'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_refunds WHERE folio_id = ?',
+    [folioId]
+  ).catch(() => ({ total: 0 }));
+
+  const stay = await conn.get(
+    `SELECT s.primary_guest_id, g.first_name, g.last_name, g.gstin AS guest_gstin,
+            g.company_name, g.phone AS guest_phone, r.room_number, p.state AS property_state,
+            p.gstin AS property_gstin, p.name AS property_name, p.address AS property_address,
+            p.city AS property_city, p.phone AS property_phone, p.email AS property_email,
+            p.currency_symbol, p.logo_url, p.invoice_prefix,
+            p.bank_name, p.bank_account_number, p.bank_ifsc, p.upi_id
+     FROM folios f
+     LEFT JOIN stays s ON f.stay_id = s.id
+     LEFT JOIN rooms r ON s.room_id = r.id
+     LEFT JOIN guests g ON s.primary_guest_id = g.id
+     JOIN properties p ON f.property_id = p.id
+     WHERE f.id = ?`,
+    [folioId]
+  );
+
+  let subtotal = 0;
+  let taxableValue = 0;
+  let totalTax = 0;
+  for (const entry of entries) {
+    const lineTotal = Number(entry.quantity) * Number(entry.unit_price);
+    subtotal += lineTotal;
+    if (Number(entry.tax_rate) > 0) taxableValue += lineTotal;
+    totalTax += Number(entry.tax_amount || 0);
+  }
+  subtotal = round2(subtotal);
+  taxableValue = round2(taxableValue);
+  totalTax = round2(totalTax);
+  const grandTotal = round2(subtotal + totalTax);
+  const cgst = round2(totalTax / 2);
+  const sgst = round2(totalTax - cgst);
+  const paidAmount = round2(Number(payments.total) - Number(refunds.total));
+  const balanceDue = round2(grandTotal - paidAmount);
+
+  const invId = uuidv4();
+  const invNo = await nextDocumentNumber(conn, propertyId, 'tax_invoice');
+  const invDate = new Date().toISOString().slice(0, 10);
+  const breakdown = taxBreakdown(entries);
+
+  await conn.run(
+    `INSERT INTO invoices
+     (id, invoice_number, property_id, folio_id, guest_id, invoice_date, subtotal,
+      cgst_amount, sgst_amount, igst_amount, total_tax, grand_total, paid_amount,
+      balance_due, invoice_type, status, document_type, place_of_supply, tax_breakdown,
+      snapshot_id, confirmed_by, confirmed_at, is_locked)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'tax_invoice', 'issued',
+             'tax_invoice', ?, ?, ?, ?, CURRENT_TIMESTAMP, 1)`,
+    [
+      invId, invNo, propertyId, folioId, stay ? stay.primary_guest_id : null, invDate,
+      subtotal, cgst, sgst, totalTax, grandTotal, paidAmount, balanceDue,
+      stay ? stay.property_state : null, JSON.stringify(breakdown), snapshotId, userId
+    ]
+  );
+
+  await conn.run('UPDATE folios SET invoice_id = ? WHERE id = ?', [invId, folioId]);
+  if (snapshotId) {
+    await conn.run("UPDATE checkout_snapshots SET status = 'invoice_issued' WHERE id = ?", [snapshotId]);
+  }
+
+  const customerName = stay
+    ? (`${stay.first_name || ''} ${stay.last_name || ''}`.trim() || stay.company_name || 'Guest')
+    : 'Guest';
+
+  const invoice = {
+    id: invId,
+    invoice_number: invNo,
+    folio_id: folioId,
+    room_number: stay ? stay.room_number : null,
+    invoice_type: 'tax_invoice',
+    status: 'issued',
+    is_locked: 1,
+    date: invDate,
+    document_type: 'tax_invoice',
+    is_tax_invoice: true,
+    property: stay ? {
+      name: stay.property_name,
+      address: stay.property_address,
+      city: stay.property_city,
+      state: stay.property_state,
+      gstin: stay.property_gstin,
+      phone: stay.property_phone,
+      email: stay.property_email,
+      currency_symbol: stay.currency_symbol,
+      logo_url: stay.logo_url,
+      bank_name: stay.bank_name,
+      bank_account_number: stay.bank_account_number,
+      bank_ifsc: stay.bank_ifsc,
+      upi_id: stay.upi_id
+    } : null,
+    customer: stay ? {
+      name: customerName,
+      company: stay.company_name,
+      gstin: stay.guest_gstin,
+      phone: stay.guest_phone
+    } : { name: customerName },
+    items: await displayInvoiceItems(conn, entries),
+    restaurant_orders: await restaurantOrderDetails(conn, folioId),
+    subtotal,
+    taxable_value: taxableValue,
+    cgst,
+    sgst,
+    total_tax: totalTax,
+    grand_total: grandTotal,
+    paid_amount: paidAmount,
+    balance_due: balanceDue,
+    tax_breakdown: breakdown
+  };
+
+  await insertDocument(conn, {
+    propertyId,
+    folioId,
+    documentType: 'tax_invoice',
+    documentNumber: invNo,
+    payload: invoice,
+    totalAmount: grandTotal,
+    balanceAmount: balanceDue,
+    issuedBy: userId
+  });
+
+  return { invoice, duplicate: false };
+}
+
+// Posts the room-rent nights that the night audit has not reached yet, so a
+// checkout bill and its tax invoice carry every night of the stay. When the
+// guest leaves early the surplus nights are reversed instead of posted.
+// Must run inside db.transaction().
+async function postStayRoomNights(conn, { stay, userId = null, checkoutDate = null }) {
+  const stayRow = await conn.get(
+    `SELECT s.*, rt.tax_rate AS room_tax_rate
+     FROM stays s
+     JOIN rooms r ON s.room_id = r.id
+     JOIN room_types rt ON r.room_type_id = rt.id
+     WHERE s.id = ?`,
+    [stay.id]
+  );
+  if (!stayRow) return { posted: 0, reversed: 0, nights: 0 };
+
+  const folioId = stay.folio_id || (await conn.get(
+    'SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1',
+    [stayRow.id]
+  ))?.id;
+  if (!folioId) return { posted: 0, reversed: 0, nights: 0 };
+
+  const entries = await conn.all(
+    'SELECT * FROM folio_entries WHERE folio_id = ? ORDER BY date ASC, created_at ASC',
+    [folioId]
+  );
+  const targetNights = billableNights(stayRow, checkoutDate);
+  const checkInDate = dateOnly(stayRow.check_in_time);
+  if (!checkInDate) return { posted: 0, reversed: 0, nights: targetNights };
+
+  const { rate, taxRate, postedNights } = roomRentRates(entries, stayRow);
+  const nightTax = round2(rate * (taxRate / 100));
+  let posted = 0;
+
+  for (let index = postedNights; index < targetNights; index += 1) {
+    const night = addDays(checkInDate, index);
+    const key = `night-audit:${stayRow.id}:${night}`;
+    const existing = await conn.get(
+      'SELECT id FROM folio_entries WHERE folio_id = ? AND idempotency_key = ?',
+      [folioId, key]
+    );
+    if (existing) continue;
+    await conn.run(
+      `INSERT INTO folio_entries
+       (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount,
+        total_amount, created_by, idempotency_key)
+       VALUES (?, ?, ?, 'room_rent', ?, 1, ?, ?, ?, ?, ?, ?)`,
+      [
+        uuidv4(), folioId, night, `Room rent - Night ${index + 1}`, rate, taxRate,
+        nightTax, round2(rate + nightTax), userId, key
+      ]
+    );
+    posted += 1;
+  }
+
+  let reversed = 0;
+  if (postedNights > targetNights) {
+    const excess = postedNights - targetNights;
+    const credit = round2((rate + nightTax) * excess);
+    const key = `early-checkout-adjust:${stayRow.id}:${targetNights}`;
+    const existing = await conn.get(
+      'SELECT id FROM folio_entries WHERE folio_id = ? AND idempotency_key = ?',
+      [folioId, key]
+    );
+    if (!existing && credit > 0.004) {
+      await conn.run(
+        `INSERT INTO folio_entries
+         (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount,
+          total_amount, created_by, idempotency_key)
+         VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?, ?)`,
+        [
+          uuidv4(), folioId,
+          `Early check-out adjustment - ${excess} night(s) not stayed`,
+          -round2(rate * excess), taxRate, -round2(nightTax * excess), -credit, userId, key
+        ]
+      );
+      reversed = excess;
+    }
+  }
+
+  if (posted > 0 || reversed > 0) await recalcFolio(conn, folioId);
+  return { posted, reversed, nights: targetNights, folioId };
+}
+
+module.exports = {
+  round2,
+  recalcFolio,
+  billableNights,
+  postStayRoomNights,
+  findDuplicatePayment,
+  recordPayment,
+  taxBreakdown,
+  buildCheckoutPreview,
+  checkoutBillPayload,
+  confirmCheckoutPreview,
+  createFolioInvoice,
+  getInvoiceResponse
+};

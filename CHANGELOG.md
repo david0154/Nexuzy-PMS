@@ -1,0 +1,1276 @@
+# Changelog
+
+All notable changes to Nexuzy PMS are recorded here. The project follows
+[Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
+must match `package.json`.
+
+## [Unreleased]
+
+### Bills — one optional note on every bill
+
+- **A bill note in Settings.** Settings → Hotel Profile, Banking & Taxes now has
+  an optional **Bill note** field (up to 1,000 characters). It prints as a NOTE
+  block on every PDF bill: advance receipt, booking confirmation, booking bill,
+  tax invoice, checkout bill, restaurant bill and refund note. Leave it blank
+  and no NOTE block is printed.
+- **Existing bills pick it up.** The note is read from Settings when a bill is
+  rendered, so a bill printed from an older record shows the current note.
+
+### Bookings — automatic confirmation mail and payment popups
+
+- **The guest gets the confirmation mail by itself.** When staff confirm a
+  booking, or record the advance that confirms it, and the guest has an email
+  address, one confirmation mail is queued with the stay, the amount and the
+  balance. It runs as a background job, so a slow mail server never delays the
+  front desk, and one booking never gets two copies. A guest without an email
+  address gets nothing, and the booking still succeeds.
+- **Desktop alerts ask for permission at sign-in.** The browser's notification
+  permission prompt now appears on the first login instead of waiting to be
+  found in the notification panel.
+- **A payment raises its popup at once.** A payment recorded on a folio writes
+  one alert for the property, and the live event connection refreshes the bell
+  within a second or two, so the popup appears quickly instead of after the
+  45-second poll.
+
+### Performance — faster screens, faster entry, fewer stops
+
+- **Compressed responses.** JSON and text now leave the server gzipped. A room
+  list drops from 5,553 to 692 bytes and the app script from about 180 KB to
+  53 KB, so a screen opens faster on a phone or over hotel Wi-Fi.
+- **More indexes for the busy screens.** Stays, reservations, folios, guests,
+  restaurant orders, order items, housekeeping and maintenance tasks, menu,
+  payments and the job queue now have the property/date/status indexes their
+  queries use, so a list does not read the whole table as the hotel grows.
+- **Faster start.** The packaged schema is applied once and again only when it
+  changes, and the ~70 indexes are created in one database round trip instead
+  of one per index. `PRAGMA optimize` runs after start so the query planner
+  uses the new indexes at once.
+- **Fewer round trips in the UI.** The dashboard, front desk and restaurant
+  screens request their independent lists in parallel, and two screens asking
+  for the same list at the same moment share one request.
+- **Website status pushes are background work.** Confirming, paying or
+  cancelling an online booking replies to reception at once; the push to the
+  hotel's website runs as a retried background job, so a slow or offline
+  website cannot delay the front desk.
+- **A crash no longer closes the app.** An unexpected error is written to
+  `data/logs/crash.log` and the server keeps running. If the server process
+  still stops after the window opened, the desktop launcher starts it again
+  (up to three times) instead of exiting.
+
+## [1.3.0] — 2026-12-08
+
+### Added — appearance themes and a better notification inbox
+
+- **Five appearance themes for the PMS:** Classic, 2D Flat, Professional, 3D
+  and Glass, chosen in **Settings → Appearance & theme**, applied to the whole
+  app and remembered in that browser. Glass adds six colour pickers, a blur
+  slider (0–40 px), panel opacity (5–60 %) and the Frost, Smoke, Sand, Ocean
+  and Forest presets.
+- **Every light theme is readable.** The legacy light-mode patch sheet no
+  longer overrides the theme palette, sidebar and footer ink follow each theme
+  (2D Flat's cyan sidebar gets near-black text and a yellow active item),
+  muted greys were darkened to at least 4.5:1 on cards, borders were
+  strengthened so panels no longer melt into the page, and Glass' secondary
+  buttons and status tiles use dark tints instead of white-on-white. Verified
+  per theme on the running app: every text pair at or above WCAG AA.
+- **Settings is grouped:** All, General, Mail & website, Network, System and
+  Staff access, with one consistent card header, label and button style, so the
+  page no longer reads as a long pile of boxes.
+- **The notification inbox is a real inbox.** Filters for All, Unread,
+  Bookings and Alerts; Today/Yesterday/Earlier grouping; a booking/check/urgent
+  tag on each row; three-line messages; a refresh button; an unread chip in the
+  title and on the bell; a desktop-alert state line; and a “Checked at …”
+  footer that shows when the list last refreshed (it still polls every 45 s).
+- **The Nexuzy Booking website ships the same five themes** on its public pages
+  and in its admin panel (Booking 1.2.1), and keeps selling from its last
+  synced inventory while the PMS is closed — with a clear banner explaining
+  that availability is being refreshed and requests are confirmed by the hotel.
+
+### Added — owner/manager signature on every PDF
+
+- **Settings → Owner / Manager Signature** stores the signatory name, the
+  designation and a signature image (PNG, JPG or WebP, up to 1.5 MB). The image
+  is kept beside the database, so a backup or a property move keeps it.
+- The signature prints on every guest PDF: booking bills and advance receipts,
+  tax invoices, restaurant bills and restaurant booking receipts. A missing or
+  unreadable image never blocks a bill; only the name and designation print.
+
+### Fixed — readability, first install and desktop alerts
+
+- **Glass always uses dark mode.** Glass is a dark design with white ink, but
+  picking it switched the app to light mode, so its text was white on a light
+  page. Glass now turns dark mode on and the toggle keeps it there. This was the
+  main cause of unreadable text after a theme change.
+- **Small grey text is readable in both modes:** helper text and placeholders
+  are darker on light pages and lighter on dark pages, and the active Settings
+  section chip uses the theme's button ink.
+- **The database is created on every computer.** When the application folder is
+  not writable (a copy in Program Files, a OneDrive folder), the PMS now keeps
+  its database in the user's own data folder instead of failing on first start.
+  The chosen path is shown under Settings → System.
+- **Desktop alerts cover booking requests and room QR.** The desktop popup now
+  appears for a new website booking, a room QR order and a guest service request
+  even when the PMS window is in front. Room QR orders and requests also appear
+  in the notification bell (they were not recorded there before).
+- **New CSS cache key:** style files are requested as `?v=1.3.0.1` so a browser
+  that already opened the app loads the new styles instead of the old cached
+  copy. The application version stays 1.3.0.
+
+### Compatibility
+
+- One additive database change: `properties` gains `signature_url`,
+  `signatory_name` and `signatory_title`. Existing data is untouched.
+- The booking website should be updated to 1.2.1 to show the same themes;
+  older 1.2.x websites keep working unchanged.
+
+## [1.2.9] — 2026-12-08
+
+### Changed — Nexuzy Concierge UI
+
+- **A new interface across every module.** The horizontal tab bar with emoji
+  icons is replaced by a 248 px navy sidebar grouping the 15 modules as
+  Overview, Front office, Restaurant, Finance and Administration, with a top bar
+  carrying the business date, notifications, theme switch and signed-in user.
+- **One design system, `public/ncui.css`:** navy `#0F1B2D`, ivory `#F6F4EF`,
+  brass `#B8893B`, 8 px spacing, 10 px buttons, 14 px cards, status chips that
+  pair a colour with a text label. The existing Tailwind utilities are mapped
+  onto those tokens, so screens the JavaScript renders pick up the palette
+  without rewriting their markup.
+- **Typography:** Fraunces for screen titles and KPI figures, Inter for body and
+  controls. Both latin subsets ship in `public/fonts/` (SIL OFL, see
+  `public/fonts/OFL.txt`) so the interface stays offline-capable.
+- **Light theme is now the default** and dark is opt-in and remembered; the
+  switch sits in the top bar instead of the header tab strip.
+- **Emoji removed from navigation and buttons**, controls are at least 44 px
+  high, focus outlines are visible, and the sidebar collapses into an overlay
+  menu below 960 px.
+- `styles.css` is cache-busted to 1.2.9 and the new sheet is loaded after it.
+
+### Changed — Settings page and appearance themes
+
+- **Settings is grouped instead of one long pile.** A section bar (All, General,
+  Mail & website, Network, System, Staff access) shows one group at a time, and
+  every card shares one header, spacing, label style and button size. Emoji
+  icons are replaced by a quiet accent tick, so the page reads as one system.
+- **Five appearance themes:** Classic (blue on soft grey), 2D Flat (coral and
+  yellow with hard ink borders), Professional (deep teal, serif headings, sharp
+  corners), 3D (violet gradients and raised buttons) and Glass (frosted panels
+  over a deep blue glow). The picker lives in **Settings → Appearance & theme**,
+  applies to the whole app and is remembered in that browser.
+- **Glass is adjustable:** six colour pickers (three glows, page gradient ends,
+  text), blur 0–40 px, panel opacity 5–60 %, and Frost, Smoke, Sand, Ocean and
+  Forest presets.
+- **The Nexuzy Booking admin panel gains the same five themes** from a selector
+  in its top bar, remembered per browser.
+- `themes.css` is new, `app.js` and the asset cache-busters are updated.
+
+### Fixed — mail delivery and automatic website start
+
+- **The website connection starts by itself when the PMS opens.** The first sync
+  pass now runs about a second after boot, re-verifies the saved credentials
+  (the automatic equivalent of *Test connection*), pulls queued website
+  bookings and republishes the hotel profile, room categories and availability.
+  Restarting the app no longer leaves the integration idle until someone presses
+  *Test connection* and *Sync now*.
+- **A failed pull re-verifies the connection before retrying.** A restarted
+  website, a rotated key or a dropped session therefore recovers on its own
+  instead of waiting for manual intervention.
+- **The synchronisation loop always reschedules**, so one unexpected error can
+  no longer stop website sync until the next restart.
+- **Gmail App Passwords work when pasted with their spaces.** Google shows the
+  16-character password as four groups; the spaces are now removed for
+  `smtp.gmail.com`/Google Workspace hosts, and the login error names the App
+  Password requirement instead of blaming the normal password.
+- **A wrong mail port is corrected instead of failing.** When the configured
+  port cannot be reached or answers with a TLS protocol error, the test tries the
+  other standard setting once (465 ↔ 587), then saves the setting that worked so
+  document emails use it too.
+- **Saving SMTP settings with an empty password field keeps the saved password**
+  instead of wiping it, and a TLS protocol error now has its own explanation.
+- **Test email and document email reach the recipient again.** The SMTP
+  envelope was built with the sender only, so nodemailer answered "No
+  recipients defined" even though a recipient was typed. The envelope is now
+  derived from the message headers, so `To` is always carried.
+- **The Integrations panel says whether automatic sync is really running**
+  (last automatic check, interval) and no longer shows "last sync failed" for a
+  stored error that a later successful sync already cleared. A slow pass can no
+  longer switch the background scheduler off until the next restart.
+- **A rejected sender or recipient names both addresses and quotes the mail
+  server's own reply** (for example "550 5.1.1 User unknown"), instead of showing
+  an empty address. The test screen prints that reply, so a mailbox that was
+  deleted, is full, or hit a sending limit is visible at once. Addresses entered
+  as `Name <mailbox>` are reduced to the bare mailbox for the SMTP envelope.
+- The old `More ▾` dropdown and its per-section headings are gone; role-based
+  access still hides modules a staff member cannot open.
+
+## [1.2.8] — 2026-12-07
+
+### Fixed — the guest's advance keeps its real payment method
+
+- **A UPI/card/bank advance is no longer reported to the website as cash.** The
+  sync now sends `advance_method` and `advance_reference` with the confirmation,
+  reads any advance-style payment row (not only `advance_deposit`), falls back to
+  the reservation's first posted payment, and the advance endpoint passes the
+  method it just recorded. The website already stopped guessing "cash" for an
+  unknown method and now corrects a placeholder row when the real method arrives.
+
+### Added — GST working paper export (batch 2)
+
+- **`GET /api/v1/reports/tax` accepts `from`, `to` and `format=csv`.** The CSV
+  lists taxable value with the CGST/SGST split per GST rate plus a totals row,
+  so the hotel can hand its accountant a period summary instead of retyping
+  screen figures. Journal, ledger and GST e-invoicing integration remain
+  separate work.
+
+### Compatibility
+
+- No schema change; the website must be on 1.2.0 or later to display the real
+  advance method.
+
+## [1.2.7] — 2026-12-05
+
+### Fixed — one booking, one guest; one booking, all its rooms
+
+- **A new website booking no longer renames an older one.** Guest records were
+  matched on email (or phone) and rewritten with the newest booking's name, so a
+  family sharing one email made an earlier reservation display the later
+  guest's name. A guest record is now reused only when the name matches as well;
+  the same email or phone under a different name gets its own record, so every
+  booking keeps the name it was made with. Existing contact details are never
+  overwritten by a website booking.
+- **A re-sent website booking repairs its guest link.** When the website sends a
+  booking again (Re-send to Nexuzy PMS, or an automatic sync), the PMS now moves
+  the reservation to the guest record that matches that booking's name, which
+  corrects reservations written by the old behaviour.
+- **Booking Management shows every assigned room.** A 2- or 3-room website
+  booking displayed only the primary room (`Room 103`) while the guests were in
+  two rooms. The booking header, the website reference strip, the reservations
+  list and the booking documents now list every assigned room (`103, 206`).
+
+### Fixed — hotel email is actually delivered
+
+- **Document email is sent from the mailbox that signs in to the mail server.**
+  When the saved From address sat on a domain the SMTP account does not host,
+  the server accepted the message (`250 OK`) and the recipient dropped it as
+  spoofing — mail looked sent and never arrived. The PMS now sends as the
+  authenticated mailbox, keeps the envelope sender on the same identity, and
+  puts the hotel's own address in Reply-To so guest replies still reach it.
+- **Port 465 always uses SSL.** A saved host such as `mail.hotel.com:465` was
+  used with STARTTLS when the encryption select said “STARTTLS”, which looks like
+  a connection that never greets; the port now decides.
+
+### Fixed — first-time setup never freezes or looks dead
+
+- **Creating the desktop shortcut no longer freezes the app.** The shortcut
+  script ran inside the web request, so PowerShell blocked the API, the DNS
+  server and the guest portal until it finished, with no timeout and an empty
+  screen. It now runs in a separate process with a 20-second limit, and the
+  Windows installer build does not offer a second shortcut because it already
+  ships a desktop icon.
+- **A server or database error shows “Nexuzy PMS is not ready”.** The setup
+  check used to fall back to the login screen, which is a dead end on a brand-new
+  installation where no account exists. It now shows the reason and retries
+  every 3 seconds.
+- **Setup shows progress and reports failures.** The button is disabled with
+  “Setting up... please wait”, a slow save times out after 45 seconds with a
+  clear message, and the dashboard opens before any shortcut prompt. Kitchen and
+  notification polling start after setup, so a reload is no longer needed.
+- **A saved setup whose reply is lost opens the login screen.** If the server
+  stored the setup but the answer never reached the browser, the retry was
+  refused as “System is already initialized” and the user stayed on the wizard
+  with no way forward. The wizard now closes and the login screen opens with a
+  message to sign in with the administrator account just created.
+- **A double submit no longer shows a raw SQL error.** The “already initialized”
+  check now runs inside the setup transaction, so the second save returns
+  “System is already initialized. Please log in.” and the logo it uploaded is
+  removed instead of being left behind.
+- **The terms window no longer looks like a frozen form.** The terms check now
+  starts as the page loads and the wizard waits for its answer, so a setup-status
+  answer that arrives first can no longer reveal the wizard underneath the terms
+  window. The form appears only after “I agree”.
+
+### Added — updates that arrive on their own
+
+- **A newer release is announced, then installed after 14 days.** GitHub is
+  checked every 6 hours. An update that is still uninstalled 14 days after it
+  first became available is downloaded (SHA-256 digest verified against the
+  published asset), installed silently and the app restarts itself — only when
+  GitHub can be reached at that moment. The countdown is shown on the update
+  notice and in Settings › Release updates, where automatic installation can be
+  switched off. Source checkouts are only ever notified, never replaced.
+- **The terms now describe automatic updates** and ask for agreement once more.
+
+### Fixed — an advance keeps the method it was paid with
+
+- **A website booking confirmed in the PMS no longer records its advance as
+  cash.** When the website learned that the PMS had received a deposit, it wrote
+  the missing payment with a hard-coded `cash` method, so a UPI or card advance
+  appeared in the guest's booking as cash. The PMS now sends the method and
+  reference of the deposit it recorded, and the website maps it onto its own
+  methods (UPI, card terminal, bank transfer, cheque) with cash only as the
+  fallback when no method is reported.
+
+### Added — screens that update themselves, HTTPS, jobs, exports and rollback
+
+- **Other devices' work appears without a reload.** A Server-Sent Events stream
+  (`/api/v1/system/events`, opened with a two-minute ticket from
+  `POST /system/events/ticket`) carries one small "something changed" message per
+  successful write. The browser re-reads the screen it is on, ignores events it
+  caused itself (sent as `X-Client-Id`), never interrupts a field being typed
+  into, and reconnects with a fresh ticket after a server restart.
+- **LAN traffic can be encrypted.** Settings → Local Network → *Encrypt staff
+  traffic* switches the staff listener between HTTP and HTTPS and back. The
+  certificate is generated locally with Node's crypto (no OpenSSL, no internet),
+  covers `localhost`, the computer name and the current LAN address, and is
+  reissued when a new DHCP lease adds an address. Guest QR posters stay HTTP.
+- **Background jobs with retry.** New `job_queue` table and
+  `server/services/jobs.js`: jobs survive a restart, retry with exponential
+  backoff (15 s doubling to an hour), keep their last error, and can be re-run
+  from Settings → Release updates → *Background jobs*. The first registered
+  handler sends mail with the SMTP settings current at run time.
+- **Audit log export.** `GET /api/v1/system/audit/export?format=csv|json` with
+  optional `from`, `to`, `action` and `limit`, scoped to the hotel; the Reports
+  screen gained *Export CSV* and *JSON* buttons.
+- **A data copy before every update, and a rollback.** The installer is now
+  preceded by a `VACUUM INTO` copy of the database in `backups/` and the copy is
+  named in the install message. *Restore selected copy on next start* queues a
+  rollback; the swap happens in `database.js` before SQLite opens the file, with
+  the old `-wal`/`-shm` sidecars removed so the discarded transactions cannot be
+  replayed.
+
+### Changed — Docker and the port defaults line up
+
+- **5056 is the only default port.** The server fallback was 5000 while LAN
+  settings, QR links and the docs used 5056, so a fresh checkout listened
+  somewhere no guide mentioned and LRU/QR URLs were built for the wrong port.
+  `server/index.js`, `.env.example`, `docker-compose.yml`, the Dockerfile,
+  README and the LAN guide all use 5056 now.
+- **The Docker image can host the room QR feature.** `docker-compose.yml`
+  publishes 3030 (guest portal) as well as 5056, so printed QR codes resolve
+  inside Docker, and port 53 for the optional DNS server.
+- **The Dockerfile is a real multi-stage build.** A `deps` stage installs
+  production dependencies only, the runtime stage copies them and runs as the
+  unprivileged `node` user, and the base image is Debian slim (glibc) instead of
+  Alpine, where the `sqlite3` native addon has no matching prebuilt binary.
+  A new `.dockerignore` keeps the host's `node_modules`, `data`, `backups` and
+  `dist` out of the image, so host binaries can no longer overwrite the Linux
+  ones installed during the build.
+- **The built-in DNS server no longer binds port 53 on its own.** It started at
+  first launch, which on Windows and macOS needs administrator rights and on
+  Ubuntu collides with systemd-resolved. It is now off until an administrator
+  starts it in Settings → Local Network.
+
+### Fixed — a restored backup explains the website link
+
+- **Restoring on another computer says the Nexuzy Booking link must be
+  reconnected.** A `.nxp` package carries the database only; the key that
+  decrypts the stored website credentials stays on the computer that made the
+  backup, so it cannot be read elsewhere. The restore result now says so, the
+  Integrations panel shows “Reconnect required” with the step to take, the
+  restore screen explains it beforehand, and the sync stops retrying with an
+  unexplained failure until new credentials are generated.
+
+### Security — setup and session hardening
+
+- **Each installation signs sessions with its own random secret.** The server
+  used a secret published in the repository whenever `JWT_SECRET` was unset,
+  which the installer never set, so anyone on the LAN could sign an admin token.
+  A 96-character secret is now generated once and stored beside the database as
+  `jwt-secret.key` (mode 600), and `JWT_SECRET` is honoured only when it is at
+  least 32 characters and not one of the published placeholders. Everyone signs
+  in once after upgrading.
+- **First-time setup only works on the PMS computer.** Until setup is finished,
+  `/api/v1/setup/initialize` now returns 403 for other devices on the network,
+  so a guest on the Wi-Fi can no longer create the administrator account.
+- **Website credentials are encrypted with the installation's own key.** The
+  integration key fell back to a string published in the source whenever
+  `JWT_SECRET` was unset, which is the normal installer setup, so a copy of the
+  database or a backup was enough to decrypt every stored website secret. The key
+  is now derived from the generated installation secret; stored credentials are
+  re-encrypted on startup, and the old key is kept only to read values written
+  before this change.
+- **Install scripts reject old Node.js.** `install.sh` and `install.bat` stop with
+  a clear message when Node.js is older than 18, which the apt package on older
+  Ubuntu releases is.
+
+## [1.2.6] — 2026-12-04
+
+### Fixed — matching a website booking to the PMS booking
+
+- **Both references are shown together.** Booking Management now displays the
+  website reference and the PMS reference side by side, with the assigned room
+  or “Room unassigned”, so the desk can tie a website email to the PMS row at a
+  glance. Website notifications carry both references too.
+- **The guest record follows the website booking.** When a returning guest
+  books with the same email but types a new name or phone, the PMS guest record
+  is refreshed from the booking instead of showing the old name against the new
+  reservation. A phone-only match is never used to overwrite another person's
+  name.
+- **A currently occupied room no longer blocks future dates.** Availability
+  marked every `occupied` room unavailable for all dates, so a booking for next
+  week could find no candidate and stay unassigned. Occupancy now blocks only
+  tonight (or a real overlapping stay), and the same rule applies when a room is
+  assigned.
+- **Unassigned website bookings raise an alert.** When no room can be placed
+  automatically, a “Assign room” notification lists the website reference,
+  category, room count and dates.
+
+### Added
+
+- **Desktop notifications while the PMS is minimised.** The bell panel has an
+  “Enable desktop alerts” action; new website bookings then raise a system
+  notification (and the tab title shows the unread count) even when the window
+  is in the background.
+
+## [1.2.5] — 2026-12-04
+
+### Fixed — multi-room website bookings, allocation and check-in
+
+- **Website bookings are allocated automatically.** `reservation.request` now
+  always runs the allocation engine instead of requiring
+  `auto_assign_on_booking = 1`, so a 2- or 3-room online booking receives every
+  requested room. When no suitable set exists the booking stays unassigned and
+  reception is warned — it is never rejected because of allocation.
+- **Guests are split across the booked rooms.** Suitability now checks
+  `ceil(adults / rooms)` and `ceil(children / rooms)` per room, so a 4-guest,
+  2-room booking is no longer filtered out because no single room sleeps 4. The
+  same rule applies at check-in and in the allocation screen.
+- **Multi-room sets are chosen sensibly.** The additional rooms prefer the same
+  building and floor as the best match and are numbered close together.
+- **Adding a room no longer releases the ones already taken.** Manual and
+  automatic allocation append while a reservation has fewer rooms than it
+  booked; a 2-room booking previously ended up with one room because the second
+  assignment released the first.
+- **Multi-room check-in checks in every room.** `POST /api/v1/stays/check-in-reservation`
+  now creates a stay, folio and first-night charge per allocated room, occupies
+  each room and marks each allocation checked in. A second press checks in the
+  rooms that are still only assigned (staggered arrival), instead of leaving
+  them un-checked-in or refusing because the reservation is already `checked_in`.
+
+## [1.2.4] — 2026-12-04
+
+### Added — API key history in the website integration panel
+
+- Settings → Integrations → Nexuzy Booking Website now lists **every API key
+  ever issued** for the property, not only the one in use. Each row shows the
+  key id, the masked secret, its status and when it was created.
+- A key can be **revoked** (it stops signing requests immediately; revoking the
+  key in use disconnects the website) or **deleted** from the list entirely.
+- Keys are recorded in a new `website_api_keys` table as they are generated or
+  connected. Rotating a secret now retires the previous key in the history
+  instead of overwriting it, and an existing installation gets its current key
+  added on first read.
+- `GET /api/v1/website` returns `keys`; `POST /api/v1/website/keys/:keyId/revoke`
+  and `DELETE /api/v1/website/keys/:keyId` manage them.
+- Version is now **1.2.4**. This file and `package.json` must stay in step.
+
+### Fixed — Website integration settings no longer look lost
+
+- Settings → Integrations → Nexuzy Booking Website now shows **where the
+  settings are stored** (the database file in use) and **when they were last
+  saved**. Anyone reopening the app can see the connection details really are on
+  disk, and a `DB_PATH` or working-directory change between launches shows up as
+  a different file instead of looking like the data vanished.
+- `GET /api/v1/website` returns `database` with the resolved database path, and
+  the integration record now includes `saved_at` and `created_at`.
+
+## [1.2.3] — 2026-12-02
+
+### Added — Booking notification inbox
+
+- New per-property notification inbox with a 🔔 bell in the header: unread
+  badge, latest 25 alerts, click-to-open the reservation and **Mark all read**.
+  Polls every 60 seconds, so an online request is noticed without opening the
+  reservations screen.
+- **Every booking raises an alert**: `booking.new` for front-desk reservations,
+  `booking.website` for Nexuzy Booking requests (a `warning` when the booking is
+  unpaid, `success` when paid) and `booking.website_rejected` (critical) when the
+  PMS refuses a website request for lack of availability.
+- API: `GET /api/v1/notifications`, `POST /api/v1/notifications/:id/read`,
+  `POST /api/v1/notifications/read-all`; always scoped to the session's property.
+- New `notifications` table, additive migration, indexes on
+  `(property_id, is_read, created_at)` and `(property_id, entity_type, entity_id)`.
+  Notification failures never fail a booking.
+- Confirming or cancelling a website reservation now pushes
+  `booking.confirmed` / `booking.cancelled` back to the website, so the guest's
+  tracking page leaves *pending hotel confirmation*.
+- Documentation: `docs/NOTIFICATIONS.md` and `docs/WEBSITE_INTEGRATION.md`; the
+  website repository gains `docs/PMS_INTEGRATION.md`.
+- New acceptance suite `test/website-integration-tests.js`
+  (`npm run test:website`): unpaid website booking becomes a tentative PMS
+  reservation, raises an unread alert, replay is idempotent, read/read-all work,
+  front-desk bookings alert too, overbooking is rejected and alerted, and
+  notifications never leak between properties.
+
+### Fixed — website bookings keep their own source label
+
+- `normalizeBookingSource()` no longer collapses `booking_source = 'website'` to
+  `direct`. Website reservations are now labelled **Hotel Website (Nexuzy
+  Booking)** in the API, keep the **ONLINE WEBSITE BOOKING** badge in the
+  reservations list, and are still excluded from OTA commission, prepayment and
+  settlement logic (the hotel website is a direct channel, not an OTA).
+
+### Added — Connect a hotel website with a pasted API key
+
+- Settings → Integrations → Nexuzy Booking Website now accepts the **website
+  URL, API key and secret generated in Nexuzy Booking** (Settings → API &
+  Integrations → Add Nexuzy PMS). **Connect with API key** validates the URL,
+  stores the secret encrypted, verifies the signed handshake and immediately
+  pulls the hotel profile, room categories, rates and live availability into the
+  website.
+- The website URL field explains where the value comes from; the previous
+  PMS-side "generate secret" button remains available for rotations.
+- Version is now **1.2.3**. This file and `package.json` must stay in step.
+
+## [1.2.2] — 2026-11-27
+
+### Added — Automatic DNS port fallback and Wi-Fi/Ethernet selection
+
+- The built-in DNS server always tries port 53 first, then the next free port
+  from `54, 52, 51, 5053, 5354, 5355, 5356` (default). A second PMS copy or
+  another DNS service no longer stops it; the panel shows which port is serving
+  and that port 53 is busy. `auto_port` and `port_candidates` are editable in the
+  DNS panel, and `/dns/retry` starts on an alternate port in one click.
+- New **Network for staff & guest QR** selector in Local Network: choose Wi-Fi or
+  Ethernet, press **Use this network & update QR**, and the staff URL, guest URL,
+  DNS A records and new room QR codes all move to that adapter. The choice is
+  saved as `preferred_interface`; an adapter without a private address, or an IP
+  this computer does not own, is rejected.
+- At startup the saved server/DNS address is synchronized with the live adapter,
+  so a changed DHCP lease or an unplugged cable cannot leave a dead URL, DNS
+  record or QR code behind.
+
+### Fixed — QR codes follow the live network, not a dead adapter
+
+- By default an adapter with a private address but **no default gateway**
+  (Windows "Unidentified network", a spare switch port or a leftover static
+  address) does not win over the adapter that carries the hotel LAN.
+- An adapter without a gateway can also be a **second router or switch cabled to
+  this computer**. Choosing it explicitly is honoured: staff URLs, guest URLs,
+  DNS records and room QR codes use its address, the choice survives restarts,
+  and the panel explains that only devices on that router reach it directly.
+- **QR for every network** in Local Network draws a staff and a guest QR for
+  every detected adapter, labelled with the interface, address and network, so
+  wired and Wi-Fi phones each scan the card for their own router.
+- `/api/v1/network/status` now reports `subnet`, `subnet_groups`, per-adapter
+  `note` text and a `multi_router` guidance block when the computer sits on more
+  than one subnet. Diagnostics probe every adapter, not only the advertised one.
+- Every adapter now reports the neighbours seen on its network (`peers`,
+  `peer_count`), so "0 devices seen" proves a cable is not attached to a live
+  router while a non-zero count proves the address on the QR card is real.
+- Local Network always lists one line per network with its address and the
+  devices seen on it, and draws both QR cards automatically when the computer
+  has two networks.
+- The Windows firewall repair now also creates **port** rules for the live staff
+  and guest ports. A program rule that points at a different `node.exe` (the
+  system Node.js install, for example) silently blocks every phone while the
+  same URL still works on the host computer.
+- **LAN sharing is on by default.** A fresh install accepts private-network
+  devices immediately; the guard still rejects every public internet client.
+  The Windows installer now opens the staff port, the guest port and DNS 53
+  while installing, so no manual firewall step is needed on a new computer.
+- Room posters carry a second small QR when the computer answers on more than
+  one network, so one printed poster still works in the wing behind another
+  router.
+- The firewall panel no longer claims a rule allows the app when that rule
+  targets a **different** `node.exe`. It reports `matches_runtime`,
+  `ports_covered` and `wrong_program_rules`, and explains exactly which rule
+  applies.
+- On first start the app now opens Windows Firewall itself: if no rule covers the
+  running `node.exe` or its ports, it asks for Administrator once and creates the
+  program, staff/guest port and DNS rules. The installer does the same, so a new
+  computer needs no manual firewall step.
+
+### Fixed — updates and uninstall
+
+- Updating no longer shows "try again / skip / cancel" for `node.exe` and
+  `node_sqlite3.node`. The installer stops every `node.exe` that belongs to this
+  installation (not just the saved PID) before it copies files, and falls back to
+  replacing a still-locked file after the next restart instead of prompting.
+- Uninstalling no longer leaves those two binaries behind: the uninstaller stops
+  the app before removing files and retries the runtime paths at the end.
+- The Node.js archive is unpacked with the .NET zip API, so the GitHub Actions
+  installer build no longer fails with `Cannot find an overload for
+  "ExtractToDirectory"` under PowerShell 7.
+
+### Added — Terms of use, license and developer information
+
+- A **Terms of Use, License & Developer** screen is shown on first use, stored on
+  the computer with its version, and can be reopened from **About, Support &
+  Uninstall**. It states the MIT License, data ownership, the private-network-only
+  rule, financial responsibility, updates and the liability limitation.
+- The Windows installer shows the same terms before installing and the MIT
+  license page during setup.
+- Room QR's network selector marks adapters that have no gateway and states that
+  they are a second router.
+- The Windows Firewall check now matches the rule against the **running**
+  `node.exe` (not the system Node.js install) and offers a one-click elevated
+  repair. The bundled script rewrites the rule for the app's own runtime and
+  adds the matching UDP rule, which fixes phones blocked by a stale rule.
+
+### Fixed — LAN and room QR on hotels with two networks or a changed port
+
+- Room QR codes encode the network chosen for the guest phones. A computer on
+  two private networks (for example `192.168.1.x` and `192.168.0.x`) lists one
+  staff and one guest URL per adapter, and `/api/v1/room-qr` accepts `?address=`.
+- The LAN Manager QR buttons follow the address selected in the network list.
+- `/api/v1/network/status` returns `connect_urls` and a `hostname_note`: the
+  `hotel.nexuzy` names resolve only on devices that use this computer as DNS.
+- A stale saved port is repaired and the live guest port is always used.
+
+### Fixed — Uninstall leaves no program files behind
+
+- The installer removes the previous version's `server`, `public`, `docs`,
+  `scripts`, `node` and `node_modules` before copying, so an upgrade cannot leave
+  renamed or deleted source files on disk.
+- Uninstall deletes `.env`, runtime files, logs, temporary and update folders,
+  and the empty app folder. The in-app uninstall asks separately whether to
+  delete the database/uploads/backups (`/DELETEDATA=1` only when confirmed).
+
+### Added — One-click DNS port owner detection
+
+- **🔎 Find port 53 owner & retry** in the Built-in DNS panel: re-checks the DNS
+  port, starts the server immediately when it is free, and otherwise reports the
+  exact program, PID and executable path holding it, with copy-ready `netstat`,
+  `tasklist` and `taskkill` commands.
+- The DNS panel now shows the owning process line whenever the port is busy, and
+  names a second Nexuzy installation specifically instead of blaming a generic
+  "other program".
+- New read-only `GET /api/v1/dns/port` and one-click `POST /api/v1/dns/retry`
+  endpoints (admin/general manager, audited). Nothing is ever killed
+  automatically.
+- `docs/DNS_SERVER.md` documents manual detection and the common owners
+  (second Nexuzy copy, Internet Connection Sharing, VPN, other DNS server) and
+  explains why moving to port 5353 does not help clients.
+
+### Improved — Network reliability, database speed, simpler OTA booking
+
+- **Guest portal port is saved when it moves.** If the configured port is busy,
+  the guest listener falls back to the next free port; that real port is now
+  saved. Settings, the LAN Manager, DNS guidance and QR codes stop disagreeing
+  (for example port 3030 configured but 3031 actually serving).
+- **One network is chosen for every advertised URL.** The address already used
+  for DNS/router settings is preferred over the default-route adapter, so a
+  laptop on two Wi-Fi networks no longer prints `192.168.0.x` links while DNS
+  answers on `192.168.1.x`. Multiple private networks produce a warning that
+  names each subnet.
+- **DNS port conflict now names the program.** When port 53 is taken, the
+  diagnostics and panel report the holding process and PID, distinguish a second
+  Nexuzy/Node instance from another DNS service, and explain what to do.
+- **Saved guest portal address repairs itself when Settings is opened**, not only
+  at startup, so the form never shows a dead staff-port URL.
+- **Faster database**: 32 MB page cache, memory temp store, 256 MB mmap,
+  `synchronous=NORMAL` under WAL and a 10-second busy timeout, so LAN clients
+  queue instead of failing and list screens read from memory.
+- **Simpler OTA booking**: the form now asks for the OTA reference and one
+  payment choice (guest paid the OTA / pays at the hotel / partial / pending).
+  Commission, OTA status, hotel receipt and notes moved into an optional
+  *Advanced* section. Choosing **guest paid the OTA in full** records the
+  booking as prepaid, fills the amount automatically, skips the advance policy
+  and collects no money at the hotel; **pay at the hotel** keeps the normal
+  advance and payment flow.
+- Added `scripts/smoke-fresh-setup.js`: a clean database completes first-time
+  setup, signs in and loads settings, rooms, network status and room QR.
+
+### Fixed — Room QR and staff QR links
+
+- **Room QR codes pointed at the staff port.** The detected guest address was
+  built with the staff port, so Settings saved `http://<ip>:<staff port>` and
+  posters opened `…/room/102?t=…` on a port that serves no room page. The guest
+  address now always uses the live guest-portal port, a saved address with the
+  wrong port is corrected before the QR is built, and startup repairs the saved
+  value automatically.
+- **QR codes now encode the private LAN address by default** (for example
+  `http://192.168.0.106:3030/room/102?t=…` and `http://192.168.0.106:5056`), so
+  they work on any router and on devices that use the router's DNS. The
+  `pms.hotel.nexuzy` / `guest.hotel.nexuzy` URLs remain available as alternates
+  and are used only when no private address can be detected.
+- **Staff QR did not work when scanned.** It encoded `pms.hotel.nexuzy`, which a
+  phone using the router's DNS cannot resolve. It now encodes the reachable LAN
+  address and shows the exact encoded URL under the QR image in the LAN Manager.
+- **Room links work even if the guest listener is down.** `/room/<number>` is
+  also served by the staff application, so a printed poster opens the guest
+  portal instead of the staff sign-in screen.
+- LAN Manager and the QR API now report the guest listener state, the live guest
+  port and a warning when LAN sharing is off or the guest portal is not running.
+
+### Added — Built-in DNS server and management dashboard
+
+- Nexuzy PMS now runs its **own DNS server** on UDP and TCP port 53. Technitium
+  or any other DNS application is no longer required. The server starts with the
+  PMS, detects port-53 conflicts, refuses non-private clients and never stops the
+  PMS or guest portal when DNS is unavailable.
+- Authoritative local zones with **A, AAAA, CNAME, MX, TXT, NS, PTR, SRV and SOA**
+  records, zone/record TTLs, default zone `hotel.nexuzy` with
+  `pms.hotel.nexuzy` and `guest.hotel.nexuzy` A records, and a
+  “point hostnames at this LAN IP” action.
+- Forwarder mode with multiple primary/fallback upstreams over UDP, TCP,
+  DNS-over-HTTPS or DNS-over-TLS, timeout/retry handling, a TTL cache with hit
+  counters and cache clearing, and local zones that are never forwarded.
+- Filtering with custom block/allow rules, wildcard entries, bulk paste,
+  allowlist-overrides-block, administrator-updated external blocklist sources,
+  blocked-query statistics and query audit logs.
+- LAN Manager DNS dashboard: running state, listener, LAN IP, interface list,
+  query rate, totals, cache usage, blocked/failed counts, upstream status, zone
+  and record editors, filters, sources, logs, validation, diagnostics and
+  JSON backup/export/import.
+- DNS API under `/api/v1/dns` (admin and general manager) with server-side
+  validation and audit logging; new `dns_zones`, `dns_records`, `dns_filters`,
+  `dns_blocklist_sources` and `dns_query_logs` tables with additive migrations.
+- Windows firewall helper now also opens UDP/TCP 53. No Windows DNS client setting
+  is changed automatically.
+- New automated suite `test/dns-server-tests.js` covers UDP/TCP, every record
+  type, local NXDOMAIN without forwarding, forwarding, cache, filtering, logs,
+  export/import, port-conflict recovery and PMS operation with DNS stopped.
+
+### Added — Universal hotel LAN Manager, staff/guest hostnames and guest portal
+
+- Two canonical hostnames: **pms.hotel.nexuzy** for every staff screen (reception,
+  KDS, room service, housekeeping, managers) on port **5056**, and
+  **guest.hotel.nexuzy** for every room QR and the guest portal on port **3030**.
+  Both are configurable in Settings → Local Network; no department or room gets
+  its own hostname. Existing installs keep working through the LAN IP URL.
+- The guest portal is now a **separate listener** with a whitelist app: it serves
+  only the guest page, logo/uploads and guest APIs. Staff pages, staff APIs and
+  admin screens return 404 on the guest port.
+- **Nexuzy LAN Manager** in Settings: staff/guest hostnames, staff and guest
+  ports, local DNS zone, DNS server IP, copyable staff/guest URLs with QR codes,
+  live DNS resolution status, and a Technitium DNS plus router/access-point setup
+  guide.
+- **LAN devices**: devices are recorded when a staff member signs in from the
+  network (never authorized by MAC address), and administrators can register,
+  rename, revoke or disable a device. Revoking also ends its active sessions, and
+  connection history is available per device.
+- **Local DNS diagnostics** (`/api/v1/network/dns`): resolves both hostnames
+  through the configured resolver, reports staff/guest port availability, and
+  gives exact Technitium zone/A-record, DHCP DNS and Android Private DNS
+  guidance. It reports hostname resolution as unavailable rather than pretending
+  it works.
+- **Stable room QR URLs**: posters use the detected private IP with the guest
+  port by default (works on any router), and
+  `http://guest.hotel.nexuzy:3030/room/<room>?t=<token>` is available when
+  devices use the built-in DNS server. Old `?qr=` links keep working, and a
+  poster link cannot open a different room.
+- **Connection monitor**: staff screens keep their current view when Wi-Fi drops,
+  show a clear reconnect banner and retry automatically without redirecting or
+  exposing a token in the URL.
+- Direct bookings hide and disable the OTA details block entirely; OTA fields
+  appear only after an OTA source is selected.
+
+### Changed — OTA bookings are edited in a real form
+
+- **Reservations → OTA Booking Management → Edit OTA** now opens a single
+  Nexuzy-style dialog instead of a chain of browser prompts. The dialog edits the
+  OTA reference, booking status, booking date, payment status, amount paid by the
+  guest to the OTA, amount received by the hotel, commission type and value,
+  hotel collection status, payment method/reference/date, OTA notes and internal
+  notes in one place.
+- The dialog validates locally before saving: required reference, allowed status
+  values, non-negative amounts, commission percentage within 100%, fixed
+  commission not above the booking total, and a valid payment date. Server
+  validation errors (duplicate OTA reference, closed booking) appear inside the
+  dialog instead of an alert chain.
+- A live line shows booking total, recalculated commission and the expected hotel
+  settlement while typing, and the saved reservation is reloaded in the OTA list.
+- Fixed a commission-type bug: percentage and fixed commission are stored in
+  different columns, so the shared input previously left a stale value and a
+  fixed commission could compute as zero. New reservations and edits now send
+  the matching pair and reset the other column.
+
+### Fixed — LAN and Room QR reachability on any router
+
+- LAN mode now also accepts carrier-grade NAT addresses (100.64.0.0/10), which
+  some ISP routers and phone hotspots hand out on the local network.
+- The listener binds dual-stack where the operating system supports it, with an
+  IPv4 fallback, so an IPv6-only router still reaches the PMS.
+- The primary address is re-detected every few seconds, so switching Wi-Fi or
+  plugging in Ethernet stops the app advertising an address the computer no
+  longer has.
+- Room QR posters and the guest portal keep using the detected private LAN
+  address on any router as long as the phone is on the same network; public
+  addresses remain blocked. Do not port-forward the router.
+
+### Added — role-based access for every staff login
+
+- Each role now opens only the screens it works in. Kitchen lands on the KDS;
+  waiter and captain land on the restaurant; housekeeping and maintenance land
+  on Rooms & HK; the storekeeper lands on Inventory. Dashboard, Night Audit,
+  Instant Walk-In, New Reservation and New Group are no longer offered to those
+  roles, and the server enforces the same limits on dashboard, reservation,
+  group, folio, housekeeping, inventory, room-status, stays and night-audit APIs.
+- Kitchen no longer sees Tables, Manage Menu, Advance Bookings or POS Order. The
+  restaurant sub-tabs hide what a role cannot use and fall back to the KDS.
+- Housekeeping sees the cleaning board and raises faults, but cannot resolve
+  maintenance tickets. Maintenance raises, tracks and resolves its own tickets.
+- Store/Inventory keeps its stock, movement and purchasing screens and no longer
+  reads the restaurant KDS or guest data.
+
+### Added — maintenance ticket workflow
+
+- **Rooms & HK → Raise Maintenance Ticket** opens a working form (room, issue
+  title, description, category, priority and whether the room is taken out of
+  sale). Previously the button called a function that did not exist.
+- Maintenance tickets can be moved between Open, In Progress, Waiting Parts and
+  Completed, with optional resolution notes stored on the ticket.
+- A blocking ticket marks the room out of order; completing it returns the room
+  to sale with maintenance status OK.
+- The ticket list shows category, priority, room and assignee.
+
+### Changed — KDS handoff and waiter alert
+
+- The kitchen marks a KOT Ready, and the waiter or captain marks it Served. The
+  kitchen can no longer mark food served.
+- Waiters and captains get the audible chime and an on-screen **Order ready to
+  serve** banner when the kitchen readies a ticket, with a shortcut to the ready
+  orders. Kitchen keeps the new-order chime.
+- Polling only runs for roles that use the KDS, and the waiter flow no longer
+  raises the new-order alarm.
+
+### Added — local tax calculation upgrade
+
+- Property Local Tax now supports six calculation types: fixed amount per day
+  (per room), fixed amount per person per stay, amount per person per night,
+  fixed amount per room per night, percentage of room tariff and fixed amount
+  per booking.
+- Three rounding methods: round final payable, round individual tax amount and
+  no rounding. Rounding remains a single idempotent ledger line, never repeated.
+- Eligible Guests (0 = all guests) is applied per room and capped at the actual
+  occupancy; per-stay and per-booking types post once per reservation and are
+  not reversed on an early check-out.
+- Reservations store a local tax estimate and a financial snapshot for the
+  quotation; the authoritative charge is still posted to the folio.
+- The optional Local Tax start/end dates and their date-activation logic are
+  removed. The columns are dropped by the migration where SQLite supports it
+  and are never read again.
+- Local tax remains separate from GST and is never applied to restaurant or
+  room-service orders.
+
+### Added — OTA booking management
+
+- New **Booking Source** on Reservations → New Reservation with Direct Booking,
+  MakeMyTrip, Goibibo, Booking.com, Agoda, Expedia and Other OTA.
+- OTA reference, booking status, booking date, OTA payment status (Paid to OTA,
+  Pay at Hotel, Partially Paid, Payment Pending), commission (percentage or
+  fixed), hotel collection status and internal/OTA notes.
+- Duplicate prevention on property + source + reference, ignoring case and
+  surrounding whitespace, with Other OTA also keyed by platform name. Cancelled
+  bookings keep their reference and can never be silently overwritten.
+- A separate `ota_settlements` ledger records OTA remittances. OTA prepayments
+  are never recorded as cash received at reception and never create a guest
+  payment row.
+- **OTA Booking Management** panel under Reservations with source tabs,
+  filters (source, check-in, check-out, booking date, payment, settlement,
+  reservation status, guest name, OTA reference), summary figures and a
+  Record Settlement action.
+- **OTA Booking Report** in the Reports module and `/api/v1/reports/ota` with
+  gross booking value, OTA-collected, hotel-collected, commission, expected,
+  actual and outstanding settlement, cancellations, modifications, prepaid vs
+  pay-at-hotel counts and CSV export.
+
+### Fixed — guest QR instructions in the kitchen
+
+- Order-level guest instructions from the Room QR Guest Portal are stored in
+  `restaurant_orders.guest_instructions`, snapshotted on every KOT round in
+  `kitchen_tickets.guest_instructions`, and returned by the KDS API.
+- Item-level notes stay in `order_items.notes` and are never overwritten by the
+  order instructions.
+- The KDS ticket shows each item's note under the item and a highlighted
+  **GUEST INSTRUCTIONS** block. Empty instructions create no section and all
+  guest text is HTML-escaped.
+- The guest portal now has a separate order-instructions box and a per-item
+  note box. Over-long or malformed notes are rejected with a clear message
+  instead of being silently truncated.
+
+### Database
+
+- Additive SQLite migrations add the OTA fields, `ota_settlements`,
+  `restaurant_orders.guest_instructions`, `kitchen_tickets.guest_instructions`,
+  `local_tax_calculation_type` and `local_tax_rounding_mode`, plus indexes and
+  a partial unique index for OTA references. Existing rows are untouched.
+- New suite `test/feature-tests.js` covers KDS instructions, OTA references,
+  settlement separation, reports and all six local tax types.
+
+## [1.2.1] — 2026-11-25
+
+### Added
+
+- Guest QR bill now shows the guest name, total bill and total payable at the top; the split breakdown is collapsible.
+- Room QR posters can print the hotel Wi-Fi network name and password, configured in Settings.
+- Checkout **WhatsApp PDF Bill** action shares the actual invoice PDF through the device share sheet where supported, with a download-plus-WhatsApp fallback.
+- Tax invoices print place of supply, HSN/SAC, GSTIN, CGST/SGST and the reverse-charge statement; GSTIN input is validated.
+
+### Fixed
+
+- The **More** navigation is now a compact dropdown outside the scrolling tab bar, so all finance and administration options are visible.
+- Saving a `localhost`/`127.0.0.1` guest address now automatically replaces it with the detected Wi-Fi/LAN address and current port, and the backend rejects loopback guest URLs.
+- Wi-Fi name, password and instructions now save with the guest-portal settings and reprint correctly on room QR posters.
+- New QR/restaurant orders trigger a kitchen banner with a three-beep alert and refresh the KDS automatically.
+
+## [Unreleased]
+
+Billing, WhatsApp sharing, branding, expenses and restaurant advance-booking
+release. The database upgrade is additive; existing rooms, menus, users and
+financial records are preserved.
+
+### Added — smart room allocation, live availability and UI themes
+
+- **Allocation engine**: date-aware availability, capacity/bed/AC/floor/
+  accessibility/smoking/amenity filtering, ranked recommendations with reasons,
+  automatic or manual-confirmation assignment, and server-side revalidation of
+  every assignment including concurrent reception users.
+- **Allocation history**: a permanent `room_allocations` ledger records room,
+  reservation, stay, guest, assigned/released staff, timestamps, reason,
+  previous room and status. Assignments are never overwritten.
+- **Room workflows**: unassign before arrival, reassign before arrival,
+  in-house transfer with required reason and old-room housekeeping, checkout
+  release, and assignment during reservation creation, check-in and walk-in.
+- **Room Allocation screen**: dashboard counters, availability search and
+  filters, unassigned reservations, recommendation cards, assign/auto-assign/
+  unassign/change-room actions, and a 14-day occupancy timeline.
+- **Guest preference fields**: adults, children, bed, AC, floor, smoking,
+  accessibility and amenity preferences on reservations and walk-ins. Room
+  management now stores bed, AC, occupancy, view, accessibility and smoking
+  attributes.
+- **UI**: light/dark theme with a saved preference, allocation navigation, and
+  responsive allocation tables with no page-level horizontal overflow.
+- **Fixes**: guest portal GET requests without a body no longer return 503;
+  occupied rooms are never recommended; transfers revoke the old room's guest
+  session; QR portal URLs reject stale or foreign configured IPs and prefer a
+  real Wi-Fi/Ethernet address; QR posters remain one A4 page per room.
+- **Tests**: `test/allocation-tests.js` covers auto/manual assignment, no-room
+  failure, overlap, concurrent assignment, check-in assignment, unassign,
+  reassign, transfer, checkout release, dirty-room gating, QR revocation,
+  property isolation, history and date ranges.
+
+### Added — property security, inventory, taxation and room QR
+
+- **Property isolation**: settings, rooms, folios, payments, stays, restaurant
+  orders, reports, housekeeping, maintenance and night audit are now scoped to
+  the authenticated user's `property_id`. Cross-property reads return 404 and
+  cross-property writes are rejected.
+- **Inventory ledger**: purchase, issue, wastage, return, adjustment and
+  transfer movements write before/after stock to a permanent ledger. Negative
+  stock, invalid movement types and duplicate item names are blocked. Opening
+  stock is recorded as an audited adjustment.
+- **Suppliers and purchase orders**: supplier directory, payments and
+  outstanding balances; draft → approved → received purchase orders. Goods
+  receipt is the only event that increases stock.
+- **Taxation**: restaurant GST is disabled by default and always computed on
+  the server. Room GST, optional local tax per eligible guest-night and
+  optional whole-rupee rounding are recorded in the folio with deterministic
+  ledger keys.
+- **Combined checkout**: one action collects a server-calculated amount,
+  records the payment, issues the final invoice and receipt, closes the stay,
+  starts housekeeping and revokes the guest session.
+- **Room QR and guest portal**: permanent per-room QR posters (PNG/PDF),
+  temporary hashed guest sessions, LAN-only mobile ordering with KOT tracking,
+  guest bill, housekeeping and help requests, and a staff request inbox.
+  Guest URLs reject loopback hosts. See [docs/GUEST_QR.md](docs/GUEST_QR.md).
+- **Concurrency**: database transactions are serialized so two LAN devices
+  cannot overlap a SQLite transaction or lose stock/financial updates.
+- **Tests**: `npm test` now includes `test/security-tests.js`, covering
+  property isolation, inventory, local tax, rounding, QR sessions and the guest
+  ordering workflow.
+
+### Fixed — installed shortcut and first-run startup
+
+- The installed desktop shortcut no longer fails silently when port 5000 is
+  already occupied. Startup now tries ports 5001–5009 and writes the actual
+  port to `data/runtime.json`, so the first-run setup wizard opens correctly
+  even when a source checkout is already running.
+
+### Added — about, updates and uninstall
+
+- **Settings → About, Support & Uninstall** shows the Nexuzy Lab developer,
+  website, GitHub repository, licence, runtime, donation link and optional UPI ID.
+- Installed builds check GitHub releases once a day and show an update banner.
+  Administrators can download the platform-matched installer, verify its
+  published SHA-256 sidecar when present, and start the update from Settings.
+  Portable/source builds are directed to the downloaded installer instead of
+  being replaced automatically.
+- Administrator-only uninstall action with a typed `UNINSTALL` confirmation.
+  Windows uses the Inno uninstaller; Linux and macOS packages now include an
+  `uninstall.sh`. Program files and shortcuts are removed while hotel data is
+  preserved.
+- Optional `NEXUZY_DONATION_URL`, `NEXUZY_DONATION_UPI` and `GITHUB_TOKEN`
+  environment variables for the support block and release API.
+- `npm run package:installers` creates one upload-ready ZIP containing the
+  Windows, Linux and macOS installers, checksums and install guide.
+- Tagged `v*` releases now build the Windows Setup on Windows and the
+  Linux/macOS packages on Ubuntu, then publish the combined ZIP and individual
+  updater assets automatically.
+
+### Added — native desktop app and first-run setup
+
+- `scripts/launch.js` opens Nexuzy PMS in its own Chromium app-mode window
+  (Chrome, Edge, Brave or Chromium) with no browser address bar. It reuses an
+  already-running local server through `data/runtime.json` and `/api/health`,
+  and falls back to the default browser only when no Chromium is found.
+- `scripts/create-shortcut.js` creates a hidden-console Windows `.lnk` launcher
+  (a generated VBS runs Node without a terminal window), a Linux `.desktop`
+  file with `Terminal=false`, or a macOS `.app` bundle, using the real Windows
+  Desktop folder even when OneDrive redirects it.
+- First-time setup now accepts a hotel logo, creates the local database, hotel
+  profile, GST settings and master admin account in one step, and saves the
+  logo for immediate use in the header and on bills.
+- Admin-uploaded logos support PNG, JPG and WebP up to 1.5 MB, and the saved
+  file is removed when replaced.
+
+### Fixed — first-run setup and offline launch
+
+- Tailwind CSS is now bundled at `public/vendor/tailwind.js` instead of loading
+  from the online CDN, and the Google Fonts request was removed. Setup, login
+  and the dashboard render correctly on a hotel PC with no internet connection.
+- Hotel logos are resized to at most 1024 px and re-encoded as PNG (or JPEG when
+  needed) before upload, so phone photos no longer exceed the logo limit and
+  WebP logos no longer fail when embedded in PDF bills.
+- Raised the JSON body limit from 2 MB to 8 MB for base64 logo uploads, and
+  body-parser errors now return JSON (`413` for oversized images) instead of an
+  HTML page that the browser reported as `Unexpected token '<'`.
+- The hidden-window launcher now writes `data\launcher.log` and shows a native
+  Windows dialog if the server exits or does not start within 30 seconds.
+
+### Added — cross-platform installers and branded icon
+
+- `installer/assets/nexuzy.ico` (9 sizes up to 256×256) is now used for the
+  Windows Setup icon, Desktop/Start Menu shortcuts, uninstall entry, web
+  favicon, and Linux/macOS application icons.
+- Linux x64 packages: a self-extracting `Nexuzy-PMS-<version>-linux-x64.run`
+  and `.tar.gz`, carrying Node.js and the matching SQLite N-API binding.
+  Installation creates an application-menu entry and desktop shortcut under
+  `~/.local/share/nexuzy-pms`.
+- macOS packages for Intel and Apple Silicon: `.app` bundles with bundled Node.js
+  and SQLite, plus `Install Nexuzy PMS.command`; hotel data is stored in
+  `~/Library/Application Support/Nexuzy PMS`.
+- `npm run build:installers` builds Windows, Linux and macOS artifacts together.
+  macOS `.dmg`/`.pkg` creation and signing still require macOS tooling.
+
+### Added — Windows installer with bundled Node.js
+
+- `npm run build:installer` produces a single per-user
+  `dist/installer/Nexuzy-PMS-Setup-<version>.exe` plus a SHA-256 file. The
+  payload contains the matching Node.js win-x64 runtime, production
+  dependencies, the app icon and a hidden-window launcher, so the target PC
+  needs no Node.js, npm, administrator rights or internet connection.
+- The installer creates Desktop and Start Menu shortcuts, stops a verified
+  running PMS process before upgrading, and never packages or deletes `data\`,
+  uploaded logos, backups or `.env`.
+- Builds verify the Node.js release checksum and confirm the bundled runtime can
+  load `sqlite3`, `pdfkit` and `express` before compiling with Inno Setup.
+
+### Changed — bill branding
+
+- Every booking bill, checkout invoice and restaurant bill shows the hotel's
+  own logo as the primary brand and a **“Generated by Nexuzy PMS · Nexuzy Lab”**
+  footer. Server-side PDFs stamp this footer, with page numbers, on every page.
+
+### Performance
+
+- Dashboard now reads room counters in one aggregate query and the remaining
+  figures in one scalar query instead of about a dozen sequential queries.
+- Profit & Loss builds monthly revenue and expenses in one grouped `UNION ALL`
+  query instead of three separate grouped scans.
+- Added indexes covering folio dates, settled restaurant orders, posted expenses,
+  payment timestamps, room status, expected check-out and arrival dates.
+- Static assets are cached for one hour while HTML stays revalidated, so app
+  updates are picked up immediately without re-downloading scripts each screen.
+
+### Added — guest bills and WhatsApp
+
+- `GET /api/v1/reservations/:id/bill/pdf` prints a booking bill (stay, taxes,
+  advances and balance) using the same booking reference.
+- `GET /api/v1/reservations/:id/whatsapp`, `GET /api/v1/stays/:id/whatsapp`,
+  `GET /api/v1/restaurant/orders/:id/whatsapp` and
+  `GET /api/v1/restaurant/bookings/:id/whatsapp` return pre-filled `wa.me`
+  links for web WhatsApp with the booking/bill number, amounts and UPI details.
+- Bills download as PDF first so staff can attach them in the WhatsApp chat.
+- Hotel logo uploaded in Settings is embedded in every generated PDF.
+
+### Added — hotel logo
+
+- `POST /api/v1/settings/logo` stores an admin-uploaded PNG/JPG/WebP beside the
+  database and updates the header, favicon and PDF branding.
+  `DELETE /api/v1/settings/logo` restores the default mark.
+- WhatsApp country code is configurable in Hotel Profile settings.
+
+### Added — hotel expenses
+
+- New **Hotel Expenses** screen and `/api/v1/expenses` API: categories, vendor,
+  payment mode (cash, UPI, card, bank, net banking, credit), period totals and
+  audit-safe voiding.
+- Dashboard now shows **Expenses Today** and **Net Today** (collections minus
+  expenses). `GET /api/v1/reports/profit-loss` adds revenue excluding GST,
+  GST collected, expenses, net profit and margin, plus revenue/expense/profit
+  by month. **Reports → Profit & Loss** exposes the period filter, summary,
+  monthly table and expense-category breakdown.
+
+### Added — restaurant advance bookings
+
+- `/api/v1/restaurant/bookings`: take an advance with a payment mode, confirm
+  the booking automatically, record later advances, seat/complete/cancel, refund
+  with approval and print an advance receipt PDF.
+- Restaurant settlement and advance receipts accept **net banking** alongside
+  cash, UPI, card and bank transfer.
+
+### Added — booking changes and shortcuts
+
+- Extend a reservation (`POST /api/v1/reservations/:id/extend`) or an in-house
+  stay (`POST /api/v1/stays/:id/extend`) with a revised confirmation and audit
+  record. Cancel and date-change workflows remain available from Manage.
+- Installers and first-time setup create a desktop launcher on Windows, Linux
+  and macOS (`npm run shortcut`), also available from Settings.
+
+## [1.2.0] — 2026-11-10
+
+Management, printable-bill and LAN-diagnostics release. The database upgrade is
+additive; existing rooms, menus, users and financial records are preserved.
+
+### Added — management screens
+
+- Rooms & HK → **Manage Rooms & Types**: create, edit and delete room types and
+  rooms, set floors, buildings, occupancy, rates, GST and amenities, with
+  duplicate guards and safe-delete checks for rooms with history.
+- Restaurant POS → **Manage Menu**: categories, items, selling prices, GST,
+  kitchen/bar/bakery station, veg/non-veg and availability. Archived items leave
+  the POS but remain on historical bills.
+- Settings → **Staff Users & Access**: create staff logins, assign roles, activate
+  or deactivate users and reset passwords from the UI. New users can sign in
+  immediately with per-device sessions.
+
+### Added — downloadable PDFs
+
+- `GET /api/v1/folios/:id/invoice/pdf` generates a real A4 PDF tax invoice with
+  property details, GSTIN, guest, HSN/SAC, tax breakup, bank/UPI details and
+  payment balance.
+- `GET /api/v1/restaurant/orders/:id/bill/pdf` generates a PDF for a settled
+  restaurant bill. The POS bill dialog provides the download button.
+- The invoice modal now has a dedicated **Download PDF** button alongside print.
+
+### Fixed / improved
+
+- LAN diagnostics now test the listener and the actual LAN URL, report the
+  Windows firewall state and provide `enable-lan-firewall.bat` to add the
+  required Node.js inbound rule.
+- The LAN panel lists every private adapter URL (Ethernet and Wi-Fi) and lets
+  staff choose the one their phone can reach; QR codes follow the selection.
+- The primary LAN URL follows the default route instead of whichever adapter is
+  listed first.
+- LAN device sign-in works even when Windows classifies the hotel LAN as a
+  Public network; the app still rejects public IP client addresses.
+- Room, room-type and menu queries are scoped to the active property.
+- Staff creation now validates username, password length and role, and writes an
+  audit entry.
+- Restaurant bill JSON includes its order id so the downloaded PDF uses the
+  correct bill.
+
+### Verification
+
+- Legacy acceptance suite, P0 financial/LAN suite and the new management/PDF
+  suite all pass.
+- New PDFs are generated server-side with PDFKit and returned as
+  `application/pdf` attachments.
+
+## [1.1.0] — 2026-11-10
+
+Financial-correctness, LAN-sharing and release-engineering release. Existing
+hotel, POS, group-stay and billing behaviour is preserved; the database upgrade
+is additive and idempotent.
+
+### Added — advance bookings and confirmation
+
+- Advance payment ledger per reservation, with receipt numbers
+  (`ADV-YYYY-YY-00001`), payment method, transaction reference and cashier.
+- Configurable advance requirement and due date. A booking can remain
+  `awaiting_advance` until the required amount is received, and confirmation
+  documents are blocked until confirmation conditions are met.
+- Versioned bookings: `booking_quotation`, `booking_confirmation`,
+  `advance_receipt` and `proforma_invoice` documents. Regenerating a document
+  creates a new version and keeps the old one.
+- Delivery status tracking and resend support for booking documents.
+- Price-change preview: old total, new total, difference, advance received and
+  revised balance, with explicit staff confirmation before saving.
+- Cancellation with reason/user/time, advance refund records and reinstatement.
+
+### Added — guest folio and checkout
+
+- Chronological folio ledger exposing source, date/time, tax breakdown and
+  reference for every charge, payment, refund and adjustment.
+- Idempotent charge posting and payment recording. Retrying with the same
+  idempotency key returns the original receipt instead of double-posting.
+- Traceable charge reversal by an approver; posted entries are never deleted.
+- Authorised folio credit refunds.
+- Checkout bill preview with room, tax, restaurant and payment breakdown, plus
+  restaurant bills paid separately shown as informational references only.
+- Staff confirmation of the bill preview creates an immutable snapshot.
+- Final invoice generated from the confirmed snapshot, with a unique number,
+  locked after issue, duplicate-safe and printable.
+- Guarded checkout: confirmed bill, no unexplained unpaid balance, refund
+  acknowledgement, dirty-room status, housekeeping task and folio closure.
+- Reconfirmation is required if folio charges change after bill confirmation.
+
+### Added — restaurant reconciliation
+
+- Server-authoritative menu pricing; client-supplied prices are ignored.
+- Kitchen order tickets are generated only for newly added items, with separate
+  rounds, cancellation reasons and reprint markers.
+- Idempotent settlement, split tender, refund/void records and bill numbers.
+- Room posting validates the active stay, is exactly-once, records the posting
+  staff member and appears once in the folio.
+- `/api/v1/restaurant/reconciliation` compares separately settled bills with
+  room-posted orders so paid bills cannot be charged again at checkout.
+
+### Added — security, audit and LAN access
+
+- Per-device sessions (`lan_sessions`) with JWT session IDs, immediate
+  revocation, session listing and admin-triggered sign-out.
+- Last-active-administrator protection and session revocation when a user is
+  deactivated.
+- Audit entries for financial actions now include before/after values and device
+  information.
+- Local Network settings: disabled by default, explicit enable/disable,
+  configurable port (default target 5000), host LAN IPv4 display, full URL,
+  copy button, QR code and active device sessions.
+- LAN guard on every request: loopback is always allowed; non-private client
+  addresses are rejected; remote clients are rejected while LAN mode is off.
+- Plain HTTP is labelled as unencrypted demo transport. HTTPS certificate
+  provisioning is not included in this build.
+- Health endpoint checks database connectivity; system health reports storage,
+  backups, SMTP, network mode and background-job status.
+- Version and explicit administrator-initiated GitHub update check.
+
+### Added — release engineering
+
+- `npm run lint`, `npm test`, `npm run migrate`, `npm run verify` and
+  `npm run release:package`.
+- Release packaging from an allow-list, excluding `.env`, databases, uploads,
+  backups, dependencies and developer-only data.
+- SHA-256 checksum files next to release archives.
+- GitHub Actions CI and tag-driven release workflow.
+- Launcher (`scripts/launch.js`) used by `start.bat`/`start.sh`; existing
+  installations are detected and upgraded in place.
+
+### Database
+
+- Additive migration runner (`server/db/migrate.js`, `server/config/migrations.js`)
+  with idempotent columns, indexes and new tables. The migration runs on startup
+  and via `npm run migrate`.
+- New tables: `document_sequences`, `booking_documents`, `checkout_snapshots`,
+  `payment_refunds`, `lan_sessions`.
+- SQLite now uses `busy_timeout=5000` and `BEGIN IMMEDIATE` transactions for
+  payment, checkout, folio and room-assignment critical sections.
+
+### Known limitations
+
+- Room/floor/room-type master CRUD screens, group rooming-list editing, table
+  merge/split, housekeeping templates, inventory purchasing, bulk import/export,
+  recycle bin, scheduled backups, HTTPS certificate setup and in-app update
+  application are **not** included in 1.1.0. See `docs/GAP_ANALYSIS.md`.
+- Live push updates use normal request refreshes, not WebSockets.
+- SMTP delivery requires configured credentials; otherwise documents are stored
+  and marked `not_sent`.
+- GST labels and treatment must be validated by a qualified tax professional
+  before production use.
+
+## [1.0.1] and earlier
+
+See the repository commit history and GitHub Releases for earlier changes.

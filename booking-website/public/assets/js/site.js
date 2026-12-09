@@ -1,0 +1,276 @@
+/* Nexuzy Booking — public site scripts (vanilla JS, no dependencies) */
+(function () {
+    'use strict';
+
+    var doc = document;
+    var root = doc.documentElement;
+
+    /* ---------------- theme ---------------- */
+    var stored = null;
+    try { stored = localStorage.getItem('nxb-theme'); } catch (e) { stored = null; }
+    if (stored === 'dark' || stored === 'light') {
+        root.setAttribute('data-theme', stored);
+    }
+    doc.addEventListener('click', function (event) {
+        var toggle = event.target.closest('[data-theme-toggle]');
+        if (!toggle) { return; }
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        try { localStorage.setItem('nxb-theme', next); } catch (e) {}
+    });
+
+    /* ---------------- appearance themes ---------------- */
+    var THEMES = ['classic', 'flat', 'professional', '3d', 'glass'];
+    var themeSelect = doc.querySelector('[data-ui-theme-select]');
+    if (themeSelect) {
+        var savedLook = null;
+        try { savedLook = localStorage.getItem('nxb-ui-theme'); } catch (e) { savedLook = null; }
+        if (savedLook && THEMES.indexOf(savedLook) === -1) { savedLook = 'house'; }
+        // Fall back to the hotel's website theme so the picker tells the truth.
+        themeSelect.value = savedLook || root.getAttribute('data-ui-theme') || 'house';
+        themeSelect.addEventListener('change', function () {
+            var value = themeSelect.value;
+            if (THEMES.indexOf(value) === -1) {
+                root.removeAttribute('data-ui-theme');
+                value = 'house';
+            } else {
+                root.setAttribute('data-ui-theme', value);
+                // Every look carries its own palette, so leave dark mode off.
+                root.setAttribute('data-theme', 'light');
+                try { localStorage.setItem('nxb-theme', 'light'); } catch (e) {}
+            }
+            try { localStorage.setItem('nxb-ui-theme', value); } catch (e) {}
+        });
+    }
+
+    /* ---------------- mobile navigation ---------------- */
+    var navToggle = doc.querySelector('[data-nav-toggle]');
+    var nav = doc.querySelector('[data-nav]');
+    if (navToggle && nav) {
+        navToggle.addEventListener('click', function () {
+            var open = nav.classList.toggle('is-open');
+            navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+    }
+
+    /* ---------------- header shadow ---------------- */
+    var header = doc.querySelector('[data-header]');
+    if (header) {
+        var onScroll = function () {
+            header.classList.toggle('is-scrolled', window.scrollY > 8);
+        };
+        window.addEventListener('scroll', onScroll, { passive: true });
+        onScroll();
+    }
+
+    /* ---------------- flash dismiss ---------------- */
+    doc.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-dismiss-flash]');
+        if (button) {
+            var flash = button.closest('[data-flash]');
+            if (flash) { flash.remove(); }
+        }
+    });
+
+    /* ---------------- date fields ---------------- */
+    doc.querySelectorAll('[data-search-form]').forEach(function (form) {
+        var checkin = form.querySelector('[data-checkin]');
+        var checkout = form.querySelector('[data-checkout]');
+        if (!checkin || !checkout) { return; }
+        var sync = function () {
+            if (!checkin.value) { return; }
+            var min = new Date(checkin.value);
+            min.setDate(min.getDate() + 1);
+            checkout.min = min.toISOString().slice(0, 10);
+            if (!checkout.value || checkout.value <= checkin.value) {
+                checkout.value = checkout.min;
+            }
+        };
+        checkin.addEventListener('change', sync);
+        sync();
+    });
+
+    /* ---------------- gallery lightbox ---------------- */
+    var lightbox = null;
+    var buildLightbox = function () {
+        var box = doc.createElement('div');
+        box.className = 'lightbox';
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
+        box.hidden = true;
+        box.innerHTML = '<button type="button" class="lightbox__close" aria-label="Close image">&times;</button>' +
+            '<div><img alt=""><p class="lightbox__caption"></p></div>';
+        doc.body.appendChild(box);
+        box.addEventListener('click', function (event) {
+            if (event.target === box || event.target.closest('.lightbox__close')) {
+                box.hidden = true;
+            }
+        });
+        doc.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') { box.hidden = true; }
+        });
+        return box;
+    };
+    doc.addEventListener('click', function (event) {
+        var link = event.target.closest('[data-lightbox]');
+        if (!link) { return; }
+        event.preventDefault();
+        lightbox = lightbox || buildLightbox();
+        var img = lightbox.querySelector('img');
+        img.src = link.getAttribute('href');
+        img.alt = link.querySelector('img') ? link.querySelector('img').alt : '';
+        lightbox.querySelector('.lightbox__caption').textContent = link.getAttribute('data-caption') || '';
+        lightbox.hidden = false;
+    });
+
+    /* ---------------- checkout: booking method ---------------- */
+    var methodInputs = doc.querySelectorAll('[data-method]');
+    if (methodInputs.length) {
+        var refresh = function () {
+            var selected = doc.querySelector('[data-method]:checked');
+            doc.querySelectorAll('[data-method-note]').forEach(function (note) {
+                note.hidden = note.getAttribute('data-method-note') !== (selected ? selected.value : '');
+            });
+            var submit = doc.querySelector('[data-book-submit]');
+            if (submit && selected) {
+                submit.textContent = submit.getAttribute('data-label-' + selected.value) || submit.textContent;
+            }
+        };
+        methodInputs.forEach(function (input) { input.addEventListener('change', refresh); });
+        refresh();
+    }
+
+    /* ---------------- Razorpay payment ---------------- */
+    function loadRazorpay() {
+        if (window.Razorpay) { return Promise.resolve(true); }
+        return new Promise(function (resolve) {
+            var script = doc.createElement('script');
+            script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+            script.onload = function () { resolve(true); };
+            script.onerror = function () { resolve(false); };
+            doc.head.appendChild(script);
+        });
+    }
+
+    function postJSON(url, payload, token) {
+        return fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-Token': token
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify(payload)
+        }).then(function (response) {
+            return response.text().then(function (text) {
+                var parsed = null;
+                try { parsed = JSON.parse(text); } catch (err) { parsed = null; }
+                if (parsed && typeof parsed === 'object') { return parsed; }
+                return {
+                    success: false,
+                    error: response.ok
+                        ? 'Unexpected server response. Please reload the page and try again.'
+                        : 'The payment server returned an error (' + response.status + '). Please try again or contact the hotel.'
+                };
+            });
+        });
+    }
+
+    var payButton = doc.querySelector('[data-pay]');
+    if (payButton) {
+        payButton.addEventListener('click', function () {
+            var status = doc.querySelector('[data-pay-status]');
+            var setStatus = function (message, isError) {
+                if (!status) { return; }
+                status.textContent = message;
+                status.className = 'alert ' + (isError ? 'alert--danger' : 'alert--info');
+                status.hidden = false;
+            };
+            var csrf = payButton.getAttribute('data-csrf') || '';
+            // The signed guest link is sent along so a payment opened from an
+            // emailed booking link is authorised even before the guest signs in.
+            var accessToken = payButton.getAttribute('data-token') || '';
+            payButton.disabled = true;
+            setStatus('Starting a secure payment…', false);
+
+            Promise.all([loadRazorpay(), postJSON(payButton.getAttribute('data-order-url'), { t: accessToken }, csrf)])
+                .then(function (results) {
+                    var loaded = results[0];
+                    var data = results[1];
+                    if (!loaded) { throw new Error('The payment window could not be loaded. Check your connection.'); }
+                    if (!data.success) { throw new Error(data.error || 'The payment could not be started.'); }
+                    var checkout = data.checkout;
+                    var rzp = new window.Razorpay({
+                        key: checkout.key_id,
+                        amount: checkout.amount,
+                        currency: checkout.currency,
+                        order_id: checkout.order_id,
+                        name: checkout.name,
+                        description: checkout.description,
+                        prefill: checkout.prefill || {},
+                        notes: checkout.notes || {},
+                        theme: { color: '#0f3d3e' },
+                        handler: function (response) {
+                            setStatus('Verifying your payment with the bank…', false);
+                            postJSON(payButton.getAttribute('data-verify-url'), {
+                                t: accessToken,
+                                razorpay_order_id: response.razorpay_order_id,
+                                razorpay_payment_id: response.razorpay_payment_id,
+                                razorpay_signature: response.razorpay_signature
+                            }, csrf).then(function (verified) {
+                                if (verified.success) {
+                                    window.location.href = verified.redirect;
+                                    return;
+                                }
+                                payButton.disabled = false;
+                                setStatus(verified.error || 'The payment could not be verified. Please contact the hotel.', true);
+                            }).catch(function () {
+                                payButton.disabled = false;
+                                setStatus('The payment result could not be confirmed. If money was debited, the hotel will reconcile it.', true);
+                            });
+                        },
+                        modal: {
+                            ondismiss: function () {
+                                payButton.disabled = false;
+                                setStatus('Payment was cancelled. You can try again whenever you are ready.', true);
+                            }
+                        }
+                    });
+                    rzp.on('payment.failed', function (response) {
+                        payButton.disabled = false;
+                        var reason = response && response.error && response.error.description
+                            ? response.error.description
+                            : 'The payment failed. Please try another method.';
+                        var code = response && response.error && response.error.reason ? ' (' + response.error.reason + ')' : '';
+                        setStatus(reason + code + ' You can try again — a new order is created for each attempt.', true);
+                    });
+                    rzp.open();
+                })
+                .catch(function (error) {
+                    payButton.disabled = false;
+                    setStatus(error.message || 'The payment could not be started.', true);
+                });
+        });
+    }
+
+    /* ---------------- booking status polling ---------------- */
+    var poller = doc.querySelector('[data-poll-status]');
+    if (poller) {
+        var url = poller.getAttribute('data-poll-status');
+        var badge = doc.querySelector('[data-status-badge]');
+        var timer = window.setInterval(function () {
+            fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+                .then(function (r) { return r.json(); })
+                .then(function (data) {
+                    if (!data.success) { return; }
+                    if (badge && data.status && badge.getAttribute('data-status') !== data.status) {
+                        window.location.reload();
+                    }
+                })
+                .catch(function () {});
+        }, 20000);
+        window.addEventListener('beforeunload', function () { window.clearInterval(timer); });
+    }
+}());

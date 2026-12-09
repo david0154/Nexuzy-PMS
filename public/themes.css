@@ -1,0 +1,1034 @@
+/* =========================================================
+   Nexuzy PMS — Appearance themes + Settings layout
+   Loaded after ncui.css. Every theme re-maps the Concierge tokens
+   (--brass, --ivory, --surface, --border, --text ...) so the whole
+   app follows, and adds only the few rules a theme needs beyond
+   colour: fonts, corner radius, borders, shadows and surfaces.
+
+   Chosen themes are stored per browser in localStorage and applied
+   as data-ui-theme on <html> by app.js.
+   ========================================================= */
+
+/* ---------- 1. Classic (blue, default) ---------- */
+html[data-ui-theme='classic'] {
+  --brass: #1E6FD9;
+  --brass-hover: #1A61BE;
+  --brass-soft: #E8F0FC;
+  --brass-line: #BBD3F2;
+  --ivory: #F6F8FB;
+  --surface: #FFFFFF;
+  --surface-alt: #F1F5FA;
+  --border: #D6DCE6;
+  --border-strong: #C3CBD9;
+  --text: #1D2433;
+  --muted: #5B6373;
+  --navy: #13294A;
+  --navy-hover: #1B3A63;
+  --navy-active: #1F4A7D;
+  --on-navy: #C9D6E6;
+  --on-navy-label: #93A5BB;
+  --neutral-bg: #EEF2F7;
+  --btn-ink: #FFFFFF;
+  --focus-ring: rgba(30, 111, 217, 0.22);
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-display: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --radius-btn: 10px;
+  --radius-card: 10px;
+  --shadow-card: 0 4px 14px rgba(15, 30, 60, 0.08);
+}
+
+/* ---------- 2. 2D Flat ---------- */
+html[data-ui-theme='flat'] {
+  --brass: #FF5A5F;
+  --brass-hover: #F0454A;
+  --brass-soft: #FFD84D;
+  --brass-line: #111111;
+  --ivory: #FFF3D6;
+  --surface: #FFFFFF;
+  --surface-alt: #FFF8E4;
+  --border: #111111;
+  --border-strong: #111111;
+  --text: #111111;
+  --muted: #4A4A4A;
+  --navy: #4CC9F0;
+  --navy-hover: #38B6DC;
+  --navy-active: #FFD84D;
+  --on-navy: #111111;
+  --on-navy-label: #17323A;
+  --neutral-bg: #FFF8E4;
+  --btn-ink: #111111;
+  --focus-ring: rgba(17, 17, 17, 0.22);
+  --font-body: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+  --radius-btn: 14px;
+  --radius-card: 14px;
+  --shadow-card: 5px 5px 0 #111111;
+}
+
+html[data-ui-theme='flat'] #tab-settings .nxc-card,
+html[data-ui-theme='flat'] .ncui-main .stat-card,
+html[data-ui-theme='flat'] .modal-box,
+html[data-ui-theme='flat'] .ncui-main > section > div[class*='rounded-2xl'] {
+  border: 2.5px solid #111111 !important;
+  box-shadow: 5px 5px 0 #111111 !important;
+}
+
+html[data-ui-theme='flat'] .btn-primary,
+html[data-ui-theme='flat'] .btn-secondary,
+html[data-ui-theme='flat'] .ncui-main input:not([type='checkbox']):not([type='radio']):not([type='range']),
+html[data-ui-theme='flat'] .ncui-main select,
+html[data-ui-theme='flat'] .ncui-main textarea {
+  border: 2.5px solid #111111 !important;
+}
+
+html[data-ui-theme='flat'] .btn-primary {
+  box-shadow: 4px 4px 0 #111111 !important;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+html[data-ui-theme='flat'] .btn-primary:hover,
+html[data-ui-theme='flat'] .btn-primary:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 #111111 !important;
+}
+
+html[data-ui-theme='flat'] .ncui-nav .tab-button.active-tab {
+  color: #111111 !important;
+  border-left-color: #111111 !important;
+}
+
+/* ---------- 3. Professional ---------- */
+html[data-ui-theme='professional'] {
+  --brass: #0F3D3E;
+  --brass-hover: #0B2E2F;
+  --brass-soft: #EEF1EE;
+  --brass-line: #C9D2CB;
+  --ivory: #FBFAF7;
+  --surface: #FFFFFF;
+  --surface-alt: #F5F3EE;
+  --border: #D8D2C6;
+  --border-strong: #C9C2B3;
+  --text: #1A1A1A;
+  --muted: #5E5E5E;
+  --navy: #0F3D3E;
+  --navy-hover: #154A4B;
+  --navy-active: #1B5758;
+  --on-navy: #DCE7E0;
+  --on-navy-label: #9DB6AC;
+  --neutral-bg: #F0EEE8;
+  --btn-ink: #F4EFE4;
+  --focus-ring: rgba(15, 61, 62, 0.2);
+  --font-body: 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+  --font-display: Georgia, 'Times New Roman', serif;
+  --radius-btn: 3px;
+  --radius-card: 3px;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+html[data-ui-theme='professional'] .ncui-main h1,
+html[data-ui-theme='professional'] .ncui-main h2,
+html[data-ui-theme='professional'] .ncui-main h3,
+html[data-ui-theme='professional'] .ncui-page-title,
+html[data-ui-theme='professional'] .stat-card > div:nth-child(2) {
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* ---------- 4. 3D ---------- */
+html[data-ui-theme='3d'] {
+  --brass: #6C4CF1;
+  --brass-hover: #5A3AD9;
+  --brass-soft: #ECE7FF;
+  --brass-line: #C9BEFF;
+  --ivory: #ECE7FF;
+  --surface: #FFFFFF;
+  --surface-alt: #F5F3FF;
+  --border: #D0C7F1;
+  --border-strong: #BFB4EA;
+  --text: #231B4D;
+  --muted: #5E588A;
+  --navy: #2A1E66;
+  --navy-hover: #362A80;
+  --navy-active: #43309E;
+  --on-navy: #E3DEFF;
+  --on-navy-label: #B0A6E0;
+  --neutral-bg: #F0ECFF;
+  --btn-ink: #FFFFFF;
+  --focus-ring: rgba(108, 76, 241, 0.24);
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-display: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --radius-btn: 14px;
+  --radius-card: 18px;
+  --shadow-card: 0 1px 0 #FFFFFF inset, 0 14px 24px -8px rgba(60, 40, 140, 0.28), 0 34px 44px -26px rgba(60, 40, 140, 0.28);
+}
+
+html[data-ui-theme='3d'] body.theme-light,
+html[data-ui-theme='3d'] .ncui-body,
+html[data-ui-theme='3d'] .ncui-main {
+  background-image: linear-gradient(160deg, #ECE7FF, #D3E6FF) !important;
+  background-attachment: fixed;
+}
+
+html[data-ui-theme='3d'] .ncui-sidebar {
+  background: linear-gradient(180deg, #3A2B83, #241B59) !important;
+}
+
+html[data-ui-theme='3d'] #tab-settings .nxc-card,
+html[data-ui-theme='3d'] .ncui-main .stat-card,
+html[data-ui-theme='3d'] .modal-box,
+html[data-ui-theme='3d'] .ncui-main > section > div[class*='rounded-2xl'] {
+  background-image: linear-gradient(160deg, #FFFFFF, #F5F3FF) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+html[data-ui-theme='3d'] .btn-primary {
+  background: linear-gradient(180deg, #8A6DFF, #6C4CF1) !important;
+  color: #FFFFFF !important;
+  border-color: transparent !important;
+  box-shadow: 0 6px 0 #4328C0, 0 14px 20px rgba(67, 40, 192, 0.35) !important;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+html[data-ui-theme='3d'] .btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 0 #4328C0, 0 18px 24px rgba(67, 40, 192, 0.35) !important;
+}
+
+html[data-ui-theme='3d'] .btn-primary:active {
+  transform: translateY(5px);
+  box-shadow: 0 1px 0 #4328C0, 0 6px 10px rgba(67, 40, 192, 0.3) !important;
+}
+
+html[data-ui-theme='3d'] .ncui-main input:not([type='checkbox']):not([type='radio']):not([type='range']),
+html[data-ui-theme='3d'] .ncui-main select,
+html[data-ui-theme='3d'] .ncui-main textarea {
+  box-shadow: inset 0 3px 6px rgba(60, 40, 140, 0.16);
+}
+
+/* ---------- 5. Glass ---------- */
+html[data-ui-theme='glass'] {
+  --glass-glow-1: #4A78B5;
+  --glass-glow-2: #6F9BD1;
+  --glass-glow-3: #2F5486;
+  --glass-bg-1: #1B2A41;
+  --glass-bg-2: #0B1320;
+  --glass-blur: 22px;
+  --glass-opacity: 0.14;
+
+  --brass: #FFFFFF;
+  --brass-hover: #EAF0FA;
+  --brass-soft: rgba(255, 255, 255, 0.2);
+  --brass-line: rgba(255, 255, 255, 0.5);
+  --ivory: #0B1320;
+  --surface: rgba(255, 255, 255, 0.14);
+  --surface-alt: rgba(255, 255, 255, 0.09);
+  --border: rgba(255, 255, 255, 0.28);
+  --border-strong: rgba(255, 255, 255, 0.45);
+  --text: #FFFFFF;
+  --muted: rgba(255, 255, 255, 0.78);
+  --navy: rgba(255, 255, 255, 0.1);
+  --navy-hover: rgba(255, 255, 255, 0.18);
+  --navy-active: rgba(255, 255, 255, 0.26);
+  --on-navy: rgba(255, 255, 255, 0.9);
+  --on-navy-label: rgba(255, 255, 255, 0.66);
+  --neutral-bg: rgba(255, 255, 255, 0.12);
+  --ok-bg: rgba(52, 211, 153, 0.18);
+  --ok-text: #8FF0CB;
+  --warn-bg: rgba(251, 191, 36, 0.16);
+  --warn-text: #FCD77F;
+  --danger-bg: rgba(244, 63, 94, 0.18);
+  --danger-text: #FFB3BD;
+  --btn-ink: #FFFFFF;
+  --focus-ring: rgba(255, 255, 255, 0.5);
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-display: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --radius-btn: 14px;
+  --radius-card: 22px;
+  --shadow-card: 0 10px 36px rgba(15, 5, 70, 0.35);
+}
+
+html[data-ui-theme='glass'] body,
+html[data-ui-theme='glass'] body.theme-light {
+  background-color: #0B1320 !important;
+  background-image:
+    radial-gradient(circle at 12% 4%, var(--glass-glow-1) 0%, transparent 45%),
+    radial-gradient(circle at 88% 8%, var(--glass-glow-2) 0%, transparent 48%),
+    radial-gradient(circle at 82% 92%, var(--glass-glow-3) 0%, transparent 52%),
+    linear-gradient(135deg, var(--glass-bg-1), var(--glass-bg-2)) !important;
+  background-attachment: fixed;
+  color: #FFFFFF !important;
+}
+
+html[data-ui-theme='glass'] .ncui-shell,
+html[data-ui-theme='glass'] .ncui-body,
+html[data-ui-theme='glass'] .ncui-main {
+  background: transparent !important;
+}
+
+html[data-ui-theme='glass'] .ncui-sidebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.06)) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+}
+
+html[data-ui-theme='glass'] .ncui-topbar {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.28) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+}
+
+html[data-ui-theme='glass'] #tab-settings .nxc-card,
+html[data-ui-theme='glass'] .ncui-main .stat-card,
+html[data-ui-theme='glass'] .modal-box,
+html[data-ui-theme='glass'] .ncui-main > section > div[class*='rounded-2xl'],
+html[data-ui-theme='glass'] #notification-panel {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, calc(var(--glass-opacity) + 0.1)),
+    rgba(255, 255, 255, calc(var(--glass-opacity) - 0.04))
+  ) !important;
+  border: 1px solid rgba(255, 255, 255, 0.38) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 36px rgba(15, 5, 70, 0.35) !important;
+  color: #FFFFFF !important;
+}
+
+html[data-ui-theme='glass'] .btn-primary {
+  background: rgba(255, 255, 255, 0.28) !important;
+  border: 1px solid rgba(255, 255, 255, 0.65) !important;
+  color: #FFFFFF !important;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(15, 5, 70, 0.25) !important;
+}
+
+html[data-ui-theme='glass'] .btn-primary:hover {
+  background: rgba(255, 255, 255, 0.4) !important;
+}
+
+html[data-ui-theme='glass'] .ncui-main input:not([type='checkbox']):not([type='radio']):not([type='range']),
+html[data-ui-theme='glass'] .ncui-main select,
+html[data-ui-theme='glass'] .ncui-main textarea {
+  background-color: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.38) !important;
+  color: #FFFFFF !important;
+}
+
+html[data-ui-theme='glass'] .ncui-main input::placeholder,
+html[data-ui-theme='glass'] .ncui-main textarea::placeholder {
+  color: rgba(255, 255, 255, 0.62) !important;
+}
+
+html[data-ui-theme='glass'] .ncui-topbar #theme-toggle,
+html[data-ui-theme='glass'] .ncui-topbar #notification-bell,
+html[data-ui-theme='glass'] .ncui-topbar .ncui-plain {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.4) !important;
+  color: #FFFFFF !important;
+}
+
+html[data-ui-theme='glass'] .btn-secondary {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
+  color: #FFFFFF !important;
+}
+
+/* ---------- Shared theme plumbing ---------- */
+body.theme-light .btn-primary { color: var(--btn-ink, #1B2433) !important; }
+
+.input-field:focus,
+.ncui-main input:focus,
+.ncui-main select:focus,
+.ncui-main textarea:focus {
+  box-shadow: 0 0 0 3px var(--focus-ring, rgba(184, 137, 59, 0.18)) !important;
+}
+
+html[data-ui-theme='glass'] #tab-settings .nxc-settings-nav {
+  background-color: rgba(11, 19, 32, 0.5) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+}
+
+/* On glass the accent is white, so the active chip needs its own tint. */
+html[data-ui-theme='glass'] .nxc-settings-nav button.is-active {
+  background: rgba(255, 255, 255, 0.3) !important;
+  border-color: rgba(255, 255, 255, 0.7) !important;
+  color: #FFFFFF !important;
+}
+
+/* =========================================================
+   Settings page: one calm, consistent card system
+   ========================================================= */
+#tab-settings { max-width: 1180px; }
+
+.nxc-settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.nxc-settings-head h2 {
+  font-family: var(--font-display);
+  font-size: 24px !important;
+  line-height: 1.25;
+  margin: 0 0 4px;
+}
+
+.nxc-settings-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted) !important;
+  max-width: 68ch;
+}
+
+.nxc-settings-nav {
+  position: sticky;
+  top: 60px;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0 12px;
+  margin-bottom: 6px;
+  /* styles.css paints every <nav> white; the settings bar follows the theme. */
+  background-color: var(--ivory) !important;
+  border-color: transparent !important;
+}
+
+.nxc-settings-nav button {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.nxc-settings-nav button:hover { color: var(--text); border-color: var(--muted); }
+
+.nxc-settings-nav button.is-active {
+  background: var(--brass);
+  border-color: var(--brass);
+  color: var(--btn-ink, #fff);
+  font-weight: 600;
+}
+
+.nxc-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+/* One group at a time: the cards use the full width instead of leaving a gap. */
+.nxc-settings-grid.is-filtered > .nxc-card { grid-column: 1 / -1; }
+
+#tab-settings .nxc-card {
+  background: var(--surface) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--radius-card) !important;
+  box-shadow: var(--shadow-card) !important;
+  padding: 20px 22px !important;
+  color: var(--text) !important;
+  min-width: 0;
+}
+
+#tab-settings .nxc-card > div:first-child {
+  padding-bottom: 12px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+#tab-settings .nxc-card > div:first-child > span.text-xl {
+  display: none;
+}
+
+#tab-settings .nxc-card h3 {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text) !important;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+/* A quiet accent tick instead of an emoji icon. */
+#tab-settings .nxc-card h3::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 15px;
+  border-radius: 2px;
+  background: var(--brass);
+}
+
+#tab-settings .nxc-card h4 {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase;
+  color: var(--muted) !important;
+}
+
+#tab-settings .nxc-card p {
+  line-height: 1.6;
+  color: var(--muted) !important;
+}
+
+#tab-settings .nxc-card p.text-xs { font-size: 12.5px; }
+#tab-settings .nxc-card p.text-\[11px\],
+#tab-settings .nxc-card p.text-\[10px\] { color: var(--muted) !important; }
+
+#tab-settings .nxc-card .input-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted) !important;
+}
+
+/* Inner helper panels read as one step lighter than the card. */
+#tab-settings .nxc-card [class*='bg-slate-800/'],
+#tab-settings .nxc-card [class*='bg-slate-900/60'] {
+  background-color: var(--surface-alt) !important;
+  border-color: var(--border) !important;
+  border-radius: calc(var(--radius-card) - 4px) !important;
+}
+
+#tab-settings .nxc-card .btn-primary,
+#tab-settings .nxc-card .btn-secondary {
+  font-size: 12.5px;
+  min-height: 38px;
+  padding: 9px 16px;
+  white-space: nowrap;
+}
+
+#tab-settings .nxc-card .btn-secondary { border-radius: var(--radius-btn); }
+
+#tab-settings .nxc-card form { margin: 0; }
+
+#tab-settings .nxc-card input[type='file'] {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#tab-settings .nxc-card em,
+#tab-settings .nxc-card .font-mono { color: var(--text); }
+
+@media (max-width: 1023px) {
+  .nxc-settings-grid { grid-template-columns: 1fr; }
+  .nxc-settings-nav { top: 0; }
+}
+
+/* ---------- Appearance picker ---------- */
+.nxc-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.nxc-theme-option {
+  display: block;
+  text-align: left;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius-card) - 2px);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+
+.nxc-theme-option:hover { border-color: var(--muted); }
+
+.nxc-theme-option[aria-pressed='true'] {
+  border-color: var(--brass);
+  box-shadow: inset 0 0 0 1px var(--brass);
+}
+
+.nxc-theme-swatch {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 62px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.nxc-theme-swatch span {
+  display: block;
+  border-radius: 4px;
+}
+
+.nxc-theme-swatch .sw-card {
+  flex: 1;
+  height: 34px;
+}
+
+.nxc-theme-swatch .sw-bar {
+  width: 12px;
+  height: 20px;
+}
+
+.nxc-theme-option strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.nxc-theme-option small {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.nxc-glass-controls {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-card) - 2px);
+  background: var(--surface-alt);
+}
+
+.nxc-glass-controls h4 {
+  margin: 0 0 10px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.nxc-glass-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.nxc-glass-presets button {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nxc-glass-presets button:hover { border-color: var(--brass); }
+
+.nxc-glass-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+}
+
+.nxc-glass-fields label {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.nxc-glass-fields input[type='color'] {
+  width: 100% !important;
+  height: 34px;
+  min-height: 34px !important;
+  padding: 2px !important;
+  border-radius: 8px !important;
+  cursor: pointer;
+}
+
+.nxc-glass-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.nxc-glass-sliders label {
+  display: grid;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.nxc-glass-sliders input[type='range'] {
+  width: 100%;
+  min-height: 20px;
+  accent-color: var(--brass);
+}
+
+.nxc-theme-note {
+  font-size: 11.5px;
+  color: var(--muted) !important;
+  margin: 12px 0 0;
+}
+
+/* =========================================================
+   Notification inbox
+   ========================================================= */
+.nxc-bell {
+  display: flex;
+  flex-direction: column;
+  width: 368px;
+  max-width: calc(100vw - 2rem);
+  max-height: min(34rem, calc(100vh - 5rem));
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border-strong) !important;
+  border-radius: var(--radius-card) !important;
+  box-shadow: 0 20px 44px rgba(15, 27, 45, 0.18) !important;
+  overflow: hidden;
+  font-family: var(--font-body);
+}
+
+.nxc-bell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.nxc-bell-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.nxc-bell-chip {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  border: 1px solid transparent;
+}
+
+.nxc-bell-actions { display: flex; align-items: center; gap: 4px; }
+
+.nxc-bell-icon {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.nxc-bell-icon:hover { background: var(--surface-alt); color: var(--text); }
+
+.nxc-bell-filters {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.nxc-bell-filters button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.nxc-bell-filters button:hover { color: var(--text); }
+
+.nxc-bell-filters button.is-active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.nxc-bell-permission {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--brass-soft);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.nxc-bell-permission div { flex: 1; }
+
+.nxc-bell-permission button {
+  flex: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.nxc-bell-list {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.nxc-bell-group-label {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 14px 5px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.nxc-bell-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px 10px 11px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-body);
+  cursor: pointer;
+}
+
+.nxc-bell-row:hover { background: var(--surface-alt); }
+.nxc-bell-row.is-read { opacity: 0.66; }
+
+.nxc-bell-row--critical { border-left-color: var(--danger-text); }
+.nxc-bell-row--warning { border-left-color: var(--warn-text); }
+.nxc-bell-row--success { border-left-color: var(--ok-text); }
+.nxc-bell-row--info { border-left-color: #3B82C4; }
+
+.nxc-bell-row-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nxc-bell-row-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.nxc-bell-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger-text);
+  margin-top: 5px;
+}
+
+.nxc-bell-row-body {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: pre-line;
+}
+
+.nxc-bell-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.nxc-bell-tag {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.nxc-bell-empty {
+  padding: 34px 20px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.nxc-bell-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+html[data-ui-theme='glass'] .nxc-bell {
+  background: rgba(28, 42, 64, 0.92) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  border-color: rgba(255, 255, 255, 0.34) !important;
+  color: #FFFFFF !important;
+}
+
+html[data-ui-theme='glass'] .nxc-bell-row--info { border-left-color: #8FC4FF; }
+
+html[data-ui-theme='flat'] .nxc-bell {
+  border-width: 2.5px !important;
+  box-shadow: 5px 5px 0 #111111 !important;
+}
+
+body:not(.theme-light) .nxc-bell {
+  background: #14233A !important;
+  border-color: #33486A !important;
+  color: #F1EEE6 !important;
+}
+
+body:not(.theme-light) .nxc-bell-filters,
+body:not(.theme-light) .nxc-bell-foot,
+body:not(.theme-light) .nxc-bell-group-label { background: #172A44 !important; }
+
+body:not(.theme-light) .nxc-bell-permission { background: #22334B !important; }
+
+body:not(.theme-light) .nxc-bell-row:hover { background: #1B2B44 !important; }
+
+body.theme-light .nxc-bell { color: var(--text) !important; }
+
+/* =========================================================
+   Contrast pass
+   Sidebar ink, status chips and secondary buttons follow the
+   theme tokens instead of the hardcoded colours the legacy sheet
+   used, so nothing goes pale-on-pale in a light theme.
+   ========================================================= */
+html[data-ui-theme] .ncui-brand-name { color: var(--on-navy) !important; }
+html[data-ui-theme] .ncui-brand-sub { color: var(--on-navy-label) !important; }
+html[data-ui-theme] .ncui-nav .tab-button { color: var(--on-navy) !important; }
+html[data-ui-theme] .ncui-nav .tab-button:hover { color: #FFFFFF !important; }
+html[data-ui-theme] .ncui-nav .tab-button.active-tab { color: #FFFFFF !important; }
+
+/* 2D Flat: the sidebar is cyan, so its ink is near-black and the active
+   item is the yellow chip with black text. */
+html[data-ui-theme='flat'] .ncui-brand-name,
+html[data-ui-theme='flat'] .ncui-brand-sub { color: #10262C !important; }
+html[data-ui-theme='flat'] .ncui-nav .tab-button { color: #10262C !important; }
+html[data-ui-theme='flat'] .ncui-nav .tab-button:hover { background: #38B6DC !important; color: #10262C !important; }
+html[data-ui-theme='flat'] .ncui-nav .tab-button.active-tab {
+  background: #FFD84D !important;
+  color: #111111 !important;
+  border-left-color: #111111 !important;
+}
+html[data-ui-theme='flat'] .ncui-nav .tab-button .ncui-nav-tag { background: #111111 !important; color: #FFD84D !important; }
+/* Coral links are not readable as body text on white, so they go deeper. */
+/* Light pages only: the deep red is unreadable on a dark page. */
+html[data-ui-theme='flat'] body.theme-light a[class*='text-indigo-4'],
+html[data-ui-theme='flat'] body.theme-light .ncui-main + footer a,
+html[data-ui-theme='flat'] body.theme-light .ncui-footer a { color: #B3141B !important; }
+
+/* Glass sits on a dark page: translucent white panels need dark-tinted
+   controls and status tiles, not the light ones used by the other themes. */
+html[data-ui-theme='glass'] .btn-secondary {
+  background-color: rgba(11, 19, 32, 0.42) !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
+  color: #FFFFFF !important;
+}
+html[data-ui-theme='glass'] .btn-secondary:hover {
+  background-color: rgba(11, 19, 32, 0.6) !important;
+  color: #FFFFFF !important;
+}
+html[data-ui-theme='glass'] .ncui-main [class*='bg-emerald-9'] {
+  background-color: rgba(16, 185, 129, 0.24) !important;
+  border-color: rgba(16, 185, 129, 0.55) !important;
+}
+html[data-ui-theme='glass'] .ncui-main [class*='bg-indigo-9'] {
+  background-color: rgba(99, 102, 241, 0.26) !important;
+  border-color: rgba(129, 140, 248, 0.55) !important;
+}
+html[data-ui-theme='glass'] .ncui-main [class*='bg-amber-9'] {
+  background-color: rgba(245, 158, 11, 0.24) !important;
+  border-color: rgba(251, 191, 36, 0.55) !important;
+}
+html[data-ui-theme='glass'] .ncui-main [class*='bg-rose-9'] {
+  background-color: rgba(244, 63, 94, 0.24) !important;
+  border-color: rgba(251, 113, 133, 0.55) !important;
+}
+html[data-ui-theme='glass'] .ncui-main [class*='bg-slate-9'] {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.4) !important;
+}
+
+/* =========================================================
+   Readability pass — light helper text and dark helper text
+   The app writes most of its small print as slate-400 or
+   slate-500. On white that is 3.0:1 and on slate-900 it is
+   3.75:1, which is below the 4.5:1 needed for body text.
+   ========================================================= */
+body.theme-light .text-slate-400 { color: #51606F !important; }
+body.theme-light .text-slate-500 { color: #475569 !important; }
+body.theme-light .placeholder\:text-slate-500::placeholder { color: #5C6B7A !important; }
+
+body:not(.theme-light) .text-slate-500,
+body:not(.theme-light) .text-slate-600 { color: #9BA9BC !important; }
+body:not(.theme-light) .placeholder\:text-slate-500::placeholder { color: #94A3B8 !important; }
+
+/* The active Settings filter is a brass chip. Its label uses the theme's own
+   button ink, so it stays readable on blue, coral, teal and glass. */
+body .nxc-settings-nav [data-settings-filter].is-active { color: var(--btn-ink, #FFFFFF) !important; }

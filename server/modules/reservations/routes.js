@@ -1,0 +1,1906 @@
+const express = require('express');
+const router = express.Router();
+const { v4: uuidv4 } = require('uuid');
+const db = require('../../config/database');
+const { authenticateToken, requireRoles } = require('../../middleware/auth');
+const { logAudit } = require('../../middleware/audit');
+const {
+  nextDocumentNumber,
+  insertDocument,
+  getBookingContext,
+  buildBookingDocumentPayload
+} = require('../../services/documents');
+const { recordPayment, round2, buildCheckoutPreview, getInvoiceResponse, checkoutBillPayload } = require('../../services/billing');
+const notifications = require('../../services/notifications');
+const bookingMail = require('../../services/booking-mail');
+const websiteSync = require('../../services/website-sync');
+const { sendDocumentEmail } = require('../../services/mailer');
+const { sendInvoicePdf, generateInvoicePdf, resolveLogoPath } = require('../../services/pdf');
+const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
+const { assignReservationRoom } = require('../../services/allocation');
+const { estimateLocalTax } = require('../../services/tax');
+const {
+  BOOKING_SOURCES,
+  LABELS,
+  OtaValidationError,
+  normalizeBookingSource,
+  isOtaSource,
+  buildOtaFields,
+  computeOtaFinancials,
+  deriveCollectionStatus,
+  findDuplicateReference,
+  recalculateActualSettlement,
+  decorateOta
+} = require('../../services/ota');
+
+const BOOKING_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
+
+// Telling the hotel's website about a status change needs the internet. The
+// front desk must not wait for it, so the push goes to the background job
+// queue, which retries on its own when the website is slow or offline.
+function queueWebsitePush(propertyId, reservation, type, reason = null, assignedRoom = null, extra = {}) {
+  const pushNow = () => {
+    websiteSync.pushBookingStatus(propertyId, reservation, type, reason, assignedRoom, extra)
+      .catch(err => console.warn(`Website status push failed: ${err.message}`));
+  };
+  try {
+    const jobs = require('../../services/jobs');
+    if (jobs.types().includes('website.push_booking_status')) {
+      jobs.enqueue('website.push_booking_status', {
+        property_id: propertyId,
+        reservation,
+        type,
+        reason,
+        assigned_room: assignedRoom,
+        extra
+      }, { propertyId }).catch(err => {
+        console.warn(`Website push could not be queued: ${err.message}`);
+        pushNow();
+      });
+      return;
+    }
+  } catch (err) {
+    // A queue problem falls back to a direct push.
+  }
+  pushNow();
+}
+
+function escapeHtml(value) {
+  return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+}
+
+function bookingEmailHtml({ property = {}, guest = {}, booking = {}, price = {}, title, documentNumber }) {
+  const logoPath = resolveLogoPath(property.logo_url);
+  const logo = logoPath ? `<img src="cid:property-logo" alt="${escapeHtml(property.name || 'Property')} logo" style="display:block;max-width:150px;max-height:64px;margin:0 auto 18px">` : '';
+  const currency = escapeHtml(price.currency_symbol || '₹');
+  const cell = (label, value) => `<tr><td style="padding:10px 12px;color:#64748b;border-bottom:1px solid #e2e8f0">${label}</td><td style="padding:10px 12px;text-align:right;color:#0f172a;font-weight:600;border-bottom:1px solid #e2e8f0">${value}</td></tr>`;
+  return `<!doctype html><html><body style="margin:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 12px"><tr><td align="center"><table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#fff;border-radius:12px;overflow:hidden"><tr><td style="background:#12304a;padding:26px 32px;text-align:center">${logo}<div style="font-size:22px;font-weight:bold;color:#fff">${escapeHtml(property.name || 'Nexuzy PMS')}</div><div style="color:#dbeafe;font-size:13px;margin-top:8px">${escapeHtml(title || 'Booking document')}</div></td></tr><tr><td style="padding:28px 32px"><p style="font-size:16px">Dear ${escapeHtml(guest.name || 'Guest')},</p><p style="line-height:1.6;color:#475569">Your booking document is attached. Please keep it for your records.</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:8px;font-size:14px">${cell('Booking reference', escapeHtml(booking.reference || '—'))}${cell('Document number', escapeHtml(documentNumber || '—'))}${cell('Total amount', `${currency}${escapeHtml(Number(price.total_amount || 0).toFixed(2))}`)}${cell('Advance received', `${currency}${escapeHtml(Number(price.advance_received || 0).toFixed(2))}`)}${cell('Balance due', `${currency}${escapeHtml(Number(price.balance_due || 0).toFixed(2))}`)}</table><p style="font-size:13px;color:#64748b;line-height:1.6;margin-top:22px">${escapeHtml(property.phone || '')}${property.email ? ` · ${escapeHtml(property.email)}` : ''}</p></td></tr><tr><td style="padding:14px 32px;background:#f8fafc;color:#94a3b8;font-size:11px;text-align:center">Generated by Nexuzy PMS</td></tr></table></td></tr></table></body></html>`;
+}
+const APPROVER_ROLES = ['admin', 'general_manager'];
+
+function idempotencyKey(req, body = {}) {
+  return req.headers['idempotency-key'] || body.idempotency_key || null;
+}
+
+function nightsBetween(checkIn, checkOut) {
+  const nights = Math.round((new Date(checkOut) - new Date(checkIn)) / 86400000);
+  return Number.isFinite(nights) ? nights : 0;
+}
+
+async function roomConflict(conn, roomId, checkIn, checkOut, excludeReservationId = null) {
+  const room = await conn.get('SELECT * FROM rooms WHERE id = ?', [roomId]);
+  if (!room) return 'Selected room does not exist';
+  if (['out_of_order', 'out_of_service', 'blocked'].includes(room.operational_status)) {
+    return `Room ${room.room_number} is ${room.operational_status.replace(/_/g, ' ')} and cannot be sold`;
+  }
+
+  const stay = await conn.get(
+    `SELECT room_number FROM rooms WHERE id = ? AND EXISTS (
+       SELECT 1 FROM stays s
+       WHERE s.room_id = rooms.id AND s.status = 'occupied'
+         AND date(s.check_in_time) < date(?) AND date(s.expected_check_out) > date(?)
+     )`,
+    [roomId, checkOut, checkIn]
+  );
+  if (stay) return `Double booking prevented: Room ${room.room_number} is already occupied for selected dates.`;
+
+  const reservation = await conn.get(
+    `SELECT r.room_number FROM rooms r
+     WHERE r.id = ? AND EXISTS (
+       SELECT 1 FROM reservations res
+       WHERE res.assigned_room_id = r.id
+         AND NOT EXISTS (SELECT 1 FROM room_allocations ra WHERE ra.reservation_id = res.id AND ra.allocation_status IN ('assigned', 'checked_in'))
+         AND res.status IN ('confirmed','awaiting_advance','tentative','partially_paid','fully_prepaid','checked_in')
+         AND (? IS NULL OR res.id != ?)
+         AND date(res.check_in_date) < date(?) AND date(res.check_out_date) > date(?)
+     )`,
+    [roomId, excludeReservationId, excludeReservationId, checkOut, checkIn]
+  );
+  const allocation = await conn.get(
+    `SELECT r.room_number FROM rooms r
+     WHERE r.id = ? AND EXISTS (
+       SELECT 1 FROM room_allocations ra JOIN reservations res ON res.id = ra.reservation_id
+       WHERE ra.room_id = r.id AND ra.allocation_status IN ('assigned', 'checked_in')
+         AND res.status IN ('confirmed','awaiting_advance','tentative','partially_paid','fully_prepaid','checked_in')
+         AND (? IS NULL OR res.id != ?)
+         AND date(res.check_in_date) < date(?) AND date(res.check_out_date) > date(?)
+     )`,
+    [roomId, excludeReservationId, excludeReservationId, checkOut, checkIn]
+  );
+  if (reservation || allocation) return `Double booking prevented: Room ${(reservation || allocation).room_number} is already reserved for selected dates.`;
+
+  const group = await conn.get(
+    `SELECT r.room_number FROM rooms r
+     WHERE r.id = ? AND EXISTS (
+       SELECT 1 FROM group_room_reservations gr
+       WHERE gr.assigned_room_id = r.id
+         AND gr.status IN ('reserved','checked_in')
+         AND date(gr.planned_check_in) < date(?) AND date(gr.planned_check_out) > date(?)
+     )`,
+    [roomId, checkOut, checkIn]
+  );
+  if (group) return `Double booking prevented: Room ${group.room_number} is held by a group reservation for selected dates.`;
+  return null;
+}
+
+async function priceStay(conn, roomTypeId, ratePerNight, checkIn, checkOut) {
+  const roomType = await conn.get('SELECT * FROM room_types WHERE id = ?', [roomTypeId]);
+  if (!roomType) throw new Error('Room type not found');
+  const nights = Math.max(1, nightsBetween(checkIn, checkOut));
+  const roomTotal = round2(Number(ratePerNight) * nights);
+  const tax = round2(roomTotal * (Number(roomType.tax_rate || 0) / 100));
+  return { roomType, nights, roomTotal, tax, total: round2(roomTotal + tax) };
+}
+
+async function issueBookingDocument(conn, { reservation, documentType, userId, propertyId }) {
+  if (documentType === 'booking_confirmation' &&
+      !['confirmed', 'checked_in', 'checked_out'].includes(reservation.status)) {
+    throw new Error('Booking confirmation cannot be issued until the booking is confirmed.');
+  }
+  const payload = await buildBookingDocumentPayload(conn, reservation.id, documentType);
+  const number = await nextDocumentNumber(conn, propertyId, documentType);
+  let version = 1;
+  if (documentType === 'booking_confirmation') {
+    const previous = await conn.get(
+      `SELECT COUNT(*) AS count FROM booking_documents
+       WHERE reservation_id = ? AND document_type = 'booking_confirmation'`,
+      [reservation.id]
+    );
+    version = Number(previous.count) + 1;
+    await conn.run(
+      `UPDATE booking_documents SET status = 'superseded'
+       WHERE reservation_id = ? AND document_type = 'booking_confirmation' AND status = 'issued'`,
+      [reservation.id]
+    );
+  }
+  const id = await insertDocument(conn, {
+    propertyId,
+    reservationId: reservation.id,
+    documentType,
+    documentNumber: number,
+    version,
+    payload,
+    totalAmount: payload.price_summary.total_amount,
+    balanceAmount: payload.price_summary.balance_due,
+    issuedBy: userId
+  });
+  return conn.get('SELECT * FROM booking_documents WHERE id = ?', [id]);
+}
+
+async function refundReservation(conn, { reservation, amount, method, reason, userId, propertyId, transactionRef = null }) {
+  const refundAmount = round2(amount);
+  if (!(refundAmount > 0)) throw new Error('Valid refund amount required');
+  if (!reason) throw new Error('Refund reason is required');
+
+  const ctx = await getBookingContext(conn, reservation.id);
+  if (refundAmount > ctx.totals.net_advance + 0.004) {
+    throw new Error(`Refund exceeds the net advance received (${ctx.totals.net_advance})`);
+  }
+
+  const refundNo = await nextDocumentNumber(conn, propertyId, 'credit_note');
+  const refundId = uuidv4();
+  await conn.run(
+    `INSERT INTO payment_refunds
+     (id, receipt_number, property_id, reservation_id, folio_id, amount, refund_method,
+      reason, transaction_ref, approved_by, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      refundId, refundNo, propertyId, reservation.id, reservation.folio_id || null,
+      refundAmount, method || 'cash', reason, transactionRef, userId, userId
+    ]
+  );
+
+  await insertDocument(conn, {
+    propertyId,
+    reservationId: reservation.id,
+    documentType: 'credit_note',
+    documentNumber: refundNo,
+    payload: {
+      document_label: 'CREDIT NOTE / REFUND VOUCHER',
+      is_tax_invoice: false,
+      disclaimer: 'This records an authorised refund against a booking advance. It is not a tax invoice.',
+      booking_reference: reservation.booking_reference,
+      amount: refundAmount,
+      method: method || 'cash',
+      reason,
+      issued_at: new Date().toISOString()
+    },
+    totalAmount: refundAmount,
+    issuedBy: userId
+  });
+
+  const refunded = await conn.get(
+    'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_refunds WHERE reservation_id = ?',
+    [reservation.id]
+  );
+  const advances = await conn.get(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+     WHERE reservation_id = ? AND payment_type = 'advance_deposit'
+       AND COALESCE(status, 'posted') = 'posted'`,
+    [reservation.id]
+  );
+  const net = round2(Number(advances.total) - Number(refunded.total));
+  const total = Number(reservation.total_amount) || 0;
+  const paymentStatus = net <= 0
+    ? 'refunded'
+    : (total > 0 && net >= total - 0.004 ? 'fully_prepaid' : 'partially_paid');
+  await conn.run(
+    `UPDATE reservations
+     SET refunded_amount = ?, payment_status = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    [round2(refunded.total), paymentStatus, reservation.id]
+  );
+
+  return { id: refundId, receipt_number: refundNo, amount: refundAmount };
+}
+
+function shiftDate(date, days) {
+  const base = new Date(`${String(date).slice(0, 10)}T00:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + Number(days || 0));
+  return base.toISOString().slice(0, 10);
+}
+
+// Printable booking bill: the reserved stay plus every advance received.
+// It is deliberately not a tax invoice; the GST invoice is issued at checkout.
+function bookingBillDate(value) {
+  const raw = String(value || '').slice(0, 10);
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : raw;
+}
+
+function buildBookingBillInvoice(ctx) {
+  const r = ctx.reservation;
+  const roomTotal = round2(Number(r.rate_per_night) * ctx.nights);
+  const tax = round2(Math.max(0, Number(ctx.totals.total_amount) - roomTotal));
+  const roomCount = Math.max(1, Number(r.room_count) || 1);
+  const stayDates = `${bookingBillDate(r.check_in_date)} to ${bookingBillDate(r.check_out_date)}`;
+
+  // One line per booked room, so a 2- or 3-room booking shows every room and
+  // its own charge instead of only the first room. The room total and the tax
+  // are split evenly, which keeps the bill total exactly the same.
+  const rooms = Array.isArray(ctx.reservation.room_details) ? ctx.reservation.room_details : [];
+  let items;
+  if (roomCount > 1 && rooms.length > 1) {
+    items = rooms.map((room) => ({
+      description: `${r.room_type_name} (${room.ac_label}) · Room ${room.room_number} — ${ctx.nights} night(s), ${stayDates}`,
+      hsn_sac: r.hsn_sac || '996311',
+      quantity: ctx.nights,
+      unit_price: Number(r.rate_per_night),
+      tax_rate: Number(r.room_tax_rate || 0),
+      tax_amount: round2(tax / rooms.length),
+      total_amount: round2(roomTotal / rooms.length + tax / rooms.length)
+    }));
+  } else {
+    const acLabel = ctx.reservation.ac_label ? ` (${ctx.reservation.ac_label})` : '';
+    items = [{
+      description: `${r.room_type_name}${acLabel} stay: ${ctx.nights} night(s), ${stayDates}`,
+      hsn_sac: r.hsn_sac || '996311',
+      quantity: ctx.nights,
+      unit_price: Number(r.rate_per_night),
+      tax_rate: Number(r.room_tax_rate || 0),
+      tax_amount: tax,
+      total_amount: round2(roomTotal + tax)
+    }];
+  }
+
+  return {
+    invoice_number: r.booking_reference,
+    date: new Date().toISOString().slice(0, 10),
+    document_label: 'BOOKING BILL / ADVANCE INVOICE',
+    is_tax_invoice: false,
+    disclaimer: 'Booking bill showing the reserved stay and advances received. The GST tax invoice is issued at checkout.',
+    property: {
+      name: r.property_name,
+      address: r.property_address,
+      city: r.property_city,
+      state: r.property_state,
+      gstin: r.property_gstin,
+      phone: r.property_phone,
+      email: r.property_email,
+      logo_url: r.logo_url,
+      bank_name: r.bank_name,
+      bank_account_number: r.bank_account_number,
+      bank_ifsc: r.bank_ifsc,
+      upi_id: r.upi_id
+    },
+    customer: {
+      name: r.guest_name,
+      company: r.guest_company,
+      gstin: r.guest_gstin,
+      phone: r.guest_phone
+    },
+    booking_reference: r.booking_reference,
+    room_number: r.room_numbers || r.room_number,
+    room_category: [r.room_type_name, ctx.reservation.ac_label].filter(Boolean).join(' · '),
+    payment_method: ctx.payments.length ? ctx.payments[0].payment_method : null,
+    items,
+    subtotal: roomTotal,
+    total_tax: tax,
+    grand_total: ctx.totals.total_amount,
+    paid_amount: ctx.totals.net_advance,
+    balance_due: ctx.totals.balance_due,
+    currency_symbol: r.currency_symbol || '₹'
+  };
+}
+
+// The reservation tab prints the document that matches the booking's life
+// stage: an advance booking bill before arrival and while the guest is in
+// house, and the complete checkout bill/tax invoice once the stay is checked
+// out. It never keeps printing the advance bill after the guest has left.
+async function resolveReservationBill(conn, reservationId, propertyId) {
+  const stay = await conn.get(
+    `SELECT s.id, s.status, s.check_in_time, s.expected_check_out,
+            f.id AS folio_id, f.folio_number, f.status AS folio_status
+     FROM stays s
+     LEFT JOIN folios f ON f.stay_id = s.id
+     WHERE s.reservation_id = ? AND s.property_id = ?
+     ORDER BY s.check_in_time DESC LIMIT 1`,
+    [reservationId, propertyId]
+  );
+
+  if (stay && (stay.status === 'checked_out' || stay.folio_status === 'closed')) {
+    const invoice = stay.folio_id ? await conn.get(
+      `SELECT id FROM invoices
+       WHERE folio_id = ? AND invoice_type = 'tax_invoice' AND status != 'cancelled'
+       ORDER BY created_at DESC LIMIT 1`,
+      [stay.folio_id]
+    ) : null;
+    if (invoice) {
+      const payload = await getInvoiceResponse(conn, invoice.id);
+      if (payload) return { kind: 'final_invoice', invoice: payload, stay };
+    }
+    if (stay.folio_id) {
+      const preview = await buildCheckoutPreview(conn, stay.id, propertyId);
+      if (preview) {
+        return { kind: 'checkout_bill', invoice: checkoutBillPayload(preview), preview, stay };
+      }
+    }
+  }
+
+  const ctx = await getBookingContext(conn, reservationId);
+  if (!ctx) return null;
+  return { kind: 'booking_bill', invoice: buildBookingBillInvoice(ctx), ctx, stay };
+}
+
+// ---------------------------------------------------------------
+// Guests
+// ---------------------------------------------------------------
+router.get('/guests', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const { search } = req.query;
+    let query = 'SELECT * FROM guests';
+    const params = [];
+    if (search) {
+      query += ' WHERE first_name LIKE ? OR last_name LIKE ? OR phone LIKE ? OR email LIKE ?';
+      const s = `%${search}%`;
+      params.push(s, s, s, s);
+    }
+    query += ' ORDER BY created_at DESC LIMIT 50';
+    const guests = await db.all(query, params);
+    res.json({ success: true, guests });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/guests', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const { first_name, last_name, phone, email, id_type, id_number, address, city, state, company_name, gstin } = req.body;
+    if (!first_name || !phone) {
+      return res.status(400).json({ success: false, error: 'First name and phone are required' });
+    }
+    const id = uuidv4();
+    await db.run(
+      `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, id_type, id_number, address, city, state, company_name, gstin)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, req.user.property_id, first_name, last_name, phone, email, id_type, id_number, address, city, state, company_name, gstin]
+    );
+    const guest = await db.get('SELECT * FROM guests WHERE id = ?', [id]);
+    res.json({ success: true, guest });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Reservations list / detail
+// ---------------------------------------------------------------
+router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const {
+      status, payment_status, from, to, search, booking_source, ota_reference,
+      settlement_status, guest_name, booking_date_from, booking_date_to, ota_only,
+      ota_payment_status
+    } = req.query;
+    const where = ['res.property_id = ?'];
+    const params = [req.user.property_id];
+    if (status) { where.push('res.status = ?'); params.push(status); }
+    if (payment_status) { where.push('res.payment_status = ?'); params.push(payment_status); }
+    if (from) { where.push('date(res.check_in_date) >= date(?)'); params.push(from); }
+    if (to) { where.push('date(res.check_in_date) <= date(?)'); params.push(to); }
+    if (booking_source) {
+      where.push('res.booking_source = ?');
+      params.push(normalizeBookingSource(booking_source));
+    }
+    if (ota_reference) {
+      where.push('lower(trim(res.ota_reference)) = lower(?)');
+      params.push(String(ota_reference).trim());
+    }
+    if (settlement_status) { where.push('res.settlement_status = ?'); params.push(settlement_status); }
+    if (ota_payment_status) { where.push('res.ota_payment_status = ?'); params.push(ota_payment_status); }
+    if (ota_only === '1' || ota_only === 'true') {
+      where.push("res.booking_source != 'direct'");
+    }
+    if (booking_date_from) { where.push('date(COALESCE(res.ota_booking_date, res.created_at)) >= date(?)'); params.push(booking_date_from); }
+    if (booking_date_to) { where.push('date(COALESCE(res.ota_booking_date, res.created_at)) <= date(?)'); params.push(booking_date_to); }
+    if (guest_name) {
+      where.push("(g.first_name LIKE ? OR g.last_name LIKE ? OR (g.first_name || ' ' || COALESCE(g.last_name,'')) LIKE ?)");
+      const s = `%${guest_name}%`;
+      params.push(s, s, s);
+    }
+    if (search) {
+      where.push("(res.booking_reference LIKE ? OR res.ota_reference LIKE ? OR res.website_reference LIKE ? OR res.website_booking_id LIKE ? OR g.first_name LIKE ? OR g.last_name LIKE ? OR g.phone LIKE ?)");
+      const s = `%${search}%`;
+      params.push(s, s, s, s, s, s, s);
+    }
+
+    const reservations = await db.all(
+      `SELECT res.*,
+              g.first_name || ' ' || COALESCE(g.last_name, '') as guest_name,
+              g.phone as guest_phone, g.email as guest_email,
+              rt.name as room_type_name,
+              r.room_number,
+              (SELECT GROUP_CONCAT(rm.room_number, ', ') FROM (
+                 SELECT rm2.room_number FROM room_allocations ra2
+                 JOIN rooms rm2 ON rm2.id = ra2.room_id
+                 WHERE ra2.reservation_id = res.id
+                   AND ra2.allocation_status IN ('assigned', 'checked_in')
+                 ORDER BY rm2.room_number COLLATE NOCASE
+               ) rm) as room_numbers,
+              (SELECT COUNT(*) FROM booking_documents bd WHERE bd.reservation_id = res.id) as document_count,
+              (SELECT s3.status FROM stays s3 WHERE s3.reservation_id = res.id
+                ORDER BY s3.check_in_time DESC LIMIT 1) as stay_status,
+              (SELECT i.invoice_number FROM stays s2
+                JOIN folios f2 ON f2.stay_id = s2.id
+                JOIN invoices i ON i.folio_id = f2.id
+                WHERE s2.reservation_id = res.id AND i.invoice_type = 'tax_invoice'
+                  AND i.status != 'cancelled'
+                ORDER BY i.created_at DESC LIMIT 1) as final_invoice_number,
+              (SELECT i2.paid_amount FROM stays s4
+                JOIN folios f4 ON f4.stay_id = s4.id
+                JOIN invoices i2 ON i2.folio_id = f4.id
+                WHERE s4.reservation_id = res.id AND i2.invoice_type = 'tax_invoice'
+                  AND i2.status != 'cancelled'
+                ORDER BY i2.created_at DESC LIMIT 1) as final_invoice_paid,
+              (SELECT i3.balance_due FROM stays s5
+                JOIN folios f5 ON f5.stay_id = s5.id
+                JOIN invoices i3 ON i3.folio_id = f5.id
+                WHERE s5.reservation_id = res.id AND i3.invoice_type = 'tax_invoice'
+                  AND i3.status != 'cancelled'
+                ORDER BY i3.created_at DESC LIMIT 1) as final_invoice_balance
+       FROM reservations res
+       JOIN guests g ON res.guest_id = g.id
+       JOIN room_types rt ON res.room_type_id = rt.id
+       LEFT JOIN rooms r ON res.assigned_room_id = r.id
+       WHERE ${where.join(' AND ')}
+       ORDER BY res.check_in_date DESC, res.created_at DESC`,
+      params
+    );
+    res.json({
+      success: true,
+      reservations: reservations.map(decorateOta),
+      booking_sources: BOOKING_SOURCES
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// OTA booking management
+// ---------------------------------------------------------------
+// Declared before /:id so the literal paths are not captured as reservation ids.
+router.get('/ota/meta', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  res.json({
+    success: true,
+    booking_sources: BOOKING_SOURCES,
+    labels: LABELS
+  });
+});
+
+router.get('/ota/summary', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const { from, to } = req.query;
+    const where = ["res.property_id = ?", "res.booking_source != 'direct'"];
+    const params = [req.user.property_id];
+    if (from) { where.push('date(res.check_in_date) >= date(?)'); params.push(from); }
+    if (to) { where.push('date(res.check_in_date) <= date(?)'); params.push(to); }
+
+    const rows = await db.all(
+      `SELECT res.booking_source,
+              COUNT(*) AS bookings,
+              COALESCE(SUM(res.total_amount), 0) AS gross_booking_value,
+              COALESCE(SUM(res.ota_paid_amount), 0) AS ota_collected,
+              COALESCE(SUM(res.hotel_received_amount), 0) AS hotel_collected,
+              COALESCE(SUM(res.ota_commission_amount), 0) AS commission,
+              COALESCE(SUM(res.expected_settlement), 0) AS expected_settlement,
+              COALESCE(SUM(res.actual_settlement), 0) AS actual_settlement,
+              SUM(CASE WHEN res.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+              SUM(CASE WHEN res.ota_payment_status = 'pay_at_hotel' THEN 1 ELSE 0 END) AS pay_at_hotel,
+              SUM(CASE WHEN res.ota_payment_status = 'paid_to_ota' THEN 1 ELSE 0 END) AS prepaid
+       FROM reservations res
+       WHERE ${where.join(' AND ')}
+       GROUP BY res.booking_source`,
+      params
+    );
+    const sources = rows.map(row => ({
+      ...row,
+      booking_source_label: LABELS.booking_source[row.booking_source] || row.booking_source,
+      outstanding_settlement: round2(Number(row.expected_settlement) - Number(row.actual_settlement))
+    }));
+    const totals = sources.reduce((acc, row) => {
+      acc.bookings += Number(row.bookings) || 0;
+      acc.gross_booking_value = round2(acc.gross_booking_value + Number(row.gross_booking_value));
+      acc.ota_collected = round2(acc.ota_collected + Number(row.ota_collected));
+      acc.hotel_collected = round2(acc.hotel_collected + Number(row.hotel_collected));
+      acc.commission = round2(acc.commission + Number(row.commission));
+      acc.expected_settlement = round2(acc.expected_settlement + Number(row.expected_settlement));
+      acc.actual_settlement = round2(acc.actual_settlement + Number(row.actual_settlement));
+      acc.outstanding_settlement = round2(acc.outstanding_settlement + Number(row.outstanding_settlement));
+      acc.cancelled += Number(row.cancelled) || 0;
+      acc.pay_at_hotel += Number(row.pay_at_hotel) || 0;
+      acc.prepaid += Number(row.prepaid) || 0;
+      return acc;
+    }, {
+      bookings: 0, gross_booking_value: 0, ota_collected: 0, hotel_collected: 0,
+      commission: 0, expected_settlement: 0, actual_settlement: 0,
+      outstanding_settlement: 0, cancelled: 0, pay_at_hotel: 0, prepaid: 0
+    });
+    res.json({ success: true, sources, totals, from: from || null, to: to || null });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/ota-settlements', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const reservation = await db.get(
+      'SELECT * FROM reservations WHERE id = ? AND property_id = ?',
+      [req.params.id, req.user.property_id]
+    );
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    if (!isOtaSource(reservation.booking_source)) {
+      return res.status(400).json({ success: false, error: 'Settlements can only be recorded against an OTA booking' });
+    }
+    if (reservation.status === 'cancelled') {
+      return res.status(400).json({ success: false, error: 'A cancelled booking cannot receive a new settlement' });
+    }
+    const amount = round2(req.body.amount);
+    if (!(amount > 0)) return res.status(400).json({ success: false, error: 'Settlement amount must be greater than zero' });
+    const settlementDate = req.body.settlement_date || new Date().toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(settlementDate))) {
+      return res.status(400).json({ success: false, error: 'Settlement date must be a valid date' });
+    }
+    const id = uuidv4();
+    const result = await db.transaction(async (conn) => {
+      // The settlement ledger never touches the guest payments ledger, so an
+      // OTA remittance can never look like cash received at the front desk.
+      await conn.run(
+        `INSERT INTO ota_settlements
+         (id, property_id, reservation_id, amount, settlement_date, reference, notes, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, req.user.property_id, reservation.id, amount, settlementDate,
+          req.body.reference || null, req.body.notes || null, req.user.id
+        ]
+      );
+      const updated = await recalculateActualSettlement(conn, reservation.id);
+      return updated;
+    });
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'RECORD_OTA_SETTLEMENT',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      details: { amount, settlement_date: settlementDate, reference: req.body.reference || null },
+      req
+    });
+    res.json({ success: true, message: 'OTA settlement recorded', settlement_id: id, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const ctx = await getBookingContext(db, req.params.id);
+    if (!ctx) return res.status(404).json({ success: false, error: 'Reservation not found' });
+
+    const otaSettlements = await db.all(
+      'SELECT * FROM ota_settlements WHERE reservation_id = ? ORDER BY settlement_date ASC, created_at ASC',
+      [req.params.id]
+    ).catch(() => []);
+
+    const documents = await db.all(
+      `SELECT id, document_type, document_number, version, status, delivery_status,
+              delivery_note, total_amount, balance_amount, issued_by, sent_at, created_at
+       FROM booking_documents WHERE reservation_id = ? ORDER BY created_at DESC`,
+      [req.params.id]
+    );
+    // Once the stay is invoiced, the invoice is the settlement truth: the folio
+    // payment is not an advance, so booking totals alone must not be displayed
+    // as an outstanding balance in the management panel.
+    const finalInvoice = await db.get(
+      `SELECT i.invoice_number, i.invoice_date, i.grand_total, i.paid_amount, i.balance_due
+       FROM stays s
+       JOIN folios f ON f.stay_id = s.id
+       JOIN invoices i ON i.folio_id = f.id
+       WHERE s.reservation_id = ? AND i.invoice_type = 'tax_invoice' AND i.status != 'cancelled'
+       ORDER BY i.created_at DESC LIMIT 1`,
+      [req.params.id]
+    );
+    const history = await db.all(
+      `SELECT id, action, details, user_id, created_at FROM audit_logs
+       WHERE entity_type = 'reservation' AND entity_id = ?
+       ORDER BY created_at DESC LIMIT 50`,
+      [req.params.id]
+    );
+    res.json({
+      success: true,
+      reservation: decorateOta(ctx.reservation),
+      ota_settlements: otaSettlements,
+      payments: ctx.payments,
+      refunds: ctx.refunds,
+      documents,
+      history,
+      final_invoice: finalInvoice || null,
+      totals: ctx.totals,
+      nights: ctx.nights
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Create reservation (double-booking protected transaction)
+// ---------------------------------------------------------------
+router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const {
+      guest_id, guest_data,
+      check_in_date, check_out_date,
+      room_type_id, assigned_room_id,
+      adult_count, child_count,
+      rate_per_night, deposit_amount, deposit_method,
+      booking_source, special_requests,
+      rate_plan, idempotency_key: bodyIdempotency,
+      room_count, additional_charges, discount, internal_notes,
+      bed_preference, ac_preference, floor_preference, accessibility_required,
+      smoking_preference, amenities_preference, preference_notes,
+      assignment_mode, auto_assign
+    } = req.body;
+
+    if (!check_in_date || !check_out_date || !room_type_id) {
+      return res.status(400).json({ success: false, error: 'Check-in, check-out dates and room type are required' });
+    }
+    if (nightsBetween(check_in_date, check_out_date) <= 0) {
+      return res.status(400).json({ success: false, error: 'Check-out date must be after check-in date' });
+    }
+
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    const pricing = await priceStay(db, room_type_id, rate_per_night, check_in_date, check_out_date);
+    if (!(Number(rate_per_night) > 0)) {
+      return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
+    }
+
+    const bookingNights = Math.max(1, nightsBetween(check_in_date, check_out_date));
+    const roomCount = Math.max(1, Math.min(50, Math.floor(Number(room_count || 1)) || 1));
+    const additionalCharges = Math.max(0, Number(additional_charges) || 0);
+    const discountValue = Math.max(0, Number(discount) || 0);
+    const roomTotal = round2(Number(rate_per_night) * bookingNights * roomCount);
+    const gstAmount = round2(roomTotal * (Number(pricing.roomType.tax_rate || 0) / 100));
+    const grossBeforeAdjust = round2(roomTotal + gstAmount + additionalCharges);
+    if (discountValue > grossBeforeAdjust + 0.004) {
+      return res.status(400).json({ success: false, error: 'Discount cannot be larger than the booking amount' });
+    }
+    // Authoritative booking total. Additional charges and discount are part of
+    // the reservation value but never alter GST, which is calculated on room rent.
+    const bookingTotal = round2(grossBeforeAdjust - discountValue);
+
+    // OTA details are validated rather than dropped, so a malformed reference
+    // or amount is reported back to the receptionist.
+    let otaFields;
+    try {
+      otaFields = buildOtaFields({ ...req.body, booking_source });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ success: false, error: err.message });
+    }
+    const otaFinancials = computeOtaFinancials(otaFields, bookingTotal, {
+      actual_settlement: 0
+    });
+
+    const localTax = estimateLocalTax(property, {
+      rooms: roomCount,
+      guests: Number(adult_count || 1) + Number(child_count || 0),
+      nights: bookingNights,
+      nightlyRate: Number(rate_per_night)
+    });
+    const taxSnapshot = JSON.stringify({
+      captured_at: new Date().toISOString(),
+      nights: bookingNights,
+      rooms: roomCount,
+      room_total: roomTotal,
+      gst_amount: gstAmount,
+      additional_charges: additionalCharges,
+      discount: discountValue,
+      booking_total: bookingTotal,
+      local_tax: {
+        enabled: localTax.enabled,
+        name: localTax.name || (property && property.local_tax_name) || 'Local Tax',
+        estimated_amount: localTax.amount,
+        calculation_type: property && property.local_tax_calculation_type,
+        rounding_mode: property && property.local_tax_rounding_mode
+      }
+    });
+
+    // A booking the guest already paid in full to the OTA is settled: the hotel
+    // must never be asked to collect the same money again. Only "pay at hotel"
+    // OTA bookings and direct bookings follow the property's advance policy.
+    const otaPrepaid = isOtaSource(otaFields.booking_source) && otaFields.ota_payment_status === 'paid_to_ota';
+    if (otaPrepaid && otaFields.ota_paid_amount <= 0) otaFields.ota_paid_amount = bookingTotal;
+    const policyRequiresAdvance = Boolean(property && property.require_advance_for_confirmation) && !otaPrepaid;
+    const advanceRequired = policyRequiresAdvance
+      ? round2(bookingTotal * (Number(property.advance_percentage || 0) / 100))
+      : 0;
+    const deposit = round2(deposit_amount);
+    const paymentStatus = otaPrepaid
+      ? 'fully_prepaid'
+      : (deposit <= 0 ? 'unpaid' : (deposit >= bookingTotal ? 'fully_prepaid' : 'partially_paid'));
+    const status = policyRequiresAdvance && deposit + 0.004 < advanceRequired ? 'awaiting_advance' : 'confirmed';
+    const dueDate = property && property.advance_due_days
+      ? new Date(Date.now() + Number(property.advance_due_days) * 86400000).toISOString().slice(0, 10)
+      : null;
+
+    const result = await db.transaction(async (conn) => {
+      let finalGuestId = guest_id;
+      if (!finalGuestId && guest_data) {
+        finalGuestId = uuidv4();
+        const fullName = String(guest_data.full_name || '').trim();
+        const first = String(guest_data.first_name || (fullName ? fullName.split(/\s+/)[0] : '')).trim();
+        const last = String(guest_data.last_name || (fullName ? fullName.split(/\s+/).slice(1).join(' ') : '')).trim();
+        if (!first) throw new Error('Guest full name is required');
+        if (!String(guest_data.phone || '').trim()) throw new Error('Guest phone number is required');
+        await conn.run(
+          `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, id_type, id_number,
+                               address, city, state, country)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            finalGuestId, req.user.property_id, first, last || null,
+            String(guest_data.phone).trim(),
+            guest_data.email || null, guest_data.id_type || null,
+            guest_data.id_number || null, guest_data.address || null,
+            guest_data.city || null, guest_data.state || null,
+            guest_data.country || 'India'
+          ]
+        );
+      }
+      if (!finalGuestId) throw new Error('Valid guest ID or guest details required');
+
+      if (isOtaSource(otaFields.booking_source)) {
+        const duplicate = await findDuplicateReference(conn, {
+          propertyId: req.user.property_id,
+          bookingSource: otaFields.booking_source,
+          otaReference: otaFields.ota_reference,
+          platformName: otaFields.ota_platform_name
+        });
+        if (duplicate) {
+          const error = new Error(
+            `OTA reference ${otaFields.ota_reference} is already registered for ${LABELS.booking_source[otaFields.booking_source]} (booking ${duplicate.booking_reference}).`
+          );
+          error.statusCode = 409;
+          throw error;
+        }
+      }
+
+      if (assigned_room_id) {
+        const conflict = await roomConflict(conn, assigned_room_id, check_in_date, check_out_date);
+        if (conflict) throw new Error(conflict);
+      }
+
+      const resId = uuidv4();
+      const bookingRef = `RES-${Date.now().toString().slice(-6)}`;
+
+      // Column/value map keeps the insert in step with the migration list.
+      const reservationRow = {
+        id: resId,
+        booking_reference: bookingRef,
+        property_id: req.user.property_id,
+        guest_id: finalGuestId,
+        check_in_date,
+        check_out_date,
+        room_type_id,
+        assigned_room_id: null,
+        adult_count: adult_count || 1,
+        child_count: child_count || 0,
+        rate_per_night: Number(rate_per_night),
+        deposit_required: advanceRequired,
+        deposit_paid: 0,
+        status,
+        booking_source: otaFields.booking_source,
+        special_requests: special_requests || null,
+        confirmation_required: policyRequiresAdvance ? 1 : 0,
+        total_amount: bookingTotal,
+        advance_required: advanceRequired,
+        advance_due_date: dueDate,
+        payment_status: paymentStatus,
+        rate_plan: rate_plan || 'standard',
+        confirmed_at: status === 'confirmed' ? new Date().toISOString().replace('T', ' ').substring(0, 19) : null,
+        confirmed_by: status === 'confirmed' ? req.user.id : null,
+        updated_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
+        bed_preference: bed_preference || null,
+        ac_preference: ac_preference || 'any',
+        floor_preference: floor_preference || null,
+        accessibility_required: accessibility_required ? 1 : 0,
+        smoking_preference: smoking_preference || 'any',
+        amenities_preference: amenities_preference || null,
+        preference_notes: preference_notes || null,
+        assignment_mode: assignment_mode || (auto_assign ? 'auto' : 'manual'),
+        room_count: roomCount,
+        local_tax_estimate: localTax.amount || 0,
+        tax_snapshot: taxSnapshot,
+        internal_notes: otaFields.internal_notes,
+        ota_platform_name: otaFields.ota_platform_name,
+        ota_reference: otaFields.ota_reference,
+        ota_booking_status: otaFields.ota_booking_status,
+        ota_booking_date: otaFields.ota_booking_date,
+        ota_payment_status: otaFields.ota_payment_status,
+        ota_paid_amount: otaFields.ota_paid_amount,
+        hotel_received_amount: otaFields.hotel_received_amount,
+        ota_commission_type: otaFields.ota_commission_type,
+        ota_commission_rate: otaFields.ota_commission_rate,
+        ota_commission_amount: otaFinancials.ota_commission_amount,
+        expected_settlement: otaFinancials.expected_settlement,
+        actual_settlement: 0,
+        settlement_status: 'not_settled',
+        hotel_collection_status: otaFields.hotel_collection_status
+          || deriveCollectionStatus(otaFields.hotel_received_amount, bookingTotal),
+        ota_booking_notes: otaFields.ota_booking_notes,
+        ota_payment_method: otaFields.ota_payment_method,
+        ota_payment_reference: otaFields.ota_payment_reference,
+        ota_payment_date: otaFields.ota_payment_date
+      };
+      const reservationColumns = Object.keys(reservationRow);
+      await conn.run(
+        `INSERT INTO reservations (${reservationColumns.join(', ')})
+         VALUES (${reservationColumns.map(() => '?').join(', ')})`,
+        Object.values(reservationRow).map(value => (value === undefined ? null : value))
+      );
+
+      // Room allocation goes through the shared allocation service so the
+      // overlap, readiness and maintenance checks are identical everywhere.
+      let assignment = null;
+      let assignmentWarning = null;
+      const wantsAuto = String(assignment_mode || '').toLowerCase() === 'auto' || Boolean(auto_assign) ||
+        Boolean(property && property.auto_assign_on_booking) || String(property && property.room_assignment_mode || '') === 'auto';
+      if (assigned_room_id) {
+        assignment = await assignReservationRoom(conn, {
+          propertyId: req.user.property_id,
+          reservationId: resId,
+          roomId: assigned_room_id,
+          userId: req.user.id,
+          mode: wantsAuto ? 'auto' : 'manual',
+          reason: 'Assigned while creating reservation',
+          property
+        });
+      } else if (wantsAuto) {
+        try {
+          assignment = await assignReservationRoom(conn, {
+            propertyId: req.user.property_id,
+            reservationId: resId,
+            roomId: null,
+            userId: req.user.id,
+            mode: 'auto',
+            reason: 'Automatic assignment at reservation creation',
+            property
+          });
+        } catch (assignErr) {
+          if (assignErr.statusCode === 409) assignmentWarning = assignErr.message;
+          else throw assignErr;
+        }
+      }
+
+      let receipt = null;
+      if (deposit > 0) {
+        const guestRow = await conn.get('SELECT * FROM guests WHERE id = ?', [finalGuestId]);
+        const receiptResult = await recordPayment(conn, {
+          propertyId: req.user.property_id,
+          reservationId: resId,
+          amount: deposit,
+          paymentMethod: deposit_method || 'cash',
+          paymentType: 'advance_deposit',
+          cashierId: req.user.id,
+          notes: 'Advance deposit at reservation creation',
+          idempotencyKey: idempotencyKey(req, { idempotency_key: bodyIdempotency }),
+          device: req.headers['user-agent'] || null,
+          receiptType: 'advance_receipt',
+          receiptPayload: {
+            document_label: 'ADVANCE PAYMENT RECEIPT',
+            is_tax_invoice: false,
+            disclaimer: 'This document acknowledges money received. It is not a tax invoice.',
+            booking_reference: bookingRef,
+            guest_name: `${guestRow.first_name || ''} ${guestRow.last_name || ''}`.trim(),
+            property_name: property ? property.name : 'Nexuzy PMS',
+            amount: deposit,
+            payment_method: deposit_method || 'cash',
+            received_at: new Date().toISOString()
+          }
+        });
+        receipt = receiptResult.payment;
+      }
+
+      const saved = await conn.get('SELECT * FROM reservations WHERE id = ?', [resId]);
+      return { resId, bookingRef, reservation: saved, receipt, assignment, assignmentWarning };
+    });
+
+    // Every booking taken at the desk raises a staff alert, paid or unpaid.
+    try {
+      const guestRow = await db.get('SELECT first_name, last_name FROM guests WHERE id = ?', [result.reservation.guest_id]);
+      const guestName = guestRow ? `${guestRow.first_name || ''} ${guestRow.last_name || ''}`.trim() : null;
+      await notifications.bookingCreated(req.user.property_id, {
+        ...result.reservation,
+        guest_name: guestName,
+        room_number: result.assignment ? result.assignment.room.room_number : null
+      }, { source: 'front_desk', unpaid: result.reservation.payment_status === 'unpaid' });
+    } catch (notifyErr) {
+      // A failed alert must never fail the booking.
+    }
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'CREATE_RESERVATION',
+      entityType: 'reservation',
+      entityId: result.resId,
+            details: {
+        bookingRef: result.bookingRef,
+        check_in_date,
+        check_out_date,
+        status: result.reservation.status,
+        total_amount: result.reservation.total_amount,
+        advance_required: result.reservation.advance_required,
+        advance_received: deposit,
+        booking_source: otaFields.booking_source,
+        ota_reference: otaFields.ota_reference
+      },
+      req
+    });
+
+    res.json({
+      success: true,
+      message: result.reservation.status === 'awaiting_advance'
+        ? 'Reservation saved and awaiting the required advance.'
+        : 'Reservation created successfully',
+      bookingReference: result.bookingRef,
+      reservationId: result.resId,
+      status: result.reservation.status,
+      paymentStatus: result.reservation.payment_status,
+      totalAmount: result.reservation.total_amount,
+      advanceRequired: result.reservation.advance_required,
+      assignedRoom: result.assignment && (result.assignment.rooms || result.assignment.room) ? {
+        id: (result.assignment.rooms ? result.assignment.rooms[0] : result.assignment.room).id,
+        room_number: (result.assignment.rooms ? result.assignment.rooms[0] : result.assignment.room).room_number,
+        auto: String(result.reservation.assignment_mode) === 'auto'
+      } : null,
+      // A multi-room booking is allocated as a set; every room is returned so
+      // the desk sees all of them, not just the first.
+      assignedRooms: result.assignment && (result.assignment.rooms || result.assignment.room)
+        ? (result.assignment.rooms || [result.assignment.room]).map(room => ({
+          id: room.id,
+          room_number: room.room_number
+        }))
+        : [],
+      assignmentWarning: result.assignmentWarning,
+      receipt: result.receipt,
+      bookingSource: otaFields.booking_source,
+      bookingSourceLabel: LABELS.booking_source[otaFields.booking_source],
+      otaReference: otaFields.ota_reference,
+      localTax: { enabled: localTax.enabled, name: localTax.name, amount: localTax.amount },
+      reservation: decorateOta(result.reservation)
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Edit reservation with price-difference confirmation
+// ---------------------------------------------------------------
+router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    if (['checked_out', 'cancelled', 'no_show'].includes(reservation.status)) {
+      return res.status(400).json({ success: false, error: `Cannot edit a booking in ${reservation.status} status` });
+    }
+    if (reservation.status === 'checked_in' &&
+        (req.body.check_in_date || req.body.check_out_date || req.body.assigned_room_id)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Use the in-house room move or extension workflow for a checked-in stay'
+      });
+    }
+
+    const checkIn = req.body.check_in_date || reservation.check_in_date;
+    const checkOut = req.body.check_out_date || reservation.check_out_date;
+    if (nightsBetween(checkIn, checkOut) <= 0) {
+      return res.status(400).json({ success: false, error: 'Check-out date must be after check-in date' });
+    }
+    const roomTypeId = req.body.room_type_id || reservation.room_type_id;
+    const rate = req.body.rate_per_night !== undefined ? Number(req.body.rate_per_night) : Number(reservation.rate_per_night);
+    if (!(rate > 0)) return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
+    const roomId = req.body.assigned_room_id !== undefined ? (req.body.assigned_room_id || null) : reservation.assigned_room_id;
+
+    if (roomId) {
+      const conflict = await roomConflict(db, roomId, checkIn, checkOut, reservation.id);
+      if (conflict) return res.status(409).json({ success: false, error: conflict, conflict: true });
+    }
+
+    const pricing = await priceStay(db, roomTypeId, rate, checkIn, checkOut);
+    // Multiple-room reservations keep their room count through a modification.
+    const revisedRooms = req.body.room_count !== undefined
+      ? Math.max(1, Math.min(50, Math.floor(Number(req.body.room_count)) || 1))
+      : Math.max(1, Number(reservation.room_count || 1));
+    const revisedNights = Math.max(1, nightsBetween(checkIn, checkOut));
+    const revisedRoomTotal = round2(rate * revisedNights * revisedRooms);
+    const revisedTotal = round2(revisedRoomTotal * (1 + Number(pricing.roomType.tax_rate || 0) / 100));
+    const oldTotal = Number(reservation.total_amount) ||
+      (Number(reservation.rate_per_night) * Math.max(1, nightsBetween(reservation.check_in_date, reservation.check_out_date)));
+    const difference = round2(revisedTotal - oldTotal);
+    const advance = Number(reservation.deposit_paid || 0);
+    const revisedBalance = round2(revisedTotal - advance);
+
+    if (Math.abs(difference) > 0.004 && !req.body.confirm_change) {
+      return res.status(409).json({
+        success: false,
+        error: 'This change affects the booking total. Review and confirm the revised price.',
+        requires_confirmation: true,
+        change_summary: {
+          old_total: round2(oldTotal),
+          new_total: revisedTotal,
+          difference,
+          advance_received: advance,
+          revised_balance: revisedBalance,
+          currency_symbol: '₹'
+        }
+      });
+    }
+
+    // OTA modifications arrive from the platform; re-validate the reference and
+    // recalculate commission and the expected settlement from the new total.
+    let otaFields = null;
+    let otaFinancials = null;
+    const touchesOta = ['booking_source', 'ota_reference', 'ota_platform_name', 'ota_payment_status',
+      'ota_paid_amount', 'hotel_received_amount', 'ota_commission_type', 'ota_commission_rate',
+      'ota_commission_amount', 'hotel_collection_status', 'ota_booking_notes', 'ota_booking_date',
+      'ota_booking_status', 'internal_notes', 'ota_payment_method', 'ota_payment_reference',
+      'ota_payment_date'].some(key => req.body[key] !== undefined);
+    if (touchesOta) {
+      try {
+        otaFields = buildOtaFields(req.body, reservation);
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      }
+      if (isOtaSource(otaFields.booking_source)) {
+        const duplicate = await findDuplicateReference(db, {
+          propertyId: req.user.property_id,
+          bookingSource: otaFields.booking_source,
+          otaReference: otaFields.ota_reference,
+          platformName: otaFields.ota_platform_name,
+          excludeReservationId: reservation.id
+        });
+        if (duplicate) {
+          return res.status(409).json({
+            success: false,
+            error: `OTA reference ${otaFields.ota_reference} is already registered for ${LABELS.booking_source[otaFields.booking_source]} (booking ${duplicate.booking_reference}).`
+          });
+        }
+      }
+      otaFinancials = computeOtaFinancials(otaFields, revisedTotal, reservation);
+    }
+
+    const result = await db.transaction(async (conn) => {
+      const before = { ...reservation };
+      await conn.run(
+        `UPDATE reservations SET
+           check_in_date = ?, check_out_date = ?, room_type_id = ?, assigned_room_id = ?,
+           adult_count = ?, child_count = ?, rate_per_night = ?, rate_plan = ?,
+           special_requests = ?, total_amount = ?, advance_required = ?, room_count = ?,
+           updated_at = CURRENT_TIMESTAMP, version = version + 1
+         WHERE id = ?`,
+        [
+          checkIn, checkOut, roomTypeId, roomId,
+          req.body.adult_count !== undefined ? Number(req.body.adult_count) : reservation.adult_count,
+          req.body.child_count !== undefined ? Number(req.body.child_count) : reservation.child_count,
+          rate, req.body.rate_plan || reservation.rate_plan || 'standard',
+          req.body.special_requests !== undefined ? req.body.special_requests : reservation.special_requests,
+          revisedTotal,
+          req.body.advance_required !== undefined ? round2(req.body.advance_required) : reservation.advance_required,
+          revisedRooms,
+          reservation.id
+        ]
+      );
+
+      if (otaFields) {
+        await conn.run(
+          `UPDATE reservations SET
+             booking_source = ?, ota_platform_name = ?, ota_reference = ?, ota_booking_status = ?,
+             ota_booking_date = ?, ota_payment_status = ?, ota_paid_amount = ?,
+             hotel_received_amount = ?, ota_commission_type = ?, ota_commission_rate = ?,
+             ota_commission_amount = ?, expected_settlement = ?, settlement_status = ?,
+             hotel_collection_status = ?, ota_booking_notes = ?, ota_payment_method = ?,
+             ota_payment_reference = ?, ota_payment_date = ?, internal_notes = ?,
+             ota_modified_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+          [
+            otaFields.booking_source, otaFields.ota_platform_name, otaFields.ota_reference,
+            otaFields.ota_booking_status, otaFields.ota_booking_date, otaFields.ota_payment_status,
+            otaFields.ota_paid_amount,
+            otaFields.hotel_received_amount === undefined
+              ? Number(reservation.hotel_received_amount || 0)
+              : otaFields.hotel_received_amount,
+            otaFields.ota_commission_type, otaFields.ota_commission_rate,
+            otaFinancials.ota_commission_amount, otaFinancials.expected_settlement,
+            otaFinancials.settlement_status, otaFields.hotel_collection_status,
+            otaFields.ota_booking_notes, otaFields.ota_payment_method,
+            otaFields.ota_payment_reference, otaFields.ota_payment_date,
+            otaFields.internal_notes, reservation.id
+          ]
+        );
+      }
+
+      const updated = await conn.get('SELECT * FROM reservations WHERE id = ?', [reservation.id]);
+      let confirmation = null;
+      if (Math.abs(difference) > 0.004 && ['confirmed', 'partially_paid', 'fully_prepaid'].includes(updated.status)) {
+        confirmation = await issueBookingDocument(conn, {
+          reservation: updated,
+          documentType: 'booking_confirmation',
+          userId: req.user.id,
+          propertyId: req.user.property_id
+        });
+      }
+      return { updated, before, confirmation };
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'UPDATE_RESERVATION',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      beforeValue: {
+        check_in_date: result.before.check_in_date,
+        check_out_date: result.before.check_out_date,
+        rate_per_night: result.before.rate_per_night,
+        total_amount: result.before.total_amount,
+        assigned_room_id: result.before.assigned_room_id
+      },
+      afterValue: {
+        check_in_date: result.updated.check_in_date,
+        check_out_date: result.updated.check_out_date,
+        rate_per_night: result.updated.rate_per_night,
+        total_amount: result.updated.total_amount,
+        assigned_room_id: result.updated.assigned_room_id
+      },
+      details: { difference, confirm_change: Boolean(req.body.confirm_change) },
+      req
+    });
+
+    res.json({
+      success: true,
+      message: difference === 0 ? 'Reservation updated' : 'Reservation updated and revised confirmation issued',
+      reservation: result.updated,
+      price_difference: difference,
+      confirmation_document: result.confirmation,
+      
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Confirmation conditions
+// ---------------------------------------------------------------
+router.post('/:id/confirm', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    if (reservation.status === 'cancelled') {
+      return res.status(400).json({ success: false, error: 'Reinstate the booking before confirming it' });
+    }
+    if (reservation.status === 'confirmed' || reservation.status === 'checked_in') {
+      return res.status(400).json({ success: false, error: 'Reservation is already confirmed' });
+    }
+
+    const shortfall = round2(Number(reservation.advance_required || 0) - Number(reservation.deposit_paid || 0));
+    if (shortfall > 0.004 && !(req.body.override && APPROVER_ROLES.includes(req.user.role))) {
+      return res.status(400).json({
+        success: false,
+        error: `Required advance shortfall of ₹${shortfall}. Record the advance or obtain authorised approval.`,
+        advance_required: reservation.advance_required,
+        advance_received: reservation.deposit_paid,
+        shortfall
+      });
+    }
+
+    const result = await db.transaction(async (conn) => {
+      await conn.run(
+        `UPDATE reservations
+         SET status = 'confirmed', confirmed_at = CURRENT_TIMESTAMP, confirmed_by = ?,
+             updated_at = CURRENT_TIMESTAMP, version = version + 1
+         WHERE id = ?`,
+        [req.user.id, reservation.id]
+      );
+      const updated = await conn.get('SELECT * FROM reservations WHERE id = ?', [reservation.id]);
+      const confirmation = await issueBookingDocument(conn, {
+        reservation: updated,
+        documentType: 'booking_confirmation',
+        userId: req.user.id,
+        propertyId: req.user.property_id
+      });
+      return { updated, confirmation };
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'CONFIRM_RESERVATION',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      details: { override: Boolean(req.body.override), document: result.confirmation.document_number },
+      req
+    });
+
+    // A confirmed booking with a guest email gets one confirmation mail. It is
+    // queued, so a slow mail server never holds up the front desk.
+    bookingMail.queueConfirmation(result.updated.id, {
+      propertyId: req.user.property_id,
+      reason: 'Booking confirmed at the front desk'
+    }).catch(err => console.warn(`Confirmation mail could not be queued: ${err.message}`));
+
+    // Tell the hotel's website that an online request has been approved, so the
+    // guest's confirmation page and status never stay on "pending hotel".
+    if (result.updated.booking_source === 'website') {
+      queueWebsitePush(
+        req.user.property_id,
+        result.updated,
+        'booking.confirmed',
+        'Confirmed by the hotel',
+        null,
+        { advance_received: Number(result.updated.deposit_paid) || 0 }
+      );
+    }
+
+    res.json({
+      success: true,
+      message: 'Reservation confirmed',
+      reservation: result.updated,
+      confirmation_document: result.confirmation
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Advances, refunds and ledger
+// ---------------------------------------------------------------
+router.get('/:id/advances', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const ctx = await getBookingContext(db, req.params.id);
+    if (!ctx) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    const receipts = await db.all(
+      `SELECT id, document_type, document_number, total_amount, delivery_status, created_at
+       FROM booking_documents
+       WHERE reservation_id = ? AND document_type IN ('advance_receipt','payment_receipt','credit_note')
+       ORDER BY created_at ASC`,
+      [req.params.id]
+    );
+    res.json({
+      success: true,
+      advances: ctx.payments.filter(p => p.payment_type === 'advance_deposit'),
+      refunds: ctx.refunds,
+      receipts,
+      totals: ctx.totals
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/advances', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const { amount, payment_method, transaction_ref, notes } = req.body;
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    if (['cancelled', 'checked_out', 'no_show'].includes(reservation.status)) {
+      return res.status(400).json({ success: false, error: `Cannot accept an advance for a ${reservation.status} booking` });
+    }
+    const ctx = await getBookingContext(db, reservation.id);
+    if (round2(amount) > ctx.totals.balance_due + 0.004 && !APPROVER_ROLES.includes(req.user.role)) {
+      return res.status(400).json({
+        success: false,
+        error: `Advance exceeds the outstanding booking balance of ₹${ctx.totals.balance_due}`
+      });
+    }
+
+    const result = await db.transaction(async (conn) => {
+      const receipt = await recordPayment(conn, {
+        propertyId: req.user.property_id,
+        reservationId: reservation.id,
+        amount: Number(amount),
+        paymentMethod: payment_method,
+        paymentType: 'advance_deposit',
+        cashierId: req.user.id,
+        transactionRef: transaction_ref || null,
+        notes: notes || 'Booking advance',
+        idempotencyKey: idempotencyKey(req, req.body),
+        device: req.headers['user-agent'] || null,
+        receiptType: 'advance_receipt',
+        receiptPayload: {
+          document_label: 'ADVANCE PAYMENT RECEIPT',
+          is_tax_invoice: false,
+          disclaimer: 'This document acknowledges money received. It is not a tax invoice.',
+          booking_reference: reservation.booking_reference,
+          guest_name: ctx.reservation.guest_name,
+          guest_email: ctx.reservation.guest_email || null,
+          property_name: ctx.reservation.property_name,
+          amount: round2(amount),
+          payment_method,
+          transaction_ref: transaction_ref || null,
+          received_at: new Date().toISOString()
+        }
+      });
+      const updated = await conn.get('SELECT * FROM reservations WHERE id = ?', [reservation.id]);
+      return { receipt, updated };
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'RECORD_BOOKING_ADVANCE',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      details: { amount: round2(amount), payment_method, duplicate: result.receipt.duplicate },
+      req
+    });
+
+    // Recording the required advance can automatically confirm a website
+    // reservation in recordPayment. In that case the normal confirm endpoint
+    // is no longer called, so push the resulting paid amount to the website
+    // here as part of the same user-visible action.
+    // The advance that completes the required deposit confirms the booking in
+    // the same step, so the guest gets the confirmation mail from here.
+    if (result.updated.status === 'confirmed' && reservation.status !== 'confirmed') {
+      bookingMail.queueConfirmation(result.updated.id, {
+        propertyId: req.user.property_id,
+        reason: 'Advance received and booking confirmed'
+      }).catch(err => console.warn(`Confirmation mail could not be queued: ${err.message}`));
+    }
+
+    if (result.updated.booking_source === 'website' && result.updated.status === 'confirmed') {
+      queueWebsitePush(
+        req.user.property_id,
+        result.updated,
+        'booking.confirmed',
+        'Confirmed after advance payment',
+        null,
+        {
+          advance_received: Number(result.updated.deposit_paid) || 0,
+          // Send the method explicitly: the website must show the real UPI /
+          // card / bank advance, never a blanket "cash".
+          advance_method: payment_method,
+          advance_reference: transaction_ref || (result.receipt.payment && result.receipt.payment.receipt_number) || null
+        }
+      );
+    }
+
+    res.json({
+      success: true,
+      duplicate: result.receipt.duplicate,
+      message: result.receipt.duplicate
+        ? 'This payment was already recorded; the original receipt is unchanged.'
+        : 'Advance recorded successfully',
+      receipt: result.receipt.payment,
+      reservation: result.updated,
+      receipt_document: result.receipt.payment.receipt_document_id
+        ? await db.get('SELECT id, document_number FROM booking_documents WHERE id = ?', [result.receipt.payment.receipt_document_id])
+        : null
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/refunds', authenticateToken, requireRoles(...APPROVER_ROLES), async (req, res) => {
+  try {
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+
+    const refund = await db.transaction(async (conn) => {
+      return refundReservation(conn, {
+        reservation,
+        amount: req.body.amount,
+        method: req.body.refund_method || req.body.payment_method,
+        reason: req.body.reason,
+        transactionRef: req.body.transaction_ref,
+        userId: req.user.id,
+        propertyId: req.user.property_id
+      });
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'REFUND_BOOKING_ADVANCE',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      details: refund,
+      req
+    });
+
+    res.json({ success: true, message: 'Refund recorded', refund });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Cancel / reinstate
+// ---------------------------------------------------------------
+router.post('/:id/cancel', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const { reason, refund_amount } = req.body;
+    if (!reason) return res.status(400).json({ success: false, error: 'Cancellation reason is required' });
+
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    if (reservation.status === 'cancelled') {
+      return res.status(400).json({ success: false, error: 'Reservation is already cancelled' });
+    }
+    if (reservation.status === 'checked_in') {
+      return res.status(400).json({ success: false, error: 'Check the guest out before cancelling the booking' });
+    }
+    if (refund_amount && !APPROVER_ROLES.includes(req.user.role)) {
+      return res.status(403).json({ success: false, error: 'Only an administrator or general manager can refund an advance' });
+    }
+
+    const result = await db.transaction(async (conn) => {
+      await conn.run(
+        `UPDATE reservations
+         SET status = 'cancelled', cancellation_reason = ?, cancelled_at = CURRENT_TIMESTAMP,
+             cancelled_by = ?, updated_at = CURRENT_TIMESTAMP, version = version + 1
+         WHERE id = ?`,
+        [reason, req.user.id, reservation.id]
+      );
+      let refund = null;
+      if (round2(refund_amount) > 0) {
+        refund = await refundReservation(conn, {
+          reservation,
+          amount: Number(refund_amount),
+          method: req.body.refund_method,
+          reason,
+          transactionRef: req.body.transaction_ref,
+          userId: req.user.id,
+          propertyId: req.user.property_id
+        });
+      }
+      const updated = await conn.get('SELECT * FROM reservations WHERE id = ?', [reservation.id]);
+      return { updated, refund };
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'CANCEL_RESERVATION',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      details: { reason, refund: result.refund, previous_status: reservation.status },
+      req
+    });
+
+    if (result.updated.booking_source === 'website') {
+      queueWebsitePush(
+        req.user.property_id,
+        result.updated,
+        'booking.cancelled',
+        reason || 'Cancelled by the hotel'
+      );
+    }
+
+    res.json({
+      success: true,
+      message: 'Reservation cancelled',
+      reservation: result.updated,
+      refund: result.refund
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/reinstate', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    if (!['cancelled', 'no_show'].includes(reservation.status)) {
+      return res.status(400).json({ success: false, error: 'Only a cancelled or no-show booking can be reinstated' });
+    }
+    if (reservation.assigned_room_id) {
+      const conflict = await roomConflict(
+        db, reservation.assigned_room_id, reservation.check_in_date, reservation.check_out_date, reservation.id
+      );
+      if (conflict) return res.status(409).json({ success: false, error: conflict, conflict: true });
+    }
+
+    const advance = Number(reservation.deposit_paid || 0);
+    const required = Number(reservation.advance_required || 0);
+    const newStatus = required > 0 && advance + 0.004 < required ? 'awaiting_advance' : 'confirmed';
+
+    await db.run(
+      `UPDATE reservations
+       SET status = ?, cancellation_reason = NULL, cancelled_at = NULL, cancelled_by = NULL,
+           updated_at = CURRENT_TIMESTAMP, version = version + 1,
+           confirmed_at = CASE WHEN ? = 'confirmed' THEN CURRENT_TIMESTAMP ELSE confirmed_at END,
+           confirmed_by = CASE WHEN ? = 'confirmed' THEN ? ELSE confirmed_by END
+       WHERE id = ?`,
+      [newStatus, newStatus, newStatus, req.user.id, reservation.id]
+    );
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'REINSTATE_RESERVATION',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      details: { previous_status: reservation.status, new_status: newStatus },
+      req
+    });
+
+    const updated = await db.get('SELECT * FROM reservations WHERE id = ?', [reservation.id]);
+    res.json({ success: true, message: 'Reservation reinstated', reservation: updated });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Booking documents (quotation / confirmation) and delivery
+// ---------------------------------------------------------------
+router.post('/:id/documents', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const type = req.body.document_type;
+    if (!['booking_quotation', 'booking_confirmation', 'proforma'].includes(type)) {
+      return res.status(400).json({ success: false, error: 'Unsupported document type' });
+    }
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+
+    const doc = await db.transaction(async (conn) => {
+      return issueBookingDocument(conn, {
+        reservation,
+        documentType: type,
+        userId: req.user.id,
+        propertyId: req.user.property_id
+      });
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'ISSUE_BOOKING_DOCUMENT',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      details: { document_type: type, document_number: doc.document_number, version: doc.version },
+      req
+    });
+
+    res.json({ success: true, document: { ...doc, payload: JSON.parse(doc.payload || '{}') } });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/documents/:docId', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const doc = await db.get(
+      'SELECT * FROM booking_documents WHERE id = ? AND reservation_id = ?',
+      [req.params.docId, req.params.id]
+    );
+    if (!doc) return res.status(404).json({ success: false, error: 'Document not found' });
+    res.json({ success: true, document: { ...doc, payload: JSON.parse(doc.payload || '{}') } });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/documents/:docId/send', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const doc = await db.get(
+      'SELECT * FROM booking_documents WHERE id = ? AND reservation_id = ?',
+      [req.params.docId, req.params.id]
+    );
+    if (!doc) return res.status(404).json({ success: false, error: 'Document not found' });
+    if (doc.document_type === 'booking_confirmation') {
+      const reservation = await db.get('SELECT status FROM reservations WHERE id = ?', [req.params.id]);
+      if (!reservation || !['confirmed', 'checked_in', 'checked_out'].includes(reservation.status)) {
+        return res.status(400).json({ success: false, error: 'Confirmation cannot be sent until the booking is confirmed.' });
+      }
+    }
+
+    const payload = JSON.parse(doc.payload || '{}');
+    // The email is resolved at send time from the current guest record. Older
+    // advance receipts carried only the guest name, which made the screen say
+    // "Guest email address is not available" even when the guest had an email.
+    let to = String(
+      req.body.email || (payload.guest && payload.guest.email) || payload.guest_email || ''
+    ).trim();
+    if (!to) {
+      const guestRow = await db.get(
+        `SELECT g.email FROM reservations res
+           JOIN guests g ON g.id = res.guest_id
+          WHERE res.id = ?`,
+        [req.params.id]
+      );
+      to = guestRow && guestRow.email ? String(guestRow.email).trim() : '';
+    }
+    let delivery;
+    try {
+      const pdfPayload = doc.document_type === 'booking_confirmation'
+        ? await buildBookingDocumentPayload(db, req.params.id, 'booking_confirmation')
+        : payload;
+      const bookingContext = await getBookingContext(db, req.params.id);
+      const pdfInvoice = buildBookingBillInvoice(bookingContext);
+      if (doc.document_type === 'advance_receipt' || doc.document_type === 'payment_receipt') {
+        pdfInvoice.document_label = payload.document_label || 'ADVANCE PAYMENT RECEIPT';
+        pdfInvoice.invoice_number = doc.document_number;
+        pdfInvoice.date = payload.received_at || doc.created_at;
+        pdfInvoice.customer = { name: payload.guest_name || bookingContext.reservation.guest_name, phone: bookingContext.reservation.guest_phone };
+        pdfInvoice.grand_total = Number(payload.amount || doc.total_amount);
+        pdfInvoice.paid_amount = Number(payload.amount || doc.total_amount);
+        pdfInvoice.balance_due = bookingContext.totals.balance_due;
+        pdfInvoice.payment_method = payload.payment_method || null;
+        pdfInvoice.items = [{ description: `Advance received by ${payload.payment_method || 'payment'}${payload.transaction_ref ? ` (reference ${payload.transaction_ref})` : ''}`, quantity: 1, unit_price: Number(payload.amount || doc.total_amount), tax_rate: 0, tax_amount: 0, total_amount: Number(payload.amount || doc.total_amount) }];
+      }
+      const pdf = await generateInvoicePdf({ ...pdfInvoice, document_label: doc.document_type === 'booking_confirmation' ? 'BOOKING CONFIRMATION' : (payload.document_label || 'BOOKING DOCUMENT') });
+      const emailProperty = pdfPayload.property || pdfInvoice.property;
+      const emailHtml = bookingEmailHtml({
+        property: emailProperty,
+        guest: pdfPayload.guest || pdfInvoice.customer,
+        booking: pdfPayload.booking || { reference: pdfInvoice.booking_reference },
+        price: pdfPayload.price_summary || { total_amount: pdfInvoice.grand_total, advance_received: pdfInvoice.paid_amount, balance_due: pdfInvoice.balance_due },
+        title: payload.document_label || 'Booking document',
+        documentNumber: doc.document_number
+      });
+      delivery = await sendDocumentEmail({
+        to,
+        subject: `${payload.document_label || 'Booking document'} - ${payload.booking ? payload.booking.reference : pdfInvoice.booking_reference}`,
+        text: `${payload.document_label || 'Booking document'}\nBooking reference: ${payload.booking ? payload.booking.reference : pdfInvoice.booking_reference}\nTotal: ${pdfInvoice.grand_total}\nAdvance received: ${pdfInvoice.paid_amount}\nBalance due: ${pdfInvoice.balance_due}`,
+        html: emailHtml,
+        attachments: [
+          { filename: `${doc.document_number}.pdf`, content: pdf },
+          ...(resolveLogoPath(emailProperty.logo_url)
+            ? [{ filename: 'property-logo', path: resolveLogoPath(emailProperty.logo_url), cid: 'property-logo' }]
+            : [])
+        ]
+      });
+    } catch (mailErr) {
+      delivery = { sent: false, reason: mailErr.message };
+    }
+
+    const note = delivery.sent ? 'Sent by email' : delivery.reason;
+    await db.run(
+      `UPDATE booking_documents
+       SET delivery_status = ?, delivery_note = ?, sent_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE sent_at END
+       WHERE id = ?`,
+      [delivery.sent ? 'sent' : 'not_sent', note, delivery.sent ? 1 : 0, doc.id]
+    );
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'SEND_BOOKING_DOCUMENT',
+      entityType: 'reservation',
+      entityId: req.params.id,
+      details: { document: doc.document_number, sent: delivery.sent, reason: delivery.reason || null },
+      req
+    });
+
+    res.json({
+      success: true,
+      sent: delivery.sent,
+      delivery_status: delivery.sent ? 'sent' : 'not_sent',
+      message: delivery.sent ? 'Document sent successfully' : `Document not sent: ${delivery.reason}`
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Printable booking bill + WhatsApp share
+// ---------------------------------------------------------------
+router.get('/:id/bill/pdf', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const bill = await resolveReservationBill(db, req.params.id, req.user.property_id);
+    if (!bill) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    const filename = bill.kind === 'booking_bill'
+      ? `booking-bill-${bill.ctx.reservation.booking_reference}.pdf`
+      : `${bill.invoice.invoice_number}.pdf`;
+    await sendInvoicePdf(res, bill.invoice, filename);
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/whatsapp', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const ctx = await getBookingContext(db, req.params.id);
+    if (!ctx) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    const r = ctx.reservation;
+    const phone = normalizePhone(req.query.phone || r.guest_phone, r.phone_country_code || '91');
+    if (!phone) {
+      return res.status(400).json({
+        success: false,
+        error: 'A valid guest phone number with country code is required to send a WhatsApp bill.'
+      });
+    }
+
+    const bill = await resolveReservationBill(db, req.params.id, req.user.property_id);
+    const lines = [];
+    if (bill && bill.kind !== 'booking_bill') {
+      const inv = bill.invoice;
+      lines.push(
+        `*${r.property_name}*`,
+        `${bill.kind === 'final_invoice' ? 'Tax Invoice' : 'Checkout Bill'} - ${inv.invoice_number}`,
+        `Guest: ${r.guest_name}`,
+        `Room: ${inv.room_number || r.room_number || r.room_type_name}`,
+        `Check-in: ${r.check_in_date}`,
+        `Check-out: ${r.check_out_date} (${ctx.nights} night(s))`,
+        `Total payable: ${formatMoney(inv.grand_total)}`,
+        `Amount paid: ${formatMoney(inv.paid_amount)}`,
+        `Balance due: ${formatMoney(inv.balance_due)}`
+      );
+    } else {
+      lines.push(
+        `*${r.property_name}*`,
+        `Booking Bill - ${r.booking_reference}`,
+        `Guest: ${r.guest_name}`,
+        `Check-in: ${r.check_in_date}`,
+        `Check-out: ${r.check_out_date} (${ctx.nights} night(s))`,
+        `Room: ${r.room_type_name}${r.room_number ? ` #${r.room_number}` : ''}`,
+        `Booking total: ${formatMoney(ctx.totals.total_amount)}`,
+        `Advance received: ${formatMoney(ctx.totals.net_advance)}`,
+        `Balance due: ${formatMoney(ctx.totals.balance_due)}`
+      );
+    }
+    if (r.upi_id) lines.push(`Pay by UPI: ${r.upi_id}`);
+    if (r.property_phone) lines.push(`Hotel contact: ${r.property_phone}`);
+    lines.push('', bill && bill.kind === 'booking_bill'
+      ? 'Your PDF booking bill is attached. Please contact us for any clarification.'
+      : 'Your PDF checkout bill is attached. Please contact us for any clarification.');
+
+    const message = lines.join('\n');
+    res.json({ success: true, phone, message, url: whatsappUrl(phone, message) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Extend a not-yet-arrived booking
+// ---------------------------------------------------------------
+router.post('/:id/extend', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const nights = Number(req.body.nights);
+    if (!Number.isInteger(nights) || nights < 1 || nights > 365) {
+      return res.status(400).json({ success: false, error: 'Extension must be a whole number of nights between 1 and 365' });
+    }
+
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    if (['cancelled', 'checked_out', 'no_show'].includes(reservation.status)) {
+      return res.status(400).json({ success: false, error: `Cannot extend a ${reservation.status.replace(/_/g, ' ')} booking` });
+    }
+    if (reservation.status === 'checked_in') {
+      return res.status(400).json({ success: false, error: 'Use the in-house stay extension for a checked-in guest' });
+    }
+
+    const checkIn = reservation.check_in_date;
+    const oldCheckOut = reservation.check_out_date;
+    const newCheckOut = shiftDate(oldCheckOut, nights);
+    const rate = Number(reservation.rate_per_night);
+    const pricing = await priceStay(db, reservation.room_type_id, rate, checkIn, newCheckOut);
+
+    if (reservation.assigned_room_id) {
+      const conflict = await roomConflict(db, reservation.assigned_room_id, checkIn, newCheckOut, reservation.id);
+      if (conflict) return res.status(409).json({ success: false, error: conflict, conflict: true });
+    }
+
+    const oldTotal = Number(reservation.total_amount) || 0;
+    const difference = round2(pricing.total - oldTotal);
+    const advanceRequired = Number(reservation.advance_required || 0) > 0
+      ? round2(pricing.total * (Number(reservation.advance_required) / Math.max(1, oldTotal)))
+      : 0;
+
+    const result = await db.transaction(async (conn) => {
+      await conn.run(
+        `UPDATE reservations
+         SET check_out_date = ?, total_amount = ?, advance_required = ?,
+             updated_at = CURRENT_TIMESTAMP, version = version + 1
+         WHERE id = ?`,
+        [newCheckOut, pricing.total, advanceRequired, reservation.id]
+      );
+      const updated = await conn.get('SELECT * FROM reservations WHERE id = ?', [reservation.id]);
+      let confirmation = null;
+      if (['confirmed', 'partially_paid', 'fully_prepaid'].includes(updated.status)) {
+        confirmation = await issueBookingDocument(conn, {
+          reservation: updated,
+          documentType: 'booking_confirmation',
+          userId: req.user.id,
+          propertyId: req.user.property_id
+        });
+      }
+      return { updated, confirmation };
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'EXTEND_RESERVATION',
+      entityType: 'reservation',
+      entityId: reservation.id,
+      beforeValue: { check_out_date: oldCheckOut, total_amount: oldTotal },
+      afterValue: { check_out_date: newCheckOut, total_amount: pricing.total },
+      details: { nights, difference, document: result.confirmation ? result.confirmation.document_number : null },
+      req
+    });
+
+    res.json({
+      success: true,
+      message: `Booking extended by ${nights} night(s) to ${newCheckOut}`,
+      reservation: result.updated,
+      previous_check_out: oldCheckOut,
+      new_check_out: newCheckOut,
+      price_difference: difference,
+      confirmation_document: result.confirmation,
+      
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+module.exports = router;

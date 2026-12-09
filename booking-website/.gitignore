@@ -1,0 +1,33 @@
+# Installation output — never commit these
+/config/config.php
+/.env
+/.env.*
+!.env.example
+/storage/installed.lock
+
+# Runtime data
+/storage/logs/*
+!/storage/logs/.gitignore
+/storage/cache/*
+!/storage/cache/.gitignore
+/storage/backups/*
+!/storage/backups/.gitignore
+/storage/private/*
+!/storage/private/.gitignore
+/storage/sessions/*
+!/storage/sessions/.gitignore
+/storage/uploads/*
+!/storage/uploads/.gitignore
+
+# Hotel-uploaded media
+/public/uploads/*
+!/public/uploads/.gitignore
+
+# Tooling and packs
+/node_modules/
+/vendor/composer/
+/releases/
+*.zip
+*.log
+.DS_Store
+Thumbs.db
