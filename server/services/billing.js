@@ -681,6 +681,21 @@ async function getInvoiceResponse(conn, invoiceId) {
      WHERE f.id = ?`,
     [invoice.folio_id]
   );
+  // Advance deposits already received for this folio. The checkout bill prints
+  // them so the advance is deducted without a manual entry.
+  let advancePaid = 0;
+  try {
+    const advanceRow = await conn.get(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+       WHERE folio_id = ? AND payment_type = 'advance_deposit'
+         AND COALESCE(status, 'posted') = 'posted'`,
+      [invoice.folio_id]
+    );
+    advancePaid = round2(advanceRow ? advanceRow.total : 0);
+  } catch (err) {
+    advancePaid = 0;
+  }
+
   return {
     ...invoice,
     room_number: context ? context.room_number : null,
@@ -718,6 +733,7 @@ async function getInvoiceResponse(conn, invoiceId) {
     total_tax: invoice.total_tax,
     grand_total: invoice.grand_total,
     paid_amount: invoice.paid_amount,
+    advance_paid: advancePaid,
     balance_due: invoice.balance_due,
     tax_breakdown: invoice.tax_breakdown ? JSON.parse(invoice.tax_breakdown) : []
   };

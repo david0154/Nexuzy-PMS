@@ -1285,6 +1285,38 @@ async function whatsappReservationBill(reservationId) {
   }
 }
 
+// The advance invoice is offered as soon as a booking is created, so the desk
+// never has to find the booking again to print or share the paper.
+function offerAdvanceInvoice(reservationId, details) {
+  if (!reservationId) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4';
+  overlay.innerHTML = `
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
+      <h3 class="text-lg font-bold text-white">Advance booking created</h3>
+      <p class="text-xs text-slate-400 whitespace-pre-line" data-details></p>
+      <p class="text-sm text-slate-300">Generate the advance invoice now?</p>
+      <div class="flex flex-col gap-2">
+        <button type="button" class="btn-primary w-full" data-action="pdf">Download advance invoice PDF</button>
+        <button type="button" class="btn-secondary w-full" data-action="whatsapp">Share on WhatsApp</button>
+        <button type="button" class="text-xs text-slate-400 hover:text-white" data-action="close">Done</button>
+      </div>
+    </div>`;
+  overlay.querySelector('[data-details]').textContent = details || '';
+  const close = () => overlay.remove();
+  overlay.addEventListener('click', async (event) => {
+    const action = event.target.closest('[data-action]') && event.target.closest('[data-action]').dataset.action;
+    if (!action || action === 'close') return close();
+    if (action === 'pdf') {
+      try { await downloadReservationBill(reservationId); } catch (err) { alert(err.message); }
+      return;
+    }
+    close();
+    await whatsappReservationBill(reservationId);
+  });
+  document.body.appendChild(overlay);
+}
+
 async function whatsappStayBill(stayId) {
   try {
     const share = await api(`/stays/${stayId}/whatsapp`);
@@ -3432,6 +3464,17 @@ async function loadSettingsData() {
     const billNote = document.getElementById('edit-bill-note');
     if (billNote) billNote.value = p.bill_note || '';
 
+    // Hotel timings, invoice terms and the invoice reference settings.
+    const setValue = (id, value) => { const el = document.getElementById(id); if (el) el.value = value; };
+    setValue('edit-checkin-time', p.checkin_time || '10:00');
+    setValue('edit-checkout-time', p.checkout_time || '09:30');
+    setValue('edit-invoice-terms', p.invoice_terms || '');
+    setValue('edit-invoice-prefix', p.invoice_prefix || 'INV');
+    setValue('edit-invoice-date-format', p.invoice_date_format || 'DDMMYYYY');
+    setValue('edit-invoice-start', p.invoice_start_number || 1);
+    setValue('edit-invoice-padding', p.invoice_sequence_padding || 3);
+    setValue('edit-invoice-reset', p.invoice_reset || 'daily');
+
     if (typeof populateTaxSettings === 'function') populateTaxSettings(p);
 
     if (typeof loadNetworkSettings === 'function') await loadNetworkSettings();
@@ -3455,7 +3498,15 @@ async function handleSaveHotelProfile(e) {
     bank_ifsc: document.getElementById('edit-bank-ifsc').value,
     upi_id: document.getElementById('edit-upi-id').value,
     phone_country_code: document.getElementById('edit-country-code').value,
-    bill_note: document.getElementById('edit-bill-note') ? document.getElementById('edit-bill-note').value.trim() : undefined
+    bill_note: document.getElementById('edit-bill-note') ? document.getElementById('edit-bill-note').value.trim() : undefined,
+    checkin_time: document.getElementById('edit-checkin-time') ? document.getElementById('edit-checkin-time').value || undefined : undefined,
+    checkout_time: document.getElementById('edit-checkout-time') ? document.getElementById('edit-checkout-time').value || undefined : undefined,
+    invoice_terms: document.getElementById('edit-invoice-terms') ? document.getElementById('edit-invoice-terms').value.trim() : undefined,
+    invoice_prefix: document.getElementById('edit-invoice-prefix') ? (document.getElementById('edit-invoice-prefix').value.trim().toUpperCase() || undefined) : undefined,
+    invoice_date_format: document.getElementById('edit-invoice-date-format') ? document.getElementById('edit-invoice-date-format').value : undefined,
+    invoice_start_number: document.getElementById('edit-invoice-start') ? Number(document.getElementById('edit-invoice-start').value) || 1 : undefined,
+    invoice_sequence_padding: document.getElementById('edit-invoice-padding') ? Number(document.getElementById('edit-invoice-padding').value) || 3 : undefined,
+    invoice_reset: document.getElementById('edit-invoice-reset') ? document.getElementById('edit-invoice-reset').value : undefined
   };
 
   try {
@@ -4204,10 +4255,11 @@ async function handleReservationSubmit(e) {
     const res = await api('/reservations', { method: 'POST', body: JSON.stringify(payload) });
     const otaLine = res.otaReference ? `\nOTA: ${res.bookingSourceLabel} · ${res.otaReference}` : '';
     const taxLine = res.localTax && res.localTax.amount ? `\n${res.localTax.name}: ₹${Number(res.localTax.amount).toLocaleString()}` : '';
-    alert(`Reservation confirmed! Booking Reference: ${res.bookingReference}${otaLine}${res.assignedRoom ? `\nRoom ${res.assignedRoom.room_number} ${res.assignedRoom.auto ? 'auto-assigned' : 'assigned'}.` : ''}${res.assignmentWarning ? `\nRoom assignment: ${res.assignmentWarning}` : ''}${taxLine}`);
+    const details = `Booking reference: ${res.bookingReference}${otaLine}${res.assignedRoom ? `\nRoom ${res.assignedRoom.room_number} ${res.assignedRoom.auto ? 'auto-assigned' : 'assigned'}.` : ''}${res.assignmentWarning ? `\nRoom assignment: ${res.assignmentWarning}` : ''}${taxLine}`;
     closeModal('modal-reservation');
     loadReservationsData();
     loadDashboardData();
+    offerAdvanceInvoice(res.reservationId, details);
   } catch (err) {
     alert(err.message);
   }

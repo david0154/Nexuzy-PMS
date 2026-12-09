@@ -4,6 +4,44 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.1] — 2026-12-09
+
+### Billing — hotel owner requests
+
+- **AC / Non-AC on bills.** The room category is read from the assigned room and
+  printed in the bill header and in each room line.
+- **DD/MM/YYYY everywhere.** Every date on every bill PDF is printed as
+  09/12/2026. Stored dates stay ISO.
+- **Every room on a multi-room bill.** A booking with two or more rooms prints
+  one line per room: room number, type, AC/Non-AC and that room's charge. The
+  total stays the same as before.
+- **New hotel timings.** Default check-in 10:00 and check-out 09:30, editable in
+  Settings → Hotel Profile. A property still on the old defaults is moved once.
+- **Cancelled bookings are not revenue.** Dashboard collections, unpaid folios,
+  department revenue and profit and loss skip cancelled reservations. Cancelled
+  records stay in booking history and reports.
+- **Advance invoice offered at booking.** After a booking is created the desk
+  gets Download advance invoice PDF and Share on WhatsApp at once.
+- **Editable terms and conditions.** Settings → Hotel Profile has a terms box
+  that prints on advance bills and checkout bills. One condition per line.
+- **Advance shown on the bill.** Advance bills print Total, Amount Paid and
+  Remaining Due. Checkout bills print Total Paid, Less: Advance Received and
+  Remaining Due, taken from the payment records, never typed again.
+- **Custom invoice reference numbers.** `PREFIX-DATE-SEQUENCE`, for example
+  `RAJ-09122026-001`. Settings control the prefix, date part, start number,
+  digits and a daily, monthly, yearly or never reset. A number is never reused
+  inside its period and stays stored.
+- **GST.** CGST/SGST or IGST print as they apply, and the new GST output report
+  (`GET /api/v1/reports/tax-ledger`) lists taxable value, CGST, SGST and IGST
+  per month and per invoice for reconciliation.
+
+### Documents — guest email found at send time
+
+- **Receipt and bill email.** When a document payload has no email, the send
+  action reads the guest record. The message now says the guest has no email on
+  record instead of "Guest email address is not available" for a guest that has
+  one.
+
 ## [Unreleased]
 
 ### Bills — one optional note on every bill

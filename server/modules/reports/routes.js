@@ -64,7 +64,8 @@ router.get('/dashboard', authenticateToken, requireRoles(...REPORT_ROLES), async
       [
         req.user.property_id, bizDate, req.user.property_id, bizDate, req.user.property_id,
         req.user.property_id, req.user.property_id, req.user.property_id, req.user.property_id,
-        req.user.property_id, req.user.property_id, req.user.property_id, req.user.property_id
+        req.user.property_id, req.user.property_id, req.user.property_id, req.user.property_id,
+        req.user.property_id
       ]
     );
     const inHouseCount = Number(counters.in_house) || 0;
@@ -147,6 +148,70 @@ router.get('/revenue', authenticateToken, requireRoles(...REPORT_ROLES), async (
       success: true,
       department_revenue: revByDept,
       direct_restaurant_sales: directRestaurantSales
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/v1/reports/tax-ledger?from=&to=&invoice_number=
+// GST output account built from issued tax invoices. Each invoice carries its
+// own CGST/SGST/IGST so the ledger and the invoice can be reconciled. Tax is
+// never hotel revenue: only the taxable value counts as sales.
+router.get('/tax-ledger', authenticateToken, requireRoles(...REPORT_ROLES), async (req, res) => {
+  try {
+    const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+    const today = new Date().toISOString().slice(0, 10);
+    const from = validDate(req.query.from) ? req.query.from : `${today.slice(0, 7)}-01`;
+    const to = validDate(req.query.to) ? req.query.to : today;
+    const invoiceNumber = String(req.query.invoice_number || '').trim();
+
+    const params = [req.user.property_id, from, to];
+    let sql = `SELECT id, invoice_number, invoice_date, subtotal,
+                      cgst_amount, sgst_amount, igst_amount, total_tax, grand_total
+               FROM invoices
+               WHERE property_id = ? AND invoice_type = 'tax_invoice' AND status != 'cancelled'
+                 AND date(invoice_date) BETWEEN date(?) AND date(?)`;
+    if (invoiceNumber) {
+      sql += ' AND invoice_number LIKE ?';
+      params.push(`%${invoiceNumber}%`);
+    }
+    sql += ' ORDER BY invoice_date DESC, invoice_number DESC';
+    const invoices = await db.all(sql, params);
+
+    const totals = invoices.reduce((acc, row) => {
+      acc.taxable_value = round2(acc.taxable_value + Number(row.subtotal || 0));
+      acc.cgst_output = round2(acc.cgst_output + Number(row.cgst_amount || 0));
+      acc.sgst_output = round2(acc.sgst_output + Number(row.sgst_amount || 0));
+      acc.igst_output = round2(acc.igst_output + Number(row.igst_amount || 0));
+      acc.total_tax = round2(acc.total_tax + Number(row.total_tax || 0));
+      acc.grand_total = round2(acc.grand_total + Number(row.grand_total || 0));
+      return acc;
+    }, { taxable_value: 0, cgst_output: 0, sgst_output: 0, igst_output: 0, total_tax: 0, grand_total: 0 });
+
+    const monthlyMap = new Map();
+    for (const row of invoices) {
+      const month = String(row.invoice_date || '').slice(0, 7);
+      if (!monthlyMap.has(month)) {
+        monthlyMap.set(month, { month, taxable_value: 0, cgst_output: 0, sgst_output: 0, igst_output: 0, total_tax: 0, invoice_count: 0 });
+      }
+      const entry = monthlyMap.get(month);
+      entry.taxable_value = round2(entry.taxable_value + Number(row.subtotal || 0));
+      entry.cgst_output = round2(entry.cgst_output + Number(row.cgst_amount || 0));
+      entry.sgst_output = round2(entry.sgst_output + Number(row.sgst_amount || 0));
+      entry.igst_output = round2(entry.igst_output + Number(row.igst_amount || 0));
+      entry.total_tax = round2(entry.total_tax + Number(row.total_tax || 0));
+      entry.invoice_count += 1;
+    }
+
+    res.json({
+      success: true,
+      from,
+      to,
+      opening_balance: 0,
+      accounts: totals,
+      monthly: [...monthlyMap.values()].sort((a, b) => b.month.localeCompare(a.month)),
+      invoices
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

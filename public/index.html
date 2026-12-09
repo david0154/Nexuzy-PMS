@@ -10,9 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.3.0.1">
-  <link rel="stylesheet" href="ncui.css?v=1.3.0.1">
-  <link rel="stylesheet" href="themes.css?v=1.3.0.1">
+  <link rel="stylesheet" href="styles.css?v=1.3.1.1">
+  <link rel="stylesheet" href="ncui.css?v=1.3.1.1">
+  <link rel="stylesheet" href="themes.css?v=1.3.1.1">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -2173,6 +2173,61 @@
                 <input type="text" id="edit-country-code" class="input-field" placeholder="91" maxlength="4">
                 <p class="text-[10px] text-slate-500 mt-1">Used to add the country code to 10-digit guest phone numbers when sharing bills on WhatsApp.</p>
               </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="input-label">Default check-in time</label>
+                  <input type="time" id="edit-checkin-time" class="input-field">
+                  <p class="text-[10px] text-slate-500 mt-1">Used when a new booking is created. Default 10:00.</p>
+                </div>
+                <div>
+                  <label class="input-label">Default check-out time</label>
+                  <input type="time" id="edit-checkout-time" class="input-field">
+                  <p class="text-[10px] text-slate-500 mt-1">Used when a new booking is created. Default 09:30.</p>
+                </div>
+              </div>
+              <div class="p-3 bg-slate-800/40 border border-slate-700 rounded-xl space-y-3">
+                <h4 class="text-xs font-bold text-white">Invoice reference number</h4>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="input-label">Hotel invoice prefix</label>
+                    <input type="text" id="edit-invoice-prefix" maxlength="10" class="input-field" placeholder="RAJ">
+                    <p class="text-[10px] text-slate-500 mt-1">Example: RAJ gives RAJ-09122026-001.</p>
+                  </div>
+                  <div>
+                    <label class="input-label">Date part format</label>
+                    <select id="edit-invoice-date-format" class="input-field">
+                      <option value="DDMMYYYY">DDMMYYYY (09122026)</option>
+                      <option value="YYYYMMDD">YYYYMMDD (20261209)</option>
+                      <option value="DD-MM-YYYY">DD-MM-YYYY (09-12-2026)</option>
+                      <option value="YYYY-MM-DD">YYYY-MM-DD (2026-12-09)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="input-label">Starting number</label>
+                    <input type="number" id="edit-invoice-start" min="1" step="1" class="input-field">
+                  </div>
+                  <div>
+                    <label class="input-label">Digits in the number</label>
+                    <input type="number" id="edit-invoice-padding" min="2" max="8" step="1" class="input-field">
+                    <p class="text-[10px] text-slate-500 mt-1">3 gives 001.</p>
+                  </div>
+                  <div class="col-span-2">
+                    <label class="input-label">Reset the sequence</label>
+                    <select id="edit-invoice-reset" class="input-field">
+                      <option value="daily">Daily (recommended)</option>
+                      <option value="monthly">Monthly</option>
+                      <option value="yearly">Yearly</option>
+                      <option value="never">Never</option>
+                    </select>
+                    <p class="text-[10px] text-slate-500 mt-1">An issued number never changes and is never reused inside its period.</p>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label class="input-label">Terms &amp; conditions (optional)</label>
+                <textarea id="edit-invoice-terms" rows="4" maxlength="4000" class="input-field" placeholder="Advance payment is non-refundable as per hotel cancellation policy.&#10;Valid government-issued ID is required at check-in.&#10;Check-in 10:00 AM, check-out 09:30 AM."></textarea>
+                <p class="text-[10px] text-slate-500 mt-1">Printed on advance bills and final checkout bills. One condition per line.</p>
+              </div>
               <div>
                 <label class="input-label">Bill note (optional)</label>
                 <textarea id="edit-bill-note" rows="3" maxlength="1000" class="input-field" placeholder="e.g. Thank you for staying with us. Checkout is at 11:00 AM. GST as applicable."></textarea>
@@ -3153,8 +3208,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.3.0.3"></script>
-  <script src="notifications.js?v=1.3.0.3"></script>
+  <script src="app.js?v=1.3.1.1"></script>
+  <script src="notifications.js?v=1.3.1.1"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
   <script src="p0-ui.js?v=1.3.0.1"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->

@@ -34,6 +34,10 @@ tmp/
 *.db
 *.sqlite
 *.sqlite3
+# SQLite side files left next to a database while the app runs
+*.db-shm
+*.db-wal
+*.db-journal
 
 # OS and editor files
 .DS_Store

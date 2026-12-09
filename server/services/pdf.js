@@ -288,17 +288,37 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     y += bold ? 16 : 12;
   };
   totalLine('Taxable Value', invoice.taxable_value !== undefined ? invoice.taxable_value : subtotal);
+  // CGST/SGST for an intra-state supply, IGST for an inter-state one. A bill
+  // with only one of them prints only the taxes that apply.
   if (invoice.is_tax_invoice) {
-    totalLine('CGST', invoice.cgst || 0);
-    totalLine('SGST', invoice.sgst || 0);
+    if (Number(invoice.igst || 0) > 0) {
+      totalLine('IGST', invoice.igst || 0);
+    } else {
+      totalLine('CGST', invoice.cgst || 0);
+      totalLine('SGST', invoice.sgst || 0);
+    }
   } else {
     totalLine('GST', tax);
   }
   drawRule(doc, y + 1);
   y += 7;
   totalLine('Grand Total', grand, true);
-  if (paid !== undefined) totalLine('Amount Paid', paid);
-  if (invoice.is_tax_invoice) totalLine('Balance Due', balance, true);
+  // A checkout bill shows the advance already received and the amount still
+  // payable, so the desk never enters the advance by hand.
+  if (invoice.advance_paid !== undefined && Number(invoice.advance_paid) > 0) {
+    if (paid !== undefined && Number(paid) > Number(invoice.advance_paid)) {
+      totalLine('Total Paid', paid);
+      totalLine('Less: Advance Received', invoice.advance_paid);
+    } else {
+      totalLine('Advance Received', invoice.advance_paid);
+    }
+    totalLine('Remaining Due', balance, true);
+  } else {
+    if (paid !== undefined) totalLine('Amount Paid', paid);
+    if (invoice.is_tax_invoice || Number(balance || 0) > 0) {
+      totalLine(invoice.is_tax_invoice ? 'Balance Due' : 'Remaining Due', balance, true);
+    }
+  }
 
   if (invoice.is_tax_invoice) {
     doc.fillColor('#64748b').font('Helvetica').fontSize(6.5)
@@ -508,6 +528,7 @@ async function sendInvoicePdf(res, invoice, filename) {
 module.exports = {
   generateInvoicePdf,
   sendInvoicePdf,
+  formatBillDate: formatDate,
   resolveLogoPath,
   resolveSignatory,
   money,
