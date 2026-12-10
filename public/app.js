@@ -4020,28 +4020,74 @@ function closeModal(id) {
   document.getElementById(id).classList.add('hidden');
 }
 
-async function openWalkInModal() {
-  const rooms = (await api('/rooms')).rooms.filter(r => r.operational_status === 'available');
-  const select = document.getElementById('walkin-room-select');
-  select.innerHTML = '';
+// Free rooms kept for the walk-in form, so the category and AC filters can
+// redraw the list without another server call.
+let walkInRooms = [];
 
-  rooms.forEach(r => {
-    const opt = document.createElement('option');
-    opt.value = r.id;
-    opt.dataset.rate = r.base_rate;
-    opt.textContent = `Room ${r.room_number} - ${r.room_type_name} (₹${r.base_rate}/night)`;
-    select.appendChild(opt);
-  });
+function walkInAcLabel(room) {
+  return String(room.ac_type || 'ac') === 'non_ac' ? 'Non-AC' : 'AC';
+}
+
+// Lists only free rooms of the chosen category and AC type, with the room
+// number and rate, so the desk sees what is really available.
+function renderWalkInRoomOptions() {
+  const select = document.getElementById('walkin-room-select');
+  if (!select) return;
+  const typeSelect = document.getElementById('walkin-room-type');
+  const acSelect = document.getElementById('walkin-ac');
+  const typeId = typeSelect ? typeSelect.value : '';
+  const acType = acSelect ? acSelect.value : 'any';
+  const note = document.getElementById('walkin-room-note');
+
+  const list = walkInRooms.filter(room =>
+    (!typeId || room.room_type_id === typeId)
+    && (acType === 'any' || String(room.ac_type || 'ac') === acType)
+  );
+
+  if (!list.length) {
+    select.innerHTML = '<option value="">No free room for this choice</option>';
+    if (note) note.textContent = 'No free room matches this category and AC type. Choose another option or let the system assign.';
+    document.getElementById('walkin-rate').value = '';
+    return;
+  }
+
+  select.innerHTML = list.map(room =>
+    `<option value="${room.id}" data-rate="${room.base_rate}">Room ${room.room_number} · ${room.room_type_name} · ${walkInAcLabel(room)} (₹${room.base_rate}/night)</option>`
+  ).join('');
+  if (note) note.textContent = `${list.length} free room(s) match this choice.`;
+  onWalkInRoomChange();
+}
+
+async function openWalkInModal() {
+  walkInRooms = (await api('/rooms')).rooms.filter(r => r.operational_status === 'available');
+  const typeSelect = document.getElementById('walkin-room-type');
+  if (typeSelect) {
+    const types = [];
+    walkInRooms.forEach(room => {
+      if (!types.some(t => t.id === room.room_type_id)) {
+        types.push({ id: room.room_type_id, name: room.room_type_name });
+      }
+    });
+    typeSelect.innerHTML = '<option value="">Any category</option>'
+      + types.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+  }
+  const acSelect = document.getElementById('walkin-ac');
+  if (acSelect) acSelect.value = 'any';
 
   document.getElementById('walkin-auto-assign').checked = false;
   document.getElementById('walkin-adults').value = 1;
   document.getElementById('walkin-children').value = 0;
-  onWalkInRoomChange();
+  renderWalkInRoomOptions();
   openModal('modal-walkin');
 }
 
 function openWalkInModalWithRoom(roomId) {
   openWalkInModal().then(() => {
+    const typeSelect = document.getElementById('walkin-room-type');
+    const acSelect = document.getElementById('walkin-ac');
+    if (typeSelect) typeSelect.value = '';
+    if (acSelect) acSelect.value = 'any';
+    renderWalkInRoomOptions();
     const select = document.getElementById('walkin-room-select');
     select.value = roomId;
     onWalkInRoomChange();
@@ -4063,8 +4109,10 @@ async function handleWalkInSubmit(e) {
     last_name: document.getElementById('walkin-last-name').value,
     phone: document.getElementById('walkin-phone').value,
     email: document.getElementById('walkin-email').value,
-    room_id: document.getElementById('walkin-auto-assign').checked ? null : document.getElementById('walkin-room-select').value,
+    room_id: document.getElementById('walkin-auto-assign').checked ? null : (document.getElementById('walkin-room-select').value || null),
     auto_assign: document.getElementById('walkin-auto-assign').checked,
+    room_type_id: document.getElementById('walkin-room-type') ? (document.getElementById('walkin-room-type').value || null) : null,
+    ac_preference: document.getElementById('walkin-ac') ? document.getElementById('walkin-ac').value : 'any',
     adults: Number(document.getElementById('walkin-adults').value || 1),
     children: Number(document.getElementById('walkin-children').value || 0),
     nights: document.getElementById('walkin-nights').value,
@@ -4183,16 +4231,28 @@ async function onResRoomTypeChange() {
 
   const checkIn = document.getElementById('res-check-in').value;
   const checkOut = document.getElementById('res-check-out').value;
+  const acSelect = document.getElementById('res-ac');
+  const acWanted = acSelect ? acSelect.value : 'any';
   if (checkIn && checkOut && opt) {
     const availRes = await api(`/rooms/availability?check_in=${checkIn}&check_out=${checkOut}&room_type_id=${opt.value}`);
     const roomSelect = document.getElementById('res-room-select');
-    roomSelect.innerHTML = '<option value="">-- Assign Later at Check-In --</option>';
-    availRes.rooms.forEach(r => {
+    // Room category, AC / Non-AC and room number are shown together, and only
+    // the AC type the guest asked for is listed, so the desk picks a real room.
+    const freeRooms = (availRes.rooms || []).filter(room => acWanted === 'any' || String(room.ac_type || 'ac') === acWanted);
+    const requested = Math.max(1, Number((document.getElementById('res-room-count') || {}).value || 1));
+    roomSelect.innerHTML = requested > 1
+      ? '<option value="">-- Auto-assign all rooms on save --</option>'
+      : '<option value="">-- Assign Later at Check-In --</option>';
+    freeRooms.forEach(r => {
       const o = document.createElement('option');
       o.value = r.id;
-      o.textContent = `Room ${r.room_number}`;
+      const acLabel = String(r.ac_type || 'ac') === 'non_ac' ? 'Non-AC' : 'AC';
+      o.textContent = `Room ${r.room_number} · ${opt.text} · ${acLabel}`;
       roomSelect.appendChild(o);
     });
+    if (!freeRooms.length) {
+      roomSelect.innerHTML = '<option value="">No free room of this type and AC choice</option>';
+    }
   }
 }
 

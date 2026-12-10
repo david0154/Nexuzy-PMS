@@ -119,7 +119,10 @@ router.get('/unassigned', authenticateToken, requireRoles(...ALLOCATION_ROLES), 
   try {
     const reservations = await db.all(
       `SELECT res.*, g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name,
-              g.phone AS guest_phone, rt.name AS room_type_name
+              g.phone AS guest_phone, rt.name AS room_type_name,
+              (SELECT COUNT(*) FROM room_allocations ra2
+                WHERE ra2.reservation_id = res.id
+                  AND ra2.allocation_status IN ('assigned', 'checked_in')) AS allocated_rooms
        FROM reservations res
        JOIN guests g ON res.guest_id = g.id
        JOIN room_types rt ON res.room_type_id = rt.id

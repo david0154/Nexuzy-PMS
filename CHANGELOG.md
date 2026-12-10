@@ -4,9 +4,9 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
-## [1.3.2] — 2026-12-10
+## [1.3.1] — 2026-12-10 update
 
-### Billing fixes from the hotel owner
+### Follow-up fixes from the hotel owner
 
 - **Custom invoice number on every PDF.** The prefix, date part, starting
   number and digits from Settings now print on the booking bill, advance
@@ -25,10 +25,12 @@ must match `package.json`.
   rooms prints one line per room even before the rooms are assigned.
 - **Note and terms on every bill.** The hotel note and the terms and conditions
   print on the PDF and on the on-screen bill preview.
+- **Group booking saves again.** The master folio pointed to a group row that did
+  not exist yet, so SQLite rejected the save with a foreign key error.
+- **Walk-in takes AC / Non-AC.** The instant check-in form lists free rooms by
+  category and AC type, and the server uses the same choice for auto assignment.
 
-## [1.3.1] — 2026-12-09
-
-### Billing — hotel owner requests
+### First batch — billing (2026-12-09)
 
 - **AC / Non-AC on bills.** The room category is read from the assigned room and
   printed in the bill header and in each room line.

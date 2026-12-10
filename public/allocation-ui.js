@@ -188,7 +188,7 @@ function renderUnassignedReservations() {
   }
   tbody.innerHTML = allocationState.unassigned.map(res => `
     <tr class="hover:bg-slate-800/40">
-      <td class="px-3 py-2"><div class="font-bold text-white">${allocEsc(res.guest_name)}</div><div class="text-[9px] text-slate-500">${allocEsc(res.room_type_name)} · ${res.adult_count || 1}A ${res.child_count || 0}C</div></td>
+      <td class="px-3 py-2"><div class="font-bold text-white">${allocEsc(res.guest_name)}</div><div class="text-[9px] text-slate-500">${allocEsc(res.room_type_name)} · ${res.adult_count || 1}A ${res.child_count || 0}C${Number(res.room_count || 1) > 1 ? ` · ${Number(res.allocated_rooms || 0)} of ${Number(res.room_count)} rooms assigned` : ''}</div></td>
       <td class="px-3 py-2 text-slate-400"><div>${allocEsc(res.check_in_date)}</div><div class="text-[9px]">${allocEsc(res.check_out_date)}</div></td>
       <td class="px-3 py-2 text-right"><button onclick="openAllocationAssignModal('${allocEsc(res.id)}')" class="px-2 py-1 rounded bg-indigo-600 text-white text-[10px] font-bold">Recommend</button></td>
     </tr>`).join('');
@@ -297,13 +297,13 @@ async function loadAllocationRecommendations() {
     box.innerHTML = result.rooms.map((room, index) => `
       <button type="button" onclick="chooseAllocationRoom('${allocEsc(room.id)}')" class="block w-full text-left p-3 rounded-xl border ${index === 0 ? 'border-indigo-500/60 bg-indigo-500/10' : 'border-slate-700 bg-slate-800/40'} hover:border-indigo-400">
         <div class="flex justify-between gap-2">
-          <div><span class="font-bold text-white">Room ${allocEsc(room.room_number)}</span> <span class="text-[10px] text-slate-400">${allocEsc(room.room_type_name)} · ${allocMoney(room.rate)}</span></div>
+          <div><span class="font-bold text-white">Room ${allocEsc(room.room_number)}</span> <span class="text-[10px] text-slate-400">${allocEsc(room.room_type_name)} · ${String(room.ac_type || 'ac') === 'non_ac' ? 'Non-AC' : 'AC'} · ${allocMoney(room.rate)}</span></div>
           <span class="text-[10px] font-mono text-indigo-300">Score ${room.score}</span>
         </div>
         <div class="text-[10px] text-slate-400 mt-1">${allocEsc(room.recommendation)}</div>
       </button>`).join('');
     const roomSelect = document.getElementById('alloc-assign-room');
-    roomSelect.innerHTML = result.rooms.map(room => `<option value="${allocEsc(room.id)}">Room ${allocEsc(room.room_number)} · ${allocEsc(room.room_type_name)}</option>`).join('');
+    roomSelect.innerHTML = result.rooms.map(room => `<option value="${allocEsc(room.id)}">Room ${allocEsc(room.room_number)} · ${allocEsc(room.room_type_name)} · ${String(room.ac_type || 'ac') === 'non_ac' ? 'Non-AC' : 'AC'}</option>`).join('');
     roomSelect.value = result.rooms[0].id;
   } catch (err) {
     box.innerHTML = `<div class="p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-rose-300 text-xs">${allocEsc(err.message)}</div>`;
@@ -347,7 +347,7 @@ async function autoAssignSelectedReservation() {
       method: 'POST',
       body: JSON.stringify({ reservation_id: reservationId, mode: 'auto', override: true })
     });
-    alert(res.message || `Room ${res.room.room_number} assigned.`);
+    alert(res.message || `Room ${res.room ? res.room.room_number : (res.rooms || []).map(room => room.room_number).join(', ')} assigned.`);
     closeModal('modal-allocation-assign');
     loadAllocationPage();
   } catch (err) {

@@ -10,9 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.3.2.1">
-  <link rel="stylesheet" href="ncui.css?v=1.3.2.1">
-  <link rel="stylesheet" href="themes.css?v=1.3.2.1">
+  <link rel="stylesheet" href="styles.css?v=1.3.1.2">
+  <link rel="stylesheet" href="ncui.css?v=1.3.1.2">
+  <link rel="stylesheet" href="themes.css?v=1.3.1.2">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -2386,10 +2386,27 @@
             <input type="email" id="walkin-email" class="input-field" placeholder="john@example.com">
           </div>
         </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="input-label">Room category</label>
+            <select id="walkin-room-type" onchange="renderWalkInRoomOptions()" class="input-field">
+              <option value="">Any category</option>
+            </select>
+          </div>
+          <div>
+            <label class="input-label">AC / Non-AC</label>
+            <select id="walkin-ac" onchange="renderWalkInRoomOptions()" class="input-field">
+              <option value="any">Any</option>
+              <option value="ac">AC</option>
+              <option value="non_ac">Non-AC</option>
+            </select>
+          </div>
+        </div>
         <div>
           <label class="input-label">Assign Room</label>
           <select id="walkin-room-select" onchange="onWalkInRoomChange()" class="input-field">
           </select>
+          <p id="walkin-room-note" class="text-[10px] text-slate-500 mt-1">Only free rooms of the chosen category and AC type are listed.</p>
           <label class="flex items-center gap-2 mt-2 text-[11px] text-slate-300"><input type="checkbox" id="walkin-auto-assign" class="accent-indigo-500"> Let the system assign the best available room</label>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -2520,7 +2537,7 @@
           <summary class="text-[11px] font-bold text-slate-200 cursor-pointer">Guest room preferences &amp; automatic assignment</summary>
           <div class="grid grid-cols-2 gap-2 mt-3">
             <div><label class="input-label">Bed</label><select id="res-bed" class="input-field"><option value="">Any bed</option><option value="single">Single</option><option value="double">Double</option><option value="queen">Queen</option><option value="king">King</option><option value="twin">Twin</option></select></div>
-            <div><label class="input-label">AC</label><select id="res-ac" class="input-field"><option value="any">Any</option><option value="ac">AC</option><option value="non_ac">Non-AC</option></select></div>
+            <div><label class="input-label">AC</label><select id="res-ac" onchange="onResRoomTypeChange()" class="input-field"><option value="any">Any</option><option value="ac">AC</option><option value="non_ac">Non-AC</option></select></div>
             <div><label class="input-label">Floor preference</label><input id="res-floor" class="input-field" placeholder="e.g. 2nd Floor"></div>
             <div><label class="input-label">Smoking</label><select id="res-smoking" class="input-field"><option value="any">Any</option><option value="non_smoking">Non-smoking</option><option value="smoking">Smoking</option></select></div>
             <div class="col-span-2"><label class="input-label">Facilities / amenities</label><input id="res-amenities" class="input-field" placeholder="balcony, bathtub, sea view"></div>
@@ -3208,8 +3225,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.3.2.1"></script>
-  <script src="notifications.js?v=1.3.2.1"></script>
+  <script src="app.js?v=1.3.1.2"></script>
+  <script src="notifications.js?v=1.3.1.2"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
   <script src="p0-ui.js?v=1.3.0.1"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
@@ -3354,7 +3371,7 @@
   <script src="admin-ui.js?v=1.3.0.1"></script>
   <script src="roomqr-ui.js?v=1.3.0.1"></script>
   <script src="inventory-ui.js?v=1.3.0.1"></script>
-  <script src="allocation-ui.js?v=1.3.0.1"></script>
+  <script src="allocation-ui.js?v=1.3.1.2"></script>
   <script>
   (function () {
     var termsCache = null;

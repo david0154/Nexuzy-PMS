@@ -924,7 +924,10 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       // overlap, readiness and maintenance checks are identical everywhere.
       let assignment = null;
       let assignmentWarning = null;
+      // A booking of two or more rooms always gets its rooms at booking time:
+      // the desk must not remember a second step for the other rooms.
       const wantsAuto = String(assignment_mode || '').toLowerCase() === 'auto' || Boolean(auto_assign) ||
+        roomCount > 1 ||
         Boolean(property && property.auto_assign_on_booking) || String(property && property.room_assignment_mode || '') === 'auto';
       if (assigned_room_id) {
         assignment = await assignReservationRoom(conn, {

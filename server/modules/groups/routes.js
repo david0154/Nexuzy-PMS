@@ -121,27 +121,31 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
     const masterFolioNo = `FOL-GRP-${Date.now().toString().slice(-4)}`;
     const deposit = Number(deposit_amount) || 0;
 
-    await db.transaction(async () => {
-      // 1. Create Master Folio
-      await db.run(
+    // The group row must exist before the master folio is inserted, because the
+    // folio carries group_reservation_id and SQLite enforces that foreign key.
+    // Every write uses the transaction connection, so a failure writes nothing.
+    await db.transaction(async (conn) => {
+      // 1. Create the master group record first, without a folio link.
+      await conn.run(
+        `INSERT INTO group_reservations 
+         (id, group_booking_number, property_id, group_name, contact_name, contact_phone, contact_email, booking_source, planned_start_date, planned_end_date, total_rooms, status, notes, master_folio_id, deposit_amount, deposit_allocated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, NULL, ?, 0)`,
+        [groupId, groupNo, req.user.property_id, group_name, contact_name, contact_phone, contact_email || null, booking_source || 'direct', planned_start_date, planned_end_date, rooms.length, notes || null, deposit]
+      );
+
+      // 2. Create the master folio and link it back to the group.
+      await conn.run(
         `INSERT INTO folios (id, folio_number, property_id, group_reservation_id, folio_type, status, total_charges, total_payments, balance)
          VALUES (?, ?, ?, ?, 'group_master', 'open', 0, ?, ?)`,
         [masterFolioId, masterFolioNo, req.user.property_id, groupId, deposit, -deposit]
       );
-
-      // 2. Create Master Group Record
-      await db.run(
-        `INSERT INTO group_reservations 
-         (id, group_booking_number, property_id, group_name, contact_name, contact_phone, contact_email, booking_source, planned_start_date, planned_end_date, total_rooms, status, notes, master_folio_id, deposit_amount, deposit_allocated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, 0)`,
-        [groupId, groupNo, req.user.property_id, group_name, contact_name, contact_phone, contact_email || null, booking_source || 'direct', planned_start_date, planned_end_date, rooms.length, notes || null, masterFolioId, deposit]
-      );
+      await conn.run('UPDATE group_reservations SET master_folio_id = ? WHERE id = ?', [masterFolioId, groupId]);
 
       // Record deposit payment if provided
       if (deposit > 0) {
         const payId = uuidv4();
         const recNo = `REC-GRP-${Date.now().toString().slice(-6)}`;
-        await db.run(
+        await conn.run(
           `INSERT INTO payments (id, receipt_number, property_id, folio_id, group_id, amount, payment_method, payment_type, cashier_id, notes)
            VALUES (?, ?, ?, ?, ?, ?, 'bank_transfer', 'advance_deposit', ?, 'Group advance deposit')`,
           [payId, recNo, req.user.property_id, masterFolioId, groupId, deposit, req.user.id]
@@ -151,7 +155,7 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
       // 3. Create individual Room Reservation records under the master
       for (const r of rooms) {
         const grId = uuidv4();
-        await db.run(
+        await conn.run(
           `INSERT INTO group_room_reservations 
            (id, group_id, room_type_id, assigned_room_id, guest_name, planned_check_in, planned_check_out, nightly_rate, status, notes)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
