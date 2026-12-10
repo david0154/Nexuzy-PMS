@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.3.1
+**Current documented release:** Nexuzy PMS 1.3.2
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.3.1 |
+| Current Documented Release | 1.3.2 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |

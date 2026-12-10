@@ -160,6 +160,7 @@ const COLUMNS = {
     ['assignment_reason', 'TEXT'],
     ['preference_notes', 'TEXT'],
     ['room_count', 'INTEGER DEFAULT 1'],
+    ['bill_number', 'TEXT'],
     ['ota_platform_name', 'TEXT'],
     ['ota_reference', 'TEXT'],
     ['ota_booking_status', 'TEXT'],

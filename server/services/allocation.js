@@ -597,6 +597,13 @@ async function assignReservationRoom(conn, {
   }
 
   const requiredRooms = Math.max(1, Number(reservation.room_count) || 1);
+  // How many rooms the booking still needs. A 2-room booking that already holds
+  // one room needs one more, not two.
+  const activeAllocations = await conn.all(
+    "SELECT room_id FROM room_allocations WHERE property_id = ? AND reservation_id = ? AND allocation_status IN ('assigned', 'checked_in')",
+    [propertyId, reservationId]
+  );
+  const roomsStillNeeded = Math.max(1, requiredRooms - activeAllocations.length);
   // Guests are split across the rooms that were booked. A 4-guest, 2-room
   // booking needs two rooms that sleep 2 — not one room that sleeps 4, which
   // used to filter out every candidate and leave the booking unassigned.
@@ -621,17 +628,17 @@ async function assignReservationRoom(conn, {
       immediate: dateOnly(reservation.check_in_date) <= isoDay(0),
       limit: 50
     });
-    const availableRecommendations = requiredRooms > 1
-      ? pickGroupRooms(recommended.rooms, requiredRooms)
-      : recommended.rooms.slice(0, requiredRooms);
-    if (availableRecommendations.length < requiredRooms) {
-      throw Object.assign(new Error(`Only ${availableRecommendations.length} of ${requiredRooms} requested rooms are available`), { statusCode: 409 });
+    const availableRecommendations = roomsStillNeeded > 1
+      ? pickGroupRooms(recommended.rooms, roomsStillNeeded)
+      : recommended.rooms.slice(0, roomsStillNeeded);
+    if (availableRecommendations.length < roomsStillNeeded) {
+      throw Object.assign(new Error(`Only ${availableRecommendations.length} of ${roomsStillNeeded} requested rooms are available`), { statusCode: 409 });
     }
     recommendation = availableRecommendations[0] || recommended.best;
     if (mode === 'manual' && !override) {
       return { requires_confirmation: true, recommendation, recommendations: availableRecommendations, reservation };
     }
-    if (requiredRooms > 1) {
+    if (roomsStillNeeded > 1) {
       const assignedRooms = [];
       for (const candidate of availableRecommendations) {
         assignedRooms.push(await assignReservationRoom(conn, {
@@ -663,10 +670,7 @@ async function assignReservationRoom(conn, {
     requireReady: Boolean(Number(settings.require_inspected_for_checkin ?? 1))
   });
 
-  const existingAllocations = await conn.all(
-    "SELECT room_id FROM room_allocations WHERE property_id = ? AND reservation_id = ? AND allocation_status IN ('assigned', 'checked_in')",
-    [propertyId, reservationId]
-  );
+  const existingAllocations = activeAllocations;
   // A 2- or 3-room reservation grows one room at a time. Adding the second
   // room used to release the first, so the booking always ended up with a
   // single room; now it appends until every booked room is allocated.

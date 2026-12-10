@@ -2781,6 +2781,15 @@ function showInvoiceDocument(inv) {
         return `<div class="mt-4 p-3 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-700"><div class="font-bold uppercase tracking-wider text-[10px] text-slate-500">Note</div><div class="mt-1 whitespace-pre-line">${safe}</div></div>`;
       })()}
 
+      ${(() => {
+        // The hotel's terms and conditions print on every bill, in the preview
+        // as well as in the PDF, so both copies say the same thing.
+        const raw = (inv && inv.property && inv.property.invoice_terms) || (currentProperty && currentProperty.invoice_terms) || '';
+        if (!String(raw).trim()) return '';
+        const safe = String(raw).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        return `<div class="mt-2 p-3 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-700"><div class="font-bold uppercase tracking-wider text-[10px] text-slate-500">Terms &amp; Conditions</div><div class="mt-1 whitespace-pre-line">${safe}</div></div>`;
+      })()}
+
       <div class="pt-6 mt-4 border-t border-slate-200 flex justify-between items-end text-[11px] text-slate-500">
         <div>
           <p>Thank you for choosing ${inv.property.name}.</p>

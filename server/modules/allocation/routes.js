@@ -123,8 +123,14 @@ router.get('/unassigned', authenticateToken, requireRoles(...ALLOCATION_ROLES), 
        FROM reservations res
        JOIN guests g ON res.guest_id = g.id
        JOIN room_types rt ON res.room_type_id = rt.id
-       WHERE res.property_id = ? AND res.assigned_room_id IS NULL
+       WHERE res.property_id = ?
          AND res.status IN ('tentative', 'awaiting_advance', 'confirmed', 'partially_paid', 'fully_prepaid')
+         -- A 2-room booking that holds only one room still needs a room, so it
+         -- stays on this list until every booked room is allocated.
+         AND (SELECT COUNT(*) FROM room_allocations ra
+               WHERE ra.reservation_id = res.id
+                 AND ra.allocation_status IN ('assigned', 'checked_in'))
+             < COALESCE(res.room_count, 1)
        ORDER BY date(res.check_in_date) ASC, res.created_at ASC`,
       [req.user.property_id]
     );

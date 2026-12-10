@@ -9,6 +9,7 @@ const db = require('../config/database');
 const PREFIXES = {
   booking_quotation: 'QTN',
   booking_confirmation: 'CNF',
+  booking_bill: 'BILL',
   advance_receipt: 'ADV',
   payment_receipt: 'RCP',
   tax_invoice: 'INV',
@@ -69,9 +70,14 @@ async function nextDocumentNumber(conn, propertyId, documentType, options = {}) 
   ).catch(() => null);
 
   let prefix = options.prefix || PREFIXES[documentType] || 'DOC';
-  if (documentType === 'tax_invoice' && !options.prefix && prop && prop.invoice_prefix) {
-    prefix = prop.invoice_prefix;
-  }
+  // The custom invoice number from Settings prints on every money document the
+  // hotel hands to a guest: booking bill, advance receipt, payment receipt, tax
+  // invoice and credit note. The default 'INV' prefix means "not customised",
+  // so the document keeps its own short series (ADV, RCP, ...).
+  const customPrefix = String((prop && prop.invoice_prefix) || '').trim().toUpperCase();
+  const customPrefixTypes = ['tax_invoice', 'booking_bill', 'advance_receipt', 'payment_receipt', 'credit_note', 'proforma'];
+  const useCustomPrefix = !options.prefix && customPrefix && customPrefix !== 'INV' && customPrefixTypes.includes(documentType);
+  if (useCustomPrefix) prefix = customPrefix;
 
   const padding = Math.min(8, Math.max(2, Number(prop && prop.invoice_sequence_padding) || 3));
   const resetMode = RESET_MODES.includes(String(prop && prop.invoice_reset)) ? String(prop.invoice_reset) : 'daily';
@@ -79,6 +85,12 @@ async function nextDocumentNumber(conn, propertyId, documentType, options = {}) 
   const start = Math.max(1, Number(prop && prop.invoice_start_number) || 1);
 
   const seq = await ensureSequence(conn, propertyId, documentType, prefix);
+  // A series created before the prefix was customised keeps its old prefix in
+  // the row. Move it to the configured prefix so new numbers follow Settings.
+  if (useCustomPrefix && String(seq.prefix || '') !== prefix) {
+    await conn.run('UPDATE document_sequences SET prefix = ? WHERE id = ?', [prefix, seq.id]);
+    seq.prefix = prefix;
+  }
   let number = Number(seq.next_number) || 1;
   if (String(seq.period_key || '') !== period) {
     number = start;

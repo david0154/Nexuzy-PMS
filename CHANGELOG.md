@@ -4,6 +4,28 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.2] — 2026-12-10
+
+### Billing fixes from the hotel owner
+
+- **Custom invoice number on every PDF.** The prefix, date part, starting
+  number and digits from Settings now print on the booking bill, advance
+  receipt, payment receipt, tax invoice and credit note. Before, only the tax
+  invoice used the custom prefix and the other bills kept ADV, RCP or the
+  booking reference.
+- **Booking bill keeps one number.** The booking bill takes its own custom
+  number the first time it is printed, and every later print shows the same
+  number. The booking reference (for example RES-820079) still prints as a
+  separate Booking row.
+- **Two rooms for four guests get two rooms.** A multi-room booking that the
+  desk assigns by hand now fills every booked room, not only the first. A
+  half-assigned booking stays on the Assign Room work list until every room is
+  allocated.
+- **Every room on an unassigned multi-room bill.** A booking with two or more
+  rooms prints one line per room even before the rooms are assigned.
+- **Note and terms on every bill.** The hotel note and the terms and conditions
+  print on the PDF and on the on-screen bill preview.
+
 ## [1.3.1] — 2026-12-09
 
 ### Billing — hotel owner requests

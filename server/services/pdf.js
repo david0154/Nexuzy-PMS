@@ -215,6 +215,7 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   if (customer.phone) { doc.text(`Phone: ${text(customer.phone)}`, PAGE_MARGIN, customerY, { width: 280 }); }
 
   const meta = [];
+  if (invoice.booking_reference) meta.push(['Booking', invoice.booking_reference]);
   if (invoice.folio_number) meta.push(['Folio', invoice.folio_number]);
   if (invoice.stay_number) meta.push(['Stay', invoice.stay_number]);
   if (invoice.order_number) meta.push(['Order', invoice.order_number]);

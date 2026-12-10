@@ -280,15 +280,20 @@ function buildBookingBillInvoice(ctx) {
   // are split evenly, which keeps the bill total exactly the same.
   const rooms = Array.isArray(ctx.reservation.room_details) ? ctx.reservation.room_details : [];
   let items;
-  if (roomCount > 1 && rooms.length > 1) {
-    items = rooms.map((room) => ({
-      description: `${r.room_type_name} (${room.ac_label}) · Room ${room.room_number} — ${ctx.nights} night(s), ${stayDates}`,
+  if (roomCount > 1) {
+    // A multi-room booking bills every room, even before the desk assigns them.
+    // Assigned rooms print their number and AC type; the rest print their slot.
+    const lines = rooms.length
+      ? rooms.map(room => ({ label: `Room ${room.room_number} (${room.ac_label})` }))
+      : Array.from({ length: roomCount }, (_, index) => ({ label: `Room ${index + 1} of ${roomCount}` }));
+    items = lines.map((line) => ({
+      description: `${r.room_type_name} · ${line.label} — ${ctx.nights} night(s), ${stayDates}`,
       hsn_sac: r.hsn_sac || '996311',
       quantity: ctx.nights,
       unit_price: Number(r.rate_per_night),
       tax_rate: Number(r.room_tax_rate || 0),
-      tax_amount: round2(tax / rooms.length),
-      total_amount: round2(roomTotal / rooms.length + tax / rooms.length)
+      tax_amount: round2(tax / lines.length),
+      total_amount: round2(roomTotal / lines.length + tax / lines.length)
     }));
   } else {
     const acLabel = ctx.reservation.ac_label ? ` (${ctx.reservation.ac_label})` : '';
@@ -304,7 +309,10 @@ function buildBookingBillInvoice(ctx) {
   }
 
   return {
-    invoice_number: r.booking_reference,
+    // The owner's custom invoice reference (prefix-date-sequence) is the number
+    // printed on the bill. The booking reference keeps its own meta row.
+    invoice_number: r.bill_number || r.booking_reference,
+    booking_reference: r.booking_reference,
     date: new Date().toISOString().slice(0, 10),
     document_label: 'BOOKING BILL / ADVANCE INVOICE',
     is_tax_invoice: false,
@@ -329,7 +337,6 @@ function buildBookingBillInvoice(ctx) {
       gstin: r.guest_gstin,
       phone: r.guest_phone
     },
-    booking_reference: r.booking_reference,
     room_number: r.room_numbers || r.room_number,
     room_category: [r.room_type_name, ctx.reservation.ac_label].filter(Boolean).join(' · '),
     payment_method: ctx.payments.length ? ctx.payments[0].payment_method : null,
@@ -341,6 +348,20 @@ function buildBookingBillInvoice(ctx) {
     balance_due: ctx.totals.balance_due,
     currency_symbol: r.currency_symbol || '₹'
   };
+}
+
+// A booking bill gets one custom number from the property's invoice series the
+// first time it is printed, and keeps that number on every later print.
+async function ensureBookingBillNumber(reservation) {
+  if (!reservation) return null;
+  if (reservation.bill_number) return reservation.bill_number;
+  return db.transaction(async (conn) => {
+    const current = await conn.get('SELECT bill_number FROM reservations WHERE id = ?', [reservation.id]);
+    if (current && current.bill_number) return current.bill_number;
+    const number = await nextDocumentNumber(conn, reservation.property_id, 'booking_bill');
+    await conn.run('UPDATE reservations SET bill_number = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [number, reservation.id]);
+    return number;
+  });
 }
 
 // The reservation tab prints the document that matches the booking's life
@@ -379,6 +400,7 @@ async function resolveReservationBill(conn, reservationId, propertyId) {
 
   const ctx = await getBookingContext(conn, reservationId);
   if (!ctx) return null;
+  ctx.reservation.bill_number = await ensureBookingBillNumber(ctx.reservation).catch(() => null);
   return { kind: 'booking_bill', invoice: buildBookingBillInvoice(ctx), ctx, stay };
 }
 
@@ -914,6 +936,26 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
           reason: 'Assigned while creating reservation',
           property
         });
+        // A 2- or 3-room booking needs every room. The desk picks the first
+        // one, and the allocation service fills the remaining rooms.
+        if (roomCount > 1 && assignment && !assignment.requires_confirmation) {
+          try {
+            const rest = await assignReservationRoom(conn, {
+              propertyId: req.user.property_id,
+              reservationId: resId,
+              roomId: null,
+              userId: req.user.id,
+              mode: 'auto',
+              reason: 'Remaining rooms for a multi-room booking',
+              property
+            });
+            const first = assignment.rooms || (assignment.room ? [assignment.room] : []);
+            const extra = rest && (rest.rooms || (rest.room ? [rest.room] : [])) || [];
+            assignment = { ...assignment, rooms: [...first, ...extra] };
+          } catch (fillErr) {
+            assignmentWarning = fillErr.message;
+          }
+        }
       } else if (wantsAuto) {
         try {
           assignment = await assignReservationRoom(conn, {

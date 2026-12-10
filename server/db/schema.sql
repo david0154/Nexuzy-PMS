@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS reservations (
     booking_source TEXT DEFAULT 'direct',
     special_requests TEXT,
     room_count INTEGER DEFAULT 1,
+    bill_number TEXT, -- custom invoice reference printed on the booking bill
     ota_platform_name TEXT,
     ota_reference TEXT,
     ota_booking_status TEXT,
