@@ -561,6 +561,9 @@ const ROLE_TAB_ACCESS = {
   // Front office owns arrivals, bookings, folios and the guest-facing screens.
   front_desk: ['dashboard', 'frontdesk', 'groups', 'reservations', 'rooms', 'allocation', 'roomqr', 'restaurant', 'folios', 'cashier', 'reports'],
   cashier: ['dashboard', 'frontdesk', 'reservations', 'folios', 'cashier', 'expenses', 'restaurant', 'reports'],
+  // The accountant owns the books and reads financial reports, but does not
+  // need the front-office booking screens.
+  accountant: ['dashboard', 'folios', 'cashier', 'expenses', 'inventory', 'accounting', 'reports'],
   // Operational roles never receive the management dashboard or booking screens.
   captain: ['restaurant'],
   waiter: ['restaurant'],
@@ -687,6 +690,11 @@ function updatePropertyUI() {
   if (logo && currentProperty.logo_url) logo.src = currentProperty.logo_url;
   const icon = document.querySelector('link[rel="icon"]');
   if (icon && currentProperty.logo_url) icon.href = currentProperty.logo_url;
+  // The saved hotel theme applies to every user of this property.
+  if (currentProperty.ui_theme && typeof applyUiTheme === 'function') {
+    applyUiTheme(currentProperty.ui_theme, true);
+    if (typeof renderThemePicker === 'function') renderThemePicker();
+  }
 }
 
 // =========================================================
@@ -762,6 +770,7 @@ function switchTab(tabId) {
   else if (tabId === 'folios') loadFoliosData();
   else if (tabId === 'cashier') loadCashierShiftData();
   else if (tabId === 'expenses') loadExpensesData();
+  else if (tabId === 'accounting' && typeof loadAccountingPage === 'function') loadAccountingPage();
   else if (tabId === 'inventory') { loadInventoryData(); if (typeof loadPurchasingData === 'function') loadPurchasingData(); }
   else if (tabId === 'nightaudit') loadNightAuditData();
   else if (tabId === 'reports') loadReportsData();
@@ -801,8 +810,70 @@ async function loadDashboardData() {
     netEl.className = `text-2xl font-black mt-1 ${Number(fm.net_today) < 0 ? 'text-rose-400' : 'text-emerald-400'}`;
 
     renderRoomRack(roomsRes.rooms);
+    if (typeof loadWeatherWidget === 'function') loadWeatherWidget();
   } catch (err) {
     console.error('Error loading dashboard:', err);
+  }
+}
+
+// Weather for the front desk. It is a small reading of the hotel's own city and
+// never blocks the dashboard when the internet is down.
+const WEATHER_ICONS = {
+  clear: '☀', partly: '⛅', cloudy: '☁', fog: '🌫',
+  drizzle: '🌦', rain: '🌧', snow: '❄', storm: '⛈'
+};
+
+function weatherIcon(code) {
+  const n = Number(code);
+  if (n === 0 || n === 1) return WEATHER_ICONS.clear;
+  if (n === 2) return WEATHER_ICONS.partly;
+  if (n === 3) return WEATHER_ICONS.cloudy;
+  if (n === 45 || n === 48) return WEATHER_ICONS.fog;
+  if ((n >= 51 && n <= 57) || (n >= 80 && n <= 82)) return WEATHER_ICONS.drizzle;
+  if (n >= 61 && n <= 67) return WEATHER_ICONS.rain;
+  if (n >= 71 && n <= 86) return WEATHER_ICONS.snow;
+  if (n >= 95) return WEATHER_ICONS.storm;
+  return WEATHER_ICONS.clear;
+}
+
+async function loadWeatherWidget() {
+  const widget = document.getElementById('weather-widget');
+  const text = document.getElementById('weather-text');
+  const icon = document.getElementById('weather-icon');
+  const locate = document.getElementById('weather-locate');
+  if (!widget || !text || !icon) return;
+  widget.classList.remove('hidden');
+  widget.classList.add('flex');
+  if (locate) {
+    locate.classList.toggle('hidden', !(currentUser && currentUser.role === 'admin'));
+    locate.onclick = async () => {
+      const latitude = prompt('Hotel latitude (for example 12.9716)');
+      if (latitude === null) return;
+      const longitude = prompt('Hotel longitude (for example 77.5946)');
+      if (longitude === null) return;
+      try {
+        await api('/weather/location', {
+          method: 'PATCH',
+          body: JSON.stringify({ latitude: Number(latitude), longitude: Number(longitude) })
+        });
+        loadWeatherWidget();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  }
+  try {
+    const data = await api('/weather');
+    if (!data.success || !data.current) {
+      icon.textContent = '☁';
+      text.textContent = 'Weather not available';
+      return;
+    }
+    icon.textContent = weatherIcon(data.current.weather_code);
+    const temperature = Math.round(Number(data.current.temperature));
+    text.textContent = `${data.place || 'Hotel'} · ${temperature}°C · ${data.current.description}`;
+  } catch (err) {
+    widget.classList.add('hidden');
   }
 }
 
@@ -3917,6 +3988,14 @@ function resetGlassSettings() {
 
 function applyUiTheme(name, keepMode) {
   const theme = UI_THEMES[name] ? name : 'classic';
+  // The hotel owns its look. A change by an administrator is saved for every
+  // staff screen instead of only this browser.
+  if (!keepMode && currentUser && currentUser.role === 'admin' && currentProperty) {
+    currentProperty.ui_theme = theme;
+    api('/properties/current', { method: 'PATCH', body: JSON.stringify({ ui_theme: theme }) }).catch(err => {
+      console.warn('Theme was applied here but not saved for the hotel:', err.message);
+    });
+  }
   document.documentElement.setAttribute('data-ui-theme', theme);
   localStorage.setItem('nexuzy_ui_theme', theme);
   // Every theme is designed on its own palette, so picking one shows it as
@@ -3955,6 +4034,12 @@ function applyUiTheme(name, keepMode) {
 function renderThemePicker() {
   const host = document.getElementById('theme-picker');
   if (!host) return;
+  // Staff and guests cannot restyle the hotel screens. Only an administrator
+  // sees the choices.
+  if (currentUser && currentUser.role !== 'admin') {
+    host.innerHTML = '<p class="text-xs text-slate-400">The theme is set by the administrator for the whole hotel.</p>';
+    return;
+  }
   host.innerHTML = Object.entries(UI_THEMES).map(([key, theme]) => `
     <button type="button" class="nxc-theme-option" data-ui-theme-option="${key}" aria-pressed="false" onclick="applyUiTheme('${key}')">
       <span class="nxc-theme-swatch" style="background:${theme.page}">
@@ -4000,7 +4085,7 @@ function initAppearanceControls() {
       });
     });
   }
-  applyUiTheme(localStorage.getItem('nexuzy_ui_theme') || 'classic', true);
+  applyUiTheme((currentProperty && currentProperty.ui_theme) || localStorage.getItem('nexuzy_ui_theme') || 'classic', true);
 }
 
 // Settings is long; the section bar above the cards keeps only one group in view.

@@ -9,6 +9,7 @@ const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const { round2 } = require('../../services/billing');
+const accounting = require('../../services/accounting');
 
 const EXPENSE_ROLES = ['admin', 'general_manager', 'accountant'];
 const PAYMENT_MODES = ['cash', 'upi', 'card', 'bank_transfer', 'netbanking', 'credit'];
@@ -145,6 +146,11 @@ router.post('/', authenticateToken, requireRoles(...EXPENSE_ROLES), async (req, 
     });
 
     const expense = await db.get('SELECT * FROM hotel_expenses WHERE id = ?', [id]);
+    try {
+      await accounting.postExpense(db, { propertyId: req.user.property_id, expense, userId: req.user.id });
+    } catch (err) {
+      console.warn(`Accounting: expense ${id} was saved but not posted: ${err.message}`);
+    }
     res.status(201).json({ success: true, message: 'Expense recorded', expense });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -204,6 +210,28 @@ router.patch('/:id', authenticateToken, requireRoles(...EXPENSE_ROLES), async (r
     });
 
     const updated = await db.get('SELECT * FROM hotel_expenses WHERE id = ?', [expense.id]);
+    // A posted expense is corrected by reversing its journal and posting the
+    // corrected amount, so the original stays visible in the day book.
+    try {
+      const posted = await db.get(
+        `SELECT * FROM journal_entries
+         WHERE property_id = ? AND source_type = 'expense' AND source_id = ?
+           AND status NOT IN ('reversed', 'cancelled')
+         ORDER BY created_at DESC LIMIT 1`,
+        [req.user.property_id, expense.id]
+      );
+      if (posted) {
+        await accounting.reverseJournal(db, {
+          propertyId: req.user.property_id,
+          journalId: posted.id,
+          userId: req.user.id,
+          narration: `Correction of expense ${expense.id}`
+        });
+      }
+      await accounting.postExpense(db, { propertyId: req.user.property_id, expense: updated, userId: req.user.id });
+    } catch (err) {
+      console.warn(`Accounting: corrected expense ${expense.id} was not reposted: ${err.message}`);
+    }
     res.json({ success: true, message: 'Expense updated', expense: updated });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -235,6 +263,26 @@ router.post('/:id/void', authenticateToken, requireRoles('admin', 'general_manag
       details: { reason: req.body.reason, amount: expense.amount, category: expense.category },
       req
     });
+
+    try {
+      const posted = await db.get(
+        `SELECT * FROM journal_entries
+         WHERE property_id = ? AND source_type = 'expense' AND source_id = ?
+           AND status NOT IN ('reversed', 'cancelled')
+         ORDER BY created_at DESC LIMIT 1`,
+        [req.user.property_id, expense.id]
+      );
+      if (posted) {
+        await accounting.reverseJournal(db, {
+          propertyId: req.user.property_id,
+          journalId: posted.id,
+          userId: req.user.id,
+          narration: `Voided expense ${expense.id}: ${req.body.reason}`
+        });
+      }
+    } catch (err) {
+      console.warn(`Accounting: voided expense ${expense.id} was not reversed: ${err.message}`);
+    }
 
     res.json({ success: true, message: 'Expense voided. The record is retained for audit.' });
   } catch (err) {

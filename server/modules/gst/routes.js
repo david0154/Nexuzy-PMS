@@ -1,0 +1,264 @@
+// GST working papers for India.
+//
+// These reports read the tax already stored on each invoice and expense. They
+// are working papers for the accountant to review and file; the app never files
+// a return and never claims that a return is filed.
+
+const express = require('express');
+const router = express.Router();
+const db = require('../../config/database');
+const { authenticateToken, requireRoles } = require('../../middleware/auth');
+
+const GST_ROLES = ['admin', 'general_manager', 'accountant'];
+
+function validDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+}
+
+function money(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+function monthStart() {
+  return `${new Date().toISOString().slice(0, 7)}-01`;
+}
+
+function range(req) {
+  const from = validDate(req.query.from) ? req.query.from : monthStart();
+  const to = validDate(req.query.to) ? req.query.to : new Date().toISOString().slice(0, 10);
+  return { from, to };
+}
+
+function csvCell(value) {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function toCsv(headers, rows) {
+  const lines = [headers.map(csvCell).join(',')];
+  for (const row of rows) lines.push(row.map(csvCell).join(','));
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+function sendCsv(res, filename, content) {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(content);
+}
+
+async function salesRows(propertyId, from, to) {
+  return db.all(
+    `SELECT i.id, i.invoice_number, i.invoice_date, i.subtotal, i.cgst_amount, i.sgst_amount,
+            i.igst_amount, i.total_tax, i.grand_total, i.place_of_supply, i.tax_breakdown,
+            COALESCE(g.first_name || ' ' || COALESCE(g.last_name, ''), g.company_name, 'Guest') AS guest_name,
+            g.gstin AS guest_gstin
+     FROM invoices i
+     LEFT JOIN guests g ON g.id = i.guest_id
+     WHERE i.property_id = ? AND i.status != 'cancelled'
+       AND date(i.invoice_date) BETWEEN date(?) AND date(?)
+     ORDER BY date(i.invoice_date) ASC, i.invoice_number ASC`,
+    [propertyId, from, to]
+  );
+}
+
+// Taxable value is the invoice subtotal minus any tax line, read from the saved
+// tax snapshot so an old invoice keeps its original rate.
+function taxableOf(invoice) {
+  const total = money(invoice.grand_total);
+  return money(total - Number(invoice.total_tax || 0));
+}
+
+router.get('/summary', authenticateToken, requireRoles(...GST_ROLES), async (req, res) => {
+  try {
+    const { from, to } = range(req);
+    const id = req.user.property_id;
+    const sales = await salesRows(id, from, to);
+    const purchases = await db.all(
+      `SELECT * FROM hotel_expenses
+       WHERE property_id = ? AND status = 'posted'
+         AND date(expense_date) BETWEEN date(?) AND date(?)`,
+      [id, from, to]
+    );
+
+    const output = sales.reduce((acc, row) => ({
+      taxable_value: money(acc.taxable_value + taxableOf(row)),
+      cgst: money(acc.cgst + Number(row.cgst_amount || 0)),
+      sgst: money(acc.sgst + Number(row.sgst_amount || 0)),
+      igst: money(acc.igst + Number(row.igst_amount || 0)),
+      total_tax: money(acc.total_tax + Number(row.total_tax || 0)),
+      invoice_total: money(acc.invoice_total + Number(row.grand_total || 0))
+    }), { taxable_value: 0, cgst: 0, sgst: 0, igst: 0, total_tax: 0, invoice_total: 0 });
+
+    const input = purchases.reduce((acc, row) => {
+      const tax = money(row.tax_amount || 0);
+      const half = money(tax / 2);
+      return {
+        taxable_value: money(acc.taxable_value + Number(row.amount || 0)),
+        cgst: money(acc.cgst + half),
+        sgst: money(acc.sgst + (tax - half)),
+        total_tax: money(acc.total_tax + tax)
+      };
+    }, { taxable_value: 0, cgst: 0, sgst: 0, total_tax: 0 });
+
+    const property = await db.get('SELECT name, gstin, state FROM properties WHERE id = ?', [id]);
+
+    res.json({
+      success: true,
+      from,
+      to,
+      property,
+      output,
+      input,
+      net_payable: money(output.total_tax - input.total_tax),
+      invoice_count: sales.length,
+      expense_count: purchases.length,
+      note: 'Working paper for review. This report does not file a GST return.'
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/sales-register', authenticateToken, requireRoles(...GST_ROLES), async (req, res) => {
+  try {
+    const { from, to } = range(req);
+    const rows = await salesRows(req.user.property_id, from, to);
+    const register = rows.map(row => ({
+      invoice_number: row.invoice_number,
+      invoice_date: row.invoice_date,
+      guest_name: row.guest_name,
+      guest_gstin: row.guest_gstin,
+      place_of_supply: row.place_of_supply,
+      taxable_value: taxableOf(row),
+      cgst: money(row.cgst_amount),
+      sgst: money(row.sgst_amount),
+      igst: money(row.igst_amount),
+      total_tax: money(row.total_tax),
+      invoice_total: money(row.grand_total)
+    }));
+    res.json({ success: true, from, to, invoices: register, count: register.length });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/purchase-register', authenticateToken, requireRoles(...GST_ROLES), async (req, res) => {
+  try {
+    const { from, to } = range(req);
+    const rows = await db.all(
+      `SELECT e.expense_date, e.vendor, e.description, e.category, e.amount, e.tax_amount,
+              e.payment_mode, e.reference
+       FROM hotel_expenses e
+       WHERE e.property_id = ? AND e.status = 'posted'
+         AND date(e.expense_date) BETWEEN date(?) AND date(?)
+       ORDER BY date(e.expense_date) ASC`,
+      [req.user.property_id, from, to]
+    );
+    const purchases = rows.map(row => {
+      const tax = money(row.tax_amount);
+      return {
+        purchase_date: row.expense_date,
+        supplier: row.vendor || '—',
+        description: row.description,
+        category: row.category,
+        taxable_value: money(row.amount),
+        cgst: money(tax / 2),
+        sgst: money(tax - tax / 2),
+        total_tax: tax,
+        total: money(Number(row.amount) + tax),
+        payment_mode: row.payment_mode,
+        reference: row.reference
+      };
+    });
+    res.json({ success: true, from, to, purchases, count: purchases.length });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Rate-wise summary. Room and restaurant supplies carry SAC 9963 in the
+// working paper; the hotel can map other services later.
+router.get('/hsn-summary', authenticateToken, requireRoles(...GST_ROLES), async (req, res) => {
+  try {
+    const { from, to } = range(req);
+    const sales = await salesRows(req.user.property_id, from, to);
+    const byRate = new Map();
+    for (const invoice of sales) {
+      let breakdown = [];
+      try { breakdown = JSON.parse(invoice.tax_breakdown || '[]'); } catch (err) { breakdown = []; }
+      if (!breakdown.length) {
+        breakdown = [{ tax_rate: 0, taxable_value: taxableOf(invoice), tax_amount: Number(invoice.total_tax || 0) }];
+      }
+      for (const line of breakdown) {
+        const rate = Number(line.tax_rate || 0);
+        const key = String(rate);
+        const current = byRate.get(key) || { tax_rate: rate, taxable_value: 0, cgst: 0, sgst: 0, total_tax: 0 };
+        current.taxable_value = money(current.taxable_value + Number(line.taxable_value || 0));
+        current.cgst = money(current.cgst + Number(line.cgst || 0));
+        current.sgst = money(current.sgst + Number(line.sgst || 0));
+        current.total_tax = money(current.total_tax + Number(line.tax_amount || 0));
+        byRate.set(key, current);
+      }
+    }
+    const rows = [...byRate.values()]
+      .sort((a, b) => a.tax_rate - b.tax_rate)
+      .map(row => ({ sac: '9963', ...row }));
+    res.json({ success: true, from, to, rows, note: 'SAC 9963 covers hotel and restaurant service. Review before filing.' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/gstr1-export', authenticateToken, requireRoles(...GST_ROLES), async (req, res) => {
+  try {
+    const { from, to } = range(req);
+    const rows = await salesRows(req.user.property_id, from, to);
+    const csv = toCsv(
+      ['Invoice number', 'Invoice date', 'Guest', 'Guest GSTIN', 'Place of supply', 'Taxable value', 'CGST', 'SGST', 'IGST', 'Total tax', 'Invoice total'],
+      rows.map(row => [
+        row.invoice_number, row.invoice_date, row.guest_name, row.guest_gstin || '',
+        row.place_of_supply || '', taxableOf(row).toFixed(2), money(row.cgst_amount).toFixed(2),
+        money(row.sgst_amount).toFixed(2), money(row.igst_amount).toFixed(2),
+        money(row.total_tax).toFixed(2), money(row.grand_total).toFixed(2)
+      ])
+    );
+    sendCsv(res, `GSTR1-working-paper-${from}-to-${to}.csv`, csv);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/gstr3b-export', authenticateToken, requireRoles(...GST_ROLES), async (req, res) => {
+  try {
+    const { from, to } = range(req);
+    const id = req.user.property_id;
+    const sales = await salesRows(id, from, to);
+    const purchases = await db.all(
+      `SELECT amount, tax_amount FROM hotel_expenses
+       WHERE property_id = ? AND status = 'posted'
+         AND date(expense_date) BETWEEN date(?) AND date(?)`,
+      [id, from, to]
+    );
+    const outTaxable = money(sales.reduce((sum, row) => sum + taxableOf(row), 0));
+    const outCgst = money(sales.reduce((sum, row) => sum + Number(row.cgst_amount || 0), 0));
+    const outSgst = money(sales.reduce((sum, row) => sum + Number(row.sgst_amount || 0), 0));
+    const outIgst = money(sales.reduce((sum, row) => sum + Number(row.igst_amount || 0), 0));
+    const inTaxable = money(purchases.reduce((sum, row) => sum + Number(row.amount || 0), 0));
+    const inTax = money(purchases.reduce((sum, row) => sum + Number(row.tax_amount || 0), 0));
+    const inCgst = money(inTax / 2);
+    const inSgst = money(inTax - inCgst);
+    const csv = toCsv(
+      ['Section', 'Taxable value', 'CGST', 'SGST', 'IGST', 'Total tax'],
+      [
+        ['3.1 Outward taxable supplies', outTaxable.toFixed(2), outCgst.toFixed(2), outSgst.toFixed(2), outIgst.toFixed(2), money(outCgst + outSgst + outIgst).toFixed(2)],
+        ['4 Eligible input tax credit', inTaxable.toFixed(2), inCgst.toFixed(2), inSgst.toFixed(2), '0.00', inTax.toFixed(2)],
+        ['5 Net tax payable', '', money(outCgst - inCgst).toFixed(2), money(outSgst - inSgst).toFixed(2), outIgst.toFixed(2), money(outCgst + outSgst + outIgst - inTax).toFixed(2)]
+      ]
+    );
+    sendCsv(res, `GSTR3B-working-paper-${from}-to-${to}.csv`, csv);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+module.exports = router;

@@ -745,25 +745,58 @@ async function pushRoomTypes(propertyId) {
   );
   const counts = new Map(roomCounts.map((r) => [r.room_type_id, r.total]));
 
-  const roomTypes = types.map((type) => ({
-    pms_room_type_id: type.id,
-    name: type.name,
-    code: type.code,
-    base_rate: Number(type.base_rate) || 0,
-    max_occupancy: Number(type.max_occupancy) || 2,
-    adult_capacity: Number(type.max_occupancy) || 2,
-    child_capacity: 1,
-    extra_adult_rate: Number(type.extra_adult_rate) || 0,
-    tax_rate: Number(type.tax_rate) || 0,
-    total_rooms: counts.get(type.id) || 0,
-    description: type.description || null,
-    amenities: safeJson(type.amenities, [])
-  }));
+  // AC and Non-AC counts travel with each room type, so the website can show
+  // the real choice the hotel sells instead of guessing. A type with both is
+  // marked mixed, and the website can still show the two counts.
+  const acRows = await db.all(
+    `SELECT room_type_id, COALESCE(ac_type, 'ac') AS ac_type, COUNT(*) AS total
+     FROM rooms WHERE property_id = ?
+     GROUP BY room_type_id, COALESCE(ac_type, 'ac')`,
+    [propertyId]
+  );
+  const acCounts = new Map();
+  for (const row of acRows) {
+    const key = String(row.ac_type).toLowerCase() === 'non_ac' ? 'non_ac' : 'ac';
+    const current = acCounts.get(row.room_type_id) || { ac: 0, non_ac: 0 };
+    current[key] += Number(row.total) || 0;
+    acCounts.set(row.room_type_id, current);
+  }
+
+  const roomTypes = types.map((type) => {
+    const ac = acCounts.get(type.id) || { ac: 0, non_ac: 0 };
+    const acTypes = [];
+    if (ac.ac > 0) acTypes.push('ac');
+    if (ac.non_ac > 0) acTypes.push('non_ac');
+    return {
+      pms_room_type_id: type.id,
+      name: type.name,
+      code: type.code,
+      base_rate: Number(type.base_rate) || 0,
+      max_occupancy: Number(type.max_occupancy) || 2,
+      adult_capacity: Number(type.max_occupancy) || 2,
+      child_capacity: 1,
+      extra_adult_rate: Number(type.extra_adult_rate) || 0,
+      tax_rate: Number(type.tax_rate) || 0,
+      total_rooms: counts.get(type.id) || 0,
+      description: type.description || null,
+      amenities: safeJson(type.amenities, []),
+      ac_types: acTypes,
+      ac_type: acTypes.length === 1 ? acTypes[0] : (acTypes.length > 1 ? 'mixed' : null),
+      has_ac: ac.ac > 0,
+      has_non_ac: ac.non_ac > 0,
+      ac_room_counts: { ac: ac.ac, non_ac: ac.non_ac }
+    };
+  });
 
   const result = await callWebsite(row, 'push', [{
     event_id: uuidv4(),
     type: 'roomtype.sync',
-    payload: { room_types: roomTypes }
+    payload: {
+      room_types: roomTypes,
+      // Older website versions ignore these fields; newer ones can show an
+      // AC / Non-AC filter without a second request.
+      ac_options: ['ac', 'non_ac'].filter(option => roomTypes.some(type => type.ac_types.includes(option)))
+    }
   }]);
   await logSync(propertyId, 'outbound', 'roomtype.sync', result.ok ? 'ok' : 'failed', `${roomTypes.length} categories`);
   return result;

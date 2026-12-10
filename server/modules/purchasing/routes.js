@@ -7,6 +7,7 @@ const { logAudit } = require('../../middleware/audit');
 const { nextDocumentNumber } = require('../../services/documents');
 const { recordMovement, parseQuantity, parseNonNegative, httpError } = require('../../services/inventory');
 const { round2 } = require('../../services/billing');
+const accounting = require('../../services/accounting');
 
 const PURCHASING_ROLES = ['admin', 'general_manager', 'inventory'];
 const APPROVER_ROLES = ['admin', 'general_manager'];
@@ -147,6 +148,23 @@ router.post('/suppliers/:id/payments', authenticateToken, requireRoles(...PURCHA
         'UPDATE suppliers SET outstanding_balance = MAX(0, ROUND(outstanding_balance - ?, 2)) WHERE id = ?',
         [amount, fresh.id]
       );
+      // The payment is also a book entry: supplier payable down, cash/bank down.
+      try {
+        await accounting.postSupplierPayment(conn, {
+          propertyId: req.user.property_id,
+          payment: {
+            id,
+            amount,
+            payment_method: method,
+            reference: req.body.reference || null,
+            created_at: new Date().toISOString(),
+            supplier_name: fresh.name
+          },
+          userId: req.user.id
+        });
+      } catch (accErr) {
+        console.warn(`Accounting: supplier payment ${id} saved but not posted: ${accErr.message}`);
+      }
     });
 
     await logAudit({
@@ -352,7 +370,13 @@ router.post('/purchase-orders/:id/receive', authenticateToken, requireRoles(...P
           [qty, line.id]
         );
         receivedValue += Number(line.unit_cost) * qty * (1 + Number(line.tax_rate || 0) / 100);
-        receivedLines.push({ id: line.id, item_name: line.item_name, quantity: qty });
+        receivedLines.push({
+          id: line.id,
+          item_name: line.item_name,
+          quantity: qty,
+          unit_cost: Number(line.unit_cost) || 0,
+          tax_rate: Number(line.tax_rate) || 0
+        });
       }
 
       if (!receivedLines.length) throw httpError('No valid received quantities were supplied');
@@ -373,7 +397,22 @@ router.post('/purchase-orders/:id/receive', authenticateToken, requireRoles(...P
         [round2(receivedValue), order.supplier_id, req.user.property_id]
       );
 
-      return { order, receivedLines, fullyReceived, receivedValue: round2(receivedValue) };
+      // Stock and input GST on one side, supplier payable on the other. One
+      // receipt id keeps every partial delivery on its own journal.
+      const receiptId = uuidv4();
+      try {
+        await accounting.postSupplierReceipt(conn, {
+          propertyId: req.user.property_id,
+          order,
+          lines: receivedLines,
+          receiptId,
+          userId: req.user.id
+        });
+      } catch (accErr) {
+        console.warn(`Accounting: goods received for ${order.po_number} saved but not posted: ${accErr.message}`);
+      }
+
+      return { order, receivedLines, fullyReceived, receivedValue: round2(receivedValue), receiptId };
     });
 
     await logAudit({

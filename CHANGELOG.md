@@ -4,6 +4,39 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.2] — 2026-12-10 update
+
+### Accounting, GST working papers and hotel analytics
+
+- **Double-entry accounting.** A hotel chart of accounts, journal vouchers,
+  ledgers, day book, trial balance, profit and loss, balance sheet and cash flow.
+  Bills, guest payments, expenses, goods received and supplier payments post
+  their own journals. A voucher that does not balance is refused, and the same
+  hotel transaction cannot post twice. A posted voucher is corrected by a
+  reversal, never by an edit.
+- **GST working papers.** Output and input tax by rate, sales and purchase
+  registers, HSN/SAC summary and downloadable GSTR-1 and GSTR-3B working papers.
+  These are working papers for the accountant; they are not a government filing.
+- **Receivables and payables.** Guest invoices are shown with an ageing bucket,
+  and each supplier has a statement of goods received, payments and the balance.
+- **Bank reconciliation.** Add a bank account, import the bank's CSV statement,
+  match lines to posted vouchers by amount and reference, match by hand when
+  needed, and confirm the reconciliation. A repeated file import is skipped, so
+  the same line is never counted twice.
+- **Hotel analytics.** Occupancy, ADR and RevPAR with a daily trend, revenue mix
+  and bookings by source, for any date range.
+- **Website AC data.** The room-type payload sent to the booking website now
+  states which room types are AC, which are Non-AC, and how many rooms of each
+  are free to sell.
+- **One theme per property.** The administrator sets the screen theme, and every
+  staff screen uses it. A guest or staff member cannot change the hotel theme.
+- **Weather widget.** The dashboard shows the current weather and a three-day
+  forecast for the hotel city. The location is cached for 30 minutes and an
+  administrator can set the exact latitude and longitude. No internet means no
+  weather; the rest of the dashboard keeps working.
+- **Every new table is in the backup.** The .nxp backup reads the live schema,
+  so the accounting, bank and weather tables travel with the hotel data.
+
 ## [1.3.1] — 2026-12-10 update
 
 ### Follow-up fixes from the hotel owner

@@ -5,6 +5,7 @@
 
 const { v4: uuidv4 } = require('uuid');
 const { nextDocumentNumber, insertDocument } = require('./documents');
+const accounting = require('./accounting');
 
 function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -178,6 +179,31 @@ async function recordPayment(conn, {
       totalAmount: payAmount,
       issuedBy: cashierId
     });
+  }
+
+  // A receipt is also a book entry: cash/bank on one side, guest advance or
+  // guest receivable on the other. A posting problem must not lose the money
+  // record, so the failure is reported and the payment stays saved.
+  try {
+    await accounting.postGuestPayment(conn, {
+      propertyId,
+      payment: {
+        id: paymentId,
+        receipt_number: receiptNo,
+        amount: payAmount,
+        payment_method: paymentMethod,
+        payment_type: paymentType,
+        folio_id: folioId,
+        reservation_id: reservationId,
+        group_id: groupId,
+        status: 'posted',
+        created_at: new Date().toISOString()
+      },
+      userId: cashierId,
+      bookingReference: transactionRef
+    });
+  } catch (err) {
+    console.warn(`Accounting: payment ${receiptNo} was saved but not posted: ${err.message}`);
   }
 
   if (folioId) await recalcFolio(conn, folioId);
@@ -904,6 +930,27 @@ async function createFolioInvoice(conn, {
     balanceAmount: balanceDue,
     issuedBy: userId
   });
+
+  // Post the invoice to the ledger: guest receivable, department revenue and
+  // output GST, with any advance already on this folio moved from the advance
+  // liability to the receivable.
+  try {
+    const advancePaid = await conn.get(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+       WHERE folio_id = ? AND payment_type = 'advance_deposit'
+         AND COALESCE(status, 'posted') = 'posted'`,
+      [folioId]
+    );
+    await accounting.postGuestInvoice(conn, {
+      propertyId,
+      invoice: { id: invId, invoice_number: invNo, invoice_date: invDate, grand_total: grandTotal, cgst, sgst, igst: 0, total_tax: totalTax },
+      entries,
+      userId,
+      appliedAdvance: Number(advancePaid.total) || 0
+    });
+  } catch (err) {
+    console.warn(`Accounting: invoice ${invNo} was saved but not posted: ${err.message}`);
+  }
 
   return { invoice, duplicate: false };
 }

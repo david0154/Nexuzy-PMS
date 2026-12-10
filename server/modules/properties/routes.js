@@ -21,6 +21,16 @@ router.get('/current', authenticateToken, async (req, res) => {
 router.patch('/current', authenticateToken, requireRoles('admin', 'general_manager'), async (req, res) => {
   try {
     const { name, gstin, address, phone, email, checkin_time, checkout_time } = req.body;
+    // The screen theme belongs to the hotel, not to one browser. Only an
+    // administrator may change it, and the saved theme applies to every user.
+    let uiTheme = null;
+    if (req.body.ui_theme !== undefined) {
+      if (req.user.role !== 'admin') {
+        return res.status(403).json({ success: false, error: 'Only an administrator can change the theme of the property screens.' });
+      }
+      const allowed = ['classic', 'flat', 'professional', '3d', 'glass'];
+      uiTheme = allowed.includes(req.body.ui_theme) ? req.body.ui_theme : 'classic';
+    }
     await db.run(
       `UPDATE properties 
        SET name = COALESCE(?, name),
@@ -29,9 +39,10 @@ router.patch('/current', authenticateToken, requireRoles('admin', 'general_manag
            phone = COALESCE(?, phone),
            email = COALESCE(?, email),
            checkin_time = COALESCE(?, checkin_time),
-           checkout_time = COALESCE(?, checkout_time)
+           checkout_time = COALESCE(?, checkout_time),
+           ui_theme = COALESCE(?, ui_theme)
        WHERE id = ?`,
-      [name, gstin, address, phone, email, checkin_time, checkout_time, req.user.property_id]
+      [name, gstin, address, phone, email, checkin_time, checkout_time, uiTheme, req.user.property_id]
     );
 
     await logAudit({

@@ -3,6 +3,7 @@
 // earlier Nexuzy PMS releases without touching existing rows.
 
 const db = require('./database');
+const { ensureAccountingSchema, ensureAllProperties } = require('./accounting-schema');
 
 const COLUMNS = {
   properties: [
@@ -47,7 +48,15 @@ const COLUMNS = {
     ['room_assignment_mode', "TEXT DEFAULT 'manual'"],
     ['auto_assign_on_booking', 'INTEGER DEFAULT 0'],
     ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],
-    ['require_inspected_for_checkin', 'INTEGER DEFAULT 1']
+    ['require_inspected_for_checkin', 'INTEGER DEFAULT 1'],
+    // One theme per hotel, set by the administrator. Staff and guests cannot
+    // change the look of the property's screens.
+    ['ui_theme', "TEXT DEFAULT 'classic'"],
+    ['ui_theme_locked', 'INTEGER DEFAULT 1'],
+    // Weather marker. NULL means the city name is looked up once.
+    ['weather_lat', 'REAL'],
+    ['weather_lon', 'REAL'],
+    ['weather_place', 'TEXT']
   ],
   payment_refunds: [
     ['restaurant_booking_id', 'TEXT']
@@ -527,6 +536,13 @@ async function applyMigrations() {
       }
     }
   }
+
+  // Accounting (new in 1.3.2). Tables are added only when missing and each
+  // existing property gets the default chart of accounts once. A hotel that
+  // already renamed or added accounts keeps every row it has.
+  await ensureAccountingSchema(db);
+  const accountsCreated = await ensureAllProperties(db);
+  if (accountsCreated) console.log(`✓ Default chart of accounts ready for existing properties`);
 
   if (applied.length) {
     console.log(`✓ Applied ${applied.length} additive schema migration(s)`);
