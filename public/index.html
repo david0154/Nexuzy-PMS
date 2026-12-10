@@ -10,9 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.3.1.4">
-  <link rel="stylesheet" href="ncui.css?v=1.3.1.4">
-  <link rel="stylesheet" href="themes.css?v=1.3.1.4">
+  <link rel="stylesheet" href="styles.css?v=1.3.1.5">
+  <link rel="stylesheet" href="ncui.css?v=1.3.1.5">
+  <link rel="stylesheet" href="themes.css?v=1.3.1.5">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -2516,11 +2516,11 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="input-label">Check-In Date *</label>
-            <input type="date" id="res-check-in" required class="input-field">
+            <input type="date" id="res-check-in" onchange="onResRoomTypeChange()" required class="input-field">
           </div>
           <div>
             <label class="input-label">Check-Out Date *</label>
-            <input type="date" id="res-check-out" required class="input-field">
+            <input type="date" id="res-check-out" onchange="onResRoomTypeChange()" required class="input-field">
           </div>
         </div>
         <div>
@@ -2800,11 +2800,11 @@
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div>
             <label class="input-label">Planning Start *</label>
-            <input type="date" id="grp-start-date" required class="input-field">
+            <input type="date" id="grp-start-date" onchange="refreshGroupRoomOptions()" required class="input-field">
           </div>
           <div>
             <label class="input-label">Planning End *</label>
-            <input type="date" id="grp-end-date" required class="input-field">
+            <input type="date" id="grp-end-date" onchange="refreshGroupRoomOptions()" required class="input-field">
           </div>
           <div>
             <label class="input-label">Group Advance (₹)</label>
@@ -3247,8 +3247,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.3.1.4"></script>
-  <script src="notifications.js?v=1.3.1.4"></script>
+  <script src="app.js?v=1.3.1.5"></script>
+  <script src="notifications.js?v=1.3.1.5"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
   <script src="p0-ui.js?v=1.3.0.1"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
@@ -3393,7 +3393,7 @@
   <script src="admin-ui.js?v=1.3.0.1"></script>
   <script src="roomqr-ui.js?v=1.3.0.1"></script>
   <script src="inventory-ui.js?v=1.3.0.1"></script>
-  <script src="allocation-ui.js?v=1.3.1.4"></script>
+  <script src="allocation-ui.js?v=1.3.1.5"></script>
   <script>
   (function () {
     var termsCache = null;

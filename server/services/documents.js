@@ -100,12 +100,36 @@ async function nextDocumentNumber(conn, propertyId, documentType, options = {}) 
     );
   }
 
-  const padded = String(number).padStart(padding, '0');
+  // A number can already be on a payment or a document when a series was
+  // reset, a backup was restored, or two clicks raced on the same counter.
+  // Skip every used number, so payments.receipt_number (UNIQUE) never rejects
+  // a receipt.
+  const dateStamp = datePart(prop && prop.invoice_date_format);
+  let candidate = null;
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    candidate = `${seq.prefix || prefix}-${dateStamp}-${String(number).padStart(padding, '0')}`;
+    if (!(await numberAlreadyIssued(conn, candidate))) break;
+    number += 1;
+  }
   await conn.run(
-    'UPDATE document_sequences SET next_number = next_number + 1 WHERE id = ?',
-    [seq.id]
+    'UPDATE document_sequences SET next_number = ? WHERE id = ?',
+    [number + 1, seq.id]
   );
-  return `${seq.prefix || prefix}-${datePart(prop && prop.invoice_date_format)}-${padded}`;
+  return candidate;
+}
+
+// True when a payment receipt or a booking document already carries the number.
+async function numberAlreadyIssued(conn, number) {
+  const payment = await conn.get(
+    'SELECT id FROM payments WHERE receipt_number = ? LIMIT 1',
+    [number]
+  ).catch(() => null);
+  if (payment) return true;
+  const document = await conn.get(
+    'SELECT id FROM booking_documents WHERE document_number = ? LIMIT 1',
+    [number]
+  ).catch(() => null);
+  return Boolean(document);
 }
 
 async function insertDocument(conn, {

@@ -19,6 +19,7 @@ const {
   postLocalTaxForStay,
   applyCheckoutRounding
 } = require('../../services/tax');
+const { nextDocumentNumber } = require('../../services/documents');
 const {
   recommendRooms,
   assertRoomAssignable,
@@ -539,10 +540,13 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       );
 
       if (deposit > 0) {
+        // The receipt series is shared by every money entry, so a walk-in
+        // deposit can never repeat a number that is already in use.
+        const receiptNo = await nextDocumentNumber(conn, req.user.property_id, 'advance_receipt');
         await conn.run(
           `INSERT INTO payments (id, receipt_number, property_id, folio_id, amount, payment_method, payment_type, cashier_id, notes)
            VALUES (?, ?, ?, ?, ?, 'cash', 'advance_deposit', ?, 'Walk-in initial deposit')`,
-          [uuidv4(), `REC-WLK-${Date.now().toString().slice(-4)}`, req.user.property_id, folioId, deposit, req.user.id]
+          [uuidv4(), receiptNo, req.user.property_id, folioId, deposit, req.user.id]
         );
       }
 

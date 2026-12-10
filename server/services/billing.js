@@ -131,20 +131,31 @@ async function recordPayment(conn, {
   if (!paymentMethod) throw new Error('Payment method is required');
 
   const paymentId = uuidv4();
-  const receiptNo = await nextDocumentNumber(conn, propertyId, receiptType);
-
-  await conn.run(
-    `INSERT INTO payments
-     (id, receipt_number, property_id, folio_id, reservation_id, group_id, amount,
-      payment_method, payment_type, cashier_id, transaction_ref, notes, status,
-      idempotency_key, restaurant_order_id, restaurant_booking_id, device)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?)`,
-    [
-      paymentId, receiptNo, propertyId, folioId, reservationId, groupId, payAmount,
-      paymentMethod, paymentType, cashierId || null, transactionRef, notes,
-      idempotencyKey, restaurantOrderId, restaurantBookingId, device
-    ]
-  );
+  let receiptNo = null;
+  // Two clicks close together can read the same counter value. When the
+  // payment row rejects a repeated receipt number, take the next number in the
+  // series instead of failing the money entry.
+  for (let attempt = 0; ; attempt += 1) {
+    receiptNo = await nextDocumentNumber(conn, propertyId, receiptType);
+    try {
+      await conn.run(
+        `INSERT INTO payments
+         (id, receipt_number, property_id, folio_id, reservation_id, group_id, amount,
+          payment_method, payment_type, cashier_id, transaction_ref, notes, status,
+          idempotency_key, restaurant_order_id, restaurant_booking_id, device)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?)`,
+        [
+          paymentId, receiptNo, propertyId, folioId, reservationId, groupId, payAmount,
+          paymentMethod, paymentType, cashierId || null, transactionRef, notes,
+          idempotencyKey, restaurantOrderId, restaurantBookingId, device
+        ]
+      );
+      break;
+    } catch (err) {
+      const clash = /UNIQUE constraint failed: payments\.receipt_number/i.test(String(err.message || ''));
+      if (!clash || attempt >= 4) throw err;
+    }
+  }
 
   let receiptDocumentId = null;
   if (receiptType === 'advance_receipt' || receiptType === 'payment_receipt') {

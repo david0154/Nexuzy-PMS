@@ -5,6 +5,8 @@ const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const { allocateAdvanceToFolio, recalcFolio, round2 } = require('../../services/billing');
+const { nextDocumentNumber } = require('../../services/documents');
+const { findConflicts } = require('../../services/allocation');
 
 // Payment methods a hotel can record for an advance. The same list as the
 // reservation form, so a UPI or bank advance prints as UPI or bank transfer on
@@ -155,7 +157,9 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
       // Record deposit payment if provided
       if (deposit > 0) {
         const payId = uuidv4();
-        const recNo = `REC-GRP-${Date.now().toString().slice(-6)}`;
+        // Same receipt series as every other money entry, so a group advance
+        // cannot repeat a receipt number that is already in use.
+        const recNo = await nextDocumentNumber(conn, req.user.property_id, 'advance_receipt');
         await conn.run(
           `INSERT INTO payments (id, receipt_number, property_id, folio_id, group_id, amount, payment_method, payment_type, cashier_id, notes)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'advance_deposit', ?, 'Group advance deposit')`,
@@ -163,7 +167,32 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
         );
       }
 
-      // 3. Create individual Room Reservation records under the master
+      // 3. Create individual Room Reservation records under the master.
+      // Every chosen room is checked first: no duplicate slot and no room that
+      // another stay, booking or group already holds for these dates.
+      const usedRoomIds = new Set();
+      for (const r of rooms) {
+        const roomId = r.assigned_room_id || null;
+        if (!roomId) continue;
+        const room = await conn.get('SELECT * FROM rooms WHERE id = ? AND property_id = ?', [roomId, req.user.property_id]);
+        if (!room) throw new Error('A chosen room does not belong to this hotel.');
+        if (usedRoomIds.has(roomId)) {
+          throw new Error(`Room ${room.room_number} is picked twice in this group. Choose a different room for one slot.`);
+        }
+        usedRoomIds.add(roomId);
+        const roomCheckIn = r.planned_check_in || planned_start_date;
+        const roomCheckOut = r.planned_check_out || planned_end_date;
+        const conflicts = await findConflicts(conn, {
+          propertyId: req.user.property_id,
+          roomId,
+          checkIn: roomCheckIn,
+          checkOut: roomCheckOut
+        });
+        if (conflicts.length) {
+          throw new Error(`Room ${room.room_number} is ${conflicts[0]} for these dates. Choose a free room.`);
+        }
+      }
+
       for (const r of rooms) {
         const grId = uuidv4();
         await conn.run(
@@ -202,7 +231,9 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
       groupBookingNumber: groupNo
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    const message = String(err.message || '');
+    const conflict = /is picked twice|does not belong|for these dates|is occupied by|is reserved by|is held by/i.test(message);
+    res.status(conflict ? 409 : 500).json({ success: false, error: message });
   }
 });
 

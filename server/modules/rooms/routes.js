@@ -396,6 +396,16 @@ router.get('/availability', authenticateToken, async (req, res) => {
             AND date(res.check_out_date) > date(?)
         )
         AND r.id NOT IN (
+          -- Every room allocated to a live booking, including the second and
+          -- later rooms of a multi-room booking
+          SELECT ra.room_id FROM room_allocations ra
+          JOIN reservations res ON res.id = ra.reservation_id
+          WHERE ra.allocation_status IN ('assigned', 'checked_in')
+            AND res.status IN ('tentative', 'awaiting_advance', 'confirmed', 'partially_paid', 'fully_prepaid', 'checked_in')
+            AND date(res.check_in_date) < date(?)
+            AND date(res.check_out_date) > date(?)
+        )
+        AND r.id NOT IN (
           -- Group rooms overlapping
           SELECT gr.assigned_room_id FROM group_room_reservations gr
           WHERE gr.assigned_room_id IS NOT NULL
@@ -405,7 +415,13 @@ router.get('/availability', authenticateToken, async (req, res) => {
         )
     `;
 
-    const params = [req.user.property_id, check_out, check_in, check_out, check_in, check_out, check_in];
+    const params = [
+      req.user.property_id,
+      check_out, check_in,
+      check_out, check_in,
+      check_out, check_in,
+      check_out, check_in
+    ];
 
     if (room_type_id) {
       query += ' AND r.room_type_id = ?';

@@ -54,6 +54,18 @@ must match `package.json`.
 - **Separate group checkout.** Each group room has its own Checkout button. The
   room can pay its own bill, or send the rest of the bill to the group master
   folio. Both ways work room by room.
+- **Group rooms follow the group dates.** A group room slot lists only rooms
+  that are free for the planning start and end dates. Before, it listed rooms
+  that are free today, so a room already booked for those days still showed.
+  The room list also refreshes when the group dates change, and the booking is
+  refused if the room is taken for those dates.
+- **Reservation room list follows the dates.** Changing the check-in or
+  check-out date now reloads the free room list. A room held by the second or
+  later room of a multi-room booking is no longer offered to another guest.
+- **No repeated receipt number.** Every walk-in and group advance now takes its
+  receipt number from the shared receipt series. A big group advance no longer
+  hits `UNIQUE constraint failed: payments.receipt_number`, and the reservation
+  advance retries with the next number if two clicks take the same one.
 - **Startup survives a damaged database file.** If the database file is not a
   readable SQLite file, the PMS keeps it as a `.broken-<time>` copy and builds a
   fresh database, instead of failing to start. The existing fallback folder

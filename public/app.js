@@ -4807,20 +4807,56 @@ async function openNewGroupModal() {
 
   const container = document.getElementById('grp-room-slots-container');
   container.innerHTML = '';
-  addGroupRoomRow();
-  addGroupRoomRow();
-  addGroupRoomRow();
+  await loadGroupFreeRooms();
+  await addGroupRoomRow();
+  await addGroupRoomRow();
+  await addGroupRoomRow();
 
   openModal('modal-group');
 }
 
-// Rooms offered in a group room slot. Only rooms of the chosen room type are
-// listed, so a Standard slot never offers a Deluxe room.
+// Rooms a group slot may use. The list holds only rooms that are free for the
+// group dates, so a room already booked for those days is never offered.
 let groupFreeRooms = [];
+let groupRoomsForDates = '';
 
-function groupRoomOptions(roomTypeId) {
-  const rooms = groupFreeRooms.filter(room => !roomTypeId || room.room_type_id === roomTypeId);
-  return `<option value="">Unassigned</option>${rooms
+function groupDates() {
+  const checkIn = (document.getElementById('grp-start-date') || {}).value || '';
+  const checkOut = (document.getElementById('grp-end-date') || {}).value || '';
+  return { checkIn, checkOut };
+}
+
+async function loadGroupFreeRooms() {
+  const { checkIn, checkOut } = groupDates();
+  if (!checkIn || !checkOut || checkIn >= checkOut) {
+    groupFreeRooms = [];
+    groupRoomsForDates = '';
+    return;
+  }
+  try {
+    const data = await api(`/rooms/availability?check_in=${checkIn}&check_out=${checkOut}`);
+    groupFreeRooms = data.rooms || [];
+  } catch (err) {
+    groupFreeRooms = [];
+    alert(err.message);
+  }
+  groupRoomsForDates = `${checkIn}|${checkOut}`;
+}
+
+// Rooms offered in a group room slot. Only rooms of the chosen room type are
+// listed, so a Standard slot never offers a Deluxe room. A room picked in
+// another slot is hidden, so one room cannot be booked twice.
+function groupRoomOptions(roomTypeId, currentRow) {
+  const used = new Set();
+  document.querySelectorAll('#grp-room-slots-container [name="slot-room"]').forEach(select => {
+    if (currentRow && select === currentRow.querySelector('[name="slot-room"]')) return;
+    if (select.value) used.add(select.value);
+  });
+  const rooms = groupFreeRooms.filter(room =>
+    (!roomTypeId || room.room_type_id === roomTypeId) && !used.has(room.id)
+  );
+  const unassigned = groupFreeRooms.length ? 'Unassigned' : 'No free room for these dates';
+  return `<option value="">${unassigned}</option>${rooms
     .map(room => `<option value="${room.id}">Room #${room.room_number} · ${room.room_type_name || ''}</option>`)
     .join('')}`;
 }
@@ -4829,17 +4865,35 @@ function onGroupSlotTypeChange(select) {
   const row = select.closest('div[id^="grp-slot-"]');
   if (!row) return;
   const roomSelect = row.querySelector('[name="slot-room"]');
-  if (roomSelect) roomSelect.innerHTML = groupRoomOptions(select.value);
+  if (roomSelect) roomSelect.innerHTML = groupRoomOptions(select.value, row);
   const rateInput = row.querySelector('[name="slot-rate"]');
   const type = select.options[select.selectedIndex];
   const baseRate = Number(type && type.dataset.rate);
   if (rateInput && baseRate > 0) rateInput.value = baseRate;
 }
 
+// Called when the group dates change: the room list follows the new dates.
+async function refreshGroupRoomOptions() {
+  await loadGroupFreeRooms();
+  document.querySelectorAll('#grp-room-slots-container > div').forEach(row => {
+    const typeSelect = row.querySelector('[name="slot-type"]');
+    const roomSelect = row.querySelector('[name="slot-room"]');
+    if (!typeSelect || !roomSelect) return;
+    const chosen = roomSelect.value;
+    roomSelect.innerHTML = groupRoomOptions(typeSelect.value, row);
+    if (chosen && [...roomSelect.options].some(option => option.value === chosen)) {
+      roomSelect.value = chosen;
+    }
+  });
+}
+
 async function addGroupRoomRow() {
   const container = document.getElementById('grp-room-slots-container');
   const roomTypes = (await api('/rooms/types')).roomTypes;
-  groupFreeRooms = (await api('/rooms')).rooms.filter(r => r.operational_status === 'available');
+  const { checkIn, checkOut } = groupDates();
+  if (checkIn && checkOut && groupRoomsForDates !== `${checkIn}|${checkOut}`) {
+    await loadGroupFreeRooms();
+  }
 
   const rowId = `grp-slot-${Date.now()}-${Math.random().toString().slice(2, 6)}`;
   const div = document.createElement('div');
@@ -4852,7 +4906,7 @@ async function addGroupRoomRow() {
       ${roomTypes.map(rt => `<option value="${rt.id}" data-rate="${rt.base_rate}">${rt.name}</option>`).join('')}
     </select>
     <select name="slot-room" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
-      ${groupRoomOptions(firstType)}
+      ${groupRoomOptions(firstType, div)}
     </select>
     <input type="text" name="slot-guest" placeholder="Guest Name" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
     <div class="flex items-center space-x-1">
