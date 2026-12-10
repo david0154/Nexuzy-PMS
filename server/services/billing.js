@@ -980,9 +980,79 @@ async function postStayRoomNights(conn, { stay, userId = null, checkoutDate = nu
   return { posted, reversed, nights: targetNights, folioId };
 }
 
+// Moves one room's share of a booking advance onto that room's folio.
+// A multi-room booking keeps ONE advance payment, but each room bill must show
+// its own equal share. The advance rows are split: the money on the booking
+// stays the same, and each room folio gets a payment row for its share.
+// sourceFolioId limits the split to the advance still held on the master folio.
+async function allocateAdvanceToFolio(conn, {
+  propertyId,
+  folioId,
+  reservationId = null,
+  groupId = null,
+  sourceFolioId = null,
+  amount,
+  roomNumber = null,
+  userId = null,
+  notes = null
+}) {
+  const target = round2(amount);
+  if (!folioId || !(target > 0)) return 0;
+
+  const ownerColumn = reservationId ? 'reservation_id' : 'group_id';
+  const ownerId = reservationId || groupId;
+  if (!ownerId) return 0;
+
+  const rows = await conn.all(
+    `SELECT * FROM payments
+     WHERE property_id = ? AND ${ownerColumn} = ? AND payment_type = 'advance_deposit'
+       AND COALESCE(status, 'posted') = 'posted' AND amount > 0
+       AND (${sourceFolioId ? 'folio_id IS NULL OR folio_id = ?' : 'folio_id IS NULL'})
+     ORDER BY created_at ASC, receipt_number ASC`,
+    sourceFolioId ? [propertyId, ownerId, sourceFolioId] : [propertyId, ownerId]
+  );
+
+  let remaining = target;
+  for (const row of rows) {
+    if (remaining <= 0.004) break;
+    const rowAmount = round2(Number(row.amount) || 0);
+    if (rowAmount <= 0.004) continue;
+    const part = round2(Math.min(rowAmount, remaining));
+    const rest = round2(rowAmount - part);
+    if (rest > 0.004) {
+      await conn.run('UPDATE payments SET amount = ? WHERE id = ?', [rest, row.id]);
+    } else {
+      await conn.run('DELETE FROM payments WHERE id = ?', [row.id]);
+    }
+
+    const roomTag = String(roomNumber || '').replace(/[^A-Za-z0-9]/g, '');
+    let receipt = `${row.receipt_number}${roomTag ? `-R${roomTag}` : '-R'}`;
+    if (await conn.get('SELECT id FROM payments WHERE receipt_number = ?', [receipt])) {
+      receipt = `${receipt}-${uuidv4().slice(0, 4)}`;
+    }
+
+    await conn.run(
+      `INSERT INTO payments
+       (id, receipt_number, property_id, folio_id, reservation_id, group_id, amount,
+        payment_method, payment_type, cashier_id, notes, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'advance_deposit', ?, ?, 'posted')`,
+      [
+        uuidv4(), receipt, propertyId, folioId, reservationId, groupId, part,
+        row.payment_method, userId,
+        notes || `Advance share for Room ${roomNumber || ''}`.trim()
+      ]
+    );
+    remaining = round2(remaining - part);
+  }
+
+  await recalcFolio(conn, folioId);
+  return round2(target - remaining);
+}
+
 module.exports = {
   round2,
   recalcFolio,
+  allocateAdvanceToFolio,
   billableNights,
   postStayRoomNights,
   findDuplicatePayment,

@@ -94,6 +94,47 @@ function applyPendingRollback() {
 
 applyPendingRollback();
 
+// A file that is not an SQLite database (a failed copy, a full disk, a file
+// renamed over the database) makes every start fail with "file is not a
+// database". Keep the bad file for the owner and start a clean one, so the
+// hotel can open the PMS and restore a backup from Settings.
+const SQLITE_HEADER = 'SQLite format 3\u0000';
+
+function looksLikeSqlite(file) {
+  try {
+    if (!fs.existsSync(file)) return true;
+    const stat = fs.statSync(file);
+    if (!stat.size) return true;
+    const fd = fs.openSync(file, 'r');
+    const header = Buffer.alloc(16);
+    fs.readSync(fd, header, 0, 16, 0);
+    fs.closeSync(fd);
+    return header.toString('latin1') === SQLITE_HEADER;
+  } catch (err) {
+    return true;
+  }
+}
+
+function moveBrokenFile(file) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const saved = `${file}.broken-${stamp}`;
+  try {
+    if (fs.existsSync(file)) fs.renameSync(file, saved);
+    for (const suffix of ['-wal', '-shm']) {
+      const sidecar = `${file}${suffix}`;
+      if (fs.existsSync(sidecar)) fs.rmSync(sidecar, { force: true });
+    }
+  } catch (err) {
+    console.error(`Could not move the damaged database ${file}: ${err.message}`);
+  }
+  return saved;
+}
+
+if (!looksLikeSqlite(DB_PATH)) {
+  const saved = moveBrokenFile(DB_PATH);
+  console.warn(`The database file was not readable and is kept as ${saved}. A new database will be created.`);
+}
+
 let dbInstance = null;
 
 function getDb() {
@@ -227,8 +268,26 @@ const db = {
   }
 };
 
+// Called when SQLite reports a damaged file while the app is running. The old
+// file is kept, and the next call to getDb() opens a fresh database, which the
+// caller fills with schema.sql. This is the secondary start path for the
+// computers where the first database could not be created.
+async function recoverBrokenFile() {
+  try {
+    if (dbInstance) {
+      await new Promise(resolve => dbInstance.close(() => resolve()));
+      dbInstance = null;
+    }
+  } catch (err) {
+    dbInstance = null;
+  }
+  return moveBrokenFile(DB_PATH);
+}
+
 // The resolved file is exposed so diagnostics (Settings → Integrations) can
 // show which database the running process really opened.
 db.path = DB_PATH;
+db.recoverBrokenFile = recoverBrokenFile;
+db.looksLikeSqlite = () => looksLikeSqlite(DB_PATH);
 
 module.exports = db;

@@ -161,6 +161,8 @@ const COLUMNS = {
     ['preference_notes', 'TEXT'],
     ['room_count', 'INTEGER DEFAULT 1'],
     ['bill_number', 'TEXT'],
+    // Advance money already moved to the folios of a multi-room booking.
+    ['advance_allocated', 'REAL DEFAULT 0'],
     ['ota_platform_name', 'TEXT'],
     ['ota_reference', 'TEXT'],
     ['ota_booking_status', 'TEXT'],

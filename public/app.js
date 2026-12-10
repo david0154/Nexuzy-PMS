@@ -1003,6 +1003,8 @@ async function loadGroupsData() {
 }
 
 function renderGroupCard(group, rooms, masterFolio, container) {
+  // Every booked room carries the same share of the group advance.
+  const advanceShare = rooms.length ? Math.round((Number(group.deposit_amount || 0) / rooms.length) * 100) / 100 : 0;
   let statusBadge = 'bg-slate-800 text-slate-300 border-slate-700';
   if (group.status === 'partially_checked_in') statusBadge = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
   else if (group.status === 'fully_checked_in') statusBadge = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
@@ -1068,6 +1070,7 @@ function renderGroupCard(group, rooms, masterFolio, container) {
               <th class="px-3 py-2.5">Rate</th>
               <th class="px-3 py-2.5">Folio</th>
               <th class="px-3 py-2.5">Status</th>
+              <th class="px-3 py-2.5">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800" id="tbody-group-${group.id}">
@@ -1081,7 +1084,9 @@ function renderGroupCard(group, rooms, masterFolio, container) {
                 <td class="px-3 py-2.5 text-slate-400">${r.planned_check_in} to ${r.planned_check_out}</td>
                 <td class="px-3 py-2.5 font-mono text-[11px] text-slate-400">${r.actual_check_in ? r.actual_check_in.slice(0, 16) : '—'}</td>
                 <td class="px-3 py-2.5 font-mono text-[11px] text-slate-400">${r.actual_check_out ? r.actual_check_out.slice(0, 16) : '—'}</td>
-                <td class="px-3 py-2.5 font-mono">₹${r.nightly_rate}</td>
+                <td class="px-3 py-2.5 font-mono">₹${r.nightly_rate}
+                  <div class="text-[10px] text-slate-500">Advance share ₹${advanceShare.toLocaleString()}</div>
+                </td>
                 <td class="px-3 py-2.5">
                   ${r.folio_id 
                     ? `<button onclick="viewFolio('${r.folio_id}')" class="text-indigo-400 font-mono hover:underline">₹${r.balance || 0}</button>`
@@ -1091,6 +1096,14 @@ function renderGroupCard(group, rooms, masterFolio, container) {
                   <span class="px-2 py-0.5 text-[10px] font-bold rounded uppercase ${getStayStatusBadge(r.status)}">
                     ${r.status}
                   </span>
+                </td>
+                <td class="px-3 py-2.5 whitespace-nowrap space-x-2">
+                  ${r.status === 'checked_in' && r.assigned_room_id
+                    ? `<button onclick="openGroupRoomOrder('${r.assigned_room_id}')" class="text-[10px] font-bold text-amber-300">Food</button>`
+                    : ''}
+                  ${r.status === 'checked_in'
+                    ? `<button onclick="checkoutGroupRoom('${group.id}','${r.id}',${Number(r.balance) || 0},'${r.room_number || ''}')" class="text-[10px] font-bold text-sky-300">Checkout</button>`
+                    : ''}
                 </td>
               </tr>
             `).join('')}
@@ -1155,6 +1168,47 @@ async function handleBulkGroupCheckOut(groupId) {
         room_reservation_ids: selectedIds,
         transfer_balance_to_master: transferToMaster
       })
+    });
+    alert(res.message);
+    loadGroupsData();
+    loadDashboardData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+/** Open the restaurant POS with this group room already selected. */
+function openGroupRoomOrder(roomId) {
+  if (!roomId) return;
+  switchTab('restaurant');
+  setTimeout(() => {
+    const select = document.getElementById('pos-room-select');
+    if (!select) return;
+    if (!select.querySelector(`option[value="${roomId}"]`)) {
+      alert('This room has no guest checked in yet. Check in the room first, then order food.');
+      return;
+    }
+    selectOrderType('room_service');
+    select.value = roomId;
+    select.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, 700);
+}
+
+/** One room of a group pays its own bill or sends the rest to the master folio. */
+async function checkoutGroupRoom(groupId, roomReservationId, balance, roomNumber) {
+  const due = Number(balance) || 0;
+  let transfer = false;
+  if (due > 0.004) {
+    transfer = confirm(`Room ${roomNumber} has ₹${due.toLocaleString()} due.\n\nOK: transfer this balance to the group master folio.\nCancel: the room pays its own bill first (record the payment in the room folio, then check out again).`);
+    if (!transfer) {
+      alert('Open the room folio and record the payment first. Then press Checkout again.');
+      return;
+    }
+  }
+  try {
+    const res = await api(`/groups/${groupId}/check-out-selected`, {
+      method: 'POST',
+      body: JSON.stringify({ room_reservation_ids: [roomReservationId], transfer_balance_to_master: transfer })
     });
     alert(res.message);
     loadGroupsData();
@@ -4286,7 +4340,8 @@ async function handleReservationSubmit(e) {
     amenities_preference: document.getElementById('res-amenities').value.trim() || null,
     accessibility_required: document.getElementById('res-accessible').checked,
     rate_per_night: document.getElementById('res-rate').value,
-    deposit_amount: document.getElementById('res-deposit').value
+    deposit_amount: document.getElementById('res-deposit').value,
+    deposit_method: document.getElementById('res-deposit-method').value || 'cash'
   };
 
   const source = document.getElementById('res-booking-source').value;
@@ -4759,26 +4814,49 @@ async function openNewGroupModal() {
   openModal('modal-group');
 }
 
+// Rooms offered in a group room slot. Only rooms of the chosen room type are
+// listed, so a Standard slot never offers a Deluxe room.
+let groupFreeRooms = [];
+
+function groupRoomOptions(roomTypeId) {
+  const rooms = groupFreeRooms.filter(room => !roomTypeId || room.room_type_id === roomTypeId);
+  return `<option value="">Unassigned</option>${rooms
+    .map(room => `<option value="${room.id}">Room #${room.room_number} · ${room.room_type_name || ''}</option>`)
+    .join('')}`;
+}
+
+function onGroupSlotTypeChange(select) {
+  const row = select.closest('div[id^="grp-slot-"]');
+  if (!row) return;
+  const roomSelect = row.querySelector('[name="slot-room"]');
+  if (roomSelect) roomSelect.innerHTML = groupRoomOptions(select.value);
+  const rateInput = row.querySelector('[name="slot-rate"]');
+  const type = select.options[select.selectedIndex];
+  const baseRate = Number(type && type.dataset.rate);
+  if (rateInput && baseRate > 0) rateInput.value = baseRate;
+}
+
 async function addGroupRoomRow() {
   const container = document.getElementById('grp-room-slots-container');
   const roomTypes = (await api('/rooms/types')).roomTypes;
-  const rooms = (await api('/rooms')).rooms.filter(r => r.operational_status === 'available');
+  groupFreeRooms = (await api('/rooms')).rooms.filter(r => r.operational_status === 'available');
 
   const rowId = `grp-slot-${Date.now()}-${Math.random().toString().slice(2, 6)}`;
   const div = document.createElement('div');
   div.id = rowId;
   div.className = 'grid grid-cols-4 gap-2 items-center p-2 bg-slate-800 rounded-lg text-xs';
+  const firstType = roomTypes[0] ? roomTypes[0].id : '';
+  const firstRate = roomTypes[0] ? Number(roomTypes[0].base_rate) || 3500 : 3500;
   div.innerHTML = `
-    <select name="slot-type" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
+    <select name="slot-type" onchange="onGroupSlotTypeChange(this)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
       ${roomTypes.map(rt => `<option value="${rt.id}" data-rate="${rt.base_rate}">${rt.name}</option>`).join('')}
     </select>
     <select name="slot-room" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
-      <option value="">Unassigned</option>
-      ${rooms.map(r => `<option value="${r.id}">Room #${r.room_number}</option>`).join('')}
+      ${groupRoomOptions(firstType)}
     </select>
     <input type="text" name="slot-guest" placeholder="Guest Name" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
     <div class="flex items-center space-x-1">
-      <input type="number" name="slot-rate" value="3500" class="w-16 px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-white font-mono">
+      <input type="number" name="slot-rate" value="${firstRate}" class="w-16 px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-white font-mono">
       <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1">&times;</button>
     </div>
   `;
@@ -4811,6 +4889,7 @@ async function handleGroupSubmit(e) {
     planned_start_date: document.getElementById('grp-start-date').value,
     planned_end_date: document.getElementById('grp-end-date').value,
     deposit_amount: document.getElementById('grp-deposit').value,
+    deposit_method: document.getElementById('grp-deposit-method').value || 'cash',
     rooms
   };
 

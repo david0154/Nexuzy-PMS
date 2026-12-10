@@ -38,6 +38,26 @@ must match `package.json`.
   not exist yet, so SQLite rejected the save with a foreign key error.
 - **Walk-in takes AC / Non-AC.** The instant check-in form lists free rooms by
   category and AC type, and the server uses the same choice for auto assignment.
+- **Advance payment method on the form.** The reservation and group forms now
+  ask how the advance was paid: Cash, UPI, Card, Bank Transfer, Cheque or Other.
+  The booking bill and the receipt print that method. Before, every advance
+  printed as cash.
+- **Advance split over every booked room.** A booking of two or more rooms gives
+  each room folio the same share of the advance at check-in, so no room shows
+  the full amount due. The group advance is split the same way, one room at a
+  time, and the master folio keeps the rest.
+- **Group room slot lists its own room type.** The room list in a group room
+  slot now shows only rooms of the room type chosen for that slot. A Standard
+  slot no longer offers Deluxe rooms.
+- **Food order for one group room.** Each checked-in group room has a Food
+  button that opens the restaurant POS with that room already selected.
+- **Separate group checkout.** Each group room has its own Checkout button. The
+  room can pay its own bill, or send the rest of the bill to the group master
+  folio. Both ways work room by room.
+- **Startup survives a damaged database file.** If the database file is not a
+  readable SQLite file, the PMS keeps it as a `.broken-<time>` copy and builds a
+  fresh database, instead of failing to start. The existing fallback folder
+  (user data folder) is still used when the install folder cannot be written.
 
 ### First batch — billing (2026-12-09)
 

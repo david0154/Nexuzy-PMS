@@ -6,6 +6,7 @@ const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const {
   recalcFolio,
+  allocateAdvanceToFolio,
   buildCheckoutPreview,
   confirmCheckoutPreview,
   createFolioInvoice,
@@ -258,7 +259,12 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
 
     await db.transaction(async (conn) => {
       const taxRate = resv.tax_rate || 12.0;
-      let firstFolioId = null;
+      // The advance belongs to the whole booking. Every booked room must show
+      // its equal share on its own bill, so the share is moved to each room
+      // folio as that room is checked in.
+      const advanceTotal = round2(Number(resv.deposit_paid) || 0);
+      const advanceShare = round2(advanceTotal / bookedRoomCount);
+      let advanceAllocated = round2(Number(resv.advance_allocated) || 0);
 
       for (const target of roomsToCheckIn) {
         // Re-validate inside the write transaction: another device may have
@@ -297,9 +303,29 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
           [uuidv4(), folioId, resv.rate_per_night, taxRate, firstNightTax, round2(Number(resv.rate_per_night) + firstNightTax), req.user.id]
         );
 
-        if (!firstFolioId) {
-          firstFolioId = folioId;
-          // Deposits belong to the booking, so they are linked once.
+        if (bookedRoomCount > 1) {
+          // One equal share per room. The last room takes the rounding
+          // remainder so no money is left on the booking after check-in.
+          const remainingAdvance = round2(advanceTotal - advanceAllocated);
+          const take = round2(Math.min(advanceShare, remainingAdvance));
+          if (take > 0) {
+            const moved = await allocateAdvanceToFolio(conn, {
+              propertyId: req.user.property_id,
+              folioId,
+              reservationId: reservation_id,
+              amount: take,
+              roomNumber: target.room_number,
+              userId: req.user.id,
+              notes: `Advance share of booking for Room ${target.room_number}`
+            });
+            advanceAllocated = round2(advanceAllocated + moved);
+            await conn.run(
+              'UPDATE reservations SET advance_allocated = ? WHERE id = ?',
+              [advanceAllocated, reservation_id]
+            );
+          }
+        } else {
+          // A one-room booking keeps every advance payment on its only folio.
           await conn.run(
             'UPDATE payments SET folio_id = ? WHERE reservation_id = ? AND property_id = ?',
             [folioId, reservation_id, req.user.property_id]

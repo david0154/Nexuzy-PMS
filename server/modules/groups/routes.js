@@ -4,6 +4,16 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
+const { allocateAdvanceToFolio, recalcFolio, round2 } = require('../../services/billing');
+
+// Payment methods a hotel can record for an advance. The same list as the
+// reservation form, so a UPI or bank advance prints as UPI or bank transfer on
+// the receipt instead of always printing "cash".
+const ADVANCE_METHODS = ['cash', 'card', 'upi', 'bank_transfer', 'cheque', 'other'];
+function cleanAdvanceMethod(value, fallback = 'cash') {
+  const method = String(value || '').trim().toLowerCase();
+  return ADVANCE_METHODS.includes(method) ? method : fallback;
+}
 
 // Group blocks are a front-office function. Kitchen, waiter, housekeeping,
 // maintenance and store logins have no business reading or creating them.
@@ -108,7 +118,7 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
     const {
       group_name, contact_name, contact_phone, contact_email,
       booking_source, planned_start_date, planned_end_date,
-      rooms, deposit_amount, notes
+      rooms, deposit_amount, deposit_method, notes
     } = req.body;
 
     if (!group_name || !contact_name || !contact_phone || !planned_start_date || !planned_end_date || !rooms || !rooms.length) {
@@ -120,6 +130,7 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
     const masterFolioId = uuidv4();
     const masterFolioNo = `FOL-GRP-${Date.now().toString().slice(-4)}`;
     const deposit = Number(deposit_amount) || 0;
+    const depositMethod = cleanAdvanceMethod(deposit_method, 'cash');
 
     // The group row must exist before the master folio is inserted, because the
     // folio carries group_reservation_id and SQLite enforces that foreign key.
@@ -147,8 +158,8 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
         const recNo = `REC-GRP-${Date.now().toString().slice(-6)}`;
         await conn.run(
           `INSERT INTO payments (id, receipt_number, property_id, folio_id, group_id, amount, payment_method, payment_type, cashier_id, notes)
-           VALUES (?, ?, ?, ?, ?, ?, 'bank_transfer', 'advance_deposit', ?, 'Group advance deposit')`,
-          [payId, recNo, req.user.property_id, masterFolioId, groupId, deposit, req.user.id]
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'advance_deposit', ?, 'Group advance deposit')`,
+          [payId, recNo, req.user.property_id, masterFolioId, groupId, deposit, depositMethod, req.user.id]
         );
       }
 
@@ -206,10 +217,18 @@ router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_R
     }
 
     const group = await db.get(
-      'SELECT id FROM group_reservations WHERE id = ? AND property_id = ?',
+      'SELECT * FROM group_reservations WHERE id = ? AND property_id = ?',
       [groupId, req.user.property_id]
     );
     if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+
+    // The group advance is shared equally by every booked room. Each room bill
+    // shows its own share as soon as that room checks in, even when the group
+    // arrives one room at a time.
+    const groupRooms = Math.max(1, Number(group.total_rooms) || 1);
+    const depositTotal = round2(Number(group.deposit_amount) || 0);
+    const depositShare = round2(depositTotal / groupRooms);
+    let depositAllocated = round2(Number(group.deposit_allocated) || 0);
 
     const checkInTime = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
@@ -285,6 +304,30 @@ router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_R
            VALUES (?, ?, date('now'), 'room_rent', 'Night 1 Room Rent', 1, ?, ?, ?, ?, ?)`,
           [uuidv4(), folioId, gr.nightly_rate, taxRate, taxAmt, totalNightCharge, req.user.id]
         );
+
+        // 3b. Move this room's equal share of the group advance onto its folio.
+        if (depositTotal > 0 && group.master_folio_id) {
+          const remainingDeposit = round2(depositTotal - depositAllocated);
+          const take = round2(Math.min(depositShare, remainingDeposit));
+          if (take > 0) {
+            const moved = await allocateAdvanceToFolio(db, {
+              propertyId: req.user.property_id,
+              folioId,
+              groupId,
+              sourceFolioId: group.master_folio_id,
+              amount: take,
+              roomNumber: gr.room_number,
+              userId: req.user.id,
+              notes: `Share of group advance for Room ${gr.room_number}`
+            });
+            depositAllocated = round2(depositAllocated + moved);
+            await db.run(
+              'UPDATE group_reservations SET deposit_allocated = ? WHERE id = ?',
+              [depositAllocated, groupId]
+            );
+            await recalcFolio(db, group.master_folio_id);
+          }
+        }
 
         // 4. Update group_room_reservation record
         await db.run(

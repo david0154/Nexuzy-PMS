@@ -62,13 +62,26 @@ async function bootstrap() {
     } catch (err) {
       // A first install has no system_settings table yet.
     }
-    if (appliedSchemaHash !== schemaHash) {
+    const writeSchema = async () => {
       await db.exec(schemaSql);
       await db.run(
         `INSERT INTO system_settings (setting_key, setting_value) VALUES ('schema_sql_sha256', ?)
          ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = CURRENT_TIMESTAMP`,
         [schemaHash]
       );
+    };
+    if (appliedSchemaHash !== schemaHash) {
+      try {
+        await writeSchema();
+      } catch (err) {
+        // Secondary start path: a damaged or unreadable database file must not
+        // stop the hotel from opening the PMS. The old file is kept next to the
+        // database, and a new one is built from schema.sql.
+        if (!/not a database|malformed|disk image|readonly|unable to open/i.test(err.message)) throw err;
+        const kept = await db.recoverBrokenFile();
+        console.error(`Database could not be set up (${err.message}). The old file is kept as ${kept}. A new database is being created.`);
+        await writeSchema();
+      }
     }
     await applyMigrations();
     // Refresh the query planner statistics once, so list screens and reports
