@@ -8,6 +8,15 @@ must match `package.json`.
 
 ### Follow-up fixes from the hotel owner
 
+- **Two-room bill adds up.** The room rate on a booking bill is the rate for one
+  room. A 2-room booking now bills 2 × rate, and GST is the room tax rate on
+  that full room total. Before, the bill showed one room's rent and treated the
+  rest of the booking total as GST (₹2200 taxable with ₹2376 GST on a ₹4576
+  bill). Additional charges and discounts print as their own line.
+- **Arrivals list shows every room.** The front desk arrivals row now lists all
+  rooms of the booking (for example 103, 104), not only the first one.
+- **Check-in reports every room.** The success message lists each room that was
+  checked in, not only the first.
 - **Custom invoice number on every PDF.** The prefix, date part, starting
   number and digits from Settings now print on the booking bill, advance
   receipt, payment receipt, tax invoice and credit note. Before, only the tax

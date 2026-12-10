@@ -930,7 +930,7 @@ function renderArrivalsTable(indArrivals = [], grpArrivals = []) {
       </td>
       <td class="px-4 py-3 font-medium text-white">${a.guest_name}</td>
       <td class="px-4 py-3 text-slate-400">${a.room_type_name}</td>
-      <td class="px-4 py-3 font-bold text-white">${a.room_number ? `#${a.room_number}` : '<span class="text-amber-400">Unassigned</span>'}</td>
+      <td class="px-4 py-3 font-bold text-white">${(a.room_numbers || a.room_number) ? `#${a.room_numbers || a.room_number}` : '<span class="text-amber-400">Unassigned</span>'}</td>
       <td class="px-4 py-3 font-mono text-emerald-400">₹${a.is_group ? 'Master' : (a.deposit_paid || 0)}</td>
       <td class="px-4 py-3 text-center">
         ${a.is_group 
@@ -949,7 +949,7 @@ async function handleCheckInReservation(resId) {
       method: 'POST',
       body: JSON.stringify({ reservation_id: resId })
     });
-    alert(`Guest checked in successfully!${res.room ? ` Room ${res.room.room_number}.` : ''}`);
+    alert(`Guest checked in successfully!${res.rooms && res.rooms.length ? ` Rooms ${res.rooms.map(item => item.roomNumber).join(', ')}.` : (res.room ? ` Room ${res.room.room_number}.` : '')}`);
     loadFrontDeskData();
     if (typeof loadAllocationPage === 'function') loadAllocationPage();
   } catch (err) {

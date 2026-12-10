@@ -270,9 +270,16 @@ function bookingBillDate(value) {
 
 function buildBookingBillInvoice(ctx) {
   const r = ctx.reservation;
-  const roomTotal = round2(Number(r.rate_per_night) * ctx.nights);
-  const tax = round2(Math.max(0, Number(ctx.totals.total_amount) - roomTotal));
   const roomCount = Math.max(1, Number(r.room_count) || 1);
+  const nights = Math.max(1, Number(ctx.nights) || 1);
+  // rate_per_night is the rate for ONE room. A 2-room booking for one night
+  // costs 2 x rate, so the room total must multiply by the room count.
+  const roomTotal = round2(Number(r.rate_per_night) * nights * roomCount);
+  const taxRate = Number(r.room_tax_rate || 0);
+  const tax = round2(roomTotal * (taxRate / 100));
+  // Additional charges and discount are part of the booking total but never
+  // change GST. They print as one extra line so the bill adds up exactly.
+  const adjustments = round2(Number(ctx.totals.total_amount) - roomTotal - tax);
   const stayDates = `${bookingBillDate(r.check_in_date)} to ${bookingBillDate(r.check_out_date)}`;
 
   // One line per booked room, so a 2- or 3-room booking shows every room and
@@ -286,26 +293,47 @@ function buildBookingBillInvoice(ctx) {
     const lines = rooms.length
       ? rooms.map(room => ({ label: `Room ${room.room_number} (${room.ac_label})` }))
       : Array.from({ length: roomCount }, (_, index) => ({ label: `Room ${index + 1} of ${roomCount}` }));
-    items = lines.map((line) => ({
-      description: `${r.room_type_name} · ${line.label} — ${ctx.nights} night(s), ${stayDates}`,
-      hsn_sac: r.hsn_sac || '996311',
-      quantity: ctx.nights,
-      unit_price: Number(r.rate_per_night),
-      tax_rate: Number(r.room_tax_rate || 0),
-      tax_amount: round2(tax / lines.length),
-      total_amount: round2(roomTotal / lines.length + tax / lines.length)
-    }));
+    const perLineTax = round2(tax / lines.length);
+    items = lines.map((line, index) => {
+      // The last room takes the rounding remainder, so the tax lines add up to
+      // the GST printed in the summary.
+      const lineTax = index === lines.length - 1
+        ? round2(tax - perLineTax * (lines.length - 1))
+        : perLineTax;
+      const lineSubtotal = round2(roomTotal / lines.length);
+      return {
+        description: `${r.room_type_name} · ${line.label} — ${nights} night(s), ${stayDates}`,
+        hsn_sac: r.hsn_sac || '996311',
+        quantity: nights,
+        unit_price: Number(r.rate_per_night),
+        tax_rate: taxRate,
+        tax_amount: lineTax,
+        total_amount: round2(lineSubtotal + lineTax)
+      };
+    });
   } else {
     const acLabel = ctx.reservation.ac_label ? ` (${ctx.reservation.ac_label})` : '';
     items = [{
-      description: `${r.room_type_name}${acLabel} stay: ${ctx.nights} night(s), ${stayDates}`,
+      description: `${r.room_type_name}${acLabel} stay: ${nights} night(s), ${stayDates}`,
       hsn_sac: r.hsn_sac || '996311',
-      quantity: ctx.nights,
+      quantity: nights,
       unit_price: Number(r.rate_per_night),
-      tax_rate: Number(r.room_tax_rate || 0),
+      tax_rate: taxRate,
       tax_amount: tax,
       total_amount: round2(roomTotal + tax)
     }];
+  }
+
+  if (Math.abs(adjustments) > 0.004) {
+    items.push({
+      description: adjustments > 0 ? 'Additional charges' : 'Discount',
+      hsn_sac: '',
+      quantity: 1,
+      unit_price: adjustments,
+      tax_rate: 0,
+      tax_amount: 0,
+      total_amount: adjustments
+    });
   }
 
   return {
@@ -342,7 +370,10 @@ function buildBookingBillInvoice(ctx) {
     payment_method: ctx.payments.length ? ctx.payments[0].payment_method : null,
     items,
     subtotal: roomTotal,
+    taxable_value: roomTotal,
     total_tax: tax,
+    cgst: round2(tax / 2),
+    sgst: round2(tax - round2(tax / 2)),
     grand_total: ctx.totals.total_amount,
     paid_amount: ctx.totals.net_advance,
     balance_due: ctx.totals.balance_due,
@@ -1949,3 +1980,5 @@ router.post('/:id/extend', authenticateToken, requireRoles(...BOOKING_ROLES), as
 });
 
 module.exports = router;
+// Exposed for the booking bill check script.
+module.exports.buildBookingBillInvoice = buildBookingBillInvoice;

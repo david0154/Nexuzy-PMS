@@ -79,7 +79,14 @@ router.get('/arrivals', authenticateToken, requireRoles(...STAY_READ_ROLES), asy
               g.first_name || ' ' || COALESCE(g.last_name, '') as guest_name,
               g.phone as guest_phone,
               rt.name as room_type_name,
-              r.room_number
+              r.room_number,
+              (SELECT GROUP_CONCAT(rm.room_number, ', ') FROM (
+                 SELECT rm2.room_number FROM room_allocations ra2
+                 JOIN rooms rm2 ON rm2.id = ra2.room_id
+                 WHERE ra2.reservation_id = res.id
+                   AND ra2.allocation_status IN ('assigned', 'checked_in')
+                 ORDER BY rm2.room_number COLLATE NOCASE
+               ) rm) as room_numbers
        FROM reservations res
        JOIN guests g ON res.guest_id = g.id
        JOIN room_types rt ON res.room_type_id = rt.id
