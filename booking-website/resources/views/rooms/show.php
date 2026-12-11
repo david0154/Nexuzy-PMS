@@ -11,6 +11,7 @@
  */
 $media = $room['media'] ?? [];
 $amenities = $room['amenity_list'] ?? [];
+$ac = room_ac($room);
 $bookUrl = url('book') . '?' . http_build_query([
     'room_type' => (int) $room['id'],
     'check_in' => $checkIn,
@@ -56,6 +57,7 @@ $bookUrl = url('book') . '?' . http_build_query([
                 <?php if (!empty($room['bed_type'])): ?><div class="amenity"><span class="amenity__icon">🛏</span><div><strong><?= e($room['bed_type']) ?></strong><span>Bed configuration</span></div></div><?php endif; ?>
                 <?php if (!empty($room['room_size'])): ?><div class="amenity"><span class="amenity__icon">📐</span><div><strong><?= e($room['room_size']) ?></strong><span>Room size</span></div></div><?php endif; ?>
                 <?php if (!empty($room['view_type'])): ?><div class="amenity"><span class="amenity__icon">🌅</span><div><strong><?= e($room['view_type']) ?></strong><span>View</span></div></div><?php endif; ?>
+                <?php if ($ac['label'] !== ''): ?><div class="amenity"><span class="amenity__icon">❄</span><div><strong><?= e($ac['label']) ?></strong><span><?= count($ac['options']) > 1 ? 'Choose your type when booking' : 'Room type' ?></span></div></div><?php endif; ?>
                 <?php foreach ($amenities as $amenity): ?>
                     <div class="amenity"><span class="amenity__icon">✦</span><div><strong><?= e($amenity) ?></strong><span>Included</span></div></div>
                 <?php endforeach; ?>
@@ -71,6 +73,7 @@ $bookUrl = url('book') . '?' . http_build_query([
                 <li><span>Guests</span><span><?= (int) $adults ?> adults<?= (int) $children > 0 ? ', ' . (int) $children . ' children' : '' ?></span></li>
                 <li><span>Rooms</span><span><?= (int) $roomCount ?></span></li>
                 <li><span>Tax</span><span><?= e((float) ($room['tax_rate'] ?? 0)) ?>% GST</span></li>
+                <?php if ($ac['label'] !== ''): ?><li><span>Air conditioning</span><span><?= e($ac['label']) ?></span></li><?php endif; ?>
             </ul>
             <?php if (!$pmsOnline): ?>
                 <div class="alert alert--warning" style="margin-bottom:1rem">Live availability is refreshing while the hotel system reconnects. Submit a request and we will confirm your room by phone or email — no online payment is taken.</div>

@@ -494,6 +494,8 @@ final class PmsService
             'check_out' => $booking['check_out'],
             'nights' => (int) $booking['nights'],
             'rooms' => (int) $booking['rooms'],
+            'ac_preference' => $booking['ac_preference'] ?? null,
+            'room_ac_type' => $roomType['ac_type'] ?? null,
             'adults' => (int) $booking['adults'],
             'children' => (int) $booking['children'],
             'rate_per_night' => (float) $booking['rate_per_night'],
@@ -757,6 +759,8 @@ final class PmsService
                 continue;
             }
             $existing = self::findRoomTypeForSync((string) $room['pms_room_type_id'], $connectionId);
+            $acTypes = self::acTypes($room);
+            $acCounts = self::acRoomCounts($room);
             $data = [
                 'pms_connection_id' => $connectionId,
                 'name' => mb_substr((string) $room['name'], 0, 160),
@@ -771,6 +775,11 @@ final class PmsService
                 'total_rooms' => max(0, (int) ($room['total_rooms'] ?? 0)),
                 'description' => $room['description'] ?? null,
                 'amenities' => isset($room['amenities']) ? json_encode($room['amenities']) : null,
+                // The PMS sells AC, Non-AC or a mix in one category. The website
+                // shows the real choice and sends it back with the booking.
+                'ac_type' => $acTypes === [] ? null : (count($acTypes) > 1 ? 'mixed' : $acTypes[0]),
+                'ac_options' => $acTypes === [] ? null : json_encode($acTypes),
+                'ac_room_counts' => $acCounts === null ? null : json_encode($acCounts),
                 'synced_at' => gmdate('Y-m-d H:i:s'),
             ];
             if ($existing) {
@@ -794,6 +803,52 @@ final class PmsService
         }
 
         self::mergeDuplicateRoomTypes($connectionId);
+    }
+
+    /**
+     * AC and Non-AC options the PMS published for one room category.
+     *
+     * @return array<int, string> values are "ac" and/or "non_ac"
+     */
+    private static function acTypes(array $room): array
+    {
+        $types = $room['ac_types'] ?? [];
+        $types = is_array($types) ? $types : [];
+        $clean = [];
+        foreach ($types as $value) {
+            $value = strtolower(trim((string) $value));
+            if (in_array($value, ['ac', 'non_ac'], true) && !in_array($value, $clean, true)) {
+                $clean[] = $value;
+            }
+        }
+        if ($clean === []) {
+            if (!empty($room['has_ac'])) {
+                $clean[] = 'ac';
+            }
+            if (!empty($room['has_non_ac'])) {
+                $clean[] = 'non_ac';
+            }
+        }
+        if ($clean === []) {
+            $single = strtolower(trim((string) ($room['ac_type'] ?? '')));
+            if (in_array($single, ['ac', 'non_ac'], true)) {
+                $clean[] = $single;
+            }
+        }
+        return $clean;
+    }
+
+    /** @return array{ac: int, non_ac: int}|null */
+    private static function acRoomCounts(array $room): ?array
+    {
+        $counts = $room['ac_room_counts'] ?? null;
+        if (!is_array($counts)) {
+            return null;
+        }
+        return [
+            'ac' => max(0, (int) ($counts['ac'] ?? 0)),
+            'non_ac' => max(0, (int) ($counts['non_ac'] ?? 0)),
+        ];
     }
 
     /**

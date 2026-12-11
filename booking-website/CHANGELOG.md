@@ -4,6 +4,28 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.3] — 2026-12-10
+
+### Added — the real AC and Non-AC choice from Nexuzy PMS
+
+- **The website now reads the AC data the PMS pushes.** Each room category
+  stores `ac_type`, `ac_options` and `ac_room_counts`. When a category sells
+  both, the rooms page, the room page and the checkout show the choice, and the
+  guest picks AC or Non-AC. A category that sells only one type says so.
+- **The choice reaches the hotel.** The booking saves the guest's preference
+  and sends it to the PMS as `ac_preference` with the reservation request, so
+  the front desk knows which room to hold.
+
+### Changed — one website theme, set by the administrator
+
+- **Guests can no longer restyle the hotel website.** The appearance picker is
+  removed from the public header and the browser no longer overrides the saved
+  theme. Every visitor sees the theme the hotel saved under
+  Admin → Settings → Branding, and only an administrator can change it there.
+- **Staff see the same theme in the admin panel.** The per-browser admin theme
+  picker is removed. The panel uses the hotel's saved theme, so a manager or
+  cashier cannot change the look, and only an administrator can edit it.
+
 ## [1.2.2] — 2026-12-09
 
 ### Fixed — Install Update no longer fails when MySQL drops the connection

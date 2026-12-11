@@ -67,6 +67,9 @@ $canPay = $balance > 0.009 && in_array($booking['status'], ['AWAITING_ADVANCE_PA
                     <li><span>Nights</span><span><?= (int) $booking['nights'] ?></span></li>
                     <li><span>Guests</span><span><?= (int) $booking['adults'] ?> adults<?= (int) $booking['children'] > 0 ? ', ' . (int) $booking['children'] . ' children' : '' ?></span></li>
                     <li><span>Rooms</span><span><?= (int) $booking['rooms'] ?></span></li>
+                    <?php if (!empty($booking['ac_preference'])): ?>
+                        <li><span>Air conditioning</span><span><?= e(ac_option_label((string) $booking['ac_preference'])) ?></span></li>
+                    <?php endif; ?>
                 </ul>
                 <ul class="summary-list">
                     <li><span>Guest</span><span><?= e($booking['guest_name']) ?></span></li>

@@ -179,7 +179,7 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                             <option value="<?= e($value) ?>" <?= (string) $val('theme_style', 'house') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
                         <?php endforeach; ?>
                     </select>
-                    <small class="hint">Shown to every visitor. Guests can still switch look for themselves with the theme picker in the header.</small>
+                    <small class="hint">One theme for the whole hotel. Every visitor and staff member sees it, and only an administrator can change it here.</small>
                 </div>
             </div>
         </div>

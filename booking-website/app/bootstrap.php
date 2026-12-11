@@ -192,6 +192,21 @@ function money($amount, ?string $symbol = null): string
     return $symbol . number_format((float) $amount, 2);
 }
 
+/**
+ * AC choice for a room category, as published by Nexuzy PMS.
+ *
+ * @return array{options: array<int, string>, counts: array<string, int>, has_ac: bool, has_non_ac: bool, label: string}
+ */
+function room_ac(array $room): array
+{
+    return App\Services\AvailabilityService::acInfo($room);
+}
+
+function ac_option_label(string $option): string
+{
+    return App\Services\AvailabilityService::acLabel($option);
+}
+
 function setting(string $key, $default = null)
 {
     return App\Core\Settings::get($key, $default);

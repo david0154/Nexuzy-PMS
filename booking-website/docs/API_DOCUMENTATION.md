@@ -115,7 +115,7 @@ Returns connection health and queue depth: `{ success, connection, queue, server
 
 | Type | Payload |
 | --- | --- |
-| `reservation.request` | `website_booking_id`, `request_reference`, `booking_number`, `pms_room_type_id`, `room_type_name`, `check_in`, `check_out`, `nights`, `rooms`, `adults`, `children`, `rate_per_night`, `total_amount`, `advance_amount`, `paid_amount`, `currency`, `booking_method` (`full`/`advance`/`reserve`), `hold`, `hold_until`, `special_requests`, `guest{name,email,phone,address,city,country,gstin}`, `payments[]`, `website_url`, `created_at`, and for staff approval `mode: "staff_confirm"`, `approved_by` |
+| `reservation.request` | `website_booking_id`, `request_reference`, `booking_number`, `pms_room_type_id`, `room_type_name`, `check_in`, `check_out`, `nights`, `rooms`, `adults`, `children`, `rate_per_night`, `total_amount`, `advance_amount`, `paid_amount`, `currency`, `booking_method` (`full`/`advance`/`reserve`), `hold`, `hold_until`, `ac_preference` (`ac` or `non_ac`), `special_requests`, `guest{name,email,phone,address,city,country,gstin}`, `payments[]`, `website_url`, `created_at`, and for staff approval `mode: "staff_confirm"`, `approved_by` |
 | `booking.cancel` | `booking_id`, `booking_number`, `pms_reservation_id`, `reason` |
 | `payment.record` | `booking_id`, `booking_number`, `pms_reservation_id`, `amount`, `method` (`cash`/`upi`/`bank_transfer`/`card_terminal`/`cheque`), `reference`, `paid_at`, `paid_amount`, `total_amount`, `balance_amount` |
 | `sync.request` | `scope`: `availability`, `room_types`, `profile` or `all` |
@@ -125,7 +125,7 @@ Returns connection health and queue depth: `{ success, connection, queue, server
 | Type | Payload |
 | --- | --- |
 | `hotel.profile` | `name`, `tagline`, `description`, `address_line1`, `city`, `state`, `pincode`, `phone`, `email`, `gstin`, `checkin_time`, `checkout_time`, `currency`, `currency_symbol`, `timezone` |
-| `roomtype.sync` | `room_types[]` with `pms_room_type_id`, `name`, `code`, `base_rate`, `max_occupancy`, `adult_capacity`, `child_capacity`, `extra_adult_rate`, `tax_rate`, `total_rooms`, `description`, `amenities[]` |
+| `roomtype.sync` | `room_types[]` with `pms_room_type_id`, `name`, `code`, `base_rate`, `max_occupancy`, `adult_capacity`, `child_capacity`, `extra_adult_rate`, `tax_rate`, `total_rooms`, `description`, `amenities[]`, `ac_types[]` (`ac`/`non_ac`), `ac_type` (`ac`, `non_ac` or `mixed`), `has_ac`, `has_non_ac`, `ac_room_counts` (`{ac, non_ac}`). The payload also carries a top-level `ac_options[]`. |
 | `availability.snapshot` | `days[]` = `{ date: "YYYY-MM-DD", rooms: [{ pms_room_type_id, available, rate }] }` |
 | `booking.confirmed` | `website_booking_id`, `request_reference`, `booking_number`, `pms_reservation_id`, `pms_booking_reference`, `pms_assigned_room` |
 | `booking.held` | same identifiers, for a request held pending staff approval (`hold_until` optional) |

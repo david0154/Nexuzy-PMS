@@ -30,6 +30,7 @@ if (!empty($room['amenities'])) {
     $decoded = json_decode((string) $room['amenities'], true);
     $amenities = is_array($decoded) ? array_slice($decoded, 0, 3) : [];
 }
+$ac = room_ac($room);
 ?>
 <article class="room-card">
     <a class="room-card__media" href="<?= e($href) ?>">
@@ -65,6 +66,7 @@ if (!empty($room['amenities'])) {
             <li><?= (int) ($room['max_occupancy'] ?? 2) ?> guests</li>
             <?php if (!empty($room['bed_type'])): ?><li><?= e($room['bed_type']) ?></li><?php endif; ?>
             <?php if (!empty($room['room_size'])): ?><li><?= e($room['room_size']) ?></li><?php endif; ?>
+            <?php if ($ac['label'] !== ''): ?><li><?= e($ac['label']) ?></li><?php endif; ?>
         </ul>
         <?php if ($amenities): ?>
             <p class="room-card__amenities"><?= e(implode(' · ', array_map('strval', $amenities))) ?></p>

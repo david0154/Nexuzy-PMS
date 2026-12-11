@@ -197,6 +197,62 @@ final class AvailabilityService
         return array_values(array_filter(array_map('trim', explode(',', $raw)), 'strlen'));
     }
 
+    /**
+     * AC and Non-AC choice the PMS published for a room category.
+     *
+     * Older rows carry no AC data, so the choice appears only when the hotel
+     * system has sent it.
+     *
+     * @return array{options: array<int, string>, counts: array<string, int>, has_ac: bool, has_non_ac: bool, label: string}
+     */
+    public static function acInfo(array $room): array
+    {
+        $options = [];
+        $raw = trim((string) ($room['ac_options'] ?? ''));
+        if ($raw !== '') {
+            $decoded = json_decode($raw, true);
+            $values = is_array($decoded) ? $decoded : explode(',', $raw);
+            foreach ($values as $value) {
+                $value = strtolower(trim((string) $value));
+                if (in_array($value, ['ac', 'non_ac'], true) && !in_array($value, $options, true)) {
+                    $options[] = $value;
+                }
+            }
+        }
+        if ($options === []) {
+            $type = strtolower(trim((string) ($room['ac_type'] ?? '')));
+            if (in_array($type, ['ac', 'non_ac'], true)) {
+                $options[] = $type;
+            } elseif ($type === 'mixed') {
+                $options = ['ac', 'non_ac'];
+            }
+        }
+
+        $counts = ['ac' => 0, 'non_ac' => 0];
+        $countRaw = trim((string) ($room['ac_room_counts'] ?? ''));
+        if ($countRaw !== '') {
+            $decoded = json_decode($countRaw, true);
+            if (is_array($decoded)) {
+                $counts['ac'] = max(0, (int) ($decoded['ac'] ?? 0));
+                $counts['non_ac'] = max(0, (int) ($decoded['non_ac'] ?? 0));
+            }
+        }
+
+        $labels = array_map([self::class, 'acLabel'], $options);
+        return [
+            'options' => $options,
+            'counts' => $counts,
+            'has_ac' => in_array('ac', $options, true),
+            'has_non_ac' => in_array('non_ac', $options, true),
+            'label' => implode(' and ', $labels),
+        ];
+    }
+
+    public static function acLabel(string $option): string
+    {
+        return $option === 'non_ac' ? 'Non-AC' : 'AC';
+    }
+
     public static function accent(int $id): string
     {
         $palette = ['teal', 'amber', 'indigo', 'rose'];

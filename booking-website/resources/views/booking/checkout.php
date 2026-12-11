@@ -16,6 +16,8 @@
  * @var string $csrf
  */
 $selectedMethod = $old['booking_method'] ?? ($methods[0] ?? 'reserve');
+$ac = room_ac($room);
+$selectedAc = (string) ($old['ac_preference'] ?? ($ac['options'][0] ?? ''));
 $methodCopy = [
     'full' => ['Pay in full now', 'Pay the full ' . money($quote['total']) . ' securely online. Your booking is confirmed as soon as the hotel system validates the room.'],
     'advance' => ['Pay ' . money($quote['advance']) . ' advance', 'Reserve with an advance and pay the remaining ' . money($quote['balance']) . ' at the hotel.'],
@@ -68,6 +70,22 @@ $methodCopy = [
                 <textarea id="special_requests" name="special_requests" placeholder="Late arrival, high floor, extra bed…"><?= e($old['special_requests'] ?? '') ?></textarea>
                 <span class="hint">Requests are passed to the hotel and depend on availability.</span>
             </div>
+            <?php if ($ac['options']): ?>
+                <div class="field field--full">
+                    <label for="ac_preference">Room cooling</label>
+                    <?php if (count($ac['options']) > 1): ?>
+                        <select id="ac_preference" name="ac_preference" required>
+                            <?php foreach ($ac['options'] as $option): ?>
+                                <option value="<?= e($option) ?>" <?= $selectedAc === $option ? 'selected' : '' ?>><?= e(ac_option_label($option)) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <span class="hint">This category has both AC and Non-AC rooms. Tell us which one to hold for you.</span>
+                    <?php else: ?>
+                        <input type="hidden" name="ac_preference" value="<?= e($ac['options'][0]) ?>">
+                        <p class="hint" style="margin:0">This category is sold as <?= e($ac['label']) ?> rooms.</p>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
             <div class="field field--full">
                 <label for="coupon_code">Coupon code <span class="muted">(optional)</span></label>
                 <input type="text" id="coupon_code" name="coupon_code" value="<?= e($old['coupon_code'] ?? '') ?>" placeholder="Enter a code">
@@ -128,6 +146,7 @@ $methodCopy = [
             <li><span>Check-out</span><span><?= e(date('D, d M Y', strtotime($checkOut))) ?></span></li>
             <li><span>Guests</span><span><?= (int) $adults ?> adults<?= (int) $children > 0 ? ', ' . (int) $children . ' children' : '' ?></span></li>
             <li><span>Rooms</span><span><?= (int) $roomCount ?> × <?= (int) $quote['nights'] ?> night<?= (int) $quote['nights'] === 1 ? '' : 's' ?></span></li>
+            <?php if ($ac['label'] !== ''): ?><li><span>Air conditioning</span><span><?= e($ac['label']) ?></span></li><?php endif; ?>
             <li><span>Room charges</span><span><?= e(money($quote['room_total'])) ?></span></li>
             <?php if ((float) $quote['extra_adult_total'] > 0): ?>
                 <li><span>Extra guests</span><span><?= e(money($quote['extra_adult_total'])) ?></span></li>

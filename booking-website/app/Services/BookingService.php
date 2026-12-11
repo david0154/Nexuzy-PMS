@@ -41,6 +41,14 @@ final class BookingService
         $rooms = max(1, (int) ($input['rooms'] ?? 1));
         $method = (string) ($input['booking_method'] ?? 'reserve');
         $couponCode = trim((string) ($input['coupon_code'] ?? ''));
+        // The PMS publishes the AC / Non-AC choice for this category. Keep only
+        // a value the hotel actually sells; otherwise leave it unset.
+        $acInfo = AvailabilityService::acInfo($roomType);
+        $acPreference = strtolower(trim((string) ($input['ac_preference'] ?? '')));
+        if (!in_array($acPreference, $acInfo['options'], true)) {
+            $acPreference = (string) ($acInfo['options'][0] ?? '');
+        }
+        $acPreference = $acPreference !== '' ? $acPreference : null;
 
         $errors = [];
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $checkIn) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $checkOut)) {
@@ -129,7 +137,8 @@ final class BookingService
 
         $booking = DB::transaction(function () use (
             $roomType, $quote, $input, $customerId, $checkIn, $checkOut, $nights, $adults, $children,
-            $rooms, $method, $name, $email, $phone, $expiresAt, $initialStatus, $ip, $userAgent, $connectionId
+            $rooms, $method, $name, $email, $phone, $expiresAt, $initialStatus, $ip, $userAgent, $connectionId,
+            $acPreference
         ) {
             // Lock the room category for the rest of this transaction, then
             // re-check availability here so two simultaneous guests cannot both
@@ -161,6 +170,7 @@ final class BookingService
                 'adults' => $adults,
                 'children' => $children,
                 'rooms' => $rooms,
+                'ac_preference' => $acPreference,
                 'rate_per_night' => $quote['average_rate'],
                 'room_total' => $quote['room_total'] + $quote['extra_adult_total'],
                 'discount_total' => $quote['discount'],

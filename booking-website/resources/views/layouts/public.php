@@ -27,8 +27,10 @@ $logo = !empty($hotel['logo_path']) ? (string) $hotel['logo_path'] : 'assets/img
 $logoIsCustom = !empty($hotel['logo_path']);
 $themeDefault = (string) setting('theme_default', 'light');
 // Website theme chosen by the hotel under Admin → Settings → Branding. Every
-// visitor gets this look; the header picker only overrides it per browser.
+// visitor gets this look and only an administrator can change it.
 $themeStyle = (string) setting('theme_style', 'house');
+// The hotel saves one theme for the whole website. Guests and staff see it;
+// only an administrator can change it, in Admin → Settings → Branding.
 if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass'], true)) {
     $themeStyle = 'house';
 }
@@ -79,18 +81,6 @@ $hotelJson = [
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@300;400;500;600;700&display=swap">
     <link rel="stylesheet" href="<?= e(asset('css/site.css')) ?>">
-    <script>
-    // Restore the look this browser picked before first paint so the page never
-    // flashes. With no stored choice the hotel's website theme stays in place.
-    (function () {
-        try {
-            var look = localStorage.getItem('nxb-ui-theme');
-            if (!look) { return; }
-            if (look === 'house') { document.documentElement.removeAttribute('data-ui-theme'); }
-            else { document.documentElement.setAttribute('data-ui-theme', look); }
-        } catch (err) { /* storage disabled: keep the hotel theme */ }
-    })();
-    </script>
     <script type="application/ld+json"><?= json_encode($hotelJson, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?></script>
     <?php if (trim((string) setting('search_console_verification', '')) !== ''): ?>
         <meta name="google-site-verification" content="<?= e(setting('search_console_verification')) ?>">
@@ -143,17 +133,6 @@ $hotelJson = [
                     <a class="btn btn--ghost btn--sm" href="<?= e(url('login')) ?>">Sign in</a>
                 <?php endif; ?>
                 <a class="btn btn--primary btn--sm" href="<?= e(url('rooms')) ?>">Book now</a>
-                <label class="theme-select-wrap">
-                    <span class="sr-only">Colour theme</span>
-                    <select class="theme-select" data-ui-theme-select aria-label="Colour theme">
-                        <option value="house">House style</option>
-                        <option value="classic">Classic</option>
-                        <option value="flat">2D Flat</option>
-                        <option value="professional">Professional</option>
-                        <option value="3d">3D</option>
-                        <option value="glass">Glass</option>
-                    </select>
-                </label>
                 <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle dark mode">
                     <span class="theme-toggle__sun" aria-hidden="true">☀</span>
                     <span class="theme-toggle__moon" aria-hidden="true">☾</span>
