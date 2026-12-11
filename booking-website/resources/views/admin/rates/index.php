@@ -55,6 +55,9 @@ $dayNames = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'S
                                         <?php if ((int) $rule['min_nights'] > 1): ?>
                                             <span class="sub">Min <?= e((string) $rule['min_nights']) ?> nights</span>
                                         <?php endif; ?>
+                                        <?php if (!empty($rule['ac_type']) && $rule['ac_type'] !== 'any'): ?>
+                                            <span class="sub"><?= e(ac_option_label((string) $rule['ac_type'])) ?> only</span>
+                                        <?php endif; ?>
                                     </td>
                                     <td>
                                         <?php if ($rule['price'] !== null): ?>
@@ -109,6 +112,14 @@ $dayNames = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'S
                                 <?php foreach ($roomTypes as $room): ?>
                                     <option value="<?= e((string) $room['id']) ?>"><?= e($room['name']) ?></option>
                                 <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="ac_type">Cooling type</label>
+                            <select id="ac_type" name="ac_type">
+                                <option value="any">AC and Non-AC</option>
+                                <option value="ac">AC rooms only</option>
+                                <option value="non_ac">Non-AC rooms only</option>
                             </select>
                         </div>
                         <div class="field">

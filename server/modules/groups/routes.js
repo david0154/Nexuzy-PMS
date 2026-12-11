@@ -7,6 +7,7 @@ const { logAudit } = require('../../middleware/audit');
 const { allocateAdvanceToFolio, recalcFolio, round2 } = require('../../services/billing');
 const { nextDocumentNumber } = require('../../services/documents');
 const { findConflicts } = require('../../services/allocation');
+const pricing = require('../../services/pricing');
 
 // Payment methods a hotel can record for an advance. The same list as the
 // reservation form, so a UPI or bank advance prints as UPI or bank transfer on
@@ -170,6 +171,7 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
       // 3. Create individual Room Reservation records under the master.
       // Every chosen room is checked first: no duplicate slot and no room that
       // another stay, booking or group already holds for these dates.
+      const property = await conn.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
       const usedRoomIds = new Set();
       for (const r of rooms) {
         const roomId = r.assigned_room_id || null;
@@ -180,6 +182,13 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
           throw new Error(`Room ${room.room_number} is picked twice in this group. Choose a different room for one slot.`);
         }
         usedRoomIds.add(roomId);
+        const slotType = await conn.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [r.room_type_id, req.user.property_id]);
+        if (slotType) {
+          const wanted = pricing.resolveAcType(slotType, r.ac_type, property && property.default_ac_preference);
+          if (pricing.normalizeAcType(room.ac_type) !== wanted) {
+            throw new Error(`Room ${room.room_number} is ${pricing.acLabel(room.ac_type)}, but this slot is priced for ${pricing.acLabel(wanted)}.`);
+          }
+        }
         const roomCheckIn = r.planned_check_in || planned_start_date;
         const roomCheckOut = r.planned_check_out || planned_end_date;
         const conflicts = await findConflicts(conn, {
@@ -195,10 +204,25 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
 
       for (const r of rooms) {
         const grId = uuidv4();
+        const slotType = await conn.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [r.room_type_id, req.user.property_id]);
+        if (!slotType) throw new Error('A chosen room category does not belong to this hotel.');
+        const slotAc = pricing.resolveAcType(slotType, r.ac_type, property && property.default_ac_preference);
+        const rateRules = await pricing.loadRateRules(conn, req.user.property_id, slotType.id);
+        const slotQuote = pricing.quote(slotType, {
+          acType: slotAc,
+          checkIn: r.planned_check_in || planned_start_date,
+          checkOut: r.planned_check_out || planned_end_date,
+          rooms: 1,
+          adults: 1,
+          rules: rateRules
+        });
+        const nightlyRate = pricing.variantPricingEnabled(slotType)
+          ? slotQuote.rate_per_night
+          : (Number(r.nightly_rate) || slotQuote.rate_per_night);
         await conn.run(
           `INSERT INTO group_room_reservations 
-           (id, group_id, room_type_id, assigned_room_id, guest_name, planned_check_in, planned_check_out, nightly_rate, status, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
+           (id, group_id, room_type_id, assigned_room_id, guest_name, planned_check_in, planned_check_out, nightly_rate, ac_type, rate_breakdown, status, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
           [
             grId,
             groupId,
@@ -207,7 +231,9 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
             r.guest_name || contact_name,
             r.planned_check_in || planned_start_date,
             r.planned_check_out || planned_end_date,
-            r.nightly_rate,
+            nightlyRate,
+            slotAc,
+            JSON.stringify({ nightly_rates: slotQuote.nightly_rates, ac_type: slotAc }),
             r.notes || null
           ]
         );
@@ -322,6 +348,7 @@ router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_R
         const taxRate = gr.tax_rate || 12.0;
         const taxAmt = Math.round(gr.nightly_rate * (taxRate / 100));
         const totalNightCharge = gr.nightly_rate + taxAmt;
+        const grAcLabel = String(gr.ac_type || 'ac').toLowerCase() === 'non_ac' ? 'Non-AC' : 'AC';
 
         await db.run(
           `INSERT INTO folios (id, folio_number, property_id, stay_id, folio_type, status, total_charges, total_payments, balance)
@@ -332,8 +359,8 @@ router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_R
         // 3. Post first night room charge to stay folio
         await db.run(
           `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
-           VALUES (?, ?, date('now'), 'room_rent', 'Night 1 Room Rent', 1, ?, ?, ?, ?, ?)`,
-          [uuidv4(), folioId, gr.nightly_rate, taxRate, taxAmt, totalNightCharge, req.user.id]
+           VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
+          [uuidv4(), folioId, `Night 1 Room Rent (${grAcLabel})`, gr.nightly_rate, taxRate, taxAmt, totalNightCharge, req.user.id]
         );
 
         // 3b. Move this room's equal share of the group advance onto its folio.

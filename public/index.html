@@ -10,9 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.3.1.5">
-  <link rel="stylesheet" href="ncui.css?v=1.3.1.5">
-  <link rel="stylesheet" href="themes.css?v=1.3.1.5">
+  <link rel="stylesheet" href="styles.css?v=1.3.2.2">
+  <link rel="stylesheet" href="ncui.css?v=1.3.2.2">
+  <link rel="stylesheet" href="themes.css?v=1.3.2.2">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -353,7 +353,8 @@
           <div id="weather-widget" class="hidden items-center gap-2 px-3 py-2 rounded-xl bg-slate-800/70 border border-slate-700 text-xs text-slate-300">
             <span id="weather-icon" class="text-base">☀</span>
             <span id="weather-text">Loading weather…</span>
-            <button id="weather-locate" type="button" class="hidden text-[11px] text-indigo-300 hover:text-white">Set location</button>
+            <button id="weather-details" type="button" class="text-[11px] font-semibold text-indigo-300 hover:text-white" title="Forecast, pressure, sea level and cyclone potential">Details</button>
+            <button id="weather-locate" type="button" class="hidden text-[11px] text-indigo-300 hover:text-white" title="Find the hotel from the address in Settings">Use address</button>
           </div>
         </div>
 
@@ -729,6 +730,8 @@
             <button onclick="generateSelectedRoomQr()" class="btn-secondary text-xs">Generate Selected</button>
             <button onclick="downloadSelectedRoomQr()" class="btn-secondary text-xs">Download PDF</button>
             <button onclick="printSelectedRoomQr()" class="btn-secondary text-xs">Print Posters</button>
+            <button onclick="printAllNetworkPosters()" class="btn-secondary text-xs" title="One poster per room with a QR code for every detected hotel network">Print All Networks</button>
+            <button onclick="downloadAllNetworkPosters()" class="btn-secondary text-xs" title="Bulk PDF for every room and every detected network">All-Network PDF</button>
             <button onclick="disableSelectedRoomQr()" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Disable Selected</button>
           </div>
         </div>
@@ -743,7 +746,7 @@
           <span class="text-[10px] text-slate-500">Pick the network the phone's Wi-Fi belongs to, then print. A QR for the other network cannot open.</span>
         </div>
 
-        <div id="roomqr-summary" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4"></div>
+        <div id="roomqr-summary" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4"></div>
 
         <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           <div class="p-3 border-b border-slate-800 flex flex-wrap gap-2 items-center">
@@ -767,6 +770,17 @@
               <tbody id="tbody-room-qr" class="divide-y divide-slate-800"></tbody>
             </table>
           </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden mt-4">
+          <div class="p-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-white">Room QR &amp; Guest Portal diagnostics</h3>
+              <p class="text-[11px] text-slate-400">Checks the feature switches, network address, listener, token and firewall. Run this before printing posters.</p>
+            </div>
+            <button onclick="runRoomQrDiagnostics()" class="btn-secondary text-xs">Run checks</button>
+          </div>
+          <div id="roomqr-diagnostics" class="p-3 text-xs text-slate-400">Run the checks to see why a guest QR works or fails.</div>
         </div>
 
         <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden mt-4">
@@ -1383,10 +1397,11 @@
 
         <nav class="nxc-settings-nav" aria-label="Settings sections">
           <button type="button" data-settings-filter="all" onclick="showSettingsGroup('all')">All</button>
-          <button type="button" data-settings-filter="general" onclick="showSettingsGroup('general')">General</button>
-          <button type="button" data-settings-filter="integrations" onclick="showSettingsGroup('integrations')">Mail &amp; website</button>
+          <button type="button" data-settings-filter="general" onclick="showSettingsGroup('general')">Hotel &amp; billing</button>
+          <button type="button" data-settings-filter="backup" onclick="showSettingsGroup('backup')">Backup &amp; restore</button>
+          <button type="button" data-settings-filter="integrations" onclick="showSettingsGroup('integrations')">Mail, website &amp; Drive</button>
           <button type="button" data-settings-filter="network" onclick="showSettingsGroup('network')">Network</button>
-          <button type="button" data-settings-filter="system" onclick="showSettingsGroup('system')">System</button>
+          <button type="button" data-settings-filter="system" onclick="showSettingsGroup('system')">System &amp; updates</button>
           <button type="button" data-settings-filter="access" onclick="showSettingsGroup('access')">Staff access</button>
         </nav>
 
@@ -1422,13 +1437,13 @@
           </div>
 
           <!-- 1. Portable Backup & Restore (.nxp file format) -->
-          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="system">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="backup">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">Portable .nxp Package Export & Restore</h3>
             </div>
             <p class="text-xs text-slate-400">
-              Export your complete hotel database, room catalog, folios, orders and configurations into a portable <strong>.nxp</strong> file to transfer or restore to any other computer (Linux, macOS, Windows).
+              Export your complete hotel database, settings, website connection keys, uploaded images and installation key into a portable <strong>.nxp</strong> file to transfer or restore to any other computer (Linux, macOS, Windows).
             </p>
 
             <div class="p-4 bg-slate-800/50 border border-slate-700 rounded-xl space-y-3">
@@ -1443,7 +1458,7 @@
             <div class="p-4 bg-slate-800/50 border border-slate-700 rounded-xl space-y-3">
               <h4 class="text-xs font-bold text-white">Restore from .nxp File</h4>
               <p class="text-[11px] text-slate-400">Select an existing .nxp file to restore data from another computer.</p>
-              <p class="text-[11px] text-amber-300/80">A package carries the database only. The Nexuzy Booking connection is encrypted with a key that stays on the computer that made the backup, so after restoring on a different PC, reconnect the website under Settings › Integrations.</p>
+              <p class="text-[11px] text-amber-300/80">A full package carries the database, uploads and installation key. After a restore on a different PC, close and open the PMS once, then sign in again. Keep the file private.</p>
               <input type="file" id="nxp-file-input" accept=".nxp,.json" class="block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-700 file:text-white hover:file:bg-slate-600">
               <button onclick="handleRestoreNxpFile()" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition">
                 Upload & Restore Database
@@ -1452,32 +1467,74 @@
           </div>
 
           <!-- 2. Google Drive Cloud Backup Application -->
-          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="integrations">
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="backup">
             <div class="flex items-center space-x-2">
               <span class="text-xl"></span>
               <h3 class="font-bold text-white text-base">Google Drive Cloud Backup Integration</h3>
             </div>
             <p class="text-xs text-slate-400">
-              Automatically synchronize your database and backups to your hotel's designated Google Drive folder for safe offsite recovery.
+              Copy a full backup to the Google Drive folder on this computer. The Google Drive desktop app uploads the file. No Google Cloud project, API key or private key is needed.
             </p>
 
             <form id="form-gdrive-settings" onsubmit="handleSaveGDriveSettings(event)" class="space-y-3">
               <div>
-                <label class="input-label">Google Drive Folder ID *</label>
-                <input type="text" id="gdrive-folder-id" class="input-field" placeholder="e.g. 1A2b3C4d5E6f7G8h9I0j">
+                <label class="input-label">Backup method</label>
+                <select id="gdrive-mode" class="input-field" onchange="updateGDriveModeFields()">
+                  <option value="desktop">Google Drive folder on this computer (recommended)</option>
+                  <option value="api">Google Drive API with a service account</option>
+                </select>
               </div>
-              <div class="flex items-center space-x-2">
-                <input type="checkbox" id="gdrive-enabled" class="rounded bg-slate-800 border-slate-700">
-                <label for="gdrive-enabled" class="text-xs text-slate-300">Enable automated Google Drive backup sync</label>
+              <div id="gdrive-desktop-fields" class="space-y-3">
+                <div>
+                  <label class="input-label">Google Drive folder path *</label>
+                  <input type="text" id="gdrive-desktop-folder" class="input-field font-mono text-xs" placeholder="C:\Users\Hotel\Google Drive\Nexuzy Backups">
+                  <p class="text-[10px] text-slate-500 mt-1">Open Google Drive for desktop, then copy the full path of a folder inside “My Drive”. The folder must exist. The PMS writes each <strong>.nxp</strong> full backup there, checks the file size, and Drive uploads it.</p>
+                </div>
+                <div>
+                  <label class="input-label">Google Drive Folder ID</label>
+                  <input type="text" id="gdrive-folder-id-desktop" oninput="syncGDriveFolderId(this)" class="input-field font-mono text-xs" placeholder="Paste the folder ID from the Drive address bar">
+                  <p class="text-[10px] text-slate-500 mt-1">Optional for the folder method. Paste it to keep the folder link in the backup record. API mode uses this ID to upload directly.</p>
+                </div>
+              </div>
+              <div id="gdrive-api-fields" class="space-y-3 hidden">
+                <div>
+                  <label class="input-label">Google Drive Folder ID</label>
+                  <input type="text" id="gdrive-folder-id" oninput="syncGDriveFolderId(this)" class="input-field font-mono text-xs" placeholder="e.g. 1A2b3C4d5E6f7G8h9I0j">
+                </div>
+                <div>
+                  <label class="input-label">Service account JSON key</label>
+                  <textarea id="gdrive-service-account" rows="4" class="input-field font-mono text-[11px]" placeholder='Paste the whole JSON key file: {"type":"service_account","client_email":"…","private_key":"…"}'></textarea>
+                  <p class="text-[10px] text-slate-500 mt-1">Optional. Use this only when the hotel already has a Google service account. Leave it blank to keep the saved key.</p>
+                </div>
+              </div>
+              <div class="space-y-2">
+                <label class="flex items-center space-x-2 text-xs text-slate-300">
+                  <input type="checkbox" id="gdrive-enabled" class="rounded bg-slate-800 border-slate-700">
+                  <span>Create one automatic full backup each day</span>
+                </label>
+                <label class="flex items-center space-x-2 text-xs text-slate-300">
+                  <input type="checkbox" id="gdrive-auto-entry" class="rounded bg-slate-800 border-slate-700" checked>
+                  <span>Also upload a full backup within 1 minute after a data change</span>
+                </label>
               </div>
 
-              <div class="flex gap-2 pt-2">
+              <div class="flex flex-wrap gap-2 pt-2">
                 <button type="submit" class="btn-secondary text-xs">Save Drive Settings</button>
                 <button type="button" onclick="handleSyncGDriveNow()" class="btn-primary text-xs">
-                  Sync to Google Drive Now
+                  Create backup in Google Drive now
                 </button>
+                <button type="button" onclick="loadGDriveFiles()" class="btn-secondary text-xs">Refresh Drive backups</button>
               </div>
               <div id="gdrive-status-badge" class="text-[11px] text-slate-400 pt-1">Status: Checking...</div>
+              <p class="text-[10px] text-amber-300/80">Each backup contains every database table, settings, website API keys, uploaded images and the installation key. Keep the file private: it can sign in as an administrator.</p>
+              <div class="space-y-2 pt-1">
+                <label class="input-label">Restore from Google Drive</label>
+                <select id="gdrive-file-select" class="input-field text-xs">
+                  <option value="">Save the settings, then refresh the list</option>
+                </select>
+                <button type="button" onclick="restoreGDriveBackup()" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Restore selected Drive backup</button>
+                <p class="text-[10px] text-amber-300">A restore replaces all current PMS data with the selected backup. Export a fresh local backup first.</p>
+              </div>
             </form>
           </div>
 
@@ -2165,11 +2222,36 @@
                 <label class="input-label">Hotel Name</label>
                 <input type="text" id="edit-hotel-name" class="input-field">
               </div>
+              <div>
+                <label class="input-label">Registered address</label>
+                <input type="text" id="edit-hotel-address" class="input-field" placeholder="Street, building, area">
+                <p class="text-[10px] text-slate-500 mt-1">Printed on tax invoices, bills and guest documents.</p>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="input-label">City</label>
+                  <input type="text" id="edit-hotel-city" class="input-field">
+                </div>
+                <div>
+                  <label class="input-label">State</label>
+                  <input type="text" id="edit-hotel-state" class="input-field">
+                </div>
+                <div>
+                  <label class="input-label">Country</label>
+                  <input type="text" id="edit-hotel-country" class="input-field">
+                </div>
+              </div>
               <div class="grid grid-cols-2 gap-3">
                 <div>
                   <label class="input-label">Phone</label>
                   <input type="text" id="edit-hotel-phone" class="input-field">
                 </div>
+                <div>
+                  <label class="input-label">Email</label>
+                  <input type="email" id="edit-hotel-email" class="input-field" placeholder="frontdesk@hotel.com">
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
                 <div>
                   <label class="input-label">GSTIN Number</label>
                   <input type="text" id="edit-hotel-gstin" class="input-field" maxlength="15" placeholder="29AABCN1234F1Z5">
@@ -2789,13 +2871,29 @@
     </div>
   </div>
 
+  <!-- MODAL: WEATHER DETAILS -->
+  <div id="modal-weather" class="modal-backdrop hidden">
+    <div class="modal-box max-w-4xl max-h-[92vh] overflow-y-auto">
+      <div class="flex justify-between items-start gap-3 mb-4 pb-3 border-b border-slate-800">
+        <div>
+          <h3 class="font-bold text-white text-base">Weather &amp; Local Conditions</h3>
+          <p id="weather-detail-place" class="text-xs text-slate-400">Open-Meteo forecast for the hotel address</p>
+        </div>
+        <button onclick="closeModal('modal-weather')" class="text-2xl leading-none text-slate-500 hover:text-white">&times;</button>
+      </div>
+      <div id="weather-detail-content">
+        <div class="text-xs text-slate-500">Loading weather...</div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: CREATE GROUP BOOKING -->
   <div id="modal-group" class="modal-backdrop hidden">
     <div class="modal-box max-w-xl">
       <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
         <div>
           <h3 class="font-bold text-white text-base">Create Master Group Reservation</h3>
-          <p class="text-xs text-slate-400">Supports staggered arrival & departure dates per room</p>
+          <p class="text-xs text-slate-400">AC or Non-AC per room, with its own nightly rate and free-room list</p>
         </div>
         <button onclick="closeModal('modal-group')" class="text-slate-500 hover:text-white">&times;</button>
       </div>
@@ -3033,12 +3131,28 @@
             <div class="grid grid-cols-3 gap-2">
               <input type="text" id="room-type-name" required placeholder="Type name" class="input-field">
               <input type="text" id="room-type-code" required placeholder="Code" class="input-field uppercase">
-              <input type="number" id="room-type-rate" required min="0" step="0.01" placeholder="Rate" class="input-field">
+              <input type="number" id="room-type-rate" required min="0" step="0.01" placeholder="Base rate (legacy)" class="input-field">
             </div>
             <div class="grid grid-cols-3 gap-2">
               <input type="number" id="room-type-occupancy" min="1" value="2" placeholder="Max guests" class="input-field">
               <input type="number" id="room-type-extra" min="0" value="500" placeholder="Extra adult" class="input-field">
               <input type="number" id="room-type-tax" min="0" max="28" value="12" placeholder="GST %" class="input-field">
+            </div>
+            <div class="rounded-lg border border-slate-700 bg-slate-900/40 p-2 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-300">Cooling type and rates</span>
+                <label class="flex items-center gap-1 text-[10px] text-slate-300"><input type="checkbox" id="room-type-variant-enabled" class="accent-indigo-500" onchange="applyRoomTypeMode()"> Separate AC / Non-AC rates</label>
+              </div>
+              <select id="room-type-ac-mode" class="input-field text-xs" onchange="applyRoomTypeMode()">
+                <option value="both">Both AC and Non-AC rooms</option>
+                <option value="ac">AC rooms only</option>
+                <option value="non_ac">Non-AC rooms only</option>
+              </select>
+              <div class="grid grid-cols-2 gap-2">
+                <div id="room-type-ac-rate-wrap"><label class="input-label">AC room rate / night</label><input type="number" id="room-type-ac-rate" min="0" step="0.01" class="input-field" oninput="updateRoomTypePreview()"></div>
+                <div id="room-type-non-ac-rate-wrap"><label class="input-label">Non-AC room rate / night</label><input type="number" id="room-type-non-ac-rate" min="0" step="0.01" class="input-field" oninput="updateRoomTypePreview()"></div>
+              </div>
+              <div id="room-type-preview" class="text-[10px] leading-relaxed text-slate-400"></div>
             </div>
             <input type="text" id="room-type-amenities" placeholder="Amenities (Wi-Fi, AC, TV...)" class="input-field">
             <div class="flex justify-end gap-2">
@@ -3275,10 +3389,10 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.3.2"></script>
+  <script src="app.js?v=1.3.2.2"></script>
   <script src="notifications.js?v=1.3.1.5"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
-  <script src="p0-ui.js?v=1.3.0.1"></script>
+  <script src="p0-ui.js?v=1.3.2"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
@@ -3418,11 +3532,11 @@
     </div>
   </div>
 
-  <script src="admin-ui.js?v=1.3.0.1"></script>
-  <script src="roomqr-ui.js?v=1.3.0.1"></script>
+  <script src="admin-ui.js?v=1.3.2"></script>
+  <script src="roomqr-ui.js?v=1.3.2"></script>
   <script src="inventory-ui.js?v=1.3.0.1"></script>
   <script src="allocation-ui.js?v=1.3.1.5"></script>
-  <script src="accounting-ui.js?v=1.3.2"></script>
+  <script src="accounting-ui.js?v=1.3.2.1"></script>
   <script>
   (function () {
     var termsCache = null;

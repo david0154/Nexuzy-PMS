@@ -166,3 +166,29 @@ from the live guest port at the time of printing. Reprint after changing ports.
 
 Devices on mobile data, another building's Wi-Fi or a different VLAN cannot reach
 a LAN-only server. That is by design: never forward these ports from the router.
+
+## Feature switches
+
+Three switches control this workflow, and each one is enforced by the server:
+
+| Switch | Where | When it is off |
+| --- | --- | --- |
+| Room QR | Settings → Guest Portal and Room QR | No generation, no poster preview or download, and no guest session from a room token. Existing tokens stay saved. |
+| Guest Portal | Same screen | No new guest session; the portal and its APIs return HTTP 403. |
+| Local Network | Settings → Local Network | The guest listener stops and remote devices are refused. The hotel computer keeps working. |
+
+Ordering, room bill, service requests and help also have their own switches. A
+disabled service returns HTTP 403 even when its API is called directly.
+
+## Diagnostics
+
+Open **Room QR → Room QR & Guest Portal diagnostics → Run checks**. It reports
+the switches, guest listener and port, selected adapter, private IP, guest URL,
+room token, QR image, guest route and firewall. Fix the item marked **Fix** before
+printing a poster.
+
+For a hotel with several subnets, use **Print All Networks** or **All-Network
+PDF**. Each room poster then carries the main QR code plus a small labelled code
+for each other detected network. All codes use the same permanent room token.
+Only private addresses are printed. Put the card for the correct network in each
+wing, or bridge the routers into one subnet.

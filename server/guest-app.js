@@ -22,10 +22,26 @@ function createGuestApp() {
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   // Guests must be on the hotel's private network. A public client is rejected
   // even if somebody forwards the port by mistake.
-  app.use((req, res, next) => {
+  app.use(async (req, res, next) => {
     const remote = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
-    if (network.isPrivateIp(remote)) return next();
-    return res.status(403).json({ success: false, error: 'The guest portal is available only on the hotel private network.' });
+    if (!network.isPrivateIp(remote)) {
+      return res.status(403).json({ success: false, error: 'The guest portal is available only on the hotel private network.' });
+    }
+    // The host computer may still open the portal for testing. Every other
+    // device is refused while Local Network sharing is switched off.
+    if (network.isLoopback(remote)) return next();
+    try {
+      const config = await network.getConfig();
+      if (!config.enabled) {
+        return res.status(403).json({
+          success: false,
+          error: 'Guest services are unavailable because local network access is disabled. Please contact reception.'
+        });
+      }
+    } catch (err) {
+      return res.status(503).json({ success: false, error: 'Guest services are temporarily unavailable.' });
+    }
+    next();
   });
 
   app.use((req, res, next) => {

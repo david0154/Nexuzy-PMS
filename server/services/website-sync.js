@@ -24,6 +24,7 @@ const { URL } = require('url');
 const { v4: uuidv4 } = require('uuid');
 const db = require('../config/database');
 const allocation = require('./allocation');
+const pricing = require('./pricing');
 const notifications = require('./notifications');
 
 const PERMISSIONS = [
@@ -762,6 +763,7 @@ async function pushRoomTypes(propertyId) {
     acCounts.set(row.room_type_id, current);
   }
 
+  const variantEnabled = pricing.variantPricingEnabled.bind(pricing);
   const roomTypes = types.map((type) => {
     const ac = acCounts.get(type.id) || { ac: 0, non_ac: 0 };
     const acTypes = [];
@@ -772,6 +774,14 @@ async function pushRoomTypes(propertyId) {
       name: type.name,
       code: type.code,
       base_rate: Number(type.base_rate) || 0,
+      // Independent variant prices. An older website ignores the extra keys and
+      // keeps using base_rate, so the connection stays compatible.
+      ac_pricing_enabled: variantEnabled(type) ? 1 : 0,
+      ac_sale_mode: pricing.saleMode(type),
+      ac_base_rate: pricing.baseRateFor(type, 'ac'),
+      non_ac_base_rate: pricing.baseRateFor(type, 'non_ac'),
+      ac_rate: pricing.baseRateFor(type, 'ac'),
+      non_ac_rate: pricing.baseRateFor(type, 'non_ac'),
       max_occupancy: Number(type.max_occupancy) || 2,
       adult_capacity: Number(type.max_occupancy) || 2,
       child_capacity: 1,
@@ -808,32 +818,76 @@ async function pushAvailability(propertyId) {
   if (!row.availability_enabled) return { ok: true, skipped: true };
 
   const days = Math.max(14, Math.min(365, Number(row.availability_days) || 90));
-  const types = await db.all('SELECT id, base_rate FROM room_types WHERE property_id = ?', [propertyId]);
-  const roomTotals = await db.all(
-    "SELECT room_type_id, COUNT(*) AS total FROM rooms WHERE property_id = ? AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked') GROUP BY room_type_id",
+  const types = await db.all(
+    `SELECT id, base_rate, ac_pricing_enabled, ac_sale_mode, ac_base_rate, non_ac_base_rate
+     FROM room_types WHERE property_id = ?`,
     [propertyId]
   );
-  const totals = new Map(roomTotals.map((r) => [r.room_type_id, r.total]));
+  const roomTotals = await db.all(
+    `SELECT room_type_id, COALESCE(ac_type, 'ac') AS ac_type, COUNT(*) AS total
+     FROM rooms WHERE property_id = ?
+       AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked')
+     GROUP BY room_type_id, COALESCE(ac_type, 'ac')`,
+    [propertyId]
+  );
+  const totals = new Map();
+  for (const r of roomTotals) {
+    const key = String(r.ac_type).toLowerCase() === 'non_ac' ? 'non_ac' : 'ac';
+    const current = totals.get(r.room_type_id) || { ac: 0, non_ac: 0 };
+    current[key] += Number(r.total) || 0;
+    totals.set(r.room_type_id, current);
+  }
+  const rules = await pricing.loadRateRules(db, propertyId);
 
   const placeholders = ACTIVE_RESERVATION_STATUSES.map(() => '?').join(', ');
   const snapshot = [];
   for (let offset = 0; offset < days; offset += 1) {
     const date = isoDay(offset);
     const used = await db.all(
-      `SELECT room_type_id, COALESCE(SUM(CASE WHEN COALESCE(room_count, 1) < 1 THEN 1 ELSE room_count END), 0) AS used FROM reservations
+      `SELECT room_type_id, ac_preference,
+              COALESCE(SUM(CASE WHEN COALESCE(room_count, 1) < 1 THEN 1 ELSE room_count END), 0) AS used
+       FROM reservations
        WHERE property_id = ? AND check_in_date <= ? AND check_out_date > ?
          AND status IN (${placeholders})
-       GROUP BY room_type_id`,
+       GROUP BY room_type_id, ac_preference`,
       [propertyId, date, date, ...ACTIVE_RESERVATION_STATUSES]
     );
-    const usedMap = new Map(used.map((r) => [r.room_type_id, r.used]));
+    const usedMap = new Map();
+    for (const r of used) {
+      const key = pricing.normalizeAcType(r.ac_preference) || 'ac';
+      const current = usedMap.get(r.room_type_id) || { ac: 0, non_ac: 0 };
+      current[key] += Number(r.used) || 0;
+      usedMap.set(r.room_type_id, current);
+    }
+    const usedGroups = await db.all(
+      `SELECT gr.room_type_id, COALESCE(gr.ac_type, 'ac') AS ac_type, COUNT(*) AS used
+       FROM group_room_reservations gr JOIN group_reservations g ON gr.group_id = g.id
+       WHERE g.property_id = ? AND gr.status IN ('reserved', 'checked_in')
+         AND date(gr.planned_check_in) <= date(?) AND date(gr.planned_check_out) > date(?)
+       GROUP BY gr.room_type_id, COALESCE(gr.ac_type, 'ac')`,
+      [propertyId, date, date]
+    );
+    for (const r of usedGroups) {
+      const key = String(r.ac_type).toLowerCase() === 'non_ac' ? 'non_ac' : 'ac';
+      const current = usedMap.get(r.room_type_id) || { ac: 0, non_ac: 0 };
+      current[key] += Number(r.used) || 0;
+      usedMap.set(r.room_type_id, current);
+    }
     snapshot.push({
       date,
-      rooms: types.map((type) => ({
-        pms_room_type_id: type.id,
-        available: Math.max(0, (totals.get(type.id) || 0) - (usedMap.get(type.id) || 0)),
-        rate: Number(type.base_rate) || 0
-      }))
+      rooms: types.map((type) => {
+        const total = totals.get(type.id) || { ac: 0, non_ac: 0 };
+        const taken = usedMap.get(type.id) || { ac: 0, non_ac: 0 };
+        return {
+          pms_room_type_id: type.id,
+          available: Math.max(0, total.ac + total.non_ac - taken.ac - taken.non_ac),
+          rate: Number(type.base_rate) || 0,
+          ac_available: Math.max(0, total.ac - taken.ac),
+          non_ac_available: Math.max(0, total.non_ac - taken.non_ac),
+          ac_rate: pricing.nightlyRate(type, 'ac', date, rules).rate,
+          non_ac_rate: pricing.nightlyRate(type, 'non_ac', date, rules).rate
+        };
+      })
     });
   }
 
@@ -1019,16 +1073,39 @@ async function handleReservationRequest(propertyId, payload) {
   const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
   if (!property) return { accepted: false, error: 'property_missing' };
 
+  const requestedAc = pricing.normalizeAcType(payload.ac_preference);
+  if (pricing.requiresAcChoice(roomType) && !requestedAc) {
+    return { accepted: false, error: 'ac_choice_required' };
+  }
+  const effectiveAc = pricing.resolveAcType(roomType, requestedAc, property.default_ac_preference);
+  const rateRules = await pricing.loadRateRules(db, propertyId, roomType.id);
+  const serverQuote = pricing.quote(roomType, {
+    acType: effectiveAc,
+    checkIn,
+    checkOut,
+    rooms: Math.max(1, Number(payload.rooms ?? payload.room_count) || 1),
+    adults: Math.max(1, Number(payload.adults) || 1),
+    children: Math.max(0, Number(payload.children) || 0),
+    rules: rateRules
+  });
+  if (serverQuote.stop_sell) {
+    return { accepted: false, error: 'stop_sell' };
+  }
+
+  const acFilter = effectiveAc;
   const roomsTotal = await db.get(
-    "SELECT COUNT(*) AS total FROM rooms WHERE property_id = ? AND room_type_id = ? AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked')",
-    [propertyId, roomType.id]
+    `SELECT COUNT(*) AS total FROM rooms
+     WHERE property_id = ? AND room_type_id = ? AND COALESCE(ac_type, 'ac') = ?
+       AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked')`,
+    [propertyId, roomType.id, acFilter]
   );
   const placeholders = ACTIVE_RESERVATION_STATUSES.map(() => '?').join(', ');
   const booked = await db.get(
     `SELECT COALESCE(SUM(CASE WHEN COALESCE(room_count, 1) < 1 THEN 1 ELSE room_count END), 0) AS used FROM reservations
      WHERE property_id = ? AND room_type_id = ? AND check_in_date < ? AND check_out_date > ?
+       AND COALESCE(ac_preference, 'any') IN (?, 'any')
        AND status IN (${placeholders})`,
-    [propertyId, roomType.id, checkOut, checkIn, ...ACTIVE_RESERVATION_STATUSES]
+    [propertyId, roomType.id, checkOut, checkIn, acFilter, ...ACTIVE_RESERVATION_STATUSES]
   );
   const roomsRequested = Math.max(1, Number(payload.rooms ?? payload.room_count) || 1);
   const available = Math.max(0, (Number(roomsTotal?.total) || 0) - (Number(booked?.used) || 0));
@@ -1063,7 +1140,13 @@ async function handleReservationRequest(propertyId, payload) {
   const reservationId = uuidv4();
   const mode = String(payload.mode || 'guest');
   const paid = Number(payload.paid_amount) || 0;
-  const total = Number(payload.total_amount) || 0;
+  // The PMS prices the stay again. A browser or website total is never used as
+  // the authoritative room price when variant pricing is enabled.
+  const websiteTotal = Number(payload.total_amount) || 0;
+  const total = pricing.variantPricingEnabled(roomType) ? serverQuote.total : (websiteTotal || serverQuote.total);
+  const rate = pricing.variantPricingEnabled(roomType)
+    ? serverQuote.rate_per_night
+    : (Number(payload.rate_per_night) || serverQuote.rate_per_night);
   const advance = Number(payload.advance_amount) || 0;
   const confirmed = mode === 'staff_confirm' || paid > 0;
   const status = confirmed ? 'confirmed' : 'tentative';
@@ -1089,14 +1172,15 @@ async function handleReservationRequest(propertyId, payload) {
       room_type_id, adult_count, child_count, rate_per_night, deposit_required, deposit_paid,
       status, booking_source, special_requests, room_count, internal_notes,
       total_amount, advance_required, payment_status, confirmed_at, confirmed_by,
+      ac_preference, tax_snapshot,
       website_booking_id, website_reference, website_method, website_sync_status, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
     [
       reservationId, bookingReference, propertyId, guest.id, checkIn, checkOut,
       roomType.id,
       Math.max(1, Number(payload.adults) || 1),
       Math.max(0, Number(payload.children) || 0),
-      Number(payload.rate_per_night) || Number(roomType.base_rate) || 0,
+      rate,
       advance, paid,
       status, 'website',
       payload.special_requests ? String(payload.special_requests).slice(0, 1000) : null,
@@ -1104,6 +1188,17 @@ async function handleReservationRequest(propertyId, payload) {
       total, advance, paymentStatus,
       confirmed ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null,
       confirmed ? 'website-sync' : null,
+      effectiveAc,
+      JSON.stringify({
+        captured_at: new Date().toISOString(),
+        source: 'website',
+        ac_type: effectiveAc,
+        nightly_rates: serverQuote.nightly_rates,
+        base_nightly_rate: serverQuote.base_nightly_rate,
+        room_total: serverQuote.room_total,
+        gst: serverQuote.gst,
+        total: serverQuote.total
+      }),
       payload.website_booking_id ? String(payload.website_booking_id) : null,
       payload.request_reference ? String(payload.request_reference) : null,
       payload.booking_method || 'reserve',

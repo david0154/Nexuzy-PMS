@@ -879,14 +879,24 @@ function renderLanNetworks(status) {
   box.innerHTML = rows.map(group => {
     const first = (group.addresses && group.addresses[0]) || {};
     const staffPort = status.staff_port || status.port;
-    const url = first.address ? `http://${first.address}:${staffPort}` : '';
+    const guestPort = status.guest_port_live || status.guest_port;
+    const staffUrl = first.address ? `http://${first.address}:${staffPort}` : '';
+    const guestUrl = first.address ? `http://${first.address}:${guestPort}` : '';
     const gateway = group.has_gateway ? 'has gateway' : 'no gateway (second router/switch)';
     const devices = group.peer_count ? `${group.peer_count} device(s) seen` : 'no other device seen yet';
-    return `<div class="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-slate-800/40 border border-slate-700">
-      <span class="font-mono text-white">${lanEscape(group.subnet)}</span>
-      <span class="text-slate-400">${lanEscape(gateway)}</span>
-      <span class="text-slate-400">${lanEscape(devices)}</span>
-      <span class="font-mono text-emerald-300 break-all">${lanEscape(url)}</span>
+    const qrReady = Boolean(status.enabled && status.guest_running && guestUrl);
+    return `<div class="p-2 rounded-lg bg-slate-800/40 border border-slate-700 space-y-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-mono text-white">${lanEscape(group.subnet)}</span>
+        <span class="text-slate-400">${lanEscape(gateway)}</span>
+        <span class="text-slate-400">${lanEscape(devices)}</span>
+        <span class="font-mono text-emerald-300 break-all">Staff ${lanEscape(staffUrl)}</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-mono text-amber-300 break-all">Guest ${lanEscape(guestUrl || 'not available')}</span>
+        <span class="${qrReady ? 'text-emerald-300' : 'text-rose-300'}">${qrReady ? 'Guest listener running — QR can be printed for this network' : 'Guest listener stopped — no guest QR for this network'}</span>
+      </div>
+      <div class="text-slate-500">Guest phone reachability is not tested here. Open the guest URL from a phone on this network.</div>
     </div>`;
   }).join('')
     + (rows.length > 1

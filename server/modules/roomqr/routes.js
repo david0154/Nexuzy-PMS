@@ -5,21 +5,66 @@ const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const network = require('../network/service');
+const http = require('http');
+const QRCode = require('qrcode');
 const {
   newQrToken,
   guestBaseUrl,
   guestPortalInfo,
   guestUrl,
+  printableGuestUrl,
   qrPngBuffer,
   streamPosterPdf,
+  posterNetworkBases,
   resolveLogoPath
 } = require('../../services/roomqr');
 
 const VIEW_ROLES = ['admin', 'general_manager', 'front_desk', 'reception'];
 const MANAGE_ROLES = ['admin', 'general_manager'];
 
+const QR_DISABLED_MESSAGE = 'Room QR is disabled in hotel settings. Ask an administrator to enable it.';
+const LAN_DISABLED_MESSAGE = 'Local Network access is disabled. Enable it in Settings → Local Network before using guest QR codes.';
+
 async function loadProperty(propertyId) {
   return db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+}
+
+// Every write, poster download and preview goes through this guard, so the
+// room_qr_enabled switch cannot be bypassed by calling the API directly.
+async function requireRoomQr(req, res, next) {
+  try {
+    const property = await loadProperty(req.user.property_id);
+    if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
+    if (Number(property.room_qr_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: QR_DISABLED_MESSAGE, room_qr_enabled: false });
+    }
+    req.qrProperty = property;
+    next();
+  } catch (err) {
+    res.status(503).json({ success: false, error: 'Room QR settings are unavailable. Please try again.' });
+  }
+}
+
+// A guest QR is a LAN-only credential. When LAN sharing is off, no new guest
+// address is published and no new poster is generated.
+async function lanEnabled() {
+  try {
+    const config = await network.getConfig(true);
+    return Boolean(config && config.enabled);
+  } catch (err) {
+    return false;
+  }
+}
+
+function probe(url, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const request = http.get(url, { timeout: timeoutMs }, (response) => {
+      response.resume();
+      resolve({ ok: response.statusCode >= 200 && response.statusCode < 500, status: response.statusCode });
+    });
+    request.on('timeout', () => request.destroy(new Error('timeout')));
+    request.on('error', (err) => resolve({ ok: false, error: err.code || err.message }));
+  });
 }
 
 // The address the QR should encode: an explicit choice (the hotel computer may
@@ -33,6 +78,21 @@ function requestAddress(req) {
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value) && network.isPrivateIp(value) && !network.isLoopback(value)) return value;
   }
   return null;
+}
+
+// 'single' prints only the chosen network; 'all' adds every other detected
+// network as a small labelled code on the same poster.
+function posterNetworkMode(req) {
+  const value = String((req.body && req.body.networks) || (req.query && req.query.networks) || 'single').toLowerCase();
+  return value === 'all' ? 'all' : 'single';
+}
+
+async function posterOptions(req) {
+  const networks = posterNetworkMode(req);
+  return {
+    networks,
+    bases: networks === 'all' ? await posterNetworkBases() : []
+  };
 }
 
 async function portalAddresses() {
@@ -95,6 +155,8 @@ router.get('/', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res)
     res.json({
       success: true,
       room_qr_enabled: Number(property.room_qr_enabled) === 1,
+      guest_portal_enabled: Number(property.guest_portal_enabled) === 1,
+      lan_enabled: await lanEnabled(),
       portal_base_url: portal.base_url,
       portal_address: portal.address || networkInfo.primary_address,
       configured_portal_base_url: portal.configured,
@@ -109,6 +171,83 @@ router.get('/', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res)
         disabled: decorated.filter(r => r.qr_status === 'disabled').length,
         not_generated: decorated.filter(r => r.qr_status === 'not_generated').length
       }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/v1/room-qr/diagnostics — one table that explains why a guest QR
+// will or will not work, with actionable text instead of a generic failure.
+router.get('/diagnostics', authenticateToken, requireRoles(...MANAGE_ROLES), async (req, res) => {
+  try {
+    const property = await loadProperty(req.user.property_id);
+    if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
+    const status = await network.status();
+    const portal = await guestPortalInfo(property, { address: requestAddress(req) });
+    const base = portal.base_url;
+    const lanOn = await lanEnabled();
+    const [testRoom] = await roomsWithQr(req.user.property_id);
+    let qrToken = { ok: false, detail: 'No room has a QR code yet. Generate one first.' };
+    let qrImage = { ok: false, detail: 'Nothing to test.' };
+    if (testRoom && testRoom.qr_token) {
+      qrToken = {
+        ok: Number(testRoom.is_active) === 1,
+        detail: Number(testRoom.is_active) === 1
+          ? `Room ${testRoom.room_number} has an active permanent token.`
+          : `Room ${testRoom.room_number} has a QR code, but it is disabled.`
+      };
+      if (!base) {
+        qrImage = { ok: false, detail: 'No private guest portal address is available.' };
+      } else {
+        const url = guestUrl(base, testRoom.qr_token, testRoom.room_number);
+        const check = await printableGuestUrl(url, testRoom.qr_token);
+        if (!check.ok) {
+          qrImage = { ok: false, detail: check.error };
+        } else {
+          try {
+            const buffer = await QRCode.toBuffer(url, { type: 'png', width: 350, margin: 4, errorCorrectionLevel: 'H' });
+            qrImage = { ok: buffer.length > 500, detail: `QR image created for Room ${testRoom.room_number} (${buffer.length} bytes).` };
+          } catch (err) {
+            qrImage = { ok: false, detail: `QR image could not be created: ${err.message}` };
+          }
+        }
+      }
+    }
+    const guestProbe = base ? await probe(`${base}/guest-room.html`) : { ok: false, error: 'no-url' };
+    const firewall = await network.firewallStatus([status.staff_port || status.port, status.guest_port_live || status.guest_port]);
+    const firewallOk = !firewall.supported ? null : Boolean(firewall.enabled);
+    const checks = [
+      { key: 'room_qr', ok: Number(property.room_qr_enabled) === 1, label: 'Room QR feature', detail: Number(property.room_qr_enabled) === 1 ? 'Enabled' : 'Disabled in hotel settings.' },
+      { key: 'guest_portal', ok: Number(property.guest_portal_enabled) === 1, label: 'Guest Portal feature', detail: Number(property.guest_portal_enabled) === 1 ? 'Enabled' : 'Disabled. Guest sessions and QR scans are refused.' },
+      { key: 'lan', ok: lanOn, label: 'Local Network access', detail: lanOn ? 'Enabled' : 'Disabled. Guest devices cannot reach this computer.' },
+      { key: 'listener', ok: Boolean(status.guest_running), label: 'Guest listener', detail: status.guest_running ? `Running on port ${status.guest_port_live}` : 'Stopped. Check the guest port and Local Network settings.' },
+      { key: 'port', ok: Boolean(status.guest_port_live), label: 'Guest port', detail: `Port ${status.guest_port_live || 'unknown'}` },
+      { key: 'adapter', ok: Boolean(status.primary_address), label: 'Selected adapter', detail: status.primary_address ? `${status.preferred_interface || 'automatic'} · ${status.primary_address}` : 'No private Wi-Fi/Ethernet address detected.' },
+      { key: 'address', ok: Boolean(status.primary_address && network.isPrivateIp(status.primary_address)), label: 'Private IP', detail: status.primary_address || 'Not detected' },
+      { key: 'url', ok: Boolean(base), label: 'Guest URL', detail: base || (portal.warning || 'No URL available') },
+      { key: 'token', ok: qrToken.ok, label: 'QR token', detail: qrToken.detail },
+      { key: 'image', ok: qrImage.ok, label: 'QR image', detail: qrImage.detail },
+      { key: 'route', ok: Boolean(guestProbe.ok), label: 'Guest route', detail: guestProbe.ok ? `HTTP ${guestProbe.status}` : `No answer (${guestProbe.error || 'unknown'})` },
+      { key: 'firewall', ok: firewallOk, label: 'Firewall', detail: firewall.note },
+      { key: 'session', ok: Boolean(testRoom && testRoom.qr_token && Number(testRoom.is_active) === 1), label: 'Guest session', detail: 'A guest session opens only for an occupied stay; scanning before check-in or after checkout is refused.' }
+    ];
+    res.json({
+      success: true,
+      checks,
+      room_qr_enabled: Number(property.room_qr_enabled) === 1,
+      guest_portal_enabled: Number(property.guest_portal_enabled) === 1,
+      lan_enabled: lanOn,
+      guest_url: base,
+      guest_port: status.guest_port_live,
+      portal_warning: portal.warning,
+      selected_network: {
+        address: status.primary_address,
+        interface: status.preferred_interface || null,
+        subnets: status.subnets || []
+      },
+      firewall,
+      generated_at: new Date().toISOString()
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -133,7 +272,13 @@ async function generateForRooms(req, res, roomIds) {
   const property = await loadProperty(req.user.property_id);
   if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
   if (Number(property.room_qr_enabled) !== 1) {
-    return res.status(409).json({ success: false, error: 'Room QR is disabled for this property. Enable it in Settings first.' });
+    return res.status(403).json({ success: false, error: QR_DISABLED_MESSAGE });
+  }
+  if (Number(property.guest_portal_enabled) !== 1) {
+    return res.status(403).json({ success: false, error: 'Guest Portal is disabled. A printed QR could not open anything, so no code was generated.' });
+  }
+  if (!(await lanEnabled())) {
+    return res.status(409).json({ success: false, error: LAN_DISABLED_MESSAGE });
   }
 
   const base = await guestBaseUrl(property, { address: requestAddress(req) });
@@ -181,7 +326,7 @@ async function generateForRooms(req, res, roomIds) {
 }
 
 // POST /api/v1/room-qr/generate
-router.post('/generate', authenticateToken, requireRoles(...MANAGE_ROLES), async (req, res) => {
+router.post('/generate', authenticateToken, requireRoles(...MANAGE_ROLES), requireRoomQr, async (req, res) => {
   try {
     const raw = req.body.room_ids || (req.body.room_id ? [req.body.room_id] : []);
     const roomIds = (Array.isArray(raw) ? raw : []).map(String).filter(Boolean);
@@ -193,7 +338,7 @@ router.post('/generate', authenticateToken, requireRoles(...MANAGE_ROLES), async
 });
 
 // POST /api/v1/room-qr/generate-all
-router.post('/generate-all', authenticateToken, requireRoles(...MANAGE_ROLES), async (req, res) => {
+router.post('/generate-all', authenticateToken, requireRoles(...MANAGE_ROLES), requireRoomQr, async (req, res) => {
   try {
     const missing = await roomsWithQr(req.user.property_id);
     await generateForRooms(req, res, missing.map(r => r.room_id));
@@ -203,7 +348,7 @@ router.post('/generate-all', authenticateToken, requireRoles(...MANAGE_ROLES), a
 });
 
 // PATCH /api/v1/room-qr/:roomId — enable or disable guest access
-router.patch('/:roomId', authenticateToken, requireRoles(...MANAGE_ROLES), async (req, res) => {
+router.patch('/:roomId', authenticateToken, requireRoles(...MANAGE_ROLES), requireRoomQr, async (req, res) => {
   try {
     const qr = await db.get(
       'SELECT * FROM room_qr_codes WHERE room_id = ? AND property_id = ?',
@@ -238,9 +383,12 @@ router.patch('/:roomId', authenticateToken, requireRoles(...MANAGE_ROLES), async
 });
 
 // POST /api/v1/room-qr/:roomId/regenerate — replaces the printed QR permanently
-router.post('/:roomId/regenerate', authenticateToken, requireRoles(...MANAGE_ROLES), async (req, res) => {
+router.post('/:roomId/regenerate', authenticateToken, requireRoles(...MANAGE_ROLES), requireRoomQr, async (req, res) => {
   try {
     const property = await loadProperty(req.user.property_id);
+    if (!(await lanEnabled())) {
+      return res.status(409).json({ success: false, error: LAN_DISABLED_MESSAGE });
+    }
     const qr = await db.get(
       `SELECT q.*, r.room_number FROM room_qr_codes q
        JOIN rooms r ON q.room_id = r.id
@@ -294,50 +442,71 @@ async function posterRows(propertyId, roomIds) {
 }
 
 // GET /api/v1/room-qr/:roomId/poster?format=png|pdf
-router.get('/:roomId/poster', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res) => {
+router.get('/:roomId/poster', authenticateToken, requireRoles(...VIEW_ROLES), requireRoomQr, async (req, res) => {
   try {
     const property = await loadProperty(req.user.property_id);
+    if (!(await lanEnabled())) {
+      return res.status(409).json({ success: false, error: LAN_DISABLED_MESSAGE });
+    }
+    if (Number(property.guest_portal_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Guest Portal is disabled. Printed QR codes are not available.' });
+    }
     const [room] = await posterRows(req.user.property_id, [req.params.roomId]);
     if (!room) return res.status(404).json({ success: false, error: 'This room has no QR code yet' });
 
+    const base = await guestBaseUrl(property, { address: requestAddress(req) });
+    if (!base) return res.status(409).json({ success: false, error: 'No LAN guest address is configured' });
+    const url = guestUrl(base, room.qr_token, room.room_number);
+    const check = await printableGuestUrl(url, room.qr_token);
+    if (!check.ok) return res.status(409).json({ success: false, error: check.error });
+
     const format = String(req.query.format || 'pdf').toLowerCase();
     if (format === 'png') {
-      const base = await guestBaseUrl(property, { address: requestAddress(req) });
-      if (!base) return res.status(409).json({ success: false, error: 'No LAN guest address is configured' });
-      const buffer = await qrPngBuffer(guestUrl(base, room.qr_token, room.room_number), 1400);
+      const buffer = await qrPngBuffer(url, 1400);
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Content-Disposition', `attachment; filename="room-${room.room_number}-qr.png"`);
       return res.send(buffer);
     }
 
-    const base = await guestBaseUrl(property, { address: requestAddress(req) });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="room-${room.room_number}-qr-poster.pdf"`);
-    await streamPosterPdf(res, property, [{ ...room, portal_base_url: base }]);
+    await streamPosterPdf(res, property, [{ ...room, portal_base_url: base }], await posterOptions(req));
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
   }
 });
 
 // POST /api/v1/room-qr/posters/pdf — printable batch of A4 posters
-router.post('/posters/pdf', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res) => {
+router.post('/posters/pdf', authenticateToken, requireRoles(...VIEW_ROLES), requireRoomQr, async (req, res) => {
   try {
     const property = await loadProperty(req.user.property_id);
+    if (!(await lanEnabled())) {
+      return res.status(409).json({ success: false, error: LAN_DISABLED_MESSAGE });
+    }
+    if (Number(property.guest_portal_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Guest Portal is disabled. Printed QR codes are not available.' });
+    }
     const requested = Array.isArray(req.body.room_ids) ? req.body.room_ids.map(String) : null;
     const rooms = await posterRows(req.user.property_id, requested && requested.length ? requested : null);
     if (!rooms.length) return res.status(404).json({ success: false, error: 'No generated room QR codes to print' });
 
     const base = await guestBaseUrl(property, { address: requestAddress(req) });
+    if (!base) return res.status(409).json({ success: false, error: 'No LAN guest address is configured. Connect this computer to the hotel Wi-Fi/Ethernet and try again.' });
+    const options = await posterOptions(req);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline; filename="nexuzy-room-qr-posters.pdf"');
-    await streamPosterPdf(res, property, rooms.map(room => ({ ...room, portal_base_url: base })));
+    await streamPosterPdf(res, property, rooms.map(room => ({ ...room, portal_base_url: base })), options);
 
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
       action: 'DOWNLOAD_ROOM_QR_POSTERS',
       entityType: 'room_qr',
-      details: { rooms: rooms.map(r => r.room_number) },
+      details: {
+        rooms: rooms.map(r => r.room_number),
+        networks: options.networks,
+        network_codes: options.bases.map(row => row.address)
+      },
       req
     });
   } catch (err) {

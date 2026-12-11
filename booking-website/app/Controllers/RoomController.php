@@ -57,7 +57,13 @@ final class RoomController extends Controller
         $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
         $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
         $roomType['availability'] = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
-        $roomType['quote'] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
+        $acInfo = AvailabilityService::acInfo($roomType);
+        $acQuotes = [];
+        foreach (($acInfo['options'] ?: ['ac']) as $option) {
+            $acQuotes[$option] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, $option);
+        }
+        $roomType['ac_quotes'] = $acQuotes;
+        $roomType['quote'] = $acQuotes[$acInfo['options'][0] ?? 'ac'] ?? PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
         $roomType['from_price'] = PricingService::fromPrice($roomType);
         $roomType['accent'] = AvailabilityService::accent((int) $roomType['id']);
 

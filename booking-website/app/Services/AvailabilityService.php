@@ -148,7 +148,13 @@ final class AvailabilityService
         foreach ($roomTypes as $roomType) {
             $capacity = (int) ($roomType['max_occupancy'] ?: $roomType['adult_capacity'] ?: 2) * max(1, $rooms);
             $availability = self::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
-            $quote = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
+            $acInfo = self::acInfo($roomType);
+            $acQuotes = [];
+            foreach (($acInfo['options'] ?: ['ac']) as $option) {
+                $acQuotes[$option] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, $option);
+            }
+            $quote = $acQuotes[$acInfo['options'][0] ?? 'ac'] ?? PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
+            $roomType['ac_quotes'] = $acQuotes;
             $roomType['media'] = self::media((int) $roomType['id']);
             $roomType['amenity_list'] = self::amenities($roomType);
             $roomType['quote'] = $quote;

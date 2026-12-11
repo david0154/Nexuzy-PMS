@@ -798,10 +798,52 @@ async function diagnostics() {
   const firewall = await firewallStatus([current.staff_port, current.guest_port_live]);
   const profiles = await networkProfiles();
 
+  // Per-network summary for the LAN Manager. It separates what is proven
+  // (detected, listener answering) from what only a real guest phone can prove
+  // (reachability from that network).
+  let qrFlags = {};
+  try {
+    qrFlags = await db.get('SELECT room_qr_enabled, guest_portal_enabled FROM properties LIMIT 1') || {};
+  } catch (err) { qrFlags = {}; }
+  const guestRunning = Boolean(current.guest_service && current.guest_service.running);
+  const networks = addressProbes.map(item => {
+    const address = String(item.address || '');
+    const printable = isPrivateIp(address) && !isLoopback(address) && !address.startsWith('169.254.');
+    const qrAvailable = Boolean(current.enabled && guestRunning && printable
+      && Number(qrFlags.room_qr_enabled) === 1 && Number(qrFlags.guest_portal_enabled) === 1);
+    const routing = item.has_gateway
+      ? `Default gateway present on ${item.subnet}. Devices on this subnet can use the URL if the router and Wi-Fi allow client-to-client traffic.`
+      : `No default gateway on ${item.subnet}: this looks like a second router or switch. Devices cabled to it can use the URL; devices on another subnet cannot.`;
+    return {
+      interface: item.interface,
+      address,
+      subnet: item.subnet,
+      has_gateway: item.has_gateway,
+      peer_count: ((current.connect_urls || []).find(row => row.address === address) || {}).peer_count || 0,
+      staff_url: `http://${address}:${current.staff_port || current.port}`,
+      guest_url: `http://${address}:${current.guest_port_live}`,
+      guest_listener: guestRunning,
+      server_listening: item.ok,
+      firewall_configured: !firewall.supported ? null : Boolean(firewall.present && firewall.enabled),
+      qr_available: qrAvailable,
+      guest_verified: false,
+      status: item.ok ? 'detected · listener answers' : 'detected · listener did not answer',
+      routing,
+      explanation: qrAvailable
+        ? 'Print or scan this network’s QR code. Only a phone on this network can confirm guest access.'
+        : (Number(qrFlags.room_qr_enabled) !== 1 || Number(qrFlags.guest_portal_enabled) !== 1
+          ? 'QR codes are off because Room QR or the Guest Portal is disabled in settings.'
+          : (guestRunning ? 'No printable QR address: the address is not a private LAN address.' : 'The guest listener is not running, so no guest QR code can be generated for this network.'))
+    };
+  });
+
   return {
     ...current,
     firewall,
     network_profiles: profiles,
+    networks,
+    guest_verified: false,
+    guest_verification_note: 'Guest device reachability is not tested by this check. Open the guest URL from a phone connected to the network shown. A local health check only proves that the server listens on its own address.',
     firewall_script: process.platform === 'win32' ? 'enable-lan-firewall.bat' : null,
     hostnames: { staff: staffHost, guest: guestHost },
     probes: { local: localProbe, lan_url: lanProbe, guest: guestProbe, by_address: addressProbes },
@@ -861,6 +903,12 @@ async function diagnostics() {
         ok: !firewall.supported ? null : Boolean(firewall.present && firewall.enabled),
         label: 'Windows Firewall allows the Node.js server',
         detail: firewall.note
+      },
+      {
+        key: 'guest_verified',
+        ok: null,
+        label: 'Guest device reachability is not verified here',
+        detail: 'Open the guest portal from a phone on each hotel network. Client isolation, VLAN rules or a missing route can still block it even when every check above passes.'
       }
     ]
   };
@@ -879,9 +927,9 @@ function lanGuard(req, res, next) {
     });
   }
 
-  // The guest room portal is intentionally reachable from a guest phone on
-  // the private network even when staff LAN sign-in is switched off. The QR
-  // identifies one room and the portal still enforces an active stay.
+  // Guest pages stay reachable while LAN sharing is on. When it is off, remote
+  // guest devices must be refused too — the room portal is a LAN feature, not a
+  // way around the switch. The host computer can still open it for testing.
   const guestPath = String(req.path || '');
   const guestOnly =
     guestPath === '/guest-room.html' ||
@@ -890,14 +938,15 @@ function lanGuard(req, res, next) {
     guestPath === '/logo.png' ||
     guestPath === '/favicon.ico' ||
     guestPath.startsWith('/uploads/');
-  if (guestOnly) return next();
 
   getConfig()
     .then(config => {
       if (!config.enabled) {
         return res.status(403).json({
           success: false,
-          error: 'Local network access is disabled. Enable it from the host computer under Settings > Local Network.'
+          error: guestOnly
+            ? 'Guest services are unavailable because local network access is disabled. Enable it from the host computer under Settings > Local Network.'
+            : 'Local network access is disabled. Enable it from the host computer under Settings > Local Network.'
         });
       }
       next();

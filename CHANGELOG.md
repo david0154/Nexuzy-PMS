@@ -4,7 +4,77 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
-## [1.3.2] — 2026-12-10 update
+## [1.3.2] — 2026-12-11 update
+
+### Group bookings, weather, GST export and backup
+
+- **Group AC and Non-AC.** Each room slot in a group booking now has a cooling
+  choice. The room list shows only rooms with that cooling type, and the rate
+  follows the category's AC or Non-AC price. The group card shows AC and Non-AC
+  room counts.
+- **Detailed weather.** The dashboard weather panel opens a detail view with a
+  7-day forecast, air pressure at sea level, local pressure, wind and gusts,
+  rain chance, sunrise and sunset, UV, marine sea level and wave data, and a
+  local cyclone-potential estimate. The hotel address from Settings is used for
+  the location, with an exact coordinate option.
+- **GSTR-1 export.** The CSV now includes invoice date, document type, B2B/B2C
+  supply type, company, guest address, city, state, HSN/SAC and the CGST, SGST
+  and IGST rates and amounts for each tax line. It opens as UTF-8 in Excel.
+- **Maintenance queue.** A completed ticket leaves the active list immediately.
+- **Light mode.** Light colours now apply to every theme, so cards, labels,
+  tables, badges and helper text are readable.
+- **Google Drive.** The folder ID is shown for both backup methods. The folder
+  method checks that the full file was written, and an optional switch uploads a
+  complete backup within one minute after a data change.
+- **Settings.** Backup and Drive cards have their own filter, and the section
+  names match the cards they show.
+
+### Independent AC and Non-AC room pricing
+
+- **Two rates per category.** A room category can sell AC rooms only, Non-AC
+  rooms only, or both. A mixed category keeps an AC rate and a Non-AC rate, and
+  editing one never changes the other.
+- **Real inventory.** The category screen shows the AC count, the Non-AC count
+  and the total, counted from the actual rooms. It also shows the rate
+  difference and a price preview.
+- **Server-authoritative price.** One pricing service resolves the variant, the
+  nightly rate, extra-guest charges, discount, taxable amount, GST and total.
+  A price sent by a browser or the website is never trusted.
+- **Allocation follows the price.** An AC booking can only receive an AC room,
+  and a Non-AC booking can only receive a Non-AC room. A manual mismatch needs
+  an authorised override. Multi-room bookings keep one variant per room.
+- **Seasonal and weekend rules.** Rate rules can carry a cooling type, a date
+  range, weekdays, a fixed price or a percentage or fixed adjustment, a priority
+  and a stop-sell flag. Only the highest-priority matching rule applies, so two
+  rules never stack into a price the hotel did not set.
+- **Bills and reports.** Room-rent lines print AC or Non-AC, and a new
+  `/reports/room-mix` report shows AC and Non-AC revenue, stays, bookings and
+  occupancy separately.
+- **Booking website.** The PMS publishes both rates and per-variant
+  availability. The website shows distinct AC and Non-AC prices, sends the
+  chosen type, and the PMS prices the booking again before it is saved.
+- **Safe upgrade.** The migration only adds columns and one table. Existing
+  categories keep `ac_pricing_enabled = 0` and continue to price every room
+  from `base_rate`. Existing bookings keep their captured rate and total.
+
+### Full backup, hotel profile and accounting trail
+
+- **Address is in Settings.** The hotel profile form now shows and saves the
+  registered address, city, state, country and email. These values print on tax
+  invoices and bills.
+- **A backup is now really complete.** The .nxp package carries every database
+  table (settings, staff, website API credentials, accounting, audit logs),
+  every uploaded image and the per-installation key. A restore puts all of them
+  back, so the website link and images keep working on another computer. Restart
+  the PMS once after such a restore.
+- **Large restores no longer fail.** The restore route accepts a full package up
+  to 512 MB instead of the 8 MB form limit.
+- **Google Drive without a key.** The new default backup method writes the full
+  .nxp file into the Google Drive folder on this computer. Google Drive for
+  desktop uploads it. No Google Cloud project, API key or private key is needed.
+  The service-account method remains available as an option.
+- **Accounting audit trail.** A new Audit Trail view lists each PMS activity,
+  its user, the source record and the posted voucher, for the chosen dates.
 
 ### Accounting, GST working papers and hotel analytics
 
@@ -36,6 +106,44 @@ must match `package.json`.
   weather; the rest of the dashboard keeps working.
 - **Every new table is in the backup.** The .nxp backup reads the live schema,
   so the accounting, bank and weather tables travel with the hotel data.
+
+### Room QR, Guest Portal and Local Network reliability
+
+- **No modal opens by itself.** The shared modal backdrop now has an explicit
+  hidden state, so the Room QR poster and every other dialog stay closed until
+  a user action opens them, in light, dark and Concierge screens.
+- **Each feature has its own real switch.** Room QR, Guest Portal, Local Network
+  and each guest service (ordering, bill, requests, help) are enforced on the
+  server, not only in the screen. A disabled feature refuses direct API calls
+  and keeps its existing records for the day it is switched on again.
+- **QR posters are print-ready.** PNG output is high resolution with a wide
+  quiet zone and high error correction. The A4 poster adds guest services,
+  reception and emergency contacts. A poster is never produced for a loopback,
+  stale or malformed guest URL.
+- **Clear diagnostics.** Room QR now has a diagnostics table for the feature
+  switches, listener, port, adapter, private IP, guest URL, token, QR image,
+  route and firewall, with a specific reason for each failure.
+- **LAN off means LAN off.** Turning Local Network access off closes the guest
+  listener and refuses remote guest and staff devices. The hotel computer keeps
+  its normal PMS screens and data.
+- **Multi-network room posters.** A hotel with more than one router or subnet can
+  print a standard poster for the chosen network, a multi-network poster with a
+  labelled QR code for every detected network, or a bulk PDF for every room and
+  network. All codes reuse the same permanent room token, so no duplicate room
+  QR records are created. Loopback, 169.254 link and non-private addresses are
+  never printed.
+- **Per-network LAN diagnostics.** LAN Manager lists each detected network with
+  its staff URL, guest URL, gateway, listener, firewall, QR readiness and an
+  explicit note that guest-phone reachability is not proven by the local check.
+  A phone on that network must open the guest URL to verify it.
+- **Google Drive backup is real.** The previous button only saved a timestamp.
+  A Google service account key now uploads the complete .nxp package to the
+  shared Drive folder, lists Drive backups and restores a chosen file through
+  the same checksum-checked restore path as a local upload. A missing key or a
+  refused request shows the real error and is never reported as synced.
+- **Booking account shows PMS facts.** The guest account page shows the hotel's
+  PMS booking reference and assigned room after the PMS confirms the booking,
+  instead of website-only data. Nothing is shown before the PMS confirms it.
 
 ## [1.3.1] — 2026-12-10 update
 

@@ -13,6 +13,7 @@ const CACHE_MS = 30 * 60 * 1000;
 const cache = new Map();
 
 const WEATHER_API_BASE = () => process.env.WEATHER_API_BASE || 'https://api.open-meteo.com';
+const MARINE_API_BASE = () => process.env.WEATHER_MARINE_BASE || 'https://marine-api.open-meteo.com';
 const GEOCODE_API_BASE = () => process.env.WEATHER_GEOCODE_BASE || 'https://geocoding-api.open-meteo.com';
 
 const WEATHER_CODES = {
@@ -45,22 +46,139 @@ async function fetchJson(url) {
   }
 }
 
+function num(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function addressText(property) {
+  return [property.address, property.city, property.state, property.country]
+    .map(part => String(part || '').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+// Open-Meteo geocoding searches place names. Try the full hotel address first,
+// then the city, so a street line that is not in the place database still falls
+// back to the correct town.
+async function geocodeAddress(property) {
+  const candidates = [];
+  const full = addressText(property);
+  const city = String(property.city || '').trim();
+  if (full) candidates.push({ text: full, mode: 'address' });
+  if (city && city.toLowerCase() !== full.toLowerCase()) candidates.push({ text: city, mode: 'city' });
+  const name = String(property.name || '').trim();
+  if (name && !candidates.some(candidate => candidate.text.toLowerCase() === name.toLowerCase())) {
+    candidates.push({ text: name, mode: 'name' });
+  }
+  if (!candidates.length) {
+    throw new Error('The hotel has no address or city. Add the address in Settings so the weather can find the hotel.');
+  }
+
+  const country = String(property.country || '').trim().toLowerCase();
+  const state = String(property.state || '').trim().toLowerCase();
+  let lastError = null;
+  for (const candidate of candidates) {
+    const url = `${GEOCODE_API_BASE()}/v1/search?name=${encodeURIComponent(candidate.text)}&count=5&language=en&format=json`;
+    try {
+      const data = await fetchJson(url);
+      const results = data && Array.isArray(data.results) ? data.results : [];
+      if (!results.length) continue;
+      const sameCountry = results.filter(hit => !country || String(hit.country || '').toLowerCase() === country);
+      const pool = sameCountry.length ? sameCountry : results;
+      const sameState = pool.filter(hit => !state || String(hit.admin1 || '').toLowerCase() === state);
+      const hit = (sameState.length ? sameState : pool)[0];
+      return {
+        latitude: Number(hit.latitude),
+        longitude: Number(hit.longitude),
+        place: [hit.name, hit.admin1, hit.country].filter(Boolean).join(', '),
+        source: candidate.mode
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (lastError) throw lastError;
+  throw new Error(`The address "${full || city}" was not found. Set exact coordinates in the weather panel, or check the city and country in Settings.`);
+}
+
 async function geocode(property) {
-  if (Number.isFinite(Number(property.weather_lat)) && Number.isFinite(Number(property.weather_lon)) &&
-      property.weather_lat !== null && property.weather_lon !== null) {
+  if (property.weather_lat !== null && property.weather_lat !== undefined &&
+      property.weather_lon !== null && property.weather_lon !== undefined &&
+      Number.isFinite(Number(property.weather_lat)) && Number.isFinite(Number(property.weather_lon))) {
     return {
       latitude: Number(property.weather_lat),
       longitude: Number(property.weather_lon),
-      place: property.weather_place || property.city || property.name
+      place: property.weather_place || property.city || property.name,
+      source: 'saved'
     };
   }
-  const name = String(property.city || property.name || '').trim();
-  if (!name) throw new Error('The property has no city. Set a location for the weather.');
-  const url = `${GEOCODE_API_BASE()}/v1/search?name=${encodeURIComponent(name)}&count=1&language=en&format=json`;
-  const data = await fetchJson(url);
-  const hit = data && Array.isArray(data.results) ? data.results[0] : null;
-  if (!hit) throw new Error(`The city "${name}" was not found. Set the weather location as an administrator.`);
-  return { latitude: Number(hit.latitude), longitude: Number(hit.longitude), place: hit.name || name };
+  return geocodeAddress(property);
+}
+
+// A local estimate only. It is not an official cyclone warning. The score uses
+// gusts, CAPE (storm energy) and the pressure fall in the next 24 hours.
+function cyclonePotential(current, hourly) {
+  const gust = num(current.wind_gusts) || num(current.wind_speed) || 0;
+  const capeValues = (hourly && hourly.cape ? hourly.cape : []).slice(0, 24).map(Number).filter(Number.isFinite);
+  const pressureValues = (hourly && hourly.pressure_msl ? hourly.pressure_msl : []).slice(0, 24).map(Number).filter(Number.isFinite);
+  const cape = capeValues.length ? Math.max(...capeValues) : 0;
+  const pressureNow = num(current.pressure_msl);
+  const pressureMin = pressureValues.length ? Math.min(...pressureValues) : null;
+  const pressureDrop = pressureNow !== null && pressureMin !== null ? pressureNow - pressureMin : 0;
+
+  let score = 0;
+  const reasons = [];
+  if (gust >= 90) { score += 3; reasons.push(`very strong gusts near ${Math.round(gust)} km/h`); }
+  else if (gust >= 62) { score += 2; reasons.push(`strong gusts near ${Math.round(gust)} km/h`); }
+  else if (gust >= 45) { score += 1; reasons.push(`fresh gusts near ${Math.round(gust)} km/h`); }
+  if (cape >= 2500) { score += 2; reasons.push(`high storm energy (CAPE ${Math.round(cape)} J/kg)`); }
+  else if (cape >= 1000) { score += 1; reasons.push(`moderate storm energy (CAPE ${Math.round(cape)} J/kg)`); }
+  if (pressureDrop >= 6) { score += 2; reasons.push(`pressure falling ${pressureDrop.toFixed(1)} hPa in 24 hours`); }
+  else if (pressureDrop >= 3) { score += 1; reasons.push(`pressure falling ${pressureDrop.toFixed(1)} hPa in 24 hours`); }
+
+  const level = score >= 5 ? 'high' : score >= 3 ? 'watch' : 'low';
+  return {
+    level,
+    label: level === 'high' ? 'High potential' : level === 'watch' ? 'Watch' : 'Low',
+    score,
+    reasons: reasons.length ? reasons : ['no strong wind, storm energy or pressure fall is expected'],
+    note: 'Local estimate from Open-Meteo data. It is not an official cyclone warning. Follow the India Meteorological Department for official alerts.'
+  };
+}
+
+async function loadMarine(latitude, longitude) {
+  try {
+    const url = `${MARINE_API_BASE()}/v1/marine?latitude=${latitude}&longitude=${longitude}` +
+      '&current=wave_height,wave_direction,wave_period,sea_level_height_msl' +
+      '&daily=wave_height_max,wave_direction_dominant,wave_period_max' +
+      '&timezone=auto&forecast_days=3';
+    const data = await fetchJson(url, 5000);
+    if (!data || !data.current) return null;
+    const daily = data.daily || {};
+    const days = Array.isArray(daily.time) ? daily.time.map((date, index) => ({
+      date,
+      wave_max: num(daily.wave_height_max ? daily.wave_height_max[index] : null),
+      wave_direction: num(daily.wave_direction_dominant ? daily.wave_direction_dominant[index] : null),
+      wave_period: num(daily.wave_period_max ? daily.wave_period_max[index] : null)
+    })) : [];
+    const sea = num(data.current.sea_level_height_msl);
+    const wave = num(data.current.wave_height);
+    const period = num(data.current.wave_period);
+    // An inland point comes back as zero, not as an error. Show "no marine
+    // point" instead of a fake calm sea in the middle of a city.
+    if (![sea, wave, period].some(value => value !== null && value !== 0)) return null;
+    return {
+      sea_level_height: sea,
+      wave_height: wave,
+      wave_direction: num(data.current.wave_direction),
+      wave_period: period,
+      daily: days
+    };
+  } catch (err) {
+    // An inland hotel has no marine point. This is not an error for the PMS.
+    return null;
+  }
 }
 
 router.get('/', authenticateToken, async (req, res) => {
@@ -75,28 +193,89 @@ router.get('/', authenticateToken, async (req, res) => {
     if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
     const location = await geocode(property);
     const url = `${WEATHER_API_BASE()}/v1/forecast?latitude=${location.latitude}&longitude=${location.longitude}` +
-      '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m' +
-      '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=3&timezone=auto';
+      '&current=temperature_2m,relative_humidity_2m,apparent_temperature,dew_point_2m,precipitation,rain,showers,snowfall,' +
+      'weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,is_day' +
+      '&hourly=pressure_msl,cape,wind_gusts_10m,temperature_2m,precipitation' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,' +
+      'precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max' +
+      '&forecast_days=7&timezone=auto';
     const data = await fetchJson(url);
+    const currentRaw = data.current || {};
+    const dailyRaw = data.daily || {};
+    const hourlyRaw = data.hourly || {};
+
+    const days = Array.isArray(dailyRaw.time) ? dailyRaw.time.map((day, index) => ({
+      date: day,
+      weather_code: num(dailyRaw.weather_code ? dailyRaw.weather_code[index] : null),
+      description: describe(dailyRaw.weather_code ? dailyRaw.weather_code[index] : null),
+      max: num(dailyRaw.temperature_2m_max ? dailyRaw.temperature_2m_max[index] : null),
+      min: num(dailyRaw.temperature_2m_min ? dailyRaw.temperature_2m_min[index] : null),
+      sunrise: dailyRaw.sunrise ? dailyRaw.sunrise[index] : null,
+      sunset: dailyRaw.sunset ? dailyRaw.sunset[index] : null,
+      uv_index: num(dailyRaw.uv_index_max ? dailyRaw.uv_index_max[index] : null),
+      precipitation: num(dailyRaw.precipitation_sum ? dailyRaw.precipitation_sum[index] : null),
+      rain_chance: num(dailyRaw.precipitation_probability_max ? dailyRaw.precipitation_probability_max[index] : null),
+      wind_max: num(dailyRaw.wind_speed_10m_max ? dailyRaw.wind_speed_10m_max[index] : null),
+      gust_max: num(dailyRaw.wind_gusts_10m_max ? dailyRaw.wind_gusts_10m_max[index] : null)
+    })) : [];
+
+    const hourly = Array.isArray(hourlyRaw.time) ? hourlyRaw.time.slice(0, 24).map((time, index) => ({
+      time,
+      pressure_msl: num(hourlyRaw.pressure_msl ? hourlyRaw.pressure_msl[index] : null),
+      cape: num(hourlyRaw.cape ? hourlyRaw.cape[index] : null),
+      gust: num(hourlyRaw.wind_gusts_10m ? hourlyRaw.wind_gusts_10m[index] : null),
+      temperature: num(hourlyRaw.temperature_2m ? hourlyRaw.temperature_2m[index] : null),
+      precipitation: num(hourlyRaw.precipitation ? hourlyRaw.precipitation[index] : null)
+    })) : [];
+
+    const current = {
+      temperature: num(currentRaw.temperature_2m),
+      feels_like: num(currentRaw.apparent_temperature),
+      humidity: num(currentRaw.relative_humidity_2m),
+      dew_point: num(currentRaw.dew_point_2m),
+      precipitation: num(currentRaw.precipitation),
+      rain: num(currentRaw.rain),
+      showers: num(currentRaw.showers),
+      snowfall: num(currentRaw.snowfall),
+      cloud_cover: num(currentRaw.cloud_cover),
+      pressure_msl: num(currentRaw.pressure_msl),
+      surface_pressure: num(currentRaw.surface_pressure),
+      wind_speed: num(currentRaw.wind_speed_10m),
+      wind_direction: num(currentRaw.wind_direction_10m),
+      wind_gusts: num(currentRaw.wind_gusts_10m),
+      visibility: num(currentRaw.visibility),
+      is_day: num(currentRaw.is_day),
+      weather_code: num(currentRaw.weather_code),
+      description: describe(currentRaw.weather_code)
+    };
+
+    const marine = await loadMarine(location.latitude, location.longitude);
+    const cyclone = cyclonePotential(current, hourlyRaw);
+    const today = days[0] || {};
     const payload = {
       place: location.place,
       latitude: location.latitude,
       longitude: location.longitude,
-      current: {
-        temperature: data.current ? data.current.temperature_2m : null,
-        feels_like: data.current ? data.current.apparent_temperature : null,
-        humidity: data.current ? data.current.relative_humidity_2m : null,
-        wind_speed: data.current ? data.current.wind_speed_10m : null,
-        weather_code: data.current ? data.current.weather_code : null,
-        description: describe(data.current ? data.current.weather_code : null)
+      location_source: location.source,
+      address: addressText(property),
+      timezone: data.timezone || null,
+      elevation: num(data.elevation),
+      current,
+      today: {
+        max: today.max === undefined ? null : today.max,
+        min: today.min === undefined ? null : today.min,
+        sunrise: today.sunrise || null,
+        sunset: today.sunset || null,
+        uv_index: today.uv_index === undefined ? null : today.uv_index,
+        rain_chance: today.rain_chance === undefined ? null : today.rain_chance,
+        precipitation: today.precipitation === undefined ? null : today.precipitation,
+        wind_max: today.wind_max === undefined ? null : today.wind_max,
+        gust_max: today.gust_max === undefined ? null : today.gust_max
       },
-      daily: data.daily ? data.daily.time.map((day, index) => ({
-        date: day,
-        weather_code: data.daily.weather_code[index],
-        description: describe(data.daily.weather_code[index]),
-        max: data.daily.temperature_2m_max[index],
-        min: data.daily.temperature_2m_min[index]
-      })) : [],
+      daily: days,
+      hourly,
+      marine,
+      cyclone,
       fetched_at: new Date().toISOString()
     };
     cache.set(propertyId, { at: Date.now(), data: payload });
@@ -138,6 +317,33 @@ router.patch('/location', authenticateToken, requireRoles('admin'), async (req, 
     res.json({ success: true, message: 'Weather location saved' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Find the hotel from the address saved in Settings and keep the result. This
+// gives an administrator one button instead of typing coordinates.
+router.post('/location/from-address', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
+    const location = await geocodeAddress(property);
+    await db.run(
+      'UPDATE properties SET weather_lat = ?, weather_lon = ?, weather_place = ? WHERE id = ?',
+      [location.latitude, location.longitude, location.place, req.user.property_id]
+    );
+    cache.delete(req.user.property_id);
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'property.weather_location_from_address',
+      entityType: 'property',
+      entityId: req.user.property_id,
+      details: { latitude: location.latitude, longitude: location.longitude, place: location.place, source: location.source },
+      req
+    });
+    res.json({ success: true, message: `Weather location set to ${location.place}.`, location });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 

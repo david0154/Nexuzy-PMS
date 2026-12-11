@@ -12,6 +12,7 @@ const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const { LOCAL_TAX_TYPES, ROUNDING_MODES } = require('../../services/tax');
+const gdrive = require('../../services/gdrive');
 
 const INVOICE_DATE_FORMATS = ['DDMMYYYY', 'YYYYMMDD', 'DD-MM-YYYY', 'YYYY-MM-DD'];
 const INVOICE_RESET_MODES = ['daily', 'monthly', 'yearly', 'never'];
@@ -36,14 +37,17 @@ router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), asy
     // Mask password in response
     if (smtp.pass) smtp.pass = '••••••••';
 
-    const gdriveRow = await db.get("SELECT setting_value FROM system_settings WHERE setting_key = 'gdrive_config'");
-    const gdrive = gdriveRow ? JSON.parse(gdriveRow.setting_value) : { enabled: false, folder_id: '', last_sync: null };
+    const driveConfig = await gdrive.getConfig();
+    const drive = { ...driveConfig };
+    // The private key is a secret: report only whether one is saved.
+    drive.has_key = Boolean(drive.private_key);
+    delete drive.private_key;
 
     res.json({
       success: true,
       property,
       smtp,
-      gdrive
+      gdrive: drive
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -70,7 +74,7 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
       wifi_name, wifi_password,
       reception_contact, emergency_contact,
       room_assignment_mode, auto_assign_on_booking, auto_assign_on_checkin,
-      require_inspected_for_checkin
+      require_inspected_for_checkin, default_ac_preference
     } = req.body;
 
     const prop = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
@@ -119,6 +123,9 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
     }
     if (room_assignment_mode !== undefined && !['auto', 'manual'].includes(String(room_assignment_mode))) {
       return res.status(400).json({ success: false, error: 'Room assignment mode must be auto or manual' });
+    }
+    if (default_ac_preference !== undefined && !['ac', 'non_ac'].includes(String(default_ac_preference))) {
+      return res.status(400).json({ success: false, error: 'Default cooling policy must be AC or Non-AC' });
     }
     const normalizedGstin = gstin === undefined ? undefined : String(gstin || '').trim().toUpperCase();
     if (normalizedGstin) {
@@ -192,7 +199,8 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
            room_assignment_mode = COALESCE(?, room_assignment_mode),
            auto_assign_on_booking = COALESCE(?, auto_assign_on_booking),
            auto_assign_on_checkin = COALESCE(?, auto_assign_on_checkin),
-           require_inspected_for_checkin = COALESCE(?, require_inspected_for_checkin)
+           require_inspected_for_checkin = COALESCE(?, require_inspected_for_checkin),
+           default_ac_preference = COALESCE(?, default_ac_preference)
        WHERE id = ?`,
       [
         name, normalizedGstin, address, city, state, country, phone, email,
@@ -234,9 +242,24 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         auto_assign_on_booking === undefined ? null : (auto_assign_on_booking ? 1 : 0),
         auto_assign_on_checkin === undefined ? null : (auto_assign_on_checkin ? 1 : 0),
         require_inspected_for_checkin === undefined ? null : (require_inspected_for_checkin ? 1 : 0),
+        default_ac_preference === undefined ? null : String(default_ac_preference),
         prop.id
       ]
     );
+
+    // A changed address must move the weather marker too. Clear a saved point
+    // only when the address or place fields really changed, so saving the same
+    // profile does not throw away an exact building location.
+    const locationFields = ['address', 'city', 'state', 'country'];
+    const locationChanged = locationFields.some(field =>
+      req.body[field] !== undefined && String(req.body[field] || '').trim() !== String(prop[field] || '').trim()
+    );
+    if (locationChanged) {
+      await db.run(
+        'UPDATE properties SET weather_lat = NULL, weather_lon = NULL, weather_place = NULL WHERE id = ?',
+        [prop.id]
+      );
+    }
 
     await logAudit({
       propertyId: prop.id,
@@ -544,31 +567,77 @@ router.post('/test-email', authenticateToken, requireRoles('admin'), async (req,
 });
 
 // POST /api/v1/settings/gdrive
+// Saves the Drive folder and the service account key. A blank key field keeps
+// the saved key, so changing the folder does not break the connection.
 router.post('/gdrive', authenticateToken, requireRoles('admin'), async (req, res) => {
   try {
-    const { folder_id, enabled = true } = req.body;
+    const { folder_id, desktop_folder, mode, enabled = true, auto_every_entry = true, service_account_json } = req.body;
+    const existing = await gdrive.getConfig();
+    const driveMode = mode === 'api' ? 'api' : 'desktop';
+
+    let clientEmail = String(existing.client_email || '').trim();
+    let privateKey = String(existing.private_key || '');
+    const raw = String(service_account_json || '').trim();
+    if (raw) {
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (err) {
+        return res.status(400).json({ success: false, error: 'That is not a valid service account JSON file. In Google Cloud, open the service account, create a JSON key and paste the whole file.' });
+      }
+      if (!parsed.client_email || !parsed.private_key) {
+        return res.status(400).json({ success: false, error: 'The JSON file has no client_email or private_key. Use the JSON key of a Google service account.' });
+      }
+      clientEmail = String(parsed.client_email).trim();
+      privateKey = String(parsed.private_key);
+    }
+
+    const folderId = String(folder_id || '').trim();
+    const desktopFolder = String(desktop_folder || '').trim();
+    if (folderId && !/^[A-Za-z0-9_-]{10,120}$/.test(folderId)) {
+      return res.status(400).json({ success: false, error: 'The Google Drive folder ID is not valid. Open the folder in a browser and copy the long ID from the address bar.' });
+    }
     const config = {
-      folder_id: folder_id || '',
+      mode: driveMode,
+      folder_id: folderId,
+      desktop_folder: desktopFolder,
       enabled: Boolean(enabled),
-      status: folder_id ? 'Configured' : 'Disabled',
-      last_sync: null
+      auto_every_entry: auto_every_entry !== false,
+      client_email: clientEmail,
+      private_key: privateKey,
+      status: 'Not configured',
+      last_sync: existing.last_sync || null,
+      last_file: existing.last_file || null,
+      last_error: null
     };
 
-    await db.run(
-      `INSERT OR REPLACE INTO system_settings (setting_key, setting_value, updated_at) VALUES ('gdrive_config', ?, CURRENT_TIMESTAMP)`,
-      [JSON.stringify(config)]
-    );
+    if (driveMode === 'desktop') {
+      const problem = gdrive.desktopFolderProblem(config);
+      if (problem) return res.status(400).json({ success: false, error: problem });
+      config.status = 'Google Drive folder ready';
+    } else {
+      config.status = clientEmail && privateKey && folderId ? 'Ready to sync' : 'Service account key or folder missing';
+    }
+
+    await gdrive.saveConfig(config);
 
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
       action: 'UPDATE_GDRIVE_SETTINGS',
       entityType: 'settings',
-      details: { folder_id, enabled },
+      details: { mode: driveMode, folder_id: folderId, desktop_folder: driveMode === 'desktop' ? desktopFolder : null, enabled: Boolean(enabled), auto_every_entry: auto_every_entry !== false, service_account: clientEmail || null, key_changed: Boolean(raw) },
       req
     });
 
-    res.json({ success: true, message: 'Google Drive backup settings saved' });
+    res.json({
+      success: true,
+      message: driveMode === 'desktop'
+        ? 'Google Drive folder saved. Use “Create backup in Google Drive now” to write a full backup there. No API key is needed.'
+        : (clientEmail && privateKey && folderId
+          ? `Google Drive settings saved. Share the Drive folder with ${clientEmail} as Editor, then press “Sync to Google Drive Now”.`
+          : 'Google Drive settings saved. Paste the service account JSON key to enable real uploads.')
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

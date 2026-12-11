@@ -46,6 +46,7 @@ const COLUMNS = {
     ['reception_contact', 'TEXT'],
     ['emergency_contact', 'TEXT'],
     ['room_assignment_mode', "TEXT DEFAULT 'manual'"],
+    ['default_ac_preference', "TEXT DEFAULT 'ac'"],
     ['auto_assign_on_booking', 'INTEGER DEFAULT 0'],
     ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],
     ['require_inspected_for_checkin', 'INTEGER DEFAULT 1'],
@@ -135,6 +136,16 @@ const COLUMNS = {
   ],
   document_sequences: [
     ['period_key', 'TEXT']
+  ],
+  room_types: [
+    ['ac_pricing_enabled', 'INTEGER DEFAULT 0'],
+    ['ac_sale_mode', "TEXT DEFAULT 'both'"],
+    ['ac_base_rate', 'REAL'],
+    ['non_ac_base_rate', 'REAL']
+  ],
+  group_room_reservations: [
+    ['ac_type', "TEXT DEFAULT 'ac'"],
+    ['rate_breakdown', 'TEXT']
   ],
   rooms: [
     ['bed_type', "TEXT DEFAULT 'queen'"],

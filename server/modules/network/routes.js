@@ -347,9 +347,15 @@ router.patch('/config', authenticateToken, requireRoles('admin'), async (req, re
     let guestRebind = null;
     const desiredGuestPort = updates.guest_port || before.guest_port;
     const autoManageGuest = process.env.NODE_ENV !== 'test';
-    if (autoManageGuest && guestService.isRunning() && desiredGuestPort !== guestService.getPort()) {
+    // LAN off closes the guest listener; LAN on opens it again on the saved
+    // port. Neither action touches the staff listener or the hotel database.
+    if (autoManageGuest && config.enabled === false && guestService.isRunning()) {
+      await guestService.stop();
+      network.setGuestRuntime({ running: false, port: null, error: 'Local Network access is disabled.' });
+    } else if (autoManageGuest && config.enabled
+      && (!guestService.isRunning() || desiredGuestPort !== guestService.getPort())) {
       try {
-        await guestService.stop();
+        if (guestService.isRunning()) await guestService.stop();
         const { createGuestApp } = require('../../guest-app');
         guestRebind = await guestService.start(createGuestApp(), desiredGuestPort);
         network.setGuestRuntime({ running: true, port: guestRebind.port, error: null });
@@ -357,6 +363,8 @@ router.patch('/config', authenticateToken, requireRoles('admin'), async (req, re
         network.setGuestRuntime({ running: false, port: null, error: err.message });
         return res.status(409).json({ success: false, error: `Could not start the guest portal on port ${desiredGuestPort}: ${err.message}` });
       }
+    } else if (autoManageGuest && config.enabled === false) {
+      network.setGuestRuntime({ running: false, port: null, error: 'Local Network access is disabled.' });
     }
     // Keep the DNS records and the saved guest URL in step with the address the
     // hotel just selected. Without this, hostnames and printed QR codes would

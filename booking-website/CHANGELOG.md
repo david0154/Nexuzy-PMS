@@ -4,6 +4,23 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.4] — 2026-12-11
+
+### Fixed — room variant data stays correct after an update
+
+- **The PMS room sync keeps the AC and Non-AC choice.** The website stores the
+  cooling type and both rates in the same room category row, and an update does
+  not replace them with a single price. The guest sees the same choice after a
+  deploy as before it.
+- **A missing optional value no longer breaks the room list.** A category with
+  no extra amenities, no description or only one cooling type still renders on
+  the rooms page and the room page.
+
+### Notes
+
+- This release keeps the 1.2.3 AC and Non-AC booking flow. Install it over
+  1.2.3; the database migration adds columns only and keeps existing bookings.
+
 ## [1.2.3] — 2026-12-10
 
 ### Added — the real AC and Non-AC choice from Nexuzy PMS

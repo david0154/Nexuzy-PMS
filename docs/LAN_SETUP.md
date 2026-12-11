@@ -205,20 +205,26 @@ access is always available; mDNS discovery is not included in this build.
 The host is the single source of truth.
 
 1. On the host, go to **Settings & Backup** and export a `.nxp` package.
-2. Copy the `.nxp` file to another computer or drive.
-3. Note the application version and port.
-4. Only then replace application files or move to a new host.
+2. Copy the `.nxp` file to another computer or drive. Keep it private: it
+   contains every hotel record, the website API credentials and the installation
+   key.
+3. Or set **Google Drive folder on this computer** as the backup method. The
+   Google Drive desktop app uploads each full `.nxp` file. No API key is needed.
+4. Note the application version and port.
+5. Only then replace application files or move to a new host.
 
 To migrate to a new computer:
 
 1. Install the same or newer Nexuzy PMS version on the new host.
 2. Start it once and complete the setup wizard.
 3. Restore the `.nxp` package from **Settings & Backup**.
-4. Sign in, verify rooms, bookings, folios and restaurant bills.
-5. Re-enable LAN mode and update staff bookmarks to the new host URL.
+4. Close and open Nexuzy PMS once (the restored installation key is used on the
+   next start), then sign in again.
+5. Verify rooms, bookings, folios, bills, uploaded logo and the website link.
+6. Re-enable LAN mode and update staff bookmarks to the new host URL.
 
-The database lives in `data/` and backups in `backups/`. Release packages never
-contain either directory.
+The database and uploaded images live in `data/` and backups in `backups/`.
+Release packages never contain either directory.
 
 ## 8. Before relying on LAN mode
 

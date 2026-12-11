@@ -48,7 +48,13 @@ final class BookingController extends Controller
         $rooms = max(1, min(5, (int) $request->query('rooms', 1)));
 
         $availability = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
-        $quote = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
+        $acInfo = AvailabilityService::acInfo($roomType);
+        $acQuotes = [];
+        foreach (($acInfo['options'] ?: ['ac']) as $option) {
+            $acQuotes[$option] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, $option);
+        }
+        $selectedAc = $acInfo['options'][0] ?? 'ac';
+        $quote = $acQuotes[$selectedAc] ?? PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
         $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
         $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
 
@@ -76,6 +82,8 @@ final class BookingController extends Controller
             'roomCount' => $rooms,
             'availability' => $availability,
             'quote' => $quote,
+            'acQuotes' => $acQuotes,
+            'selectedAc' => $selectedAc,
             'methods' => $methods,
             'sellable' => $sellable,
             'pmsOnline' => $pmsOnline,

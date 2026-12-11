@@ -214,12 +214,35 @@ function resolveLogoPath(logoUrl) {
   return fs.existsSync(pub) ? pub : null;
 }
 
+// A QR that a guest phone cannot open must never reach a poster. A guest URL
+// is only usable when it carries http(s), a host other than this computer's
+// loopback name, and a token.
+async function printableGuestUrl(url, token) {
+  if (!/^[a-f0-9]{32,128}$/i.test(String(token || ''))) {
+    return { ok: false, error: 'The room QR token is missing or invalid.' };
+  }
+  let parsed = null;
+  try { parsed = new URL(String(url || '')); } catch (err) { parsed = null; }
+  if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) {
+    return { ok: false, error: 'The guest portal address is not a valid http(s) URL.' };
+  }
+  if (/^(localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(parsed.hostname)) {
+    return { ok: false, error: 'The guest portal address points at this computer (localhost). A guest phone cannot open it.' };
+  }
+  if (parsed.pathname.length > 300 || String(url).length > 400) {
+    return { ok: false, error: 'The guest portal URL is too long for a reliable QR code.' };
+  }
+  return { ok: true };
+}
+
 async function qrPngBuffer(url, width = 1024) {
-  return QRCode.toBuffer(url, {
+  // High resolution, a wide quiet zone and high error correction keep a printed
+  // poster readable under a phone camera and on a scuffed laminate card.
+  return QRCode.toBuffer(String(url), {
     type: 'png',
-    width,
-    margin: 2,
-    errorCorrectionLevel: 'M',
+    width: Math.max(600, Number(width) || 1024),
+    margin: 4,
+    errorCorrectionLevel: 'H',
     color: { dark: '#000000', light: '#FFFFFF' }
   });
 }
@@ -228,10 +251,51 @@ function wrapText(doc, text, options) {
   doc.text(String(text || ''), options);
 }
 
+// A QR may only carry an address a phone can actually open: a private IPv4
+// address on this computer, never loopback and never a self-assigned
+// 169.254.x.x link (that address is not reachable from other devices).
+function printableNetworkBase(row) {
+  if (!row || !row.base) return false;
+  const address = String(row.address || '').trim();
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return false;
+  if (!network.isPrivateIp(address) || network.isLoopback(address)) return false;
+  if (address.startsWith('169.254.')) return false;
+  return true;
+}
+
+// Every live network this computer is attached to, with the guest URL for the
+// running guest port. Used for multi-network posters; the permanent room token
+// is reused, so no second room_qr_codes row is created.
+async function posterNetworkBases() {
+  try {
+    const status = await network.status();
+    const seen = new Set();
+    return (status.connect_urls || [])
+      .filter(row => printableNetworkBase(row))
+      .map(row => ({
+        address: row.address,
+        interface: row.interface || 'LAN',
+        subnet: row.subnet || '',
+        has_gateway: row.has_gateway !== false,
+        peer_count: row.peer_count || 0,
+        base: String(row.guest_url).replace(/\/+$/, '')
+      }))
+      .filter(row => {
+        if (seen.has(row.base)) return false;
+        seen.add(row.base);
+        return true;
+      });
+  } catch (err) {
+    return [];
+  }
+}
+
 /**
  * Streams a print-ready A4 poster (one page per room) to an Express response.
+ * options.networks = 'single' prints only the selected address;
+ * options.networks = 'all' adds every detected network as a small extra code.
  */
-async function streamPosterPdf(res, property, rooms) {
+async function streamPosterPdf(res, property, rooms, options = {}) {
   const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Room QR Posters — ${property.name}` } });
   doc.pipe(res);
 
@@ -239,16 +303,10 @@ async function streamPosterPdf(res, property, rooms) {
   const contentWidth = pageWidth - 80;
   let first = true;
 
-  // A hotel computer can answer on more than one network (Wi-Fi plus a second
-  // router on another subnet). A poster carrying only one address is dead in
-  // the other wing, so every other network gets its own small QR too.
-  let networkBases = [];
-  try {
-    const status = await network.status();
-    networkBases = (status.connect_urls || [])
-      .map(row => ({ address: row.address, interface: row.interface, base: row.guest_url }))
-      .filter(row => row.base);
-  } catch (err) { networkBases = []; }
+  const mode = options.networks === 'single' ? 'single' : 'all';
+  const networkBases = mode === 'all'
+    ? (Array.isArray(options.bases) && options.bases.length ? options.bases : await posterNetworkBases())
+    : [];
 
   for (const room of rooms) {
     if (!first) doc.addPage();
@@ -256,11 +314,25 @@ async function streamPosterPdf(res, property, rooms) {
 
     const baseUrl = room.portal_base_url || await guestBaseUrl(property);
     const url = room.qr_url || (baseUrl ? guestUrl(baseUrl, room.qr_token, room.room_number) : '');
-    const qrBuffer = url ? await qrPngBuffer(url, 1200) : null;
+    const check = await printableGuestUrl(url, room.qr_token);
+    if (!check.ok) {
+      throw new Error(check.error || 'The guest portal URL cannot be printed.');
+    }
+    const qrBuffer = await qrPngBuffer(url, 1400);
     const usedBase = baseUrl ? String(baseUrl).replace(/\/+$/, '') : '';
-    const alternate = networkBases.find(item => String(item.base).replace(/\/+$/, '') !== usedBase);
-    const alternateUrl = alternate ? guestUrl(alternate.base, room.qr_token, room.room_number) : '';
-    const alternateQr = alternateUrl ? await qrPngBuffer(alternateUrl, 600) : null;
+    const alternates = [];
+    for (const item of networkBases) {
+      if (String(item.base).replace(/\/+$/, '') === usedBase) continue;
+      const alternateUrl = guestUrl(item.base, room.qr_token, room.room_number);
+      const checkAlt = await printableGuestUrl(alternateUrl, room.qr_token);
+      if (!checkAlt.ok) continue;
+      alternates.push({
+        ...item,
+        url: alternateUrl,
+        qr: await qrPngBuffer(alternateUrl, 600)
+      });
+      if (alternates.length >= 3) break;
+    }
 
     // Header band
     doc.rect(40, 40, contentWidth, 58).fill('#111111');
@@ -283,12 +355,23 @@ async function streamPosterPdf(res, property, rooms) {
 
     if (qrBuffer) {
       doc.image(qrBuffer, (pageWidth - 220) / 2, 172, { width: 220, height: 220 });
-      if (alternateQr) {
-        doc.image(alternateQr, pageWidth - 145, 176, { width: 100, height: 100 });
-        doc.font('Helvetica').fontSize(6.5).fillColor('#333333')
-          .text('If the large code does not open, scan this one', pageWidth - 163, 280, { width: 136, align: 'center' });
-        doc.fontSize(6).fillColor('#555555')
-          .text(alternate.address, pageWidth - 163, 296, { width: 136, align: 'center' });
+      if (alternates.length) {
+        // One small code per other hotel network, each with its own label so a
+        // guest can pick the code for the floor or building they are in.
+        doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#333333')
+          .text('OTHER HOTEL NETWORKS — SCAN THE CODE FOR YOUR AREA', 40, 398, { width: contentWidth, align: 'center' });
+        const columns = alternates.length;
+        const cellWidth = Math.min(150, (contentWidth - 20) / columns);
+        const totalWidth = cellWidth * columns;
+        const startX = (pageWidth - totalWidth) / 2;
+        alternates.forEach((item, index) => {
+          const x = startX + index * cellWidth;
+          doc.image(item.qr, x + (cellWidth - 62) / 2, 412, { width: 62, height: 62 });
+          doc.font('Helvetica-Bold').fontSize(5.8).fillColor('#000000')
+            .text(`${item.interface} · ${item.address}`, x, 476, { width: cellWidth, align: 'center' });
+          doc.font('Helvetica').fontSize(5.4).fillColor('#555555')
+            .text(item.subnet || item.url, x, 484, { width: cellWidth, align: 'center' });
+        });
       }
     } else {
       doc.rect((pageWidth - 220) / 2, 172, 220, 220).strokeColor('#000000').lineWidth(2).stroke();
@@ -296,7 +379,7 @@ async function streamPosterPdf(res, property, rooms) {
         .text('QR unavailable: configure the hotel guest portal LAN address in Settings.', (pageWidth - 220) / 2 + 10, 265, { width: 200, align: 'center' });
     }
 
-    let y = 408;
+    let y = alternates.length ? 500 : 408;
     doc.font('Helvetica-Bold').fontSize(12).fillColor('#000000')
       .text('RESTAURANT ORDERING', 60, y, { width: contentWidth - 40, align: 'center' });
     doc.font('Helvetica').fontSize(9.5).fillColor('#222222')
@@ -325,12 +408,31 @@ async function streamPosterPdf(res, property, rooms) {
         .text(property.wifi_instructions || 'Connect to the hotel Wi-Fi, then scan the QR code above for room service and dining.', 70, y + 29, { width: contentWidth - 60, lineGap: 2 });
     }
 
-    doc.font('Helvetica').fontSize(7.5).fillColor('#555555')
-      .text('Powered by Nexuzy PMS', 40, 758, { width: contentWidth, align: 'center' });
+    // What the guest can do from this page, so the poster never promises a
+    // service the hotel switched off.
+    const services = [
+      Number(property.guest_order_enabled) === 1 ? 'Restaurant ordering' : null,
+      Number(property.guest_bill_enabled) === 1 ? 'Room bill' : null,
+      Number(property.guest_service_enabled) === 1 ? 'Service requests' : null,
+      Number(property.guest_help_enabled) === 1 ? 'Help and support' : null
+    ].filter(Boolean);
+    if (services.length) {
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#000000')
+        .text('AVAILABLE ON THIS PORTAL', 55, y + 122, { width: contentWidth - 30, align: 'center' });
+      doc.font('Helvetica').fontSize(8.5).fillColor('#333333')
+        .text(services.join('  ·  '), 55, y + 136, { width: contentWidth - 30, align: 'center' });
+    }
 
-    if (property.reception_contact) {
+    doc.font('Helvetica').fontSize(7.5).fillColor('#555555')
+      .text('Powered by Nexuzy PMS', 40, 752, { width: contentWidth, align: 'center' });
+
+    const contactLine = [
+      property.reception_contact ? `Reception: ${property.reception_contact}` : null,
+      property.emergency_contact ? `Emergency: ${property.emergency_contact}` : null
+    ].filter(Boolean).join('   ·   ');
+    if (contactLine) {
       doc.fontSize(7.5).fillColor('#333333')
-        .text(`Reception: ${property.reception_contact}`, 40, 772, { width: contentWidth, align: 'center' });
+        .text(contactLine, 40, 766, { width: contentWidth, align: 'center' });
     }
   }
 
@@ -343,7 +445,9 @@ module.exports = {
   guestPortalInfo,
   autoConfigureGuestUrl,
   guestUrl,
+  printableGuestUrl,
   qrPngBuffer,
   streamPosterPdf,
+  posterNetworkBases,
   resolveLogoPath
 };

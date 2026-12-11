@@ -278,7 +278,8 @@ router.get('/journals', authenticateToken, requireRoles(...ACCOUNTING_ROLES), as
     }
     const entries = await db.all(
       `SELECT je.*, u.full_name AS created_by_name,
-              (SELECT COALESCE(SUM(debit), 0) FROM journal_lines WHERE journal_entry_id = je.id) AS total
+              (SELECT COALESCE(SUM(debit), 0) FROM journal_lines WHERE journal_entry_id = je.id) AS total,
+              (SELECT COUNT(*) FROM journal_lines WHERE journal_entry_id = je.id) AS line_count
        FROM journal_entries je
        LEFT JOIN users u ON u.id = je.created_by
        WHERE ${where.join(' AND ')}
@@ -416,6 +417,68 @@ router.post('/journals/:id/reverse', authenticateToken, requireRoles(...FULL_ROL
     res.json({ success: true, message: 'Reversal posted', reversal });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ------------------------------------------------------------- audit trail
+
+// One place to follow a PMS transaction into the books. It lists the action
+// recorded by the PMS and the voucher that was posted for it, with the source
+// document (invoice, folio, expense, purchase order) when one exists.
+router.get('/audit-trail', authenticateToken, requireRoles(...ACCOUNTING_ROLES), async (req, res) => {
+  try {
+    const { from, to } = range(req);
+    const { limit } = paging(req);
+    const rows = await db.all(
+      `SELECT al.id, al.action, al.entity_type, al.entity_id, al.details,
+              al.before_value, al.after_value, al.created_at,
+              u.full_name AS user_name, u.role AS user_role,
+              je.voucher_number, je.voucher_type,
+              (SELECT COALESCE(SUM(debit), 0) FROM journal_lines WHERE journal_entry_id = je.id) AS total_amount,
+              je.source_type, je.source_id, je.status AS voucher_status
+       FROM audit_logs al
+       LEFT JOIN users u ON u.id = al.user_id
+       LEFT JOIN journal_entries je
+         ON je.property_id = al.property_id
+        AND (
+          (al.entity_type = 'journal_entry' AND je.id = al.entity_id)
+          OR (je.source_type = al.entity_type AND je.source_id = al.entity_id)
+        )
+       WHERE al.property_id = ?
+         AND date(al.created_at) BETWEEN date(?) AND date(?)
+       ORDER BY al.created_at DESC
+       LIMIT ?`,
+      [propertyId(req), from, to, limit]
+    );
+    const entries = rows.map(row => {
+      let details = row.details;
+      let before = row.before_value;
+      let after = row.after_value;
+      try { details = details ? JSON.parse(details) : null; } catch (err) { /* keep text */ }
+      try { before = before ? JSON.parse(before) : null; } catch (err) { /* keep text */ }
+      try { after = after ? JSON.parse(after) : null; } catch (err) { /* keep text */ }
+      return { ...row, details, before_value: before, after_value: after };
+    });
+
+    const posted = await db.get(
+      `SELECT COUNT(*) AS count, COALESCE(SUM(jl.debit), 0) AS total
+       FROM journal_entries je
+       LEFT JOIN journal_lines jl ON jl.journal_entry_id = je.id
+       WHERE je.property_id = ? AND je.status = 'posted'
+         AND date(je.transaction_date) BETWEEN date(?) AND date(?)`,
+      [propertyId(req), from, to]
+    );
+
+    res.json({
+      success: true,
+      from,
+      to,
+      entries,
+      posted_vouchers: Number(posted.count),
+      posted_total: accounting.money(posted.total)
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 

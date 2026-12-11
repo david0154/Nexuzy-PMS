@@ -21,18 +21,22 @@ final class PricingService
      *
      * @return array{dates: array<int, string>, rates: array<int, float>}
      */
-    public static function nightlyRates(array $roomType, string $checkIn, string $checkOut): array
+    public static function nightlyRates(array $roomType, string $checkIn, string $checkOut, ?string $acType = null): array
     {
         $nights = App::nights($checkIn, $checkOut);
         $rates = [];
         $dates = [];
+        $acType = self::acType($roomType, $acType);
+        $rateColumn = $acType === 'non_ac' ? 'non_ac_rate' : 'ac_rate';
 
         $snapshotRates = [];
         foreach (DB::fetchAll(
-            'SELECT stay_date, rate FROM room_availability WHERE room_type_id = ? AND stay_date >= ? AND stay_date < ?',
+            "SELECT stay_date, rate, {$rateColumn} AS variant_rate FROM room_availability WHERE room_type_id = ? AND stay_date >= ? AND stay_date < ?",
             [(int) $roomType['id'], $checkIn, $checkOut]
         ) as $row) {
-            if ($row['rate'] !== null) {
+            if ($row['variant_rate'] !== null && $row['variant_rate'] !== '') {
+                $snapshotRates[$row['stay_date']] = (float) $row['variant_rate'];
+            } elseif ($row['rate'] !== null) {
                 $snapshotRates[$row['stay_date']] = (float) $row['rate'];
             }
         }
@@ -43,7 +47,7 @@ final class PricingService
             [(int) $roomType['id']]
         );
 
-        $base = (float) $roomType['base_rate'];
+        $base = self::baseRate($roomType, $acType);
         for ($i = 0; $i < max(1, $nights); $i++) {
             $date = (new \DateTimeImmutable($checkIn))->modify('+' . $i . ' day');
             $dateString = $date->format('Y-m-d');
@@ -53,6 +57,10 @@ final class PricingService
             $adjustment = 0.0;
             $override = null;
             foreach ($rules as $rule) {
+                $ruleAc = strtolower(trim((string) ($rule['ac_type'] ?? 'any')));
+                if ($ruleAc !== '' && $ruleAc !== 'any' && $ruleAc !== $acType) {
+                    continue;
+                }
                 if (!self::ruleMatches($rule, $dateString, $nights)) {
                     continue;
                 }
@@ -100,12 +108,13 @@ final class PricingService
      *
      * @return array<string, mixed>
      */
-    public static function quote(array $roomType, string $checkIn, string $checkOut, int $rooms = 1, int $adults = 1, int $children = 0, ?string $couponCode = null): array
+    public static function quote(array $roomType, string $checkIn, string $checkOut, int $rooms = 1, int $adults = 1, int $children = 0, ?string $couponCode = null, ?string $acType = null): array
     {
         $rooms = max(1, $rooms);
         $nights = max(1, App::nights($checkIn, $checkOut));
-        $pricing = self::nightlyRates($roomType, $checkIn, $checkOut);
-        $rates = $pricing['rates'] ?: array_fill(0, $nights, (float) $roomType['base_rate']);
+        $selectedAc = self::acType($roomType, $acType);
+        $pricing = self::nightlyRates($roomType, $checkIn, $checkOut, $selectedAc);
+        $rates = $pricing['rates'] ?: array_fill(0, $nights, self::baseRate($roomType, $selectedAc));
 
         $roomTotal = 0.0;
         foreach ($rates as $rate) {
@@ -143,9 +152,11 @@ final class PricingService
         return [
             'nights' => $nights,
             'rooms' => $rooms,
+            'ac_type' => $selectedAc,
+            'ac_label' => $selectedAc === 'non_ac' ? 'Non-AC' : 'AC',
             'rates' => $rates,
             'average_rate' => $averageRate,
-            'rate_per_night' => $rates[0] ?? (float) $roomType['base_rate'],
+            'rate_per_night' => $rates[0] ?? self::baseRate($roomType, $selectedAc),
             'room_total' => round($roomTotal, 2),
             'extra_adults' => $extraAdults,
             'extra_adult_total' => $extraAdultTotal,
@@ -187,6 +198,38 @@ final class PricingService
         ];
     }
 
+    /**
+     * Cooling type this category will sell. Keeps a single-variant category on
+     * its only type and falls back to the first published option.
+     */
+    public static function acType(array $roomType, ?string $requested = null): string
+    {
+        $options = AvailabilityService::acInfo($roomType)['options'];
+        $requested = strtolower(trim((string) $requested));
+        if ($requested === 'non_ac' || $requested === 'ac') {
+            if ($options === [] || in_array($requested, $options, true)) {
+                return $requested;
+            }
+        }
+        return (string) ($options[0] ?? 'ac');
+    }
+
+    /** Base nightly rate for one cooling type, with the legacy fallback. */
+    public static function baseRate(array $roomType, ?string $acType = null): float
+    {
+        $selected = self::acType($roomType, $acType);
+        $legacy = (float) ($roomType['base_rate'] ?? 0);
+        if (empty($roomType['ac_pricing_enabled'])) {
+            return $legacy;
+        }
+        $column = $selected === 'non_ac' ? 'non_ac_base_rate' : 'ac_base_rate';
+        $variant = $roomType[$column] ?? null;
+        if ($variant !== null && $variant !== '' && (float) $variant >= 0) {
+            return round((float) $variant, 2);
+        }
+        return $legacy;
+    }
+
     /** Minimum nightly rate to display on room cards. */
     public static function fromPrice(array $roomType): float
     {
@@ -194,10 +237,18 @@ final class PricingService
             'SELECT price FROM rate_rules WHERE is_active = 1 AND room_type_id = ? AND price IS NOT NULL ORDER BY price ASC LIMIT 1',
             [(int) $roomType['id']]
         );
-        $rate = (float) $roomType['base_rate'];
-        if ($rules && (float) $rules[0]['price'] > 0) {
-            $rate = min($rate, (float) $rules[0]['price']);
+        $options = AvailabilityService::acInfo($roomType)['options'];
+        if ($options === []) {
+            $options = ['ac'];
         }
-        return $rate;
+        $rate = null;
+        foreach ($options as $option) {
+            $candidate = self::baseRate($roomType, $option);
+            $rate = $rate === null ? $candidate : min($rate, $candidate);
+        }
+        if ($rules && (float) $rules[0]['price'] > 0) {
+            $rate = $rate === null ? (float) $rules[0]['price'] : min($rate, (float) $rules[0]['price']);
+        }
+        return (float) ($rate ?? 0);
     }
 }

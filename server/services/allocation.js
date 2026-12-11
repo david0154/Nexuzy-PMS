@@ -5,6 +5,7 @@
 // request on trust: the server resolves the room, dates and conflicts again.
 
 const { v4: uuidv4 } = require('uuid');
+const pricing = require('./pricing');
 
 const ACTIVE_RESERVATION_STATUSES = [
   'tentative', 'awaiting_advance', 'confirmed', 'partially_paid', 'fully_prepaid', 'checked_in'
@@ -78,6 +79,7 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
   const rooms = await conn.all(
     `SELECT r.*, rt.name AS room_type_name, rt.code AS room_type_code,
             rt.base_rate, rt.tax_rate, rt.max_occupancy AS room_type_capacity,
+            rt.ac_pricing_enabled, rt.ac_sale_mode, rt.ac_base_rate, rt.non_ac_base_rate,
             rt.extra_adult_rate, rt.amenities AS type_amenities
      FROM rooms r
      JOIN room_types rt ON r.room_type_id = rt.id
@@ -150,6 +152,8 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
     [propertyId, ...ACTIVE_RESERVATION_STATUSES, propertyId, ...ACTIVE_RESERVATION_STATUSES]
   );
   const maintenance = await blockingMaintenance(conn, propertyId);
+  const rateRules = await pricing.loadRateRules(conn, propertyId);
+  const stayNights = Math.max(1, pricing.nightsBetween(checkIn, checkOut));
 
   const byRoom = (rows) => {
     const map = new Map();
@@ -184,7 +188,10 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
   const result = [];
   for (const room of rooms) {
     const capacity = Number(room.max_occupancy || room.room_type_capacity || 0);
-    const rate = Number(room.rate_override || room.base_rate || 0);
+    // The rate follows the physical cooling type, so an AC room never shows a
+    // Non-AC price. A manual rate override still wins for that room.
+    const variantRate = pricing.nightlyRate(room, room.ac_type, checkIn, rateRules, stayNights).rate;
+    const rate = Number(room.rate_override || variantRate || 0);
     const roomStays = staysByRoom.get(room.id) || [];
     const roomReservations = resByRoom.get(room.id) || [];
     const roomGroups = groupsByRoom.get(room.id) || [];
@@ -442,7 +449,7 @@ async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excl
  */
 async function assertRoomAssignable(conn, {
   propertyId, roomId, checkIn, checkOut, excludeReservationId = null, excludeStayId = null,
-  immediate = false, requireReady = true
+  immediate = false, requireReady = true, expectedAcType = null, allowAcOverride = false
 }) {
   if (!validDate(checkIn) || !validDate(checkOut) || dateOnly(checkOut) <= dateOnly(checkIn)) {
     throw Object.assign(new Error('Valid check-in and check-out dates are required'), { statusCode: 400 });
@@ -454,6 +461,13 @@ async function assertRoomAssignable(conn, {
     [roomId, propertyId]
   );
   if (!room) throw Object.assign(new Error('Room not found for this property'), { statusCode: 404 });
+  const wantedAc = pricing.normalizeAcType(expectedAcType);
+  if (wantedAc && pricing.normalizeAcType(room.ac_type) !== wantedAc && !allowAcOverride) {
+    throw Object.assign(new Error(
+      `Room ${room.room_number} is ${pricing.acLabel(room.ac_type)} but this booking is priced for ${pricing.acLabel(wantedAc)}. `
+      + 'Choose a matching room or obtain an authorised AC override.'
+    ), { statusCode: 409 });
+  }
   // An occupied room blocks only tonight; a future stay is judged by the
   // overlap check below, so a booking for next week can still take it.
   if (BLOCKING_ROOM_STATUSES.includes(room.operational_status) && room.operational_status !== 'occupied') {
@@ -585,7 +599,8 @@ function pickGroupRooms(candidates, count) {
 
 async function assignReservationRoom(conn, {
   propertyId, reservationId, roomId = null, userId = null, reason = null,
-  mode = 'manual', override = false, property = null, appendExisting = false
+  mode = 'manual', override = false, property = null, appendExisting = false,
+  allowAcOverride = false
 }) {
   const reservation = await conn.get(
     'SELECT * FROM reservations WHERE id = ? AND property_id = ?',
@@ -595,6 +610,17 @@ async function assignReservationRoom(conn, {
   if (['checked_out', 'cancelled', 'no_show'].includes(reservation.status)) {
     throw Object.assign(new Error(`Cannot assign a room to a ${reservation.status} reservation`), { statusCode: 409 });
   }
+
+  // Cooling type policy: a single-variant category forces its type, a mixed
+  // category uses the guest choice, and an unset legacy booking follows the
+  // property policy instead of taking whichever room is listed first.
+  const settings = property || await propertySettings(conn, propertyId);
+  const roomTypeRow = await conn.get('SELECT * FROM room_types WHERE id = ?', [reservation.room_type_id]);
+  const expectedAc = pricing.resolveAcType(
+    roomTypeRow || {},
+    reservation.ac_preference,
+    settings.default_ac_preference
+  );
 
   const requiredRooms = Math.max(1, Number(reservation.room_count) || 1);
   // How many rooms the booking still needs. A 2-room booking that already holds
@@ -620,7 +646,7 @@ async function assignReservationRoom(conn, {
       adults: adultsPerRoom,
       children: childrenPerRoom,
       bed_preference: reservation.bed_preference,
-      ac_preference: reservation.ac_preference,
+      ac_preference: expectedAc,
       floor_preference: reservation.floor_preference,
       accessibility_required: Boolean(Number(reservation.accessibility_required)),
       smoking_preference: reservation.smoking_preference,
@@ -643,7 +669,8 @@ async function assignReservationRoom(conn, {
       for (const candidate of availableRecommendations) {
         assignedRooms.push(await assignReservationRoom(conn, {
           propertyId, reservationId, roomId: candidate.id, userId, reason,
-          mode, override, property, appendExisting: assignedRooms.length > 0
+          mode, override, property, appendExisting: assignedRooms.length > 0,
+          allowAcOverride
         }));
       }
       return {
@@ -659,7 +686,6 @@ async function assignReservationRoom(conn, {
     chosenRoom = recommendation.id;
   }
 
-  const settings = property || await propertySettings(conn, propertyId);
   const room = await assertRoomAssignable(conn, {
     propertyId,
     roomId: chosenRoom,
@@ -667,7 +693,9 @@ async function assignReservationRoom(conn, {
     checkOut: reservation.check_out_date,
     excludeReservationId: reservation.id,
     immediate: dateOnly(reservation.check_in_date) <= isoDay(0) && reservation.status === 'checked_in',
-    requireReady: Boolean(Number(settings.require_inspected_for_checkin ?? 1))
+    requireReady: Boolean(Number(settings.require_inspected_for_checkin ?? 1)),
+    expectedAcType: expectedAc,
+    allowAcOverride
   });
 
   const existingAllocations = activeAllocations;

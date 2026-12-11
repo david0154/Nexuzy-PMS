@@ -66,7 +66,14 @@ $bookUrl = url('book') . '?' . http_build_query([
 
         <aside class="summary-card">
             <p class="muted" style="margin:0">From</p>
-            <p style="font-family:var(--font-display);font-size:2.2rem;margin:.2rem 0 .8rem"><?= e(money($room['base_rate'])) ?> <span class="muted" style="font-size:.9rem;font-family:var(--font-body)">/ night</span></p>
+            <p style="font-family:var(--font-display);font-size:2.2rem;margin:.2rem 0 .8rem"><?= e(money($room['from_price'] ?? $room['base_rate'])) ?> <span class="muted" style="font-size:.9rem;font-family:var(--font-body)">/ night</span></p>
+            <?php if (count($room['ac_quotes'] ?? []) > 1): ?>
+                <ul class="summary-list" style="margin-bottom:.8rem">
+                    <?php foreach ($room['ac_quotes'] as $option => $optionQuote): ?>
+                        <li><span><?= e(ac_option_label((string) $option)) ?></span><span><?= e(money($optionQuote['average_rate'])) ?> / night</span></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
             <ul class="summary-list">
                 <li><span>Check-in</span><span><?= e($checkIn) ?></span></li>
                 <li><span>Check-out</span><span><?= e($checkOut) ?></span></li>
@@ -74,6 +81,7 @@ $bookUrl = url('book') . '?' . http_build_query([
                 <li><span>Rooms</span><span><?= (int) $roomCount ?></span></li>
                 <li><span>Tax</span><span><?= e((float) ($room['tax_rate'] ?? 0)) ?>% GST</span></li>
                 <?php if ($ac['label'] !== ''): ?><li><span>Air conditioning</span><span><?= e($ac['label']) ?></span></li><?php endif; ?>
+                <?php if (!empty($room['quote']['ac_label'])): ?><li><span>Rate shown for</span><span><?= e($room['quote']['ac_label']) ?></span></li><?php endif; ?>
             </ul>
             <?php if (!$pmsOnline): ?>
                 <div class="alert alert--warning" style="margin-bottom:1rem">Live availability is refreshing while the hotel system reconnects. Submit a request and we will confirm your room by phone or email — no online payment is taken.</div>

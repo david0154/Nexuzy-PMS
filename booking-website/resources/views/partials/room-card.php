@@ -50,9 +50,9 @@ $ac = room_ac($room);
             <?php
             // Prefer the live rate for the searched dates (PMS snapshot and
             // seasonal rules); fall back to the category's base rate.
-            $nightlyRate = (float) ($room['quote']['average_rate'] ?? 0);
+            $nightlyRate = (float) ($room['from_price'] ?? 0);
             if ($nightlyRate <= 0) {
-                $nightlyRate = (float) ($room['from_price'] ?? $room['base_rate']);
+                $nightlyRate = (float) ($room['quote']['average_rate'] ?? $room['base_rate'] ?? 0);
             }
             ?>
             <p class="room-card__price">

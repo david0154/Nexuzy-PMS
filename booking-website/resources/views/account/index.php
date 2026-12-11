@@ -52,6 +52,20 @@
                                 Total <?= e(money($booking['total_amount'])) ?> ·
                                 <?= (float) $booking['balance_amount'] > 0 ? 'Balance ' . e(money($booking['balance_amount'])) : 'Paid in full' ?>
                             </p>
+                            <?php
+                            // PMS-confirmed facts, not demo data: the hotel system sends
+                            // these back after it accepts the booking. They stay hidden
+                            // until the PMS has actually confirmed the reservation.
+                            $pmsReference = trim((string) ($booking['pms_booking_reference'] ?? ''));
+                            $pmsRoom = trim((string) ($booking['pms_assigned_room'] ?? ''));
+                            ?>
+                            <?php if ($pmsReference || $pmsRoom): ?>
+                                <p class="muted" style="margin:.2rem 0 0;font-size:.82rem">
+                                    Hotel confirmed
+                                    <?php if ($pmsReference): ?> · Ref <?= e($pmsReference) ?><?php endif; ?>
+                                    <?php if ($pmsRoom): ?> · Room <?= e($pmsRoom) ?><?php endif; ?>
+                                </p>
+                            <?php endif; ?>
                         </div>
                         <a class="btn btn--outline btn--sm" href="<?= e(url('booking/' . $booking['request_reference']) . '?t=' . urlencode((string) $booking['access_token'])) ?>">View booking</a>
                     </article>

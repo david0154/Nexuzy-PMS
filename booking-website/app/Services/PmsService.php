@@ -767,6 +767,9 @@ final class PmsService
                 'pms_room_type_id' => mb_substr((string) $room['pms_room_type_id'], 0, 120),
                 'code' => isset($room['code']) ? mb_substr((string) $room['code'], 0, 40) : null,
                 'base_rate' => isset($room['base_rate']) ? round((float) $room['base_rate'], 2) : 0,
+                'ac_pricing_enabled' => !empty($room['ac_pricing_enabled']) ? 1 : 0,
+                'ac_base_rate' => isset($room['ac_base_rate']) && $room['ac_base_rate'] !== '' ? round((float) $room['ac_base_rate'], 2) : null,
+                'non_ac_base_rate' => isset($room['non_ac_base_rate']) && $room['non_ac_base_rate'] !== '' ? round((float) $room['non_ac_base_rate'], 2) : null,
                 'max_occupancy' => max(1, (int) ($room['max_occupancy'] ?? 2)),
                 'adult_capacity' => max(1, (int) ($room['adult_capacity'] ?? $room['max_occupancy'] ?? 2)),
                 'child_capacity' => max(0, (int) ($room['child_capacity'] ?? 1)),
@@ -1041,6 +1044,10 @@ final class PmsService
                     'stay_date' => $date,
                     'available_count' => max(0, (int) ($room['available'] ?? 0)),
                     'rate' => isset($room['rate']) && $room['rate'] !== '' ? round((float) $room['rate'], 2) : null,
+                    'ac_available_count' => isset($room['ac_available']) ? max(0, (int) $room['ac_available']) : null,
+                    'non_ac_available_count' => isset($room['non_ac_available']) ? max(0, (int) $room['non_ac_available']) : null,
+                    'ac_rate' => isset($room['ac_rate']) && $room['ac_rate'] !== '' ? round((float) $room['ac_rate'], 2) : null,
+                    'non_ac_rate' => isset($room['non_ac_rate']) && $room['non_ac_rate'] !== '' ? round((float) $room['non_ac_rate'], 2) : null,
                 ];
             }
         }
@@ -1053,13 +1060,21 @@ final class PmsService
                 $values = [];
                 $params = [];
                 foreach ($chunk as $row) {
-                    $values[] = '(?, ?, ?, ?, UTC_TIMESTAMP())';
-                    array_push($params, $row['room_type_id'], $row['stay_date'], $row['available_count'], $row['rate']);
+                    $values[] = '(?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())';
+                    array_push(
+                        $params,
+                        $row['room_type_id'], $row['stay_date'], $row['available_count'], $row['rate'],
+                        $row['ac_available_count'], $row['non_ac_available_count'], $row['ac_rate'], $row['non_ac_rate']
+                    );
                 }
                 DB::run(
-                    'INSERT INTO room_availability (room_type_id, stay_date, available_count, rate, updated_at)
+                    'INSERT INTO room_availability
+                       (room_type_id, stay_date, available_count, rate,
+                        ac_available_count, non_ac_available_count, ac_rate, non_ac_rate, updated_at)
                      VALUES ' . implode(',', $values) . '
-                     ON DUPLICATE KEY UPDATE available_count = VALUES(available_count), rate = VALUES(rate), updated_at = UTC_TIMESTAMP()',
+                     ON DUPLICATE KEY UPDATE available_count = VALUES(available_count), rate = VALUES(rate),
+                       ac_available_count = VALUES(ac_available_count), non_ac_available_count = VALUES(non_ac_available_count),
+                       ac_rate = VALUES(ac_rate), non_ac_rate = VALUES(non_ac_rate), updated_at = UTC_TIMESTAMP()',
                     $params
                 );
             }

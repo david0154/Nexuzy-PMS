@@ -95,8 +95,17 @@ jobs:
   package:
     name: Build cPanel package
     needs: validate
-    if: github.event_name != 'push'
+    # A PMS release uses a PMS tag (for example v1.3.2). It must never relabel
+    # this website with that version. Website releases use booking-v* or the
+    # matching v1.2.* tag; workflow_dispatch builds on demand.
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'release' &&
+        (startsWith(github.event.release.tag_name, 'booking-v') ||
+         startsWith(github.event.release.tag_name, 'v1.2.')))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -117,13 +126,14 @@ jobs:
 
       - name: Determine version
         id: ver
+        working-directory: ${{ steps.layout.outputs.project }}
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            VERSION="${{ github.event.release.tag_name }}"
-          elif [ -n "${{ inputs.version }}" ]; then
+          if [ -n "${{ inputs.version }}" ]; then
             VERSION="${{ inputs.version }}"
           else
-            VERSION=$(php -r '$m = json_decode((string) file_get_contents("version.json"), true); echo is_array($m) && isset($m["version"]) ? $m["version"] : "1.1.0";')
+            # The website manifest is the source of truth. A release tag is
+            # only a trigger; it may belong to the PMS.
+            VERSION=$(php -r '$m = json_decode((string) file_get_contents("version.json"), true); echo is_array($m) && isset($m["version"]) ? $m["version"] : "0.0.0";')
           fi
           VERSION="${VERSION#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -158,7 +168,7 @@ jobs:
       # A release is only useful when its assets are verifiable: the updater
       # refuses any package that has no SHA256SUMS entry.
       - name: Attach assets to the GitHub release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && (startsWith(github.event.release.tag_name, 'booking-v') || startsWith(github.event.release.tag_name, 'v1.2.'))
         uses: softprops/action-gh-release@v2
         with:
           files: |

@@ -32,6 +32,9 @@ tmp/
 
 # Local databases and user data
 /data/
+# Backup packages contain guest data, settings and website credentials. They
+# must stay on the hotel computer, never in source control or a release.
+/backups/
 *.db
 *.sqlite
 *.sqlite3

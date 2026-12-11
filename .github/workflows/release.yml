@@ -4,9 +4,16 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to verify (must match package.json)
+        required: false
 
+# Build jobs only read the repository. The publish job gets write access so a
+# compromised dependency in a build step cannot publish a release.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify:
@@ -111,7 +118,10 @@ jobs:
   publish:
     name: Package and publish GitHub release
     needs: [verify, build-windows, build-unix]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout tagged source

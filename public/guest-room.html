@@ -391,7 +391,13 @@
         el.disabled = !features.restaurant_ordering;
       });
       document.querySelectorAll('[data-action="open-bill"]').forEach(el => { el.disabled = !features.room_bill; });
-      document.querySelectorAll('[data-request]').forEach(el => { el.disabled = !features.service_requests; });
+      document.querySelectorAll('[data-action="open-help"]').forEach(el => { el.disabled = !features.help_support; });
+      // Reception, general help and problem reports belong to Help & Support;
+      // the other request types need the service-requests switch.
+      document.querySelectorAll('[data-request]').forEach(el => {
+        const helpCategory = ['reception', 'general', 'problem'].includes(el.dataset.request);
+        el.disabled = !(features.service_requests || (helpCategory && features.help_support));
+      });
     }
 
     async function resolveQr() {
@@ -788,7 +794,12 @@
 
     function renderHelp() {
       const hotel = state.hotel || {};
+      const features = hotel.features || {};
       const contacts = hotel.contacts || {};
+      if (!features.help_support) {
+        $('help-contacts').innerHTML = '<div class="muted">Help and support is currently unavailable. Please call reception from your room phone.</div>';
+        return;
+      }
       $('help-contacts').innerHTML = `
         ${contacts.reception ? `<div class="line"><span>Reception</span><a href="tel:${esc(contacts.reception)}">${esc(contacts.reception)}</a></div>` : '<div class="muted">Reception number is available at the front desk.</div>'}
         ${contacts.emergency ? `<div class="line"><span>Emergency</span><a href="tel:${esc(contacts.emergency)}">${esc(contacts.emergency)}</a></div>` : ''}

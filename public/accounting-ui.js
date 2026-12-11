@@ -16,6 +16,7 @@ const ACC_VIEWS = [
   ['pnl', 'Profit & Loss'],
   ['balance', 'Balance Sheet'],
   ['daybook', 'Day Book'],
+  ['trail', 'Audit Trail'],
   ['gst', 'GST Reports'],
   ['receivables', 'Receivables'],
   ['payables', 'Payables'],
@@ -98,6 +99,7 @@ function showAccountingView(view) {
   if (view === 'pnl') return renderProfitLoss();
   if (view === 'balance') return renderBalanceSheet();
   if (view === 'daybook') return renderDayBook();
+  if (view === 'trail') return renderAuditTrail();
   if (view === 'gst') return renderGstReports();
   if (view === 'receivables') return renderReceivables();
   if (view === 'payables') return renderPayables();
@@ -268,7 +270,9 @@ async function renderVouchersView() {
           <td class="px-3 py-2 font-mono text-indigo-300">${accEsc(entry.voucher_number)}</td>
           <td class="px-3 py-2 text-slate-300">${accEsc(entry.transaction_date)}</td>
           <td class="px-3 py-2 text-slate-400">${accEsc((entry.voucher_type || '').replace(/_/g, ' '))}</td>
-          <td class="px-3 py-2 text-slate-300">${accEsc(entry.narration || entry.reference || '')}</td>
+          <td class="px-3 py-2 text-slate-300">${accEsc(entry.narration || entry.reference || '')}
+            <div class="text-[10px] text-slate-500">${entry.source_type ? `Source: ${accEsc(String(entry.source_type).replace(/_/g, ' '))}` : `Source: ${accEsc(entry.source_module || 'manual')}`}${entry.line_count ? ` · ${entry.line_count} line(s)` : ''}</div>
+          </td>
           <td class="px-3 py-2"><span class="text-[11px] px-2 py-0.5 rounded ${entry.status === 'posted' ? 'bg-emerald-500/15 text-emerald-300' : entry.status === 'reversed' ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-600/40 text-slate-300'}">${accEsc(entry.status)}</span></td>
           <td class="px-3 py-2 text-right">${accMoney(entry.total)}</td>
           <td class="px-3 py-2 text-right">${entry.status === 'posted' && canEdit
@@ -566,6 +570,41 @@ async function accDownload(path, filename) {
     URL.revokeObjectURL(url);
   } catch (err) {
     alert(err.message);
+  }
+}
+
+async function renderAuditTrail() {
+  const host = document.getElementById('accounting-body');
+  try {
+    const data = await api(`/accounting/audit-trail?${accDates()}&limit=300`);
+    const detailText = (row) => {
+      const details = row.details && typeof row.details === 'object' ? row.details : {};
+      const keys = ['invoice_number', 'receipt_number', 'expense_number', 'voucher_number', 'total', 'amount', 'reason', 'narration'];
+      const parts = keys.filter(key => details[key] !== undefined && details[key] !== null && details[key] !== '')
+        .map(key => `${key.replace(/_/g, ' ')}: ${details[key]}`);
+      return parts.length ? parts.join(' · ') : (row.entity_id ? `Record ${row.entity_id}` : '');
+    };
+    host.innerHTML = `
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4">
+        ${accCard('Activities', data.entries.length)}
+        ${accCard('Posted vouchers', data.posted_vouchers)}
+        ${accCard('Posted value', accMoney(data.posted_total))}
+      </div>
+      <p class="mb-3 text-xs text-slate-400">Every bill, payment, expense and manual voucher is shown in the order it happened. Open Vouchers to see both sides of a posted entry.</p>
+      ${accTable([
+        { label: 'Time' }, { label: 'User' }, { label: 'Action' }, { label: 'Record' }, { label: 'Voucher' }, { label: 'Details' }
+      ], data.entries.map(row => `
+        <tr>
+          <td class="px-3 py-2 text-slate-300 whitespace-nowrap">${accEsc(String(row.created_at || '').replace('T', ' ').slice(0, 19))}</td>
+          <td class="px-3 py-2 text-slate-300">${accEsc(row.user_name || 'System')}<div class="text-[10px] text-slate-500">${accEsc(row.user_role || '')}</div></td>
+          <td class="px-3 py-2"><span class="text-[11px] px-2 py-0.5 rounded bg-slate-700/70 text-slate-200">${accEsc(String(row.action || '').replace(/_/g, ' '))}</span></td>
+          <td class="px-3 py-2 text-slate-300">${accEsc(String(row.entity_type || '').replace(/_/g, ' '))}</td>
+          <td class="px-3 py-2 font-mono text-indigo-300">${accEsc(row.voucher_number || '')}${row.voucher_type ? `<div class="text-[10px] text-slate-500">${accEsc(String(row.voucher_type).replace(/_/g, ' '))}</div>` : ''}</td>
+          <td class="px-3 py-2 text-slate-400">${accEsc(detailText(row))}</td>
+        </tr>`), 'No accounting activity in these dates')}
+    `;
+  } catch (err) {
+    host.innerHTML = `<div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-sm">${accEsc(err.message)}</div>`;
   }
 }
 

@@ -19,6 +19,7 @@ const { sendInvoicePdf, generateInvoicePdf, resolveLogoPath } = require('../../s
 const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
 const { assignReservationRoom } = require('../../services/allocation');
 const { estimateLocalTax } = require('../../services/tax');
+const pricing = require('../../services/pricing');
 const {
   BOOKING_SOURCES,
   LABELS,
@@ -763,8 +764,42 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
     }
 
     const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
-    const pricing = await priceStay(db, room_type_id, rate_per_night, check_in_date, check_out_date);
-    if (!(Number(rate_per_night) > 0)) {
+    const roomTypeRow = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [room_type_id, req.user.property_id]);
+    if (!roomTypeRow) return res.status(404).json({ success: false, error: 'Room type not found' });
+
+    const requestedAc = pricing.normalizeAcType(ac_preference);
+    if (pricing.requiresAcChoice(roomTypeRow) && !requestedAc) {
+      return res.status(400).json({
+        success: false,
+        error: 'Choose AC or Non-AC for this category. The two have different rates.'
+      });
+    }
+    const effectiveAc = pricing.resolveAcType(roomTypeRow, requestedAc, property && property.default_ac_preference);
+    const rateRules = await pricing.loadRateRules(db, req.user.property_id, roomTypeRow.id);
+    const serverQuote = pricing.quote(roomTypeRow, {
+      acType: effectiveAc,
+      checkIn: check_in_date,
+      checkOut: check_out_date,
+      rooms: Math.max(1, Number(room_count || 1)),
+      adults: Number(adult_count || 1),
+      children: Number(child_count || 0),
+      discount: 0,
+      rules: rateRules
+    });
+    if (serverQuote.stop_sell) {
+      return res.status(409).json({
+        success: false,
+        error: `This room is closed for sale on ${serverQuote.stop_sell_dates.join(', ')}`
+      });
+    }
+    // Variant pricing is server-authoritative. A hotel without variant pricing
+    // keeps the existing negotiated-rate behaviour of the front desk.
+    const clientRate = Number(rate_per_night);
+    const rate = pricing.variantPricingEnabled(roomTypeRow)
+      ? serverQuote.rate_per_night
+      : (clientRate > 0 ? clientRate : serverQuote.rate_per_night);
+    const stayPricing = await priceStay(db, room_type_id, rate, check_in_date, check_out_date);
+    if (!(Number(rate) > 0)) {
       return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
     }
 
@@ -772,8 +807,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
     const roomCount = Math.max(1, Math.min(50, Math.floor(Number(room_count || 1)) || 1));
     const additionalCharges = Math.max(0, Number(additional_charges) || 0);
     const discountValue = Math.max(0, Number(discount) || 0);
-    const roomTotal = round2(Number(rate_per_night) * bookingNights * roomCount);
-    const gstAmount = round2(roomTotal * (Number(pricing.roomType.tax_rate || 0) / 100));
+    const roomTotal = round2(Number(rate) * bookingNights * roomCount);
+    const gstAmount = round2(roomTotal * (Number(stayPricing.roomType.tax_rate || 0) / 100));
     const grossBeforeAdjust = round2(roomTotal + gstAmount + additionalCharges);
     if (discountValue > grossBeforeAdjust + 0.004) {
       return res.status(400).json({ success: false, error: 'Discount cannot be larger than the booking amount' });
@@ -804,6 +839,10 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       captured_at: new Date().toISOString(),
       nights: bookingNights,
       rooms: roomCount,
+      ac_type: effectiveAc,
+      ac_label: pricing.acLabel(effectiveAc),
+      nightly_rates: serverQuote.nightly_rates,
+      base_nightly_rate: serverQuote.base_nightly_rate,
       room_total: roomTotal,
       gst_amount: gstAmount,
       additional_charges: additionalCharges,
@@ -897,7 +936,7 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
         assigned_room_id: null,
         adult_count: adult_count || 1,
         child_count: child_count || 0,
-        rate_per_night: Number(rate_per_night),
+        rate_per_night: Number(rate),
         deposit_required: advanceRequired,
         deposit_paid: 0,
         status,
@@ -913,7 +952,7 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
         confirmed_by: status === 'confirmed' ? req.user.id : null,
         updated_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
         bed_preference: bed_preference || null,
-        ac_preference: ac_preference || 'any',
+        ac_preference: effectiveAc,
         floor_preference: floor_preference || null,
         accessibility_required: accessibility_required ? 1 : 0,
         smoking_preference: smoking_preference || 'any',
@@ -968,7 +1007,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
           userId: req.user.id,
           mode: wantsAuto ? 'auto' : 'manual',
           reason: 'Assigned while creating reservation',
-          property
+          property,
+          allowAcOverride: Boolean(req.body.ac_override) && APPROVER_ROLES.includes(req.user.role)
         });
         // A 2- or 3-room booking needs every room. The desk picks the first
         // one, and the allocation service fills the remaining rooms.
@@ -981,7 +1021,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
               userId: req.user.id,
               mode: 'auto',
               reason: 'Remaining rooms for a multi-room booking',
-              property
+              property,
+              allowAcOverride: Boolean(req.body.ac_override) && APPROVER_ROLES.includes(req.user.role)
             });
             const first = assignment.rooms || (assignment.room ? [assignment.room] : []);
             const extra = rest && (rest.rooms || (rest.room ? [rest.room] : [])) || [];
@@ -999,7 +1040,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
             userId: req.user.id,
             mode: 'auto',
             reason: 'Automatic assignment at reservation creation',
-            property
+            property,
+            allowAcOverride: Boolean(req.body.ac_override) && APPROVER_ROLES.includes(req.user.role)
           });
         } catch (assignErr) {
           if (assignErr.statusCode === 409) assignmentWarning = assignErr.message;
@@ -1065,6 +1107,7 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
         check_out_date,
         status: result.reservation.status,
         total_amount: result.reservation.total_amount,
+        ac_type: effectiveAc,
         advance_required: result.reservation.advance_required,
         advance_received: deposit,
         booking_source: otaFields.booking_source,
@@ -1083,6 +1126,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       status: result.reservation.status,
       paymentStatus: result.reservation.payment_status,
       totalAmount: result.reservation.total_amount,
+      ac_type: effectiveAc,
+      ac_label: pricing.acLabel(effectiveAc),
       advanceRequired: result.reservation.advance_required,
       assignedRoom: result.assignment && (result.assignment.rooms || result.assignment.room) ? {
         id: (result.assignment.rooms ? result.assignment.rooms[0] : result.assignment.room).id,
@@ -1134,23 +1179,59 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
       return res.status(400).json({ success: false, error: 'Check-out date must be after check-in date' });
     }
     const roomTypeId = req.body.room_type_id || reservation.room_type_id;
-    const rate = req.body.rate_per_night !== undefined ? Number(req.body.rate_per_night) : Number(reservation.rate_per_night);
+    const roomTypeRow = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [roomTypeId, req.user.property_id]);
+    if (!roomTypeRow) return res.status(404).json({ success: false, error: 'Room type not found' });
+    const requestedAc = req.body.ac_preference !== undefined
+      ? pricing.normalizeAcType(req.body.ac_preference)
+      : pricing.normalizeAcType(reservation.ac_preference);
+    if (req.body.ac_preference !== undefined && String(req.body.ac_preference).toLowerCase() === 'any'
+      && pricing.requiresAcChoice(roomTypeRow)) {
+      return res.status(400).json({ success: false, error: 'Choose AC or Non-AC for this category. The two have different rates.' });
+    }
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    const effectiveAc = pricing.resolveAcType(roomTypeRow, requestedAc, property && property.default_ac_preference);
+    const rateRules = await pricing.loadRateRules(db, req.user.property_id, roomTypeRow.id);
+    const serverQuote = pricing.quote(roomTypeRow, {
+      acType: effectiveAc,
+      checkIn,
+      checkOut,
+      rooms: Math.max(1, Number(req.body.room_count !== undefined ? req.body.room_count : reservation.room_count || 1)),
+      adults: Number(req.body.adult_count !== undefined ? req.body.adult_count : reservation.adult_count || 1),
+      children: Number(req.body.child_count !== undefined ? req.body.child_count : reservation.child_count || 0),
+      rules: rateRules
+    });
+    if (serverQuote.stop_sell) {
+      return res.status(409).json({ success: false, error: `This room is closed for sale on ${serverQuote.stop_sell_dates.join(', ')}` });
+    }
+    const requestedRate = req.body.rate_per_night !== undefined ? Number(req.body.rate_per_night) : Number(reservation.rate_per_night);
+    const rate = pricing.variantPricingEnabled(roomTypeRow)
+      ? serverQuote.rate_per_night
+      : (requestedRate > 0 ? requestedRate : serverQuote.rate_per_night);
     if (!(rate > 0)) return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
     const roomId = req.body.assigned_room_id !== undefined ? (req.body.assigned_room_id || null) : reservation.assigned_room_id;
 
     if (roomId) {
+      const selectedRoom = await db.get('SELECT * FROM rooms WHERE id = ? AND property_id = ?', [roomId, req.user.property_id]);
+      if (!selectedRoom) return res.status(404).json({ success: false, error: 'Room not found' });
+      const roomAc = pricing.normalizeAcType(selectedRoom.ac_type);
+      if (roomAc && roomAc !== effectiveAc && !(req.body.ac_override && APPROVER_ROLES.includes(req.user.role))) {
+        return res.status(409).json({
+          success: false,
+          error: `Room ${selectedRoom.room_number} is ${pricing.acLabel(roomAc)}, but this booking is priced for ${pricing.acLabel(effectiveAc)}.`
+        });
+      }
       const conflict = await roomConflict(db, roomId, checkIn, checkOut, reservation.id);
       if (conflict) return res.status(409).json({ success: false, error: conflict, conflict: true });
     }
 
-    const pricing = await priceStay(db, roomTypeId, rate, checkIn, checkOut);
+    const stayPricing = await priceStay(db, roomTypeId, rate, checkIn, checkOut);
     // Multiple-room reservations keep their room count through a modification.
     const revisedRooms = req.body.room_count !== undefined
       ? Math.max(1, Math.min(50, Math.floor(Number(req.body.room_count)) || 1))
       : Math.max(1, Number(reservation.room_count || 1));
     const revisedNights = Math.max(1, nightsBetween(checkIn, checkOut));
     const revisedRoomTotal = round2(rate * revisedNights * revisedRooms);
-    const revisedTotal = round2(revisedRoomTotal * (1 + Number(pricing.roomType.tax_rate || 0) / 100));
+    const revisedTotal = round2(revisedRoomTotal * (1 + Number(stayPricing.roomType.tax_rate || 0) / 100));
     const oldTotal = Number(reservation.total_amount) ||
       (Number(reservation.rate_per_night) * Math.max(1, nightsBetween(reservation.check_in_date, reservation.check_out_date)));
     const difference = round2(revisedTotal - oldTotal);
@@ -1212,7 +1293,7 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
         `UPDATE reservations SET
            check_in_date = ?, check_out_date = ?, room_type_id = ?, assigned_room_id = ?,
            adult_count = ?, child_count = ?, rate_per_night = ?, rate_plan = ?,
-           special_requests = ?, total_amount = ?, advance_required = ?, room_count = ?,
+           ac_preference = ?, special_requests = ?, total_amount = ?, advance_required = ?, room_count = ?,
            updated_at = CURRENT_TIMESTAMP, version = version + 1
          WHERE id = ?`,
         [
@@ -1220,6 +1301,7 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
           req.body.adult_count !== undefined ? Number(req.body.adult_count) : reservation.adult_count,
           req.body.child_count !== undefined ? Number(req.body.child_count) : reservation.child_count,
           rate, req.body.rate_plan || reservation.rate_plan || 'standard',
+          effectiveAc,
           req.body.special_requests !== undefined ? req.body.special_requests : reservation.special_requests,
           revisedTotal,
           req.body.advance_required !== undefined ? round2(req.body.advance_required) : reservation.advance_required,
@@ -1279,6 +1361,7 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
         check_in_date: result.before.check_in_date,
         check_out_date: result.before.check_out_date,
         rate_per_night: result.before.rate_per_night,
+        ac_preference: result.before.ac_preference,
         total_amount: result.before.total_amount,
         assigned_room_id: result.before.assigned_room_id
       },
@@ -1286,6 +1369,7 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
         check_in_date: result.updated.check_in_date,
         check_out_date: result.updated.check_out_date,
         rate_per_night: result.updated.rate_per_night,
+        ac_preference: result.updated.ac_preference,
         total_amount: result.updated.total_amount,
         assigned_room_id: result.updated.assigned_room_id
       },

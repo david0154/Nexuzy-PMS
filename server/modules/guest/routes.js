@@ -15,6 +15,7 @@ const { logAudit } = require('../../middleware/audit');
 const { round2, recalcFolio } = require('../../services/billing');
 const { effectiveRestaurantTaxRate, taxConfig } = require('../../services/tax');
 const notifications = require('../../services/notifications');
+const network = require('../network/service');
 
 const guestRouter = express.Router();
 const staffRouter = express.Router();
@@ -106,6 +107,13 @@ guestRouter.post('/resolve', async (req, res) => {
       return res.status(429).json({ success: false, error: 'Too many attempts. Please wait a few minutes and scan again.' });
     }
 
+    // The guest portal is part of Local Network sharing. Turning sharing off
+    // closes guest access without touching the hotel's own PMS screens.
+    const lan = await network.getConfig(true).catch(() => null);
+    if (lan && lan.enabled === false) {
+      return res.status(403).json({ success: false, error: 'Guest services are unavailable because local network access is disabled. Please contact reception.' });
+    }
+
     const qrToken = String(req.body.qr_token || req.body.token || '').trim();
     if (!/^[a-f0-9]{32,128}$/i.test(qrToken)) {
       return res.status(400).json({ success: false, error: 'This QR code is not valid. Please contact reception.' });
@@ -122,6 +130,9 @@ guestRouter.post('/resolve', async (req, res) => {
     );
 
     if (!qr) return res.status(404).json({ success: false, error: 'This QR code was not recognised. Please contact reception.' });
+    if (Number(qr.room_qr_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Room QR is disabled by the hotel administrator. Please contact reception.' });
+    }
     if (qr.is_active !== 1) {
       return res.status(403).json({ success: false, error: 'Guest QR access for this room is currently disabled. Please contact reception.' });
     }
@@ -267,6 +278,17 @@ async function requireGuest(req, res, next) {
     if (session.operational_status !== 'occupied') {
       return res.status(403).json({ success: false, error: 'This room is not currently occupied. Please contact reception.' });
     }
+    // A session opened before the hotel switched a feature off must stop too.
+    if (Number(session.guest_portal_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Guest services are currently disabled. Please contact reception.' });
+    }
+    if (Number(session.room_qr_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Room QR is disabled by the hotel administrator. Please contact reception.' });
+    }
+    const lanConfig = await network.getConfig().catch(() => null);
+    if (lanConfig && lanConfig.enabled === false) {
+      return res.status(403).json({ success: false, error: 'Guest services are unavailable because local network access is disabled. Please contact reception.' });
+    }
 
     // The session's property, room and stay must all still agree.
     const stay = await db.get(
@@ -322,6 +344,9 @@ guestRouter.use(requireGuest);
 guestRouter.get('/menu', async (req, res) => {
   try {
     const property = req.guestProperty;
+    if (Number(property.guest_order_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Restaurant ordering is currently disabled. Please call reception.' });
+    }
     const categories = await db.all(
       `SELECT id, name, display_order FROM menu_categories
        WHERE property_id = ? AND is_active = 1 ORDER BY display_order ASC, name ASC`,
@@ -399,6 +424,9 @@ async function loadGuestOrders(stayId, propertyId) {
 // GET /api/v1/guest-room/orders
 guestRouter.get('/orders', async (req, res) => {
   try {
+    if (Number(req.guestProperty.guest_order_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Restaurant ordering is currently disabled. Please call reception.' });
+    }
     const orders = await loadGuestOrders(req.guestStay.id, req.guestProperty.id);
     res.json({ success: true, orders });
   } catch (err) {
@@ -787,6 +815,10 @@ guestRouter.get('/bill', async (req, res) => {
 // GET /api/v1/guest-room/requests
 guestRouter.get('/requests', async (req, res) => {
   try {
+    if (Number(req.guestProperty.guest_service_enabled) !== 1
+      && Number(req.guestProperty.guest_help_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Guest service requests are currently disabled. Please call reception.' });
+    }
     const requests = await db.all(
       `SELECT id, category, description, priority, status, assigned_to, resolution_notes, created_at, completed_at
        FROM guest_requests WHERE stay_id = ? AND property_id = ?
@@ -803,11 +835,15 @@ guestRouter.get('/requests', async (req, res) => {
 guestRouter.post('/requests', async (req, res) => {
   try {
     const property = req.guestProperty;
-    if (Number(property.guest_service_enabled) !== 1) {
+    const category = String(req.body.category || '').trim().toLowerCase();
+    // Reception, general assistance and problem reports belong to Help &
+    // Support, so they stay available when only that service is enabled.
+    const helpCategory = ['reception', 'general', 'problem'].includes(category);
+    const serviceAllowed = Number(property.guest_service_enabled) === 1
+      || (helpCategory && Number(property.guest_help_enabled) === 1);
+    if (!serviceAllowed) {
       return res.status(403).json({ success: false, error: 'Guest service requests are currently disabled. Please call reception.' });
     }
-
-    const category = String(req.body.category || '').trim().toLowerCase();
     if (!REQUEST_CATEGORIES[category]) {
       return res.status(400).json({
         success: false,

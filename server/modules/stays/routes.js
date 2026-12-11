@@ -28,6 +28,7 @@ const {
   releaseStayAllocation,
   transferStayRoom
 } = require('../../services/allocation');
+const pricing = require('../../services/pricing');
 
 const APPROVER_ROLES = ['admin', 'general_manager'];
 // Only reception-side roles may create or change a stay.
@@ -298,10 +299,11 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
         );
 
         const firstNightTax = round2(Number(resv.rate_per_night) * (taxRate / 100));
+        const roomAcLabel = String(target.ac_type || resv.ac_preference || 'ac').toLowerCase() === 'non_ac' ? 'Non-AC' : 'AC';
         await conn.run(
           `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
-           VALUES (?, ?, date('now'), 'room_rent', 'Night 1 Room Rent', 1, ?, ?, ?, ?, ?)`,
-          [uuidv4(), folioId, resv.rate_per_night, taxRate, firstNightTax, round2(Number(resv.rate_per_night) + firstNightTax), req.user.id]
+           VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
+          [uuidv4(), folioId, `Night 1 Room Rent (${roomAcLabel})`, resv.rate_per_night, taxRate, firstNightTax, round2(Number(resv.rate_per_night) + firstNightTax), req.user.id]
         );
 
         if (bookedRoomCount > 1) {
@@ -421,15 +423,16 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       accessibility_required, smoking_preference, amenities_preference
     } = req.body;
 
-    if (!first_name || !phone || !rate_per_night) {
-      return res.status(400).json({ success: false, error: 'First name, phone and rate are required' });
+    if (!first_name || !phone) {
+      return res.status(400).json({ success: false, error: 'First name and phone are required' });
     }
 
     const stayNights = Number(nights) || 1;
     if (!Number.isInteger(stayNights) || stayNights < 1 || stayNights > 365) {
       return res.status(400).json({ success: false, error: 'Nights must be a whole number between 1 and 365' });
     }
-    if (!(Number(rate_per_night) > 0) || Number(rate_per_night) > 1000000) {
+    if (rate_per_night !== undefined && rate_per_night !== null && rate_per_night !== ''
+      && (!(Number(rate_per_night) > 0) || Number(rate_per_night) > 1000000)) {
       return res.status(400).json({ success: false, error: 'Room rate must be greater than zero' });
     }
     if (deposit_paid !== undefined && !(Number(deposit_paid) >= 0)) {
@@ -481,10 +484,42 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
     }
 
     const room = await db.get(
-      'SELECT r.*, rt.tax_rate FROM rooms r JOIN room_types rt ON r.room_type_id = rt.id WHERE r.id = ? AND r.property_id = ?',
+      `SELECT r.*, rt.name AS room_type_name, rt.tax_rate, rt.max_occupancy, rt.extra_adult_rate,
+              rt.ac_pricing_enabled, rt.ac_sale_mode, rt.ac_base_rate, rt.non_ac_base_rate
+       FROM rooms r JOIN room_types rt ON r.room_type_id = rt.id
+       WHERE r.id = ? AND r.property_id = ?`,
       [room_id, req.user.property_id]
     );
     if (!room) return res.status(404).json({ success: false, error: 'Room not found for this property' });
+    const roomAc = pricing.normalizeAcType(room.ac_type) || 'ac';
+    const requestedAc = pricing.normalizeAcType(ac_preference);
+    if (requestedAc && requestedAc !== roomAc) {
+      return res.status(409).json({
+        success: false,
+        error: `Room ${room.room_number} is ${pricing.acLabel(roomAc)}, not ${pricing.acLabel(requestedAc)}. Choose a matching room.`
+      });
+    }
+    // The physical room decides the cooling type; the category decides the
+    // price. A browser-supplied rate is ignored once variant pricing is on.
+    const walkInRules = await pricing.loadRateRules(db, req.user.property_id, room.room_type_id);
+    const walkInQuote = pricing.quote(room, {
+      acType: roomAc,
+      checkIn: checkInTime.slice(0, 10),
+      checkOut: expectedCheckOut,
+      rooms: 1,
+      adults: adultCount,
+      children: childCount,
+      rules: walkInRules
+    });
+    if (walkInQuote.stop_sell) {
+      return res.status(409).json({ success: false, error: `This room is closed for sale on ${walkInQuote.stop_sell_dates.join(', ')}` });
+    }
+    rate_per_night = pricing.variantPricingEnabled(room)
+      ? walkInQuote.rate_per_night
+      : (Number(rate_per_night) > 0 ? Number(rate_per_night) : walkInQuote.rate_per_night);
+    if (!(Number(rate_per_night) > 0)) {
+      return res.status(400).json({ success: false, error: 'A valid room rate is required' });
+    }
     if (room.operational_status === 'occupied') {
       return res.status(400).json({ success: false, error: `Room ${room.room_number} is already occupied` });
     }
@@ -533,10 +568,11 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       );
 
       const firstNightTax = round2(Number(rate_per_night) * (taxRate / 100));
+      const walkInAcLabel = String(room.ac_type || 'ac').toLowerCase() === 'non_ac' ? 'Non-AC' : 'AC';
       await conn.run(
         `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
-         VALUES (?, ?, date('now'), 'room_rent', 'Night 1 Room Rent', 1, ?, ?, ?, ?, ?)`,
-        [uuidv4(), folioId, rate_per_night, taxRate, firstNightTax, round2(Number(rate_per_night) + firstNightTax), req.user.id]
+         VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
+        [uuidv4(), folioId, `Night 1 Room Rent (${walkInAcLabel})`, rate_per_night, taxRate, firstNightTax, round2(Number(rate_per_night) + firstNightTax), req.user.id]
       );
 
       if (deposit > 0) {

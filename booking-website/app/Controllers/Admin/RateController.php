@@ -66,6 +66,10 @@ final class RateController extends Controller
         $days = array_values(array_filter(array_map('trim', (array) $request->input('days', [])), 'strlen'));
         $price = trim((string) $request->input('price', ''));
         $percent = trim((string) $request->input('adjustment_percent', ''));
+        $acType = strtolower(trim((string) $request->input('ac_type', 'any')));
+        if (!in_array($acType, ['any', 'ac', 'non_ac'], true)) {
+            $acType = 'any';
+        }
 
         DB::insert('rate_rules', [
             'room_type_id' => (int) $request->input('room_type_id', 0) ?: null,
@@ -79,6 +83,7 @@ final class RateController extends Controller
             'min_nights' => max(1, (int) $request->input('min_nights', 1)),
             'is_active' => 1,
             'priority' => (int) $request->input('priority', 0),
+            'ac_type' => $acType,
         ]);
         Logger::activity('rate.created', 'rate_rule', null, ['name' => $name]);
         Session::flash('success', 'Rate rule added. It applies to the website price immediately.');

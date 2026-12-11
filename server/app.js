@@ -38,6 +38,7 @@ const gstRoutes = require('./modules/gst/routes');
 const weatherRoutes = require('./modules/weather/routes');
 const notificationRoutes = require('./modules/notifications/routes');
 const { guestRouter, staffRouter } = require('./modules/guest/routes');
+const { authenticateToken, requireRoles } = require('./middleware/auth');
 
 const app = express();
 app.disable('x-powered-by');
@@ -51,8 +52,28 @@ if (process.env.CORS_ORIGIN) {
 // Logos arrive as base64 data URLs, which add roughly 33% overhead. A 1.5 MB
 // image therefore needs a little over 2 MB of JSON; 8 MB leaves room for the
 // rest of the setup payload without rejecting a valid logo.
+// A full .nxp restore can be much larger than a normal form post because it
+// carries every table plus the uploaded images. Check the admin session before
+// the large parser runs, so an anonymous client cannot make the server buffer
+// 512 MB. The route checks the role again after parsing.
+app.use('/api/v1/backup/restore-nxp', authenticateToken, requireRoles('admin'), express.json({ limit: '512mb' }));
 app.use(express.json({ limit: '8mb' }));
 app.use(express.urlencoded({ extended: true, limit: '8mb' }));
+
+// A successful data change asks the Google Drive backup service for a full
+// package. The service groups changes into one file a minute, so a busy front
+// desk does not build a backup on every click. Backup and sign-in routes are
+// excluded to prevent a loop.
+app.use((req, res, next) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+  if (!req.path.startsWith('/api/v1/') || req.path.startsWith('/api/v1/backup') || req.path.startsWith('/api/v1/auth')) return next();
+  res.on('finish', () => {
+    if (res.statusCode >= 200 && res.statusCode < 400) {
+      backupRoutes.scheduleAutoSyncAfterChange();
+    }
+  });
+  next();
+});
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -204,5 +225,20 @@ app.use((err, req, res, next) => {
     error: err.message || 'Internal Server Error'
   });
 });
+
+// The daily Google Drive backup runs in the server process. It checks every six
+// hours and uploads only when the last upload is more than a day old.
+if (process.env.NODE_ENV !== 'test' && !global.__nexuzyGdriveScheduler) {
+  global.__nexuzyGdriveScheduler = true;
+  const runAutoSync = () => {
+    backupRoutes.autoSyncIfDue().catch((err) => {
+      console.warn('Automatic Google Drive backup failed:', err.message);
+    });
+  };
+  const first = setTimeout(runAutoSync, 60 * 1000);
+  if (first.unref) first.unref();
+  const timer = setInterval(runAutoSync, 6 * 60 * 60 * 1000);
+  if (timer.unref) timer.unref();
+}
 
 module.exports = app;

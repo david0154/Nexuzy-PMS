@@ -1,7 +1,42 @@
 // Nexuzy PMS — Room QR management, printable posters and tax/guest settings.
 // Loaded after app.js.
 
-let roomQrState = { rooms: [], selected: new Set(), data: null, posterRoom: null, address: '' };
+let roomQrState = { rooms: [], selected: new Set(), data: null, posterRoom: null, address: '', busy: false };
+
+// A disabled feature must be refused in the screen as well as on the server,
+// with a reason instead of a generic error.
+function roomQrFeatureOff() {
+  if (roomQrState.data && roomQrState.data.room_qr_enabled === false) {
+    alert('Room QR is disabled by the hotel administrator. Enable it under Settings → Guest Portal and Room QR before printing or managing QR codes.');
+    return true;
+  }
+  return false;
+}
+
+async function runRoomQrDiagnostics() {
+  const host = document.getElementById('roomqr-diagnostics');
+  if (!host) return;
+  host.innerHTML = 'Running checks…';
+  try {
+    const data = await api('/room-qr/diagnostics');
+    const checks = data.checks || [];
+    const tone = (ok) => ok === true ? 'text-emerald-300' : (ok === false ? 'text-rose-300' : 'text-slate-400');
+    const badge = (ok) => ok === true ? 'OK' : (ok === false ? 'Fix' : 'Info');
+    host.innerHTML = `
+      <div class="mb-2 text-[11px] text-slate-400">Guest URL: <span class="font-mono text-indigo-300">${qrEscape(data.guest_url || 'not available')}</span></div>
+      <div class="overflow-x-auto"><table class="w-full text-left">
+        <thead><tr class="text-[10px] uppercase text-slate-500"><th class="py-1 pr-3">Check</th><th class="py-1 pr-3">Result</th><th class="py-1">Detail</th></tr></thead>
+        <tbody>${checks.map(check => `
+          <tr class="border-t border-slate-800/70">
+            <td class="py-1.5 pr-3 text-slate-300">${qrEscape(check.label)}</td>
+            <td class="py-1.5 pr-3 font-bold ${tone(check.ok)}">${badge(check.ok)}</td>
+            <td class="py-1.5 text-slate-400">${qrEscape(check.detail)}</td>
+          </tr>`).join('')}</tbody>
+      </table></div>`;
+  } catch (err) {
+    host.innerHTML = `<span class="text-rose-400">${qrEscape(err.message)}</span>`;
+  }
+}
 
 function qrAddressQuery(prefix = '?') {
   return roomQrState.address ? `${prefix}address=${encodeURIComponent(roomQrState.address)}` : '';
@@ -137,16 +172,31 @@ async function loadRoomQrManagement() {
     const summary = document.getElementById('roomqr-summary');
     if (summary) {
       const s = data.summary || {};
-      summary.innerHTML = `
-        <div class="p-3 bg-slate-800/60 rounded-xl border border-slate-700"><div class="text-[10px] uppercase text-slate-500 font-bold">Rooms</div><div class="text-xl font-black text-white mt-1">${s.total || 0}</div></div>
-        <div class="p-3 bg-slate-800/60 rounded-xl border border-slate-700"><div class="text-[10px] uppercase text-slate-500 font-bold">Active QR</div><div class="text-xl font-black text-emerald-400 mt-1">${s.active || 0}</div></div>
-        <div class="p-3 bg-slate-800/60 rounded-xl border border-slate-700"><div class="text-[10px] uppercase text-slate-500 font-bold">Disabled</div><div class="text-xl font-black text-amber-400 mt-1">${s.disabled || 0}</div></div>
-        <div class="p-3 bg-slate-800/60 rounded-xl border border-slate-700"><div class="text-[10px] uppercase text-slate-500 font-bold">Not generated</div><div class="text-xl font-black text-slate-300 mt-1">${s.not_generated || 0}</div></div>`;
+      const card = (label, value, tone = 'text-white') => `<div class="p-3 bg-slate-800/60 rounded-xl border border-slate-700"><div class="text-[10px] uppercase text-slate-500 font-bold">${label}</div><div class="text-lg font-black ${tone} mt-1 truncate" title="${qrEscape(String(value))}">${qrEscape(String(value))}</div></div>`;
+      const portalOn = data.room_qr_enabled !== false && data.guest_portal_enabled !== false;
+      const networkLabel = roomQrState.address || data.primary_address || 'Auto';
+      summary.innerHTML = [
+        card('Rooms', s.total || 0),
+        card('Active QR', s.active || 0, 'text-emerald-400'),
+        card('Disabled', s.disabled || 0, 'text-amber-400'),
+        card('Not generated', s.not_generated || 0, 'text-slate-300'),
+        card('Guest portal', portalOn ? 'Enabled' : 'Disabled', portalOn ? 'text-emerald-400' : 'text-rose-400'),
+        card('Guest network', networkLabel, 'text-indigo-300')
+      ].join('');
     }
 
     const warning = document.getElementById('roomqr-warning');
     if (warning) {
-      if (!data.portal_base_url) {
+      if (data.room_qr_enabled === false) {
+        warning.classList.remove('hidden');
+        warning.textContent = 'Room QR is disabled by the hotel administrator. Existing room tokens are kept, but preview, printing and generation are paused until it is enabled again.';
+      } else if (data.guest_portal_enabled === false) {
+        warning.classList.remove('hidden');
+        warning.textContent = 'Guest Portal is disabled, so a printed QR cannot open a guest session. Enable it in Settings before printing.';
+      } else if (data.lan_enabled === false) {
+        warning.classList.remove('hidden');
+        warning.textContent = 'Local Network access is disabled. Guest phones cannot reach this computer, so QR codes are not generated until it is enabled.';
+      } else if (!data.portal_base_url) {
         warning.classList.remove('hidden');
         warning.textContent = data.portal_warning || 'No private LAN guest address is configured. Connect this computer to the hotel Wi-Fi/Ethernet before generating QR codes. Guest URLs never use localhost.';
       } else if (data.portal_warning) {
@@ -158,6 +208,10 @@ async function loadRoomQrManagement() {
     }
     const baseLabel = document.getElementById('roomqr-base-url');
     if (baseLabel) baseLabel.textContent = data.portal_base_url || 'Not configured';
+    if (data.portal_base_url) {
+      const portMatch = String(data.portal_base_url).match(/:([0-9]{2,5})$/);
+      if (portMatch) baseLabel.textContent += ` · port ${portMatch[1]}`;
+    }
 
     const addressSelect = document.getElementById('roomqr-address');
     if (addressSelect) {
@@ -212,6 +266,8 @@ function renderRoomQrTable() {
     return;
   }
 
+  const qrOff = roomQrState.data && roomQrState.data.room_qr_enabled === false;
+  const offAttr = qrOff ? 'disabled title="Room QR is disabled by the administrator"' : '';
   tbody.innerHTML = rows.map(room => `
     <tr class="hover:bg-slate-800/40">
       <td class="px-4 py-3">
@@ -224,13 +280,13 @@ function renderRoomQrTable() {
       <td class="px-4 py-3">
         <div class="flex flex-wrap justify-end gap-1.5">
           ${room.qr_status === 'not_generated'
-            ? `<button onclick="generateRoomQr('${room.room_id}')" class="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">Generate</button>`
+            ? `<button ${offAttr} onclick="generateRoomQr('${room.room_id}')" class="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold disabled:opacity-40">Generate</button>`
             : `
-              <button onclick="previewRoomQr('${room.room_id}')" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold">View</button>
-              <button onclick="downloadRoomQr('${room.room_id}','pdf')" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold">Print</button>
-              <button onclick="downloadRoomQr('${room.room_id}','png')" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold">PNG</button>
-              <button onclick="toggleRoomQr('${room.room_id}', ${room.qr_status === 'active' ? 'false' : 'true'})" class="px-2 py-1 rounded ${room.qr_status === 'active' ? 'bg-amber-600/80 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'} text-white text-[10px] font-bold">${room.qr_status === 'active' ? 'Disable' : 'Enable'}</button>
-              <button onclick="regenerateRoomQr('${room.room_id}', '${qrEscape(room.room_number)}')" class="px-2 py-1 rounded bg-rose-700/80 hover:bg-rose-600 text-white text-[10px] font-bold">Rotate</button>`
+              <button ${offAttr} onclick="previewRoomQr('${room.room_id}')" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold disabled:opacity-40">View</button>
+              <button ${offAttr} onclick="downloadRoomQr('${room.room_id}','pdf')" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold disabled:opacity-40">Print</button>
+              <button ${offAttr} onclick="downloadRoomQr('${room.room_id}','png')" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold disabled:opacity-40">PNG</button>
+              <button ${offAttr} onclick="toggleRoomQr('${room.room_id}', ${room.qr_status === 'active' ? 'false' : 'true'})" class="px-2 py-1 rounded ${room.qr_status === 'active' ? 'bg-amber-600/80 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'} text-white text-[10px] font-bold disabled:opacity-40">${room.qr_status === 'active' ? 'Disable' : 'Enable'}</button>
+              <button ${offAttr} onclick="regenerateRoomQr('${room.room_id}', '${qrEscape(room.room_number)}')" class="px-2 py-1 rounded bg-rose-700/80 hover:bg-rose-600 text-white text-[10px] font-bold disabled:opacity-40">Rotate</button>`
           }
         </div>
       </td>
@@ -245,63 +301,76 @@ function renderRoomQrTable() {
 }
 
 async function generateRoomQr(roomId) {
+  if (roomQrFeatureOff() || roomQrState.busy) return;
+  roomQrState.busy = true;
   try {
     const res = await api('/room-qr/generate', { method: 'POST', body: JSON.stringify({ room_ids: [roomId] }) });
     alert(res.message);
     await loadRoomQrManagement();
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
 async function generateAllRoomQr() {
+  if (roomQrFeatureOff() || roomQrState.busy) return;
   if (!confirm('Generate permanent QR codes for every room that does not have one yet?')) return;
+  roomQrState.busy = true;
   try {
     const res = await api('/room-qr/generate-all', { method: 'POST', body: JSON.stringify({}) });
     alert(res.message);
     await loadRoomQrManagement();
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
 async function generateSelectedRoomQr() {
   const ids = [...roomQrState.selected];
   if (!ids.length) return alert('Select at least one room first.');
+  if (roomQrFeatureOff() || roomQrState.busy) return;
+  roomQrState.busy = true;
   try {
     const res = await api('/room-qr/generate', { method: 'POST', body: JSON.stringify({ room_ids: ids }) });
     alert(res.message);
     await loadRoomQrManagement();
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
 async function toggleRoomQr(roomId, enable) {
+  if (roomQrFeatureOff() || roomQrState.busy) return;
+  roomQrState.busy = true;
   try {
     const res = await api(`/room-qr/${roomId}`, { method: 'PATCH', body: JSON.stringify({ is_active: enable }) });
     alert(res.message);
     await loadRoomQrManagement();
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
 async function disableSelectedRoomQr() {
   const ids = [...roomQrState.selected];
   if (!ids.length) return alert('Select at least one room first.');
+  if (roomQrFeatureOff() || roomQrState.busy) return;
   if (!confirm(`Disable guest QR access for ${ids.length} room(s)? Printed posters for these rooms will stop working.`)) return;
+  roomQrState.busy = true;
   try {
     for (const id of ids) {
       await api(`/room-qr/${id}`, { method: 'PATCH', body: JSON.stringify({ is_active: false }) });
     }
     alert('Selected room QR access disabled.');
     await loadRoomQrManagement();
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
 async function regenerateRoomQr(roomId, roomNumber) {
+  if (roomQrFeatureOff() || roomQrState.busy) return;
   if (!confirm(`Rotate the QR for Room ${roomNumber}? The old printed poster will stop working and must be replaced.`)) return;
+  roomQrState.busy = true;
   try {
     const res = await api(`/room-qr/${roomId}/regenerate`, { method: 'POST', body: JSON.stringify({}) });
     alert(res.message);
     await loadRoomQrManagement();
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
 async function downloadRoomQr(roomId, format) {
+  if (roomQrFeatureOff()) return;
   try {
     const response = await qrAuthFetch(`/room-qr/${roomId}/poster?format=${format}${qrAddressQuery('&')}`);
     const blob = await response.blob();
@@ -311,32 +380,69 @@ async function downloadRoomQr(roomId, format) {
   } catch (err) { alert(err.message); }
 }
 
+function posterRoomIds() {
+  return roomQrState.selected.size
+    ? [...roomQrState.selected]
+    : roomQrState.rooms.filter(r => r.qr_token || r.qr_status !== 'not_generated').map(r => r.room_id);
+}
+
+async function fetchPosterPdf(ids, networks) {
+  const response = await qrAuthFetch('/room-qr/posters/pdf', {
+    method: 'POST',
+    body: JSON.stringify({
+      room_ids: ids,
+      address: roomQrState.address || null,
+      networks
+    })
+  });
+  return response.blob();
+}
+
 async function downloadSelectedRoomQr() {
-  const ids = roomQrState.selected.size ? [...roomQrState.selected] : roomQrState.rooms.filter(r => r.qr_token || r.qr_status !== 'not_generated').map(r => r.room_id);
+  const ids = posterRoomIds();
   if (!ids.length) return alert('No generated QR codes to print.');
+  if (roomQrFeatureOff() || roomQrState.busy) return;
+  roomQrState.busy = true;
   try {
-    const response = await qrAuthFetch('/room-qr/posters/pdf', {
-      method: 'POST',
-      body: JSON.stringify({ room_ids: ids, address: roomQrState.address || null })
-    });
-    const blob = await response.blob();
-    saveBlob(blob, 'nexuzy-room-qr-posters.pdf');
-  } catch (err) { alert(err.message); }
+    saveBlob(await fetchPosterPdf(ids, 'single'), 'nexuzy-room-qr-posters.pdf');
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
 async function printSelectedRoomQr() {
-  const ids = roomQrState.selected.size ? [...roomQrState.selected] : roomQrState.rooms.filter(r => r.qr_status !== 'not_generated').map(r => r.room_id);
+  const ids = posterRoomIds();
   if (!ids.length) return alert('No generated QR codes to print.');
+  if (roomQrFeatureOff() || roomQrState.busy) return;
+  roomQrState.busy = true;
   try {
-    const response = await qrAuthFetch('/room-qr/posters/pdf', {
-      method: 'POST',
-      body: JSON.stringify({ room_ids: ids, address: roomQrState.address || null })
-    });
-    openBlobForPrint(await response.blob());
-  } catch (err) { alert(err.message); }
+    openBlobForPrint(await fetchPosterPdf(ids, 'single'));
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
+}
+
+// Multi-network package: every selected room, with the chosen network as the
+// large code and one small labelled code for each other detected network.
+async function printAllNetworkPosters() {
+  const ids = posterRoomIds();
+  if (!ids.length) return alert('No generated QR codes to print.');
+  if (roomQrFeatureOff() || roomQrState.busy) return;
+  if (!confirm('Print posters that also carry a QR code for every other hotel network? Use this when floors or buildings use different routers.')) return;
+  roomQrState.busy = true;
+  try {
+    openBlobForPrint(await fetchPosterPdf(ids, 'all'));
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
+}
+
+async function downloadAllNetworkPosters() {
+  const ids = posterRoomIds();
+  if (!ids.length) return alert('No generated QR codes to print.');
+  if (roomQrFeatureOff() || roomQrState.busy) return;
+  roomQrState.busy = true;
+  try {
+    saveBlob(await fetchPosterPdf(ids, 'all'), 'nexuzy-room-qr-posters-all-networks.pdf');
+  } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
 async function previewRoomQr(roomId) {
+  if (roomQrFeatureOff()) return;
   try {
     roomQrState.posterRoom = roomQrState.rooms.find(r => r.room_id === roomId) || null;
     const info = await api(`/room-qr/${roomId}`);

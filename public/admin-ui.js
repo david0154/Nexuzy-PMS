@@ -70,7 +70,8 @@ function renderRoomManager() {
     <div class="flex items-center justify-between gap-2 p-2.5 bg-slate-800/50 border border-slate-700 rounded-lg">
       <div class="min-w-0">
         <div class="font-bold text-white truncate">${adminEscape(t.name)} <span class="text-[10px] font-mono text-slate-400">${adminEscape(t.code)}</span></div>
-        <div class="text-[10px] text-slate-400">${adminMoney(t.base_rate)} · ${t.max_occupancy} guests · GST ${t.tax_rate}% · ${t.room_count || 0} rooms</div>
+        <div class="text-[10px] text-slate-400">${Number(t.ac_pricing_enabled) ? `AC ${adminMoney(t.effective_ac_rate)} · Non-AC ${adminMoney(t.effective_non_ac_rate)}` : `Rate ${adminMoney(t.base_rate)}`} · ${t.max_occupancy} guests · GST ${t.tax_rate}%</div>
+        <div class="text-[10px] text-slate-500">${t.ac_room_count || 0} AC · ${t.non_ac_room_count || 0} Non-AC · ${t.total_room_count || t.room_count || 0} total</div>
       </div>
       <div class="flex gap-1 shrink-0">
         <button onclick="editRoomType('${t.id}')" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px]">Edit</button>
@@ -101,6 +102,43 @@ function resetRoomTypeForm() {
   document.getElementById('room-type-occupancy').value = 2;
   document.getElementById('room-type-extra').value = 500;
   document.getElementById('room-type-tax').value = 12;
+  document.getElementById('room-type-variant-enabled').checked = false;
+  document.getElementById('room-type-ac-mode').value = 'both';
+  document.getElementById('room-type-ac-rate').value = '';
+  document.getElementById('room-type-non-ac-rate').value = '';
+  applyRoomTypeMode();
+}
+
+function applyRoomTypeMode() {
+  const enabled = document.getElementById('room-type-variant-enabled').checked;
+  const mode = document.getElementById('room-type-ac-mode').value || 'both';
+  const acWrap = document.getElementById('room-type-ac-rate-wrap');
+  const nonWrap = document.getElementById('room-type-non-ac-rate-wrap');
+  if (acWrap) acWrap.classList.toggle('hidden', !enabled || mode === 'non_ac');
+  if (nonWrap) nonWrap.classList.toggle('hidden', !enabled || mode === 'ac');
+  updateRoomTypePreview();
+}
+
+function updateRoomTypePreview() {
+  const box = document.getElementById('room-type-preview');
+  if (!box) return;
+  const id = document.getElementById('room-type-id').value;
+  const type = roomManagerState.types.find(t => t.id === id);
+  const rooms = roomManagerState.rooms.filter(r => !id || r.room_type_id === id);
+  const acCount = rooms.filter(r => String(r.ac_type || 'ac') !== 'non_ac').length;
+  const nonAcCount = rooms.length - acCount;
+  const enabled = document.getElementById('room-type-variant-enabled').checked;
+  const acRate = Number(document.getElementById('room-type-ac-rate').value) || 0;
+  const nonAcRate = Number(document.getElementById('room-type-non-ac-rate').value) || 0;
+  if (!enabled) {
+    box.innerHTML = `${rooms.length} room(s) in this category · ${acCount} AC · ${nonAcCount} Non-AC. The single legacy rate applies until separate rates are enabled.`;
+    return;
+  }
+  const diff = acRate - nonAcRate;
+  const diffLabel = diff === 0 ? 'same price' : `${diff > 0 ? '+' : '-'}${adminMoney(Math.abs(diff))} AC difference`;
+  box.innerHTML = `${rooms.length} room(s) · ${acCount} AC · ${nonAcCount} Non-AC<br>`
+    + `AC ${adminMoney(acRate)} / night · Non-AC ${adminMoney(nonAcRate)} / night · ${diffLabel}`
+    + (type ? '' : '<br>Save the category to apply these rates.');
 }
 
 function editRoomType(id) {
@@ -114,6 +152,11 @@ function editRoomType(id) {
   document.getElementById('room-type-extra').value = type.extra_adult_rate || 0;
   document.getElementById('room-type-tax').value = type.tax_rate || 0;
   document.getElementById('room-type-amenities').value = type.amenities || '';
+  document.getElementById('room-type-variant-enabled').checked = Boolean(Number(type.ac_pricing_enabled));
+  document.getElementById('room-type-ac-mode').value = type.ac_sale_mode || 'both';
+  document.getElementById('room-type-ac-rate').value = type.ac_base_rate ?? type.effective_ac_rate ?? '';
+  document.getElementById('room-type-non-ac-rate').value = type.non_ac_base_rate ?? type.effective_non_ac_rate ?? '';
+  applyRoomTypeMode();
 }
 
 async function handleRoomTypeSubmit(event) {
@@ -126,7 +169,11 @@ async function handleRoomTypeSubmit(event) {
     max_occupancy: Number(document.getElementById('room-type-occupancy').value),
     extra_adult_rate: Number(document.getElementById('room-type-extra').value),
     tax_rate: Number(document.getElementById('room-type-tax').value),
-    amenities: document.getElementById('room-type-amenities').value.trim()
+    amenities: document.getElementById('room-type-amenities').value.trim(),
+    ac_pricing_enabled: document.getElementById('room-type-variant-enabled').checked ? 1 : 0,
+    ac_sale_mode: document.getElementById('room-type-ac-mode').value || 'both',
+    ac_base_rate: document.getElementById('room-type-ac-rate').value === '' ? null : Number(document.getElementById('room-type-ac-rate').value),
+    non_ac_base_rate: document.getElementById('room-type-non-ac-rate').value === '' ? null : Number(document.getElementById('room-type-non-ac-rate').value)
   };
   try {
     await api(id ? `/rooms/types/${id}` : '/rooms/types', {
@@ -808,7 +855,7 @@ async function runLanDiagnostics() {
       const icon = check.ok === null ? 'ℹ️' : (check.ok ? '✅' : '❌');
       const color = check.ok === null ? 'text-slate-400' : (check.ok ? 'text-emerald-300' : 'text-rose-300');
       return `<div class="${color}">${icon} <strong>${adminEscape(check.label)}</strong> — ${adminEscape(check.detail)}</div>`;
-    }).join('') + (data.firewall && data.firewall.supported && !(data.firewall.present && data.firewall.enabled)
+    }).join('') + renderLanNetworkTable(data) + (data.firewall && data.firewall.supported && !(data.firewall.present && data.firewall.enabled)
       ? '<div class="mt-2 p-2 bg-amber-500/10 border border-amber-500/30 rounded text-amber-200">Windows Firewall is likely blocking other devices. On the hotel computer, double-click <strong>enable-lan-firewall.bat</strong> and approve the Administrator prompt, then try the LAN URL again.</div>'
       : '') + ((data.network_profiles || []).some(p => /public/i.test(p.category))
       ? `<div class="mt-2 p-2 bg-sky-500/10 border border-sky-500/30 rounded text-sky-200">Windows labels ${adminEscape((data.network_profiles || []).filter(p => /public/i.test(p.category)).map(p => p.name).join(', '))} as a Public network. The firewall helper opens only the Node process, and the PMS still rejects public IP clients. If phones still fail, use the URL for the interface they share.</div>`
@@ -816,4 +863,37 @@ async function runLanDiagnostics() {
   } catch (err) {
     container.innerHTML = `<div class="text-rose-300">${adminEscape(err.message)}</div>`;
   }
+}
+
+// One row per detected network. Each row keeps the proven facts apart from the
+// one fact that only a guest phone can prove: reachability from that network.
+function renderLanNetworkTable(data) {
+  const rows = data.networks || [];
+  if (!rows.length) return '';
+  const yes = value => value === null ? '—' : (value ? 'Yes' : 'No');
+  return `<div class="mt-3 overflow-x-auto rounded-lg border border-slate-700">
+    <table class="w-full text-[10px]">
+      <thead class="bg-slate-800 text-slate-300"><tr>
+        <th class="p-1.5 text-left">Network</th>
+        <th class="p-1.5 text-left">Subnet</th>
+        <th class="p-1.5 text-left">Gateway</th>
+        <th class="p-1.5 text-left">Guest URL</th>
+        <th class="p-1.5 text-left">Listener</th>
+        <th class="p-1.5 text-left">Firewall</th>
+        <th class="p-1.5 text-left">QR</th>
+        <th class="p-1.5 text-left">Guest phone</th>
+      </tr></thead>
+      <tbody>${rows.map(row => `<tr class="border-t border-slate-800 align-top">
+        <td class="p-1.5"><strong class="text-white">${adminEscape(row.interface)}</strong><br><span class="font-mono text-slate-400">${adminEscape(row.address)}</span><br><span class="text-slate-500">${adminEscape(row.status)}</span></td>
+        <td class="p-1.5 font-mono text-slate-300">${adminEscape(row.subnet)}</td>
+        <td class="p-1.5 ${row.has_gateway ? 'text-emerald-300' : 'text-amber-300'}">${row.has_gateway ? 'Present' : 'Not detected'}</td>
+        <td class="p-1.5 font-mono text-amber-300 break-all">${adminEscape(row.guest_url)}</td>
+        <td class="p-1.5 ${row.guest_listener ? 'text-emerald-300' : 'text-rose-300'}">${yes(row.guest_listener)}</td>
+        <td class="p-1.5 ${row.firewall_configured === false ? 'text-amber-300' : 'text-slate-300'}">${yes(row.firewall_configured)}</td>
+        <td class="p-1.5 ${row.qr_available ? 'text-emerald-300' : 'text-amber-300'}">${yes(row.qr_available)}<br><span class="text-slate-500">${adminEscape(row.explanation)}</span></td>
+        <td class="p-1.5 text-slate-400">Not verified<br><span class="text-slate-500">Open the guest URL from a phone on this network. ${adminEscape(row.routing)}</span></td>
+      </tr>`).join('')}</tbody>
+    </table>
+    <div class="p-1.5 text-[10px] text-slate-500 border-t border-slate-800">${adminEscape(data.guest_verification_note || '')}</div>
+  </div>`;
 }

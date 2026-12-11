@@ -98,7 +98,13 @@ async function bootstrap() {
     // The guest portal is a separate listener so guest devices never reach the
     // staff application. Its failure must not stop the PMS itself.
     let guestStarted = null;
-    try {
+    if (!lanConfig.enabled) {
+      // Local Network sharing is off: no guest listener is opened, so the room
+      // portal cannot be reached from another device. The PMS itself keeps
+      // working on this computer.
+      network.setGuestRuntime({ running: false, port: null, error: 'Local Network access is disabled.' });
+      console.log('  Guest portal not started: Local Network access is disabled.');
+    } else try {
       guestStarted = await guestService.start(createGuestApp(), lanConfig.guest_port || 3030);
       network.setGuestRuntime({ running: true, port: guestStarted.port, error: null });
       // The listener moves to the next free port when the configured one is

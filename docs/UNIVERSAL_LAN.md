@@ -134,3 +134,57 @@ HTTP is supported for isolated LAN use with a clear warning. For production,
 prefer a hotel-controlled registered domain with split-horizon DNS and a trusted
 certificate. Do not expect Android browsers to trust a self-signed certificate,
 and do not disable certificate verification.
+
+## Turning LAN sharing off
+
+When `lan_config.enabled` is false the server still runs on this computer, but:
+
+- Remote staff devices are refused with HTTP 403.
+- The guest listener is stopped, and remote guest devices are refused.
+- Room QR generation and printing are paused, because a printed code could not
+  open anything.
+- Saved network addresses, ports and room tokens are kept for the day LAN sharing
+  is switched on again.
+
+The hotel computer itself can always open the PMS and the guest portal for
+testing. Disabling Room QR never disables LAN sharing, and disabling LAN sharing
+never disables the hotel database, billing or desktop screens.
+
+## Several routers or floors
+
+A hotel can use many access points, routers, switches or mesh units. Two cases
+behave differently:
+
+- **Access points in bridge mode (recommended).** DHCP and NAT stay on the main
+  router, so every floor has one subnet. Use one PMS address, one room poster and
+  the same QR code everywhere. Disable client isolation on the guest Wi-Fi.
+- **Separate routers with separate subnets.** The PMS computer listens on each
+  subnet it is connected to, but it cannot serve a subnet it has no cable or
+  address on. Either enable routing between the subnets, make the extra router an
+  access point, or give the PMS computer an address on that network.
+
+LAN Manager lists every detected network with its staff URL and guest URL. A
+phone can only open the address of the network it is on.
+
+### Printing for more than one network
+
+On **Room QR**:
+
+- **Print Posters / Download PDF** print the selected network.
+- **Print All Networks** adds a small labelled QR code for every other detected
+  network to each room poster.
+- **All-Network PDF** makes the bulk package for every room and every network.
+
+Every code keeps the same permanent room token and room number; no extra room QR
+records are created. Loopback, `169.254.x.x` and public addresses are never
+printed. Put the matching poster or card in each area, or bridge the routers so
+one code works everywhere.
+
+### What the check can and cannot prove
+
+The diagnostics show, per network: detected, server listening, firewall rule,
+gateway present, guest listener running and QR readiness. They also state clearly
+that **guest-device reachability is not verified**. A local health check only
+proves the server answers on its own address. Open the guest URL from a phone on
+each network to verify real access. Client isolation and VLAN rules can still
+block a guest phone after every local check passes.

@@ -294,6 +294,8 @@ async function buildBookingDocumentPayload(conn, reservationId, documentType) {
       check_out_date: r.check_out_date,
       nights: ctx.nights,
       room_type: r.room_type_name,
+      ac_type: r.ac_type || null,
+      ac_label: r.ac_label || '',
       room_number: r.room_numbers || r.room_number,
       adults: r.adult_count,
       children: r.child_count,
@@ -302,6 +304,7 @@ async function buildBookingDocumentPayload(conn, reservationId, documentType) {
       special_requests: r.special_requests
     },
     price_summary: {
+      room_charge_label: `Room rent${r.ac_label ? ` (${r.ac_label})` : ''}`,
       room_total: Number(r.rate_per_night) * ctx.nights,
       taxes: Math.max(0, ctx.totals.total_amount - Number(r.rate_per_night) * ctx.nights),
       total_amount: ctx.totals.total_amount,

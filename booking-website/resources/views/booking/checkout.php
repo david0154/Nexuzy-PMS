@@ -79,7 +79,7 @@ $methodCopy = [
                                 <option value="<?= e($option) ?>" <?= $selectedAc === $option ? 'selected' : '' ?>><?= e(ac_option_label($option)) ?></option>
                             <?php endforeach; ?>
                         </select>
-                        <span class="hint">This category has both AC and Non-AC rooms. Tell us which one to hold for you.</span>
+                        <span class="hint">This category has both AC and Non-AC rooms at different rates. The total is recalculated with your choice.</span>
                     <?php else: ?>
                         <input type="hidden" name="ac_preference" value="<?= e($ac['options'][0]) ?>">
                         <p class="hint" style="margin:0">This category is sold as <?= e($ac['label']) ?> rooms.</p>
@@ -146,7 +146,13 @@ $methodCopy = [
             <li><span>Check-out</span><span><?= e(date('D, d M Y', strtotime($checkOut))) ?></span></li>
             <li><span>Guests</span><span><?= (int) $adults ?> adults<?= (int) $children > 0 ? ', ' . (int) $children . ' children' : '' ?></span></li>
             <li><span>Rooms</span><span><?= (int) $roomCount ?> × <?= (int) $quote['nights'] ?> night<?= (int) $quote['nights'] === 1 ? '' : 's' ?></span></li>
-            <?php if ($ac['label'] !== ''): ?><li><span>Air conditioning</span><span><?= e($ac['label']) ?></span></li><?php endif; ?>
+            <?php if ($ac['label'] !== ''): ?><li><span>Air conditioning</span><span><?= e($quote['ac_label'] ?? $ac['label']) ?></span></li><?php endif; ?>
+            <?php if (count($acQuotes ?? []) > 1): ?>
+                <?php foreach ($acQuotes as $option => $optionQuote): ?>
+                    <li><span><?= e(ac_option_label((string) $option)) ?> rate</span><span><?= e(money($optionQuote['average_rate'])) ?> / night · <?= e(money($optionQuote['total'])) ?> total</span></li>
+                <?php endforeach; ?>
+                <li><span>Selected total</span><span><?= e(money($quote['total'])) ?></span></li>
+            <?php endif; ?>
             <li><span>Room charges</span><span><?= e(money($quote['room_total'])) ?></span></li>
             <?php if ((float) $quote['extra_adult_total'] > 0): ?>
                 <li><span>Extra guests</span><span><?= e(money($quote['extra_adult_total'])) ?></span></li>

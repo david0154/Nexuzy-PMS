@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS properties (
     invoice_start_number INTEGER DEFAULT 1,
     invoice_reset TEXT DEFAULT 'daily',
     phone_country_code TEXT DEFAULT '91',
+    default_ac_preference TEXT DEFAULT 'ac', -- policy for a mixed category with no choice
     room_assignment_mode TEXT DEFAULT 'manual', -- 'auto' or 'manual'
     auto_assign_on_booking INTEGER DEFAULT 0,
     auto_assign_on_checkin INTEGER DEFAULT 1,
@@ -104,6 +105,12 @@ CREATE TABLE IF NOT EXISTS room_types (
     name TEXT NOT NULL,
     code TEXT NOT NULL,
     base_rate REAL NOT NULL,
+    -- Independent AC / Non-AC pricing (new in 1.3.2). Disabled by default so
+    -- an upgraded hotel keeps its single legacy base_rate until it opts in.
+    ac_pricing_enabled INTEGER DEFAULT 0,
+    ac_sale_mode TEXT DEFAULT 'both',            -- 'ac', 'non_ac', 'both'
+    ac_base_rate REAL,
+    non_ac_base_rate REAL,
     max_occupancy INTEGER DEFAULT 2,
     extra_adult_rate REAL DEFAULT 500,
     tax_rate REAL DEFAULT 12.0, -- GST rate %
@@ -294,6 +301,8 @@ CREATE TABLE IF NOT EXISTS group_room_reservations (
     actual_check_in DATETIME,
     actual_check_out DATETIME,
     nightly_rate REAL NOT NULL,
+    ac_type TEXT DEFAULT 'ac', -- cooling type sold for this room slot
+    rate_breakdown TEXT, -- JSON nightly rates captured when the slot was sold
     status TEXT DEFAULT 'reserved', -- 'reserved', 'checked_in', 'checked_out', 'cancelled', 'no_show'
     stay_id TEXT,
     notes TEXT,
@@ -1067,6 +1076,29 @@ CREATE TABLE IF NOT EXISTS ota_settlements (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (property_id) REFERENCES properties(id),
     FOREIGN KEY (reservation_id) REFERENCES reservations(id)
+);
+
+-- Seasonal, weekend and custom room rate rules. Additive: a hotel that never
+-- creates a rule is priced exactly from its category rate.
+CREATE TABLE IF NOT EXISTS rate_rules (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    room_type_id TEXT,
+    name TEXT,
+    rule_type TEXT DEFAULT 'seasonal',           -- 'seasonal', 'weekend', 'custom'
+    start_date TEXT,
+    end_date TEXT,
+    days_of_week TEXT,                           -- comma list, 0 = Sunday
+    adjustment_type TEXT DEFAULT 'percent',      -- 'percent', 'fixed', 'price'
+    adjustment_value REAL DEFAULT 0,
+    price REAL,
+    priority INTEGER DEFAULT 0,
+    min_nights INTEGER DEFAULT 0,
+    stop_sell INTEGER DEFAULT 0,
+    ac_type TEXT DEFAULT 'any',                  -- 'any', 'ac', 'non_ac'
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
 );
 
 -- Indexes that depend on columns added by migrations are created by

@@ -18,6 +18,9 @@ const CATEGORIES = ['electrical', 'plumbing', 'hvac', 'furniture', 'appliance', 
 // GET /api/v1/maintenance/tickets
 router.get('/tickets', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res) => {
   try {
+    // Completed work is not active work. The queue shows open, in-progress and
+    // waiting-parts tickets only. A report can ask for history explicitly.
+    const includeCompleted = req.query.include_completed === '1';
     const tickets = await db.all(
       `SELECT mt.*, r.room_number, r.floor, r.building,
               u.full_name as assigned_to_name
@@ -25,8 +28,9 @@ router.get('/tickets', authenticateToken, requireRoles(...VIEW_ROLES), async (re
        LEFT JOIN rooms r ON mt.room_id = r.id
        LEFT JOIN users u ON mt.assigned_to = u.id
        WHERE mt.property_id = ?
+         AND (? = 1 OR mt.status != 'completed')
        ORDER BY CASE mt.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, mt.created_at DESC`,
-      [req.user.property_id]
+      [req.user.property_id, includeCompleted ? 1 : 0]
     );
     res.json({ success: true, tickets });
   } catch (err) {

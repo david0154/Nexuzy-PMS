@@ -43,17 +43,32 @@ function toCsv(headers, rows) {
 function sendCsv(res, filename, content) {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send(content);
+  // The byte-order mark makes Excel read the file as UTF-8. Without it, rupee
+  // signs and Indian names can arrive as broken characters.
+  res.send(`\uFEFF${content}`);
+}
+
+// GSTR-1 working papers use a day-first date. Excel also needs a real date
+// value, not a timestamp with a time zone.
+function exportDate(value) {
+  const text = String(value || '').trim();
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  return text;
 }
 
 async function salesRows(propertyId, from, to) {
   return db.all(
     `SELECT i.id, i.invoice_number, i.invoice_date, i.subtotal, i.cgst_amount, i.sgst_amount,
             i.igst_amount, i.total_tax, i.grand_total, i.place_of_supply, i.tax_breakdown,
+            i.invoice_type, i.document_type, i.paid_amount, i.balance_due,
             COALESCE(g.first_name || ' ' || COALESCE(g.last_name, ''), g.company_name, 'Guest') AS guest_name,
-            g.gstin AS guest_gstin
+            g.company_name, g.gstin AS guest_gstin, g.address AS guest_address,
+            g.city AS guest_city, g.state AS guest_state,
+            p.state AS hotel_state
      FROM invoices i
      LEFT JOIN guests g ON g.id = i.guest_id
+     LEFT JOIN properties p ON p.id = i.property_id
      WHERE i.property_id = ? AND i.status != 'cancelled'
        AND date(i.invoice_date) BETWEEN date(?) AND date(?)
      ORDER BY date(i.invoice_date) ASC, i.invoice_number ASC`,
@@ -213,14 +228,55 @@ router.get('/gstr1-export', authenticateToken, requireRoles(...GST_ROLES), async
   try {
     const { from, to } = range(req);
     const rows = await salesRows(req.user.property_id, from, to);
+    const exportRows = [];
+
+    for (const invoice of rows) {
+      let breakdown = [];
+      try { breakdown = JSON.parse(invoice.tax_breakdown || '[]'); } catch (err) { breakdown = []; }
+      if (!breakdown.length) {
+        breakdown = [{ tax_rate: 0, taxable_value: taxableOf(invoice), tax_amount: Number(invoice.total_tax || 0) }];
+      }
+      const isIgst = Number(invoice.igst_amount || 0) > 0;
+      for (const line of breakdown) {
+        const rate = Number(line.tax_rate || 0);
+        const tax = money(line.tax_amount || 0);
+        const cgst = isIgst ? 0 : money(tax / 2);
+        const sgst = isIgst ? 0 : money(tax - cgst);
+        exportRows.push([
+          invoice.invoice_number,
+          exportDate(invoice.invoice_date),
+          invoice.document_type || invoice.invoice_type || 'tax_invoice',
+          invoice.guest_gstin ? 'B2B' : 'B2C',
+          invoice.guest_name,
+          invoice.company_name || '',
+          invoice.guest_gstin || '',
+          invoice.guest_address || '',
+          invoice.guest_city || '',
+          invoice.guest_state || '',
+          invoice.place_of_supply || '',
+          '9963',
+          rate.toFixed(2),
+          money(line.taxable_value !== undefined ? line.taxable_value : taxableOf(invoice)).toFixed(2),
+          isIgst ? '0.00' : (rate / 2).toFixed(2),
+          cgst.toFixed(2),
+          isIgst ? '0.00' : (rate / 2).toFixed(2),
+          sgst.toFixed(2),
+          isIgst ? rate.toFixed(2) : '0.00',
+          isIgst ? money(tax).toFixed(2) : '0.00',
+          money(tax).toFixed(2),
+          money(invoice.grand_total).toFixed(2),
+          money(invoice.paid_amount).toFixed(2),
+          money(invoice.balance_due).toFixed(2)
+        ]);
+      }
+    }
+
     const csv = toCsv(
-      ['Invoice number', 'Invoice date', 'Guest', 'Guest GSTIN', 'Place of supply', 'Taxable value', 'CGST', 'SGST', 'IGST', 'Total tax', 'Invoice total'],
-      rows.map(row => [
-        row.invoice_number, row.invoice_date, row.guest_name, row.guest_gstin || '',
-        row.place_of_supply || '', taxableOf(row).toFixed(2), money(row.cgst_amount).toFixed(2),
-        money(row.sgst_amount).toFixed(2), money(row.igst_amount).toFixed(2),
-        money(row.total_tax).toFixed(2), money(row.grand_total).toFixed(2)
-      ])
+      ['Invoice number', 'Invoice date', 'Document type', 'Supply type', 'Guest', 'Company',
+        'Guest GSTIN', 'Guest address', 'Guest city', 'Guest state', 'Place of supply', 'HSN/SAC',
+        'Tax rate %', 'Taxable value', 'CGST rate %', 'CGST', 'SGST rate %', 'SGST',
+        'IGST rate %', 'IGST', 'Total tax', 'Invoice total', 'Paid', 'Balance due'],
+      exportRows
     );
     sendCsv(res, `GSTR1-working-paper-${from}-to-${to}.csv`, csv);
   } catch (err) {

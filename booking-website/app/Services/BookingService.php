@@ -94,7 +94,7 @@ final class BookingService
             throw new ValidationException(reset($errors), $errors);
         }
 
-        $quote = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, $couponCode);
+        $quote = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, $couponCode, $acPreference);
         if ($couponCode !== '' && $quote['coupon'] === null) {
             throw new ValidationException('That coupon code is not valid for this stay.', [
                 'coupon_code' => 'Coupon is invalid, expired or does not meet the minimum amount.',

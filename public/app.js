@@ -836,27 +836,56 @@ function weatherIcon(code) {
   return WEATHER_ICONS.clear;
 }
 
+let lastWeather = null;
+
+function weatherNumber(value, suffix = '') {
+  return value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
+    ? '—'
+    : `${Math.round(Number(value) * 10) / 10}${suffix}`;
+}
+
+function weatherEsc(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function weatherCompass(degrees) {
+  if (!Number.isFinite(Number(degrees))) return '—';
+  const points = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  return points[Math.round(((Number(degrees) % 360) / 45)) % 8];
+}
+
+function weatherDay(date) {
+  if (!date) return '';
+  const value = new Date(`${date}T00:00:00`);
+  return Number.isNaN(value.getTime()) ? date : value.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+function weatherRiskClass(level) {
+  if (level === 'high') return 'border-rose-500/40 bg-rose-500/10 text-rose-300';
+  if (level === 'watch') return 'border-amber-500/40 bg-amber-500/10 text-amber-300';
+  return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300';
+}
+
 async function loadWeatherWidget() {
   const widget = document.getElementById('weather-widget');
   const text = document.getElementById('weather-text');
   const icon = document.getElementById('weather-icon');
   const locate = document.getElementById('weather-locate');
+  const details = document.getElementById('weather-details');
   if (!widget || !text || !icon) return;
   widget.classList.remove('hidden');
   widget.classList.add('flex');
+  if (details) details.onclick = () => openWeatherDetails();
   if (locate) {
     locate.classList.toggle('hidden', !(currentUser && currentUser.role === 'admin'));
     locate.onclick = async () => {
-      const latitude = prompt('Hotel latitude (for example 12.9716)');
-      if (latitude === null) return;
-      const longitude = prompt('Hotel longitude (for example 77.5946)');
-      if (longitude === null) return;
       try {
-        await api('/weather/location', {
-          method: 'PATCH',
-          body: JSON.stringify({ latitude: Number(latitude), longitude: Number(longitude) })
-        });
-        loadWeatherWidget();
+        await api('/weather/location/from-address', { method: 'POST', body: '{}' });
+        await loadWeatherWidget();
+        if (lastWeather) renderWeatherDetails(lastWeather);
+        alert('Weather location updated from the hotel address.');
       } catch (err) {
         alert(err.message);
       }
@@ -869,11 +898,146 @@ async function loadWeatherWidget() {
       text.textContent = 'Weather not available';
       return;
     }
+    lastWeather = data;
     icon.textContent = weatherIcon(data.current.weather_code);
     const temperature = Math.round(Number(data.current.temperature));
-    text.textContent = `${data.place || 'Hotel'} · ${temperature}°C · ${data.current.description}`;
+    const pressure = data.current.pressure_msl === null || data.current.pressure_msl === undefined
+      ? '' : ` · ${Math.round(Number(data.current.pressure_msl))} hPa`;
+    text.textContent = `${data.place || 'Hotel'} · ${temperature}°C · ${data.current.description}${pressure}`;
   } catch (err) {
     widget.classList.add('hidden');
+  }
+}
+
+async function openWeatherDetails(force = false) {
+  openModal('modal-weather');
+  const content = document.getElementById('weather-detail-content');
+  if (content && !lastWeather) content.innerHTML = '<div class="text-xs text-slate-500">Loading weather...</div>';
+  if (lastWeather && !force) renderWeatherDetails(lastWeather);
+  try {
+    const data = await api(`/weather${force ? '?refresh=1' : ''}`);
+    if (!data.success) throw new Error(data.error || 'Weather is not available.');
+    lastWeather = data;
+    renderWeatherDetails(data);
+  } catch (err) {
+    if (content) content.innerHTML = `<div class="text-xs text-rose-300">${weatherEsc(err.message)}</div>`;
+  }
+}
+
+function renderWeatherDetails(data) {
+  const content = document.getElementById('weather-detail-content');
+  const place = document.getElementById('weather-detail-place');
+  if (!content) return;
+  const current = data.current || {};
+  const today = data.today || {};
+  const cyclone = data.cyclone || { level: 'low', label: 'Low', reasons: [], note: '' };
+  const marine = data.marine;
+  const admin = currentUser && currentUser.role === 'admin';
+  if (place) {
+    place.textContent = `${data.place || 'Hotel'} · ${Number(data.latitude).toFixed(4)}, ${Number(data.longitude).toFixed(4)} · Open-Meteo`;
+  }
+
+  const tiles = [
+    ['Temperature', weatherNumber(current.temperature, '°C')],
+    ['Feels like', weatherNumber(current.feels_like, '°C')],
+    ['Humidity', weatherNumber(current.humidity, '%')],
+    ['Dew point', weatherNumber(current.dew_point, '°C')],
+    ['Pressure at sea level', weatherNumber(current.pressure_msl, ' hPa')],
+    ['Local air pressure', weatherNumber(current.surface_pressure, ' hPa')],
+    ['Wind', `${weatherNumber(current.wind_speed, ' km/h')} ${weatherCompass(current.wind_direction)}`],
+    ['Wind gusts', weatherNumber(current.wind_gusts, ' km/h')],
+    ['Cloud cover', weatherNumber(current.cloud_cover, '%')],
+    ['Visibility', current.visibility === null || current.visibility === undefined ? '—' : `${Math.round(Number(current.visibility) / 100) / 10} km`],
+    ['Rain now', weatherNumber(current.precipitation, ' mm')],
+    ['Rain chance today', weatherNumber(today.rain_chance, '%')]
+  ].map(([label, value]) => `
+    <div class="p-3 bg-slate-800/60 border border-slate-700 rounded-xl">
+      <div class="text-[10px] uppercase tracking-wide text-slate-400">${label}</div>
+      <div class="text-sm font-bold text-white mt-1">${value}</div>
+    </div>`).join('');
+
+  const reasons = (cyclone.reasons || []).map(reason => `<li>${weatherEsc(reason)}</li>`).join('');
+  const days = (data.daily || []).map(item => `
+    <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+      <div class="text-[11px] font-bold text-white">${weatherDay(item.date)}</div>
+      <div class="text-xl mt-1">${weatherIcon(item.weather_code)}</div>
+      <div class="text-[11px] text-slate-300">${weatherEsc(item.description)}</div>
+      <div class="text-xs font-mono text-white mt-1">${weatherNumber(item.max, '°')} / ${weatherNumber(item.min, '°')}</div>
+      <div class="text-[10px] text-sky-300 mt-1">Rain ${weatherNumber(item.rain_chance, '%')}</div>
+      <div class="text-[10px] text-slate-400">Wind ${weatherNumber(item.gust_max, ' km/h')}</div>
+    </div>`).join('');
+
+  content.innerHTML = `
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      <div class="text-4xl">${weatherIcon(current.weather_code)}</div>
+      <div>
+        <div class="text-3xl font-black text-white">${weatherNumber(current.temperature, '°C')}</div>
+        <div class="text-xs text-slate-300">${weatherEsc(current.description)} · feels ${weatherNumber(current.feels_like, '°C')}</div>
+      </div>
+      <div class="ml-auto flex flex-wrap gap-2">
+        <button type="button" onclick="openWeatherDetails(true)" class="btn-secondary text-xs">Refresh</button>
+        ${admin ? '<button type="button" onclick="locateWeatherFromAddress()" class="btn-secondary text-xs">Use hotel address</button>' : ''}
+        ${admin ? '<button type="button" onclick="setWeatherCoordinates()" class="btn-secondary text-xs">Set exact point</button>' : ''}
+      </div>
+    </div>
+    <p class="text-[11px] text-slate-400 mb-4">${weatherEsc(data.address || '')}${data.location_source === 'address' ? ' · located from the saved address' : data.location_source === 'city' ? ' · located from the saved city (Open-Meteo does not map street numbers)' : ''}</p>
+
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 mb-4">${tiles}</div>
+
+    <div class="p-4 rounded-xl border ${weatherRiskClass(cyclone.level)} mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-sm font-black uppercase tracking-wide">Cyclone potential: ${weatherEsc(cyclone.label)}</div>
+        <div class="text-[10px] font-mono">score ${weatherEsc(cyclone.score)}</div>
+      </div>
+      <ul class="list-disc pl-5 text-[11px] mt-2 space-y-1">${reasons}</ul>
+      <p class="text-[10px] opacity-80 mt-2">${weatherEsc(cyclone.note)}</p>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
+      <div class="p-3 bg-slate-800/60 border border-slate-700 rounded-xl text-[11px] text-slate-300">
+        <div class="font-bold text-white mb-1">Sun &amp; UV</div>
+        Sunrise ${weatherEsc((today.sunrise || '').slice(11, 16) || '—')} · Sunset ${weatherEsc((today.sunset || '').slice(11, 16) || '—')} · UV ${weatherNumber(today.uv_index)}
+      </div>
+      <div class="p-3 bg-slate-800/60 border border-slate-700 rounded-xl text-[11px] text-slate-300">
+        <div class="font-bold text-white mb-1">${marine ? 'Sea level and waves' : 'Sea level and waves'}</div>
+        ${marine
+          ? `Sea level ${weatherNumber(marine.sea_level_height, ' m')} · Wave ${weatherNumber(marine.wave_height, ' m')} from ${weatherCompass(marine.wave_direction)} · Period ${weatherNumber(marine.wave_period, ' s')}`
+          : 'No marine point near this hotel. Open-Meteo marine data is for coastal water, so an inland hotel shows no sea reading.'}
+      </div>
+    </div>
+
+    <div class="text-xs font-bold text-white mb-2">7-day forecast</div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">${days}</div>
+    <p class="text-[10px] text-slate-500 mt-4">Updated ${weatherEsc((data.fetched_at || '').slice(0, 16).replace('T', ' '))}${data.stale ? ' (last saved reading)' : ''}. Data from Open-Meteo.</p>
+  `;
+}
+
+async function locateWeatherFromAddress() {
+  try {
+    const res = await api('/weather/location/from-address', { method: 'POST', body: '{}' });
+    await openWeatherDetails(true);
+    alert(res.message);
+    loadWeatherWidget();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function setWeatherCoordinates() {
+  const latitude = prompt('Exact hotel latitude (for example 12.9716)');
+  if (latitude === null) return;
+  const longitude = prompt('Exact hotel longitude (for example 77.5946)');
+  if (longitude === null) return;
+  const place = prompt('Place name for this point (optional)') || '';
+  try {
+    await api('/weather/location', {
+      method: 'PATCH',
+      body: JSON.stringify({ latitude: Number(latitude), longitude: Number(longitude), place })
+    });
+    await openWeatherDetails(true);
+    loadWeatherWidget();
+  } catch (err) {
+    alert(err.message);
   }
 }
 
@@ -1076,6 +1240,8 @@ async function loadGroupsData() {
 function renderGroupCard(group, rooms, masterFolio, container) {
   // Every booked room carries the same share of the group advance.
   const advanceShare = rooms.length ? Math.round((Number(group.deposit_amount || 0) / rooms.length) * 100) / 100 : 0;
+  const acRooms = rooms.filter(room => String(room.ac_type || 'ac') !== 'non_ac').length;
+  const nonAcRooms = rooms.length - acRooms;
   let statusBadge = 'bg-slate-800 text-slate-300 border-slate-700';
   if (group.status === 'partially_checked_in') statusBadge = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
   else if (group.status === 'fully_checked_in') statusBadge = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
@@ -1096,6 +1262,11 @@ function renderGroupCard(group, rooms, masterFolio, container) {
           Organizer: <span class="text-white">${group.contact_name}</span> (${group.contact_phone}) | 
           Planning Dates: <span class="text-white">${group.planned_start_date}</span> to <span class="text-white">${group.planned_end_date}</span>
         </p>
+        <div class="flex flex-wrap items-center gap-2 mt-2 text-[10px] font-bold uppercase tracking-wide">
+          <span class="px-2 py-0.5 rounded border border-slate-700 bg-slate-800 text-slate-300">${rooms.length} room${rooms.length === 1 ? '' : 's'}</span>
+          <span class="px-2 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">AC ${acRooms}</span>
+          <span class="px-2 py-0.5 rounded border border-sky-500/30 bg-sky-500/10 text-sky-300">Non-AC ${nonAcRooms}</span>
+        </div>
       </div>
 
       <div class="flex items-center space-x-4">
@@ -1134,6 +1305,7 @@ function renderGroupCard(group, rooms, masterFolio, container) {
                 <input type="checkbox" onchange="toggleAllGroupCheckboxes('${group.id}', this)" class="rounded bg-slate-700 border-slate-600">
               </th>
               <th class="px-3 py-2.5">Room</th>
+              <th class="px-3 py-2.5">Cooling</th>
               <th class="px-3 py-2.5">Occupant Guest</th>
               <th class="px-3 py-2.5">Planned Dates</th>
               <th class="px-3 py-2.5">Actual In</th>
@@ -1151,6 +1323,11 @@ function renderGroupCard(group, rooms, masterFolio, container) {
                   <input type="checkbox" name="grp-room-check-${group.id}" value="${r.id}" class="rounded bg-slate-700 border-slate-600">
                 </td>
                 <td class="px-3 py-2.5 font-bold text-white">#${r.room_number || 'Unassigned'}</td>
+                <td class="px-3 py-2.5">
+                  <span class="px-2 py-0.5 text-[10px] font-bold rounded uppercase ${String(r.ac_type || 'ac') === 'non_ac' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'}">
+                    ${groupAcLabel(r.ac_type)}
+                  </span>
+                </td>
                 <td class="px-3 py-2.5 text-white font-medium">${r.guest_name || 'Group Guest'}</td>
                 <td class="px-3 py-2.5 text-slate-400">${r.planned_check_in} to ${r.planned_check_out}</td>
                 <td class="px-3 py-2.5 font-mono text-[11px] text-slate-400">${r.actual_check_in ? r.actual_check_in.slice(0, 16) : '—'}</td>
@@ -1667,10 +1844,14 @@ async function loadRoomsHousekeepingData() {
     const maintContainer = document.getElementById('maintenance-tickets-list');
     maintContainer.innerHTML = '';
 
-    if (!maintData.tickets.length) {
+    // Completed work leaves the active queue. Keeping it here made a finished
+    // ticket look like an open fault and hid the real active list.
+    const activeTickets = (maintData.tickets || []).filter(t => t.status !== 'completed');
+
+    if (!activeTickets.length) {
       maintContainer.innerHTML = `<div class="text-slate-500 text-xs py-4">No active maintenance tickets.</div>`;
     } else {
-      maintData.tickets.forEach(m => {
+      activeTickets.forEach(m => {
         const item = document.createElement('div');
         item.className = 'p-3 bg-slate-800/60 border border-slate-800 rounded-xl space-y-1';
         const canResolve = canDo('resolve_maintenance');
@@ -3561,7 +3742,12 @@ async function loadSettingsData() {
 
     // Populate Hotel profile form
     document.getElementById('edit-hotel-name').value = p.name || '';
+    document.getElementById('edit-hotel-address').value = p.address || '';
+    document.getElementById('edit-hotel-city').value = p.city || '';
+    document.getElementById('edit-hotel-state').value = p.state || '';
+    document.getElementById('edit-hotel-country').value = p.country || 'India';
     document.getElementById('edit-hotel-phone').value = p.phone || '';
+    document.getElementById('edit-hotel-email').value = p.email || '';
     document.getElementById('edit-hotel-gstin').value = p.gstin || '';
     document.getElementById('edit-bank-name').value = p.bank_name || '';
     document.getElementById('edit-bank-acc').value = p.bank_account_number || '';
@@ -3578,10 +3764,23 @@ async function loadSettingsData() {
     document.getElementById('smtp-secure').checked = Boolean(smtp.secure);
 
     // Populate Google Drive form
+    const driveMode = document.getElementById('gdrive-mode');
+    if (driveMode) driveMode.value = gdrive.mode === 'api' ? 'api' : 'desktop';
+    const desktopFolder = document.getElementById('gdrive-desktop-folder');
+    if (desktopFolder) desktopFolder.value = gdrive.desktop_folder || '';
     document.getElementById('gdrive-folder-id').value = gdrive.folder_id || '';
+    const desktopFolderId = document.getElementById('gdrive-folder-id-desktop');
+    if (desktopFolderId) desktopFolderId.value = gdrive.folder_id || '';
     document.getElementById('gdrive-enabled').checked = Boolean(gdrive.enabled);
+    const autoEntry = document.getElementById('gdrive-auto-entry');
+    if (autoEntry) autoEntry.checked = gdrive.auto_every_entry !== false;
+    const keyField = document.getElementById('gdrive-service-account');
+    if (keyField) keyField.value = '';
+    if (typeof updateGDriveModeFields === 'function') updateGDriveModeFields();
     const badge = document.getElementById('gdrive-status-badge');
-    badge.textContent = `Status: ${gdrive.status || 'Not Configured'} ${gdrive.last_sync ? `(Last sync: ${gdrive.last_sync.slice(0, 16)})` : ''}`;
+    const lastSize = gdrive.last_file_size ? ` · ${(Number(gdrive.last_file_size) / 1024).toFixed(1)} KB` : '';
+    badge.textContent = `Status: ${gdrive.status || 'Not configured'}${gdrive.last_sync ? ` (Last sync: ${gdrive.last_sync.slice(0, 16)}${lastSize})` : ''}${gdrive.mode === 'api' && gdrive.has_key ? ' · key saved' : ''}${gdrive.last_error ? ` · ${gdrive.last_error}` : ''}`;
+    loadGDriveFiles();
 
     const logoPreview = document.getElementById('settings-logo-preview');
     if (logoPreview) logoPreview.src = p.logo_url || '/logo.png';
@@ -3625,7 +3824,12 @@ async function handleSaveHotelProfile(e) {
   e.preventDefault();
   const payload = {
     name: document.getElementById('edit-hotel-name').value,
+    address: document.getElementById('edit-hotel-address').value.trim(),
+    city: document.getElementById('edit-hotel-city').value.trim(),
+    state: document.getElementById('edit-hotel-state').value.trim(),
+    country: document.getElementById('edit-hotel-country').value.trim(),
     phone: document.getElementById('edit-hotel-phone').value,
+    email: document.getElementById('edit-hotel-email').value.trim(),
     gstin: document.getElementById('edit-hotel-gstin').value,
     bank_name: document.getElementById('edit-bank-name').value,
     bank_account_number: document.getElementById('edit-bank-acc').value,
@@ -3709,11 +3913,33 @@ async function handleSendTestEmail() {
   }
 }
 
+function updateGDriveModeFields() {
+  const mode = document.getElementById('gdrive-mode');
+  const desktop = document.getElementById('gdrive-desktop-fields');
+  const api = document.getElementById('gdrive-api-fields');
+  const isDesktop = !mode || mode.value === 'desktop';
+  if (desktop) desktop.classList.toggle('hidden', !isDesktop);
+  if (api) api.classList.toggle('hidden', isDesktop);
+}
+
+// Keep the one folder ID field in step when the same value is shown in both
+// methods. The API method needs it; the folder method may keep it as a note.
+function syncGDriveFolderId(source) {
+  const target = document.getElementById(source === 'gdrive-folder-id' ? 'gdrive-folder-id-desktop' : 'gdrive-folder-id');
+  if (target && target.value !== source.value) target.value = source.value;
+}
+
 async function handleSaveGDriveSettings(e) {
   e.preventDefault();
+  const mode = document.getElementById('gdrive-mode').value;
+  const folderField = mode === 'api' ? 'gdrive-folder-id' : 'gdrive-folder-id-desktop';
   const payload = {
-    folder_id: document.getElementById('gdrive-folder-id').value.trim(),
-    enabled: document.getElementById('gdrive-enabled').checked
+    mode,
+    desktop_folder: mode === 'desktop' ? document.getElementById('gdrive-desktop-folder').value.trim() : '',
+    folder_id: (document.getElementById(folderField) || {}).value ? document.getElementById(folderField).value.trim() : '',
+    enabled: document.getElementById('gdrive-enabled').checked,
+    auto_every_entry: document.getElementById('gdrive-auto-entry') ? document.getElementById('gdrive-auto-entry').checked : true,
+    service_account_json: mode === 'api' ? ((document.getElementById('gdrive-service-account') || {}).value || '') : ''
   };
 
   try {
@@ -3730,9 +3956,39 @@ async function handleSaveGDriveSettings(e) {
 
 async function handleSyncGDriveNow() {
   try {
-    const res = await api('/backup/gdrive-sync', { method: 'POST' });
+    const res = await api('/backup/gdrive-sync', { method: 'POST', body: '{}' });
     alert(res.message);
     loadSettingsData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// Reads the real .nxp files in the shared Drive folder. Nothing is listed when
+// the service account key or folder is missing.
+async function loadGDriveFiles() {
+  const select = document.getElementById('gdrive-file-select');
+  if (!select) return;
+  try {
+    const res = await api('/backup/gdrive-files');
+    const files = res.files || [];
+    select.innerHTML = files.length
+      ? files.map(file => `<option value="${file.id}">${file.name} — ${file.createdTime ? new Date(file.createdTime).toLocaleString() : 'date unknown'}${file.size ? ` (${(Number(file.size) / 1024).toFixed(1)} KB)` : ''}</option>`).join('')
+      : '<option value="">No .nxp backup found in that Google Drive folder</option>';
+  } catch (err) {
+    select.innerHTML = `<option value="">${err.message}</option>`;
+  }
+}
+
+async function restoreGDriveBackup() {
+  const select = document.getElementById('gdrive-file-select');
+  const fileId = select ? select.value : '';
+  if (!fileId) return alert('Choose a Google Drive backup first.');
+  if (!confirm('Restore this Google Drive backup? It replaces all current PMS data. Export a local backup first if you are not sure.')) return;
+  try {
+    const res = await api('/backup/gdrive-restore', { method: 'POST', body: JSON.stringify({ file_id: fileId }) });
+    alert(res.message);
+    if (typeof loadDashboardData === 'function') loadDashboardData();
   } catch (err) {
     alert(err.message);
   }
@@ -4191,7 +4447,7 @@ function renderWalkInRoomOptions() {
   }
 
   select.innerHTML = list.map(room =>
-    `<option value="${room.id}" data-rate="${room.base_rate}">Room ${room.room_number} · ${room.room_type_name} · ${walkInAcLabel(room)} (₹${room.base_rate}/night)</option>`
+    `<option value="${room.id}" data-rate="${room.rate || room.base_rate}">Room ${room.room_number} · ${room.room_type_name} · ${walkInAcLabel(room)} (₹${room.rate || room.base_rate}/night)</option>`
   ).join('');
   if (note) note.textContent = `${list.length} free room(s) match this choice.`;
   onWalkInRoomChange();
@@ -4279,7 +4535,14 @@ async function openNewReservationModal() {
     const opt = document.createElement('option');
     opt.value = rt.id;
     opt.dataset.rate = rt.base_rate;
-    opt.textContent = `${rt.name} (₹${rt.base_rate}/night)`;
+    opt.dataset.acRate = rt.effective_ac_rate ?? rt.base_rate;
+    opt.dataset.nonAcRate = rt.effective_non_ac_rate ?? rt.base_rate;
+    opt.dataset.acMode = rt.ac_sale_mode || 'both';
+    opt.dataset.variant = rt.ac_pricing_enabled ? '1' : '0';
+    const price = Number(rt.ac_pricing_enabled)
+      ? `AC ₹${rt.effective_ac_rate} · Non-AC ₹${rt.effective_non_ac_rate}`
+      : `₹${rt.base_rate}`;
+    opt.textContent = `${rt.name} (${price}/night)`;
     select.appendChild(opt);
   });
 
@@ -4364,16 +4627,32 @@ function onOtaPaymentStatusChange() {
 async function onResRoomTypeChange() {
   const typeSelect = document.getElementById('res-room-type');
   const opt = typeSelect.selectedOptions[0];
+  const acSelect = document.getElementById('res-ac');
+  if (opt && acSelect) {
+    const mode = opt.dataset.acMode || 'both';
+    const variant = opt.dataset.variant === '1';
+    const previous = acSelect.value;
+    const options = mode === 'ac' ? [['ac', 'AC']]
+      : mode === 'non_ac' ? [['non_ac', 'Non-AC']]
+        : (variant
+          ? [['ac', 'AC'], ['non_ac', 'Non-AC']]
+          : [['any', 'Any'], ['ac', 'AC'], ['non_ac', 'Non-AC']]);
+    acSelect.innerHTML = options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
+    acSelect.value = options.some(([value]) => value === previous) ? previous : options[0][0];
+  }
+  const acWanted = acSelect ? acSelect.value : 'any';
   if (opt) {
-    document.getElementById('res-rate').value = opt.dataset.rate || 2800;
+    const rate = acWanted === 'non_ac'
+      ? opt.dataset.nonAcRate
+      : (acWanted === 'ac' ? opt.dataset.acRate : opt.dataset.rate);
+    document.getElementById('res-rate').value = rate || opt.dataset.rate || 2800;
   }
 
   const checkIn = document.getElementById('res-check-in').value;
   const checkOut = document.getElementById('res-check-out').value;
-  const acSelect = document.getElementById('res-ac');
-  const acWanted = acSelect ? acSelect.value : 'any';
   if (checkIn && checkOut && opt) {
-    const availRes = await api(`/rooms/availability?check_in=${checkIn}&check_out=${checkOut}&room_type_id=${opt.value}`);
+    const acQuery = acWanted && acWanted !== 'any' ? `&ac_type=${acWanted}` : '';
+    const availRes = await api(`/rooms/availability?check_in=${checkIn}&check_out=${checkOut}&room_type_id=${opt.value}${acQuery}`);
     const roomSelect = document.getElementById('res-room-select');
     // Room category, AC / Non-AC and room number are shown together, and only
     // the AC type the guest asked for is listed, so the desk picks a real room.
@@ -4931,30 +5210,74 @@ async function loadGroupFreeRooms() {
 // Rooms offered in a group room slot. Only rooms of the chosen room type are
 // listed, so a Standard slot never offers a Deluxe room. A room picked in
 // another slot is hidden, so one room cannot be booked twice.
-function groupRoomOptions(roomTypeId, currentRow) {
+function groupRoomOptions(roomTypeId, currentRow, acType) {
   const used = new Set();
   document.querySelectorAll('#grp-room-slots-container [name="slot-room"]').forEach(select => {
     if (currentRow && select === currentRow.querySelector('[name="slot-room"]')) return;
     if (select.value) used.add(select.value);
   });
+  const wantedAc = String(acType || '').toLowerCase();
   const rooms = groupFreeRooms.filter(room =>
-    (!roomTypeId || room.room_type_id === roomTypeId) && !used.has(room.id)
+    (!roomTypeId || room.room_type_id === roomTypeId) &&
+    (!wantedAc || String(room.ac_type || 'ac').toLowerCase() === wantedAc) &&
+    !used.has(room.id)
   );
-  const unassigned = groupFreeRooms.length ? 'Unassigned' : 'No free room for these dates';
+  const unassigned = rooms.length ? 'Unassigned' : 'No free room for this cooling type';
   return `<option value="">${unassigned}</option>${rooms
-    .map(room => `<option value="${room.id}">Room #${room.room_number} · ${room.room_type_name || ''}</option>`)
+    .map(room => `<option value="${room.id}">Room #${room.room_number} · ${String(room.ac_type || 'ac') === 'non_ac' ? 'Non-AC' : 'AC'}</option>`)
     .join('')}`;
+}
+
+function groupAcLabel(value) {
+  return String(value || 'ac') === 'non_ac' ? 'Non-AC' : 'AC';
+}
+
+function groupAcOptionsHtml(mode, selected) {
+  const choices = mode === 'ac' ? ['ac'] : mode === 'non_ac' ? ['non_ac'] : ['ac', 'non_ac'];
+  const chosen = choices.includes(selected) ? selected : choices[0];
+  return choices.map(value => `<option value="${value}" ${value === chosen ? 'selected' : ''}>${groupAcLabel(value)}</option>`).join('');
+}
+
+// Keep the cooling choice and the nightly rate in step with the room category.
+// A category sold as AC only has one choice; a mixed category offers both.
+function syncGroupSlotAc(row) {
+  const typeSelect = row.querySelector('[name="slot-type"]');
+  const acSelect = row.querySelector('[name="slot-ac"]');
+  const roomSelect = row.querySelector('[name="slot-room"]');
+  const rateInput = row.querySelector('[name="slot-rate"]');
+  if (!typeSelect || !acSelect) return;
+  const option = typeSelect.options[typeSelect.selectedIndex];
+  const mode = (option && option.dataset.acMode) || 'ac';
+  const previous = acSelect.value;
+  acSelect.innerHTML = groupAcOptionsHtml(mode, previous);
+  acSelect.disabled = mode !== 'both';
+  const acType = acSelect.value || (mode === 'non_ac' ? 'non_ac' : 'ac');
+  if (roomSelect) roomSelect.innerHTML = groupRoomOptions(typeSelect.value, row, acType);
+  if (rateInput && option) {
+    const variantRate = acType === 'non_ac' ? option.dataset.nonAcRate : option.dataset.acRate;
+    const rate = Number(variantRate || option.dataset.rate);
+    if (rate > 0) rateInput.value = rate;
+  }
 }
 
 function onGroupSlotTypeChange(select) {
   const row = select.closest('div[id^="grp-slot-"]');
+  if (row) syncGroupSlotAc(row);
+}
+
+function onGroupSlotAcChange(select) {
+  const row = select.closest('div[id^="grp-slot-"]');
   if (!row) return;
+  const typeSelect = row.querySelector('[name="slot-type"]');
+  const option = typeSelect && typeSelect.options[typeSelect.selectedIndex];
   const roomSelect = row.querySelector('[name="slot-room"]');
-  if (roomSelect) roomSelect.innerHTML = groupRoomOptions(select.value, row);
+  if (roomSelect) roomSelect.innerHTML = groupRoomOptions(typeSelect.value, row, select.value);
   const rateInput = row.querySelector('[name="slot-rate"]');
-  const type = select.options[select.selectedIndex];
-  const baseRate = Number(type && type.dataset.rate);
-  if (rateInput && baseRate > 0) rateInput.value = baseRate;
+  if (rateInput && option) {
+    const variantRate = select.value === 'non_ac' ? option.dataset.nonAcRate : option.dataset.acRate;
+    const rate = Number(variantRate || option.dataset.rate);
+    if (rate > 0) rateInput.value = rate;
+  }
 }
 
 // Called when the group dates change: the room list follows the new dates.
@@ -4965,7 +5288,8 @@ async function refreshGroupRoomOptions() {
     const roomSelect = row.querySelector('[name="slot-room"]');
     if (!typeSelect || !roomSelect) return;
     const chosen = roomSelect.value;
-    roomSelect.innerHTML = groupRoomOptions(typeSelect.value, row);
+    const acSelect = row.querySelector('[name="slot-ac"]');
+    roomSelect.innerHTML = groupRoomOptions(typeSelect.value, row, acSelect ? acSelect.value : null);
     if (chosen && [...roomSelect.options].some(option => option.value === chosen)) {
       roomSelect.value = chosen;
     }
@@ -4983,20 +5307,24 @@ async function addGroupRoomRow() {
   const rowId = `grp-slot-${Date.now()}-${Math.random().toString().slice(2, 6)}`;
   const div = document.createElement('div');
   div.id = rowId;
-  div.className = 'grid grid-cols-4 gap-2 items-center p-2 bg-slate-800 rounded-lg text-xs';
-  const firstType = roomTypes[0] ? roomTypes[0].id : '';
-  const firstRate = roomTypes[0] ? Number(roomTypes[0].base_rate) || 3500 : 3500;
+  div.className = 'grid grid-cols-1 sm:grid-cols-5 gap-2 items-center p-2 bg-slate-800 rounded-lg text-xs';
+  const firstType = roomTypes[0] || {};
+  const firstRate = Number(firstType.base_rate) || 3500;
+  const firstMode = firstType.ac_sale_mode || 'ac';
   div.innerHTML = `
-    <select name="slot-type" onchange="onGroupSlotTypeChange(this)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
-      ${roomTypes.map(rt => `<option value="${rt.id}" data-rate="${rt.base_rate}">${rt.name}</option>`).join('')}
+    <select name="slot-type" onchange="onGroupSlotTypeChange(this)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white" title="Room category">
+      ${roomTypes.map(rt => `<option value="${rt.id}" data-rate="${rt.base_rate}" data-ac-mode="${rt.ac_sale_mode || 'ac'}" data-ac-rate="${rt.ac_base_rate !== null && rt.ac_base_rate !== undefined ? rt.ac_base_rate : rt.base_rate}" data-non-ac-rate="${rt.non_ac_base_rate !== null && rt.non_ac_base_rate !== undefined ? rt.non_ac_base_rate : rt.base_rate}">${rt.name}</option>`).join('')}
     </select>
-    <select name="slot-room" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
-      ${groupRoomOptions(firstType, div)}
+    <select name="slot-ac" onchange="onGroupSlotAcChange(this)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white" title="Cooling type priced for this slot">
+      ${groupAcOptionsHtml(firstMode, firstMode === 'non_ac' ? 'non_ac' : 'ac')}
+    </select>
+    <select name="slot-room" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white" title="Free room for these dates">
+      ${groupRoomOptions(firstType.id || '', div, firstMode === 'non_ac' ? 'non_ac' : 'ac')}
     </select>
     <input type="text" name="slot-guest" placeholder="Guest Name" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
     <div class="flex items-center space-x-1">
-      <input type="number" name="slot-rate" value="${firstRate}" class="w-16 px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-white font-mono">
-      <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1">&times;</button>
+      <input type="number" name="slot-rate" value="${firstRate}" title="Nightly rate" class="w-full px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-white font-mono">
+      <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1" title="Remove slot">&times;</button>
     </div>
   `;
   container.appendChild(div);
@@ -5014,6 +5342,7 @@ async function handleGroupSubmit(e) {
   slotRows.forEach(row => {
     rooms.push({
       room_type_id: row.querySelector('[name="slot-type"]').value,
+      ac_type: row.querySelector('[name="slot-ac"]').value || 'ac',
       assigned_room_id: row.querySelector('[name="slot-room"]').value || null,
       guest_name: row.querySelector('[name="slot-guest"]').value || 'Group Member',
       nightly_rate: Number(row.querySelector('[name="slot-rate"]').value) || 3500
