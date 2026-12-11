@@ -253,7 +253,13 @@ async function uploadBuffer(config, buffer, filename, mimeType = 'application/js
 
 async function listBackups(config, limit = 50) {
   const token = await getAccessToken(config);
-  const query = encodeURIComponent(`'${config.folder_id.replace(/'/g, "\\'")}' in parents and trashed = false and name contains '.nxp'`);
+  const folderId = String((config && config.folder_id) || '');
+  if (!/^[A-Za-z0-9_-]+$/.test(folderId)) {
+    const error = new Error('The Google Drive folder ID is not valid.');
+    error.status = 400;
+    throw error;
+  }
+  const query = encodeURIComponent(`'${folderId}' in parents and trashed = false and name contains '.nxp'`);
   const fields = encodeURIComponent('files(id,name,size,createdTime,modifiedTime,webViewLink)');
   const response = await fetch(`${DRIVE_API}/files?q=${query}&orderBy=createdTime desc&pageSize=${limit}&fields=${fields}`, {
     headers: { Authorization: `Bearer ${token}` }
