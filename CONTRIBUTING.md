@@ -14,9 +14,14 @@ Thank you for your interest in contributing to Nexuzy PMS, an open-source hospit
    ```bash
    npm install
    ```
-4. Run integration tests:
+4. Run lint and the automated suites:
    ```bash
+   npm run lint
    npm test
+   ```
+   To verify only the first-time setup and login flow:
+   ```bash
+   npm run test:fresh
    ```
 5. Create a descriptive feature branch:
    ```bash
