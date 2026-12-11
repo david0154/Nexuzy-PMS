@@ -876,7 +876,7 @@ guestRouter.post('/requests', async (req, res) => {
           `INSERT INTO housekeeping_tasks
            (id, property_id, room_id, task_type, status, priority, notes)
            VALUES (?, ?, ?, 'guest_request', 'dirty', ?, ?)`,
-          [uuidv4(), property.id, req.guestStay.room_id, priority, `Guest request: ${REQUEST_CATEGORIES[category].label}${description ? ' — ' + description : ''}`]
+          [uuidv4(), property.id, req.guestStay.room_id, priority, description || REQUEST_CATEGORIES[category].label]
         );
       }
     });
