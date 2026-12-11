@@ -1173,6 +1173,13 @@ Run automated tests:
 npm test
 ```
 
+The suite includes the fresh-install smoke test, which creates an isolated
+database and verifies setup and login. To run only that check:
+
+```bash
+npm run test:fresh
+```
+
 Build the release package:
 
 ```bash
