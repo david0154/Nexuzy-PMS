@@ -57,8 +57,35 @@ async function lanEnabled() {
 }
 
 function probe(url, timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const request = http.get(url, { timeout: timeoutMs }, (response) => {
+  return new Promise(async (resolve) => {
+    let parsed;
+    try {
+      parsed = new URL(String(url || ''));
+    } catch (err) {
+      return resolve({ ok: false, error: 'invalid-probe-target' });
+    }
+
+    if (parsed.protocol !== 'http:') {
+      return resolve({ ok: false, error: 'invalid-probe-target' });
+    }
+
+    const host = String(parsed.hostname || '').trim().toLowerCase();
+    const isIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+    const cfg = await network.getConfig(true).catch(() => null);
+    const guestHostname = String((cfg && cfg.guest_hostname) || '').trim().toLowerCase();
+    const hostAllowed =
+      (isIpv4 && network.isPrivateIp(host) && !network.isLoopback(host)) ||
+      (guestHostname && host === guestHostname);
+
+    if (!hostAllowed) {
+      return resolve({ ok: false, error: 'invalid-probe-target' });
+    }
+
+    if (parsed.pathname.includes('..')) {
+      return resolve({ ok: false, error: 'invalid-probe-target' });
+    }
+
+    const request = http.get(parsed, { timeout: timeoutMs }, (response) => {
       response.resume();
       resolve({ ok: response.statusCode >= 200 && response.statusCode < 500, status: response.statusCode });
     });
