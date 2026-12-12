@@ -40,6 +40,15 @@ const ACTIVE_RESERVATION_STATUSES = (allocation && allocation.ACTIVE_RESERVATION
   'tentative', 'awaiting_advance', 'confirmed', 'partially_paid', 'fully_prepaid', 'checked_in'
 ];
 
+// One SQL expression for the cooling a physical room can sell: its capability
+// when set, else its legacy ac_type. A Both room is one inventory unit but it
+// appears in the AC list and the Non-AC list, because it can serve either.
+const ROOM_CAPABILITY_SQL = `CASE
+    WHEN lower(COALESCE(cooling_capability, '')) IN ('ac', 'non_ac', 'both') THEN lower(cooling_capability)
+    WHEN lower(COALESCE(ac_type, 'ac')) = 'non_ac' THEN 'non_ac'
+    ELSE 'ac'
+  END`;
+
 // --------------------------------------------------------------------------
 // Credential storage
 // --------------------------------------------------------------------------
@@ -748,24 +757,32 @@ async function pushRoomTypes(propertyId) {
 
   // AC and Non-AC counts travel with each room type, so the website can show
   // the real choice the hotel sells instead of guessing. A type with both is
-  // marked mixed, and the website can still show the two counts.
+  // marked mixed, and the website can still show the two counts. A room that
+  // the hotel set to Both counts in each list, because it can be sold either way.
   const acRows = await db.all(
-    `SELECT room_type_id, COALESCE(ac_type, 'ac') AS ac_type, COUNT(*) AS total
+    `SELECT room_type_id, ${ROOM_CAPABILITY_SQL} AS capability, COUNT(*) AS total
      FROM rooms WHERE property_id = ?
-     GROUP BY room_type_id, COALESCE(ac_type, 'ac')`,
+     GROUP BY room_type_id, ${ROOM_CAPABILITY_SQL}`,
     [propertyId]
   );
   const acCounts = new Map();
   for (const row of acRows) {
-    const key = String(row.ac_type).toLowerCase() === 'non_ac' ? 'non_ac' : 'ac';
-    const current = acCounts.get(row.room_type_id) || { ac: 0, non_ac: 0 };
-    current[key] += Number(row.total) || 0;
+    const capability = String(row.capability).toLowerCase();
+    const current = acCounts.get(row.room_type_id) || { ac: 0, non_ac: 0, both: 0 };
+    const total = Number(row.total) || 0;
+    if (capability === 'both') {
+      current.ac += total;
+      current.non_ac += total;
+      current.both += total;
+    } else {
+      current[capability === 'non_ac' ? 'non_ac' : 'ac'] += total;
+    }
     acCounts.set(row.room_type_id, current);
   }
 
   const variantEnabled = pricing.variantPricingEnabled.bind(pricing);
   const roomTypes = types.map((type) => {
-    const ac = acCounts.get(type.id) || { ac: 0, non_ac: 0 };
+    const ac = acCounts.get(type.id) || { ac: 0, non_ac: 0, both: 0 };
     const acTypes = [];
     if (ac.ac > 0) acTypes.push('ac');
     if (ac.non_ac > 0) acTypes.push('non_ac');
@@ -794,7 +811,7 @@ async function pushRoomTypes(propertyId) {
       ac_type: acTypes.length === 1 ? acTypes[0] : (acTypes.length > 1 ? 'mixed' : null),
       has_ac: ac.ac > 0,
       has_non_ac: ac.non_ac > 0,
-      ac_room_counts: { ac: ac.ac, non_ac: ac.non_ac }
+      ac_room_counts: { ac: ac.ac, non_ac: ac.non_ac, both: ac.both || 0 }
     };
   });
 
@@ -824,17 +841,24 @@ async function pushAvailability(propertyId) {
     [propertyId]
   );
   const roomTotals = await db.all(
-    `SELECT room_type_id, COALESCE(ac_type, 'ac') AS ac_type, COUNT(*) AS total
+    `SELECT room_type_id, ${ROOM_CAPABILITY_SQL} AS capability, COUNT(*) AS total
      FROM rooms WHERE property_id = ?
        AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked')
-     GROUP BY room_type_id, COALESCE(ac_type, 'ac')`,
+     GROUP BY room_type_id, ${ROOM_CAPABILITY_SQL}`,
     [propertyId]
   );
   const totals = new Map();
   for (const r of roomTotals) {
-    const key = String(r.ac_type).toLowerCase() === 'non_ac' ? 'non_ac' : 'ac';
-    const current = totals.get(r.room_type_id) || { ac: 0, non_ac: 0 };
-    current[key] += Number(r.total) || 0;
+    const capability = String(r.capability).toLowerCase();
+    const current = totals.get(r.room_type_id) || { ac: 0, non_ac: 0, both: 0 };
+    const total = Number(r.total) || 0;
+    if (capability === 'both') {
+      current.ac += total;
+      current.non_ac += total;
+      current.both += total;
+    } else {
+      current[capability === 'non_ac' ? 'non_ac' : 'ac'] += total;
+    }
     totals.set(r.room_type_id, current);
   }
   const rules = await pricing.loadRateRules(db, propertyId);
@@ -876,11 +900,14 @@ async function pushAvailability(propertyId) {
     snapshot.push({
       date,
       rooms: types.map((type) => {
-        const total = totals.get(type.id) || { ac: 0, non_ac: 0 };
+        const total = totals.get(type.id) || { ac: 0, non_ac: 0, both: 0 };
         const taken = usedMap.get(type.id) || { ac: 0, non_ac: 0 };
+        // A Both room is one physical unit. It can serve either cooling choice,
+        // but it is counted once in the total, so two bookings can never take it.
+        const physical = total.ac + total.non_ac + total.both;
         return {
           pms_room_type_id: type.id,
-          available: Math.max(0, total.ac + total.non_ac - taken.ac - taken.non_ac),
+          available: Math.max(0, physical - taken.ac - taken.non_ac),
           rate: Number(type.base_rate) || 0,
           ac_available: Math.max(0, total.ac - taken.ac),
           non_ac_available: Math.max(0, total.non_ac - taken.non_ac),
@@ -1093,9 +1120,10 @@ async function handleReservationRequest(propertyId, payload) {
   }
 
   const acFilter = effectiveAc;
+  // A room set to Both serves either cooling choice, so it counts for both.
   const roomsTotal = await db.get(
     `SELECT COUNT(*) AS total FROM rooms
-     WHERE property_id = ? AND room_type_id = ? AND COALESCE(ac_type, 'ac') = ?
+     WHERE property_id = ? AND room_type_id = ? AND ${ROOM_CAPABILITY_SQL} IN (?, 'both')
        AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked')`,
     [propertyId, roomType.id, acFilter]
   );

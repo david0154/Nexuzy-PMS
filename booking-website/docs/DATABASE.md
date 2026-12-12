@@ -21,7 +21,7 @@ by the installer or by `php cron/_bootstrap.php`-style migration runs. Applied f
 
 | Table | Purpose |
 | --- | --- |
-| `room_types` | Website-facing room categories, mirrored from the PMS by `pms_room_type_id` (name, rate, occupancy, amenities, media id, and the AC / Non-AC choice: `ac_type`, `ac_options`, `ac_room_counts`). |
+| `room_types` | Website-facing room categories, mirrored from the PMS by `pms_room_type_id` (name, rate, occupancy, amenities, media id, and the AC / Non-AC choice: `ac_type`, `ac_options`, `ac_room_counts`; a Both room counts in the AC list and in the Non-AC list, and `both` says how many such rooms exist). |
 | `room_media` | Photographs and captions per room type, ordered. |
 | `room_availability` | Per date per room type: `available_rooms`, `rate`, `stop_sell`, `min_stay`, `closed_arrival` published by the PMS. |
 | `rate_rules` | Seasonal/weekend/custom rules: date range, adjustment type (percent/fixed), priority. |

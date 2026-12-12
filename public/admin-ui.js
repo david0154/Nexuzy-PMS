@@ -84,7 +84,7 @@ function renderRoomManager() {
     <div class="flex items-center justify-between gap-2 p-2.5 bg-slate-800/50 border border-slate-700 rounded-lg">
       <div class="min-w-0">
         <div class="font-bold text-white">Room ${adminEscape(r.room_number)} <span class="text-[10px] text-slate-400">${adminEscape(r.room_type_name)}</span></div>
-        <div class="text-[10px] text-slate-400">${adminEscape(r.floor || 'Floor 1')} · ${adminEscape(r.building || 'Main Wing')} · ${adminEscape(String(r.operational_status || '').replace(/_/g, ' '))}</div>
+        <div class="text-[10px] text-slate-400">${adminEscape(r.floor || 'Floor 1')} · ${adminEscape(r.building || 'Main Wing')} · ${adminEscape(roomCoolingLabel(r))} · ${adminEscape(String(r.operational_status || '').replace(/_/g, ' '))}</div>
       </div>
       <div class="flex gap-1 shrink-0">
         <button onclick="editRoom('${r.id}')" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px]">Edit</button>
@@ -125,18 +125,19 @@ function updateRoomTypePreview() {
   const id = document.getElementById('room-type-id').value;
   const type = roomManagerState.types.find(t => t.id === id);
   const rooms = roomManagerState.rooms.filter(r => !id || r.room_type_id === id);
-  const acCount = rooms.filter(r => String(r.ac_type || 'ac') !== 'non_ac').length;
-  const nonAcCount = rooms.length - acCount;
+  const bothCount = rooms.filter(r => String(r.cooling_capability || '') === 'both').length;
+  const acCount = rooms.filter(r => String(r.cooling_capability || r.ac_type || 'ac') === 'ac').length;
+  const nonAcCount = rooms.length - acCount - bothCount;
   const enabled = document.getElementById('room-type-variant-enabled').checked;
   const acRate = Number(document.getElementById('room-type-ac-rate').value) || 0;
   const nonAcRate = Number(document.getElementById('room-type-non-ac-rate').value) || 0;
   if (!enabled) {
-    box.innerHTML = `${rooms.length} room(s) in this category · ${acCount} AC · ${nonAcCount} Non-AC. The single legacy rate applies until separate rates are enabled.`;
+    box.innerHTML = `${rooms.length} room(s) in this category · ${acCount} AC · ${nonAcCount} Non-AC · ${bothCount} Both. The single legacy rate applies until separate rates are enabled.`;
     return;
   }
   const diff = acRate - nonAcRate;
   const diffLabel = diff === 0 ? 'same price' : `${diff > 0 ? '+' : '-'}${adminMoney(Math.abs(diff))} AC difference`;
-  box.innerHTML = `${rooms.length} room(s) · ${acCount} AC · ${nonAcCount} Non-AC<br>`
+  box.innerHTML = `${rooms.length} room(s) · ${acCount} AC · ${nonAcCount} Non-AC · ${bothCount} Both<br>`
     + `AC ${adminMoney(acRate)} / night · Non-AC ${adminMoney(nonAcRate)} / night · ${diffLabel}`
     + (type ? '' : '<br>Save the category to apply these rates.');
 }
@@ -198,6 +199,20 @@ async function deleteRoomType(id) {
   }
 }
 
+function roomCoolingLabel(room) {
+  const value = String(room && (room.cooling_capability || room.ac_type) || 'ac').toLowerCase();
+  if (value === 'both') return 'Both (AC / Non-AC)';
+  return value === 'non_ac' ? 'Non-AC only' : 'AC only';
+}
+
+// Shows the one-booking note only when the room is set to both.
+function applyRoomCoolingNote() {
+  const select = document.getElementById('room-ac-type');
+  const note = document.getElementById('room-cooling-note');
+  if (!select || !note) return;
+  note.classList.toggle('hidden', select.value !== 'both');
+}
+
 function resetRoomForm() {
   const form = document.getElementById('form-room');
   if (!form) return;
@@ -207,6 +222,7 @@ function resetRoomForm() {
   document.getElementById('room-ac-type').value = 'ac';
   document.getElementById('room-accessible').checked = false;
   document.getElementById('room-smoking').checked = false;
+  applyRoomCoolingNote();
 }
 
 function editRoom(id) {
@@ -219,7 +235,8 @@ function editRoom(id) {
   document.getElementById('room-building').value = room.building || 'Main Wing';
   document.getElementById('room-features').value = room.features || '';
   document.getElementById('room-bed-type').value = room.bed_type || '';
-  document.getElementById('room-ac-type').value = room.ac_type || 'ac';
+  document.getElementById('room-ac-type').value = room.cooling_capability || room.ac_type || 'ac';
+  applyRoomCoolingNote();
   document.getElementById('room-max-occupancy').value = room.max_occupancy || '';
   document.getElementById('room-view-type').value = room.view_type || '';
   document.getElementById('room-accessible').checked = Boolean(Number(room.accessible));
@@ -236,7 +253,7 @@ async function handleRoomSubmit(event) {
     building: document.getElementById('room-building').value.trim(),
     features: document.getElementById('room-features').value.trim(),
     bed_type: document.getElementById('room-bed-type').value || null,
-    ac_type: document.getElementById('room-ac-type').value || 'ac',
+    cooling_capability: document.getElementById('room-ac-type').value || 'ac',
     max_occupancy: Number(document.getElementById('room-max-occupancy').value || 0) || null,
     view_type: document.getElementById('room-view-type').value.trim() || null,
     accessible: document.getElementById('room-accessible').checked,
@@ -284,10 +301,40 @@ async function loadMenuManager() {
     const data = await api('/restaurant/menu/manage');
     menuManagerState.categories = data.categories || [];
     menuManagerState.items = data.items || [];
+    // The stock list fills the "takes stock from" select. A role without
+    // inventory access simply gets an unlinked form, never an error.
+    try {
+      const stock = await api('/inventory/items');
+      menuManagerState.stockItems = stock.items || [];
+    } catch (stockErr) {
+      menuManagerState.stockItems = [];
+    }
     renderMenuManager();
   } catch (err) {
     alert(err.message);
   }
+}
+
+function menuStockOptions(selectedId) {
+  const items = menuManagerState.stockItems || [];
+  const options = items.map(item =>
+    `<option value="${item.id}"${item.id === selectedId ? ' selected' : ''}>${adminEscape(item.code || '')} · ${adminEscape(item.name)} (${adminEscape(item.current_stock)} ${adminEscape(item.unit)} left)</option>`
+  ).join('');
+  return `<option value=""${selectedId ? '' : ' selected'}>No stock link (not tracked)</option>${options}`;
+}
+
+function renderMenuStockSelect(selectedId) {
+  const select = document.getElementById('menu-item-stock');
+  if (!select) return;
+  select.innerHTML = menuStockOptions(selectedId);
+  select.value = selectedId || '';
+}
+
+// Every station can take store stock: kitchen, bar and bakery. The link stays
+// optional, so the block is always shown and "No stock link" is the default.
+function toggleMenuStockBlock() {
+  const block = document.getElementById('menu-stock-block');
+  if (block) block.classList.remove('hidden');
 }
 
 function renderMenuManager() {
@@ -302,6 +349,9 @@ function renderMenuManager() {
     ? activeCategories.map(c => `<option value="${c.id}">${adminEscape(c.name)}</option>`).join('')
     : '<option value="">Create a category first</option>';
   if (selectedCategory && activeCategories.some(c => c.id === selectedCategory)) categorySelect.value = selectedCategory;
+  // Keep the chosen stock item while the list re-renders.
+  const stockSelect = document.getElementById('menu-item-stock');
+  renderMenuStockSelect(stockSelect ? stockSelect.value : '');
 
   categoryList.innerHTML = menuManagerState.categories.length ? menuManagerState.categories.map(c => `
     <div class="flex items-center justify-between gap-2 p-2 bg-slate-800/50 border border-slate-700 rounded-lg ${c.is_active ? '' : 'opacity-60'}">
@@ -324,6 +374,9 @@ function renderMenuManager() {
           ${i.is_available ? '' : '<span class="ml-1 text-[9px] px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">UNAVAILABLE</span>'}
         </div>
         <div class="text-[10px] text-slate-400">${adminEscape(i.category_name)} · ${adminMoney(i.price)} · GST ${i.tax_rate}% · ${adminEscape(i.station)}</div>
+        <div class="text-[10px] ${i.inventory_item_id ? 'text-emerald-300' : 'text-slate-500'}">${i.inventory_item_id
+          ? `Stock ${adminEscape(i.inventory_code || '')} ${adminEscape(i.inventory_name || '')} · ${adminEscape(i.stock_per_unit)} ${adminEscape(i.inventory_unit || '')} per portion · ${adminEscape(i.inventory_stock)} left`
+          : 'No stock link'}</div>
       </div>
       <div class="flex gap-1">
         <button onclick="toggleMenuItem('${i.id}', ${i.is_available ? 'false' : 'true'})" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px]">${i.is_available ? 'Mark unavailable' : 'Mark available'}</button>
@@ -381,6 +434,10 @@ function resetMenuItemForm() {
   document.getElementById('menu-item-tax').value = 5;
   document.getElementById('menu-item-veg').checked = true;
   document.getElementById('menu-item-available').checked = true;
+  renderMenuStockSelect('');
+  const stockQty = document.getElementById('menu-item-stock-qty');
+  if (stockQty) stockQty.value = '';
+  toggleMenuStockBlock();
 }
 
 function editMenuItem(id) {
@@ -395,6 +452,10 @@ function editMenuItem(id) {
   document.getElementById('menu-item-veg').checked = Boolean(item.is_veg);
   document.getElementById('menu-item-available').checked = Boolean(item.is_available);
   document.getElementById('menu-item-description').value = item.description || '';
+  renderMenuStockSelect(item.inventory_item_id || '');
+  const stockQty = document.getElementById('menu-item-stock-qty');
+  if (stockQty) stockQty.value = item.stock_per_unit || '';
+  toggleMenuStockBlock();
 }
 
 async function handleMenuItemSubmit(event) {
@@ -410,6 +471,16 @@ async function handleMenuItemSubmit(event) {
     is_available: document.getElementById('menu-item-available').checked,
     description: document.getElementById('menu-item-description').value.trim()
   };
+  // Send the stock link only when the form has the field, so an older screen
+  // never clears a saved link.
+  const stockSelect = document.getElementById('menu-item-stock');
+  const stockBlock = document.getElementById('menu-stock-block');
+  const stockShown = stockBlock && !stockBlock.classList.contains('hidden');
+  if (stockSelect && stockShown) {
+    const stockQty = document.getElementById('menu-item-stock-qty');
+    payload.inventory_item_id = stockSelect.value || '';
+    payload.stock_per_unit = stockSelect.value ? Number((stockQty && stockQty.value) || 1) : 0;
+  }
   if (!payload.category_id) return alert('Create a menu category first.');
   try {
     await api(id ? `/restaurant/menu/items/${id}` : '/restaurant/menu/items', {
@@ -492,6 +563,9 @@ function renderRestaurantTableManager() {
         <div class="text-[10px] text-slate-400">${adminEscape(t.section || 'Main Dining')} · ${t.capacity} seats · ${adminEscape(t.status || 'available')}${Number(t.order_count) ? ` · ${t.order_count} past order(s)` : ''}</div>
       </div>
       <div class="flex gap-1">
+        ${t.current_order_id
+          ? `<button onclick="cancelRestaurantOpenOrder('${t.id}')" class="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[10px]">Clear order</button>`
+          : ''}
         <button onclick="editRestaurantTable('${t.id}')" class="px-2 py-1 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 text-[10px]">Edit</button>
         ${active
           ? `<button onclick="deleteRestaurantTable('${t.id}')" class="px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-[10px]">Delete</button>`
@@ -499,6 +573,28 @@ function renderRestaurantTableManager() {
       </div>
     </div>`;
   }).join('');
+}
+
+// An order left open on a table can be cleared here. No bill is made. A bar
+// drink that was already served puts its stock back on the shelf.
+async function cancelRestaurantOpenOrder(tableId) {
+  const table = restaurantTableState.tables.find(t => t.id === tableId);
+  if (!table || !table.current_order_id) return;
+  const reason = prompt(
+    `Clear open order ${table.order_number || ''} on table ${table.table_number}?\n` +
+    'No bill will be made. Type a reason, or leave it empty.'
+  );
+  if (reason === null) return;
+  try {
+    const res = await api(`/restaurant/orders/${table.current_order_id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    });
+    alert(res.message || 'The order is cancelled and the table is free.');
+    await refreshRestaurantFloor();
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 function resetRestaurantTableForm() {

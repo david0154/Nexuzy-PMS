@@ -125,7 +125,7 @@ Returns connection health and queue depth: `{ success, connection, queue, server
 | Type | Payload |
 | --- | --- |
 | `hotel.profile` | `name`, `tagline`, `description`, `address_line1`, `city`, `state`, `pincode`, `phone`, `email`, `gstin`, `checkin_time`, `checkout_time`, `currency`, `currency_symbol`, `timezone` |
-| `roomtype.sync` | `room_types[]` with `pms_room_type_id`, `name`, `code`, `base_rate`, `max_occupancy`, `adult_capacity`, `child_capacity`, `extra_adult_rate`, `tax_rate`, `total_rooms`, `description`, `amenities[]`, `ac_types[]` (`ac`/`non_ac`), `ac_type` (`ac`, `non_ac` or `mixed`), `has_ac`, `has_non_ac`, `ac_room_counts` (`{ac, non_ac}`). The payload also carries a top-level `ac_options[]`. |
+| `roomtype.sync` | `room_types[]` with `pms_room_type_id`, `name`, `code`, `base_rate`, `max_occupancy`, `adult_capacity`, `child_capacity`, `extra_adult_rate`, `tax_rate`, `total_rooms`, `description`, `amenities[]`, `ac_types[]` (`ac`/`non_ac`), `ac_type` (`ac`, `non_ac` or `mixed`), `has_ac`, `has_non_ac`, `ac_room_counts` (`{ac, non_ac, both}`; a Both room counts in `ac` and in `non_ac`, and `both` says how many rooms it is). The payload also carries a top-level `ac_options[]`. |
 | `availability.snapshot` | `days[]` = `{ date: "YYYY-MM-DD", rooms: [{ pms_room_type_id, available, rate }] }` |
 | `booking.confirmed` | `website_booking_id`, `request_reference`, `booking_number`, `pms_reservation_id`, `pms_booking_reference`, `pms_assigned_room` |
 | `booking.held` | same identifiers, for a request held pending staff approval (`hold_until` optional) |

@@ -212,7 +212,10 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   doc.font('Helvetica').fontSize(8).fillColor('#475569');
   if (customer.company) { doc.text(text(customer.company), PAGE_MARGIN, customerY, { width: 280 }); customerY += 11; }
   if (customer.gstin) { doc.text(`GSTIN: ${text(customer.gstin)}`, PAGE_MARGIN, customerY, { width: 280 }); customerY += 11; }
-  if (customer.phone) { doc.text(`Phone: ${text(customer.phone)}`, PAGE_MARGIN, customerY, { width: 280 }); }
+  if (customer.phone) { doc.text(`Phone: ${text(customer.phone)}`, PAGE_MARGIN, customerY, { width: 280 }); customerY += 11; }
+  // Group advance bills print the organizer address when the desk filled it.
+  const customerAddress = [customer.address, customer.city, customer.state].filter(Boolean).join(', ');
+  if (customerAddress) { doc.text(text(customerAddress), PAGE_MARGIN, customerY, { width: 280 }); }
 
   const meta = [];
   if (invoice.booking_reference) meta.push(['Booking', invoice.booking_reference]);

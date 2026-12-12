@@ -134,7 +134,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     rate_override REAL,
     features TEXT,
     bed_type TEXT DEFAULT 'queen',               -- 'single', 'double', 'queen', 'king', 'twin'
-    ac_type TEXT DEFAULT 'ac',                   -- 'ac', 'non_ac'
+    ac_type TEXT DEFAULT 'ac',                   -- 'ac', 'non_ac' (legacy default)
+    cooling_capability TEXT DEFAULT 'ac',        -- 'ac', 'non_ac', 'both'
     smoking_allowed INTEGER DEFAULT 0,
     accessible INTEGER DEFAULT 0,
     view_type TEXT,
@@ -174,6 +175,10 @@ CREATE TABLE IF NOT EXISTS group_reservations (
     contact_name TEXT NOT NULL,
     contact_phone TEXT NOT NULL,
     contact_email TEXT,
+    address TEXT,
+    city TEXT,
+    state TEXT,
+    country TEXT,
     booking_source TEXT DEFAULT 'direct', -- 'direct', 'corporate', 'agent', 'event'
     planned_start_date TEXT NOT NULL,
     planned_end_date TEXT NOT NULL,
@@ -480,6 +485,10 @@ CREATE TABLE IF NOT EXISTS menu_items (
     hsn_sac TEXT DEFAULT '996331',
     is_available INTEGER DEFAULT 1,
     is_veg INTEGER DEFAULT 1,
+    -- Optional stock link: the dish takes stock_per_unit of this stock item
+    -- off the store each time it is served.
+    inventory_item_id TEXT,
+    stock_per_unit REAL DEFAULT 0,
     FOREIGN KEY (property_id) REFERENCES properties(id),
     FOREIGN KEY (category_id) REFERENCES menu_categories(id)
 );
@@ -542,6 +551,7 @@ CREATE TABLE IF NOT EXISTS order_items (
     notes TEXT,
     addons_json TEXT,
     kot_round INTEGER DEFAULT 0,
+    stock_deducted INTEGER DEFAULT 0, -- 1 once the linked store stock is cut
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (order_id) REFERENCES restaurant_orders(id) ON DELETE CASCADE,
     FOREIGN KEY (menu_item_id) REFERENCES menu_items(id)
@@ -629,6 +639,7 @@ CREATE TABLE IF NOT EXISTS stock_items (
     name TEXT NOT NULL,
     category TEXT NOT NULL, -- 'kitchen_ingredients', 'beverages', 'housekeeping_supplies', 'amenities'
     unit TEXT NOT NULL,     -- 'kg', 'ltr', 'pcs', 'bottle', 'box'
+    code TEXT,              -- short store code, e.g. STK-0007 (unique per property)
     current_stock REAL DEFAULT 0,
     min_stock REAL DEFAULT 10,
     cost_price REAL DEFAULT 0,

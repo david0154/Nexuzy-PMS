@@ -22,8 +22,9 @@ function numberOrDefault(value, fallback) {
 function countRows(rows) {
   const map = new Map();
   for (const row of rows || []) {
-    const key = String(row.ac_type).toLowerCase() === 'non_ac' ? 'non_ac' : 'ac';
-    const current = map.get(row.room_type_id) || { ac: 0, non_ac: 0, total: 0 };
+    const raw = String(row.cooling_capability || row.ac_type || 'ac').toLowerCase();
+    const key = raw === 'both' ? 'both' : (raw === 'non_ac' ? 'non_ac' : 'ac');
+    const current = map.get(row.room_type_id) || { ac: 0, non_ac: 0, both: 0, total: 0 };
     current[key] += Number(row.total) || 0;
     current.total += Number(row.total) || 0;
     map.set(row.room_type_id, current);
@@ -31,20 +32,85 @@ function countRows(rows) {
   return map;
 }
 
+// One physical room counts once. A 'both' room is listed in its own column and
+// is still part of the category total, never counted as two rooms.
 async function roomTypeCounts(propertyId) {
   const rows = await db.all(
-    `SELECT room_type_id, COALESCE(ac_type, 'ac') AS ac_type, COUNT(*) AS total
-     FROM rooms WHERE property_id = ? GROUP BY room_type_id, COALESCE(ac_type, 'ac')`,
+    `SELECT room_type_id,
+            CASE WHEN lower(COALESCE(NULLIF(trim(cooling_capability), ''), ac_type, 'ac')) = 'both' THEN 'both'
+                 WHEN lower(COALESCE(NULLIF(trim(cooling_capability), ''), ac_type, 'ac')) = 'non_ac' THEN 'non_ac'
+                 ELSE 'ac' END AS cooling_capability,
+            COUNT(*) AS total
+     FROM rooms WHERE property_id = ?
+     GROUP BY room_type_id, cooling_capability`,
     [propertyId]
   );
   return countRows(rows);
+}
+
+// Reads and validates the cooling configuration from a room form.
+function coolingCapabilityValue(value, fallbackAcType) {
+  const text = String(value === undefined || value === null ? '' : value)
+    .trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!text) return pricing.normalizeCoolingCapability(null, fallbackAcType);
+  const map = {
+    ac: 'ac', ac_only: 'ac',
+    non_ac: 'non_ac', nonac: 'non_ac', non_ac_only: 'non_ac',
+    both: 'both', ac_non_ac: 'both', any: 'both'
+  };
+  if (!map[text]) {
+    const err = new Error('Cooling configuration must be AC only, Non-AC only or Both');
+    err.statusCode = 400;
+    throw err;
+  }
+  return map[text];
+}
+
+// Blocks a capability change that would invalidate a live or future booking.
+const ACTIVE_BOOKING_STATUSES = ['tentative', 'awaiting_advance', 'confirmed', 'partially_paid', 'fully_prepaid', 'checked_in'];
+
+async function coolingChangeBlocker(room, capability) {
+  if (capability === 'both') return null;
+  const stay = await db.get(
+    "SELECT stay_number FROM stays WHERE room_id = ? AND status IN ('occupied', 'extended') LIMIT 1",
+    [room.id]
+  );
+  if (stay) {
+    return `Room ${room.room_number} is occupied. Check out the guest before changing its cooling configuration.`;
+  }
+  const opposite = capability === 'ac' ? 'non_ac' : 'ac';
+  const holder = ACTIVE_BOOKING_STATUSES.map(() => '?').join(',');
+  const booking = await db.get(
+    `SELECT booking_reference, check_in_date FROM reservations
+     WHERE property_id = ? AND assigned_room_id = ?
+       AND status IN (${holder})
+       AND date(check_out_date) >= date('now')
+       AND lower(COALESCE(ac_preference, '')) = ?
+     LIMIT 1`,
+    [room.property_id, room.id, ...ACTIVE_BOOKING_STATUSES, opposite]
+  );
+  if (booking) {
+    return `Booking ${booking.booking_reference} from ${booking.check_in_date} needs ${pricing.acLabel(opposite)}. Move or cancel that booking first.`;
+  }
+  const group = await db.get(
+    `SELECT guest_name, planned_check_in FROM group_room_reservations
+     WHERE assigned_room_id = ? AND status IN ('reserved', 'checked_in')
+       AND date(planned_check_out) >= date('now')
+       AND lower(COALESCE(ac_type, 'ac')) = ?
+     LIMIT 1`,
+    [room.id, opposite]
+  );
+  if (group) {
+    return `A group booking from ${group.planned_check_in} needs ${pricing.acLabel(opposite)} in this room. Reassign that slot first.`;
+  }
+  return null;
 }
 
 // Adds the inventory and the effective rates the screens need. A legacy
 // category reports its single base_rate for both variants, so nothing changes
 // until the hotel enables independent pricing.
 function decorateRoomType(type, counts, rules) {
-  const ac = counts || { ac: 0, non_ac: 0, total: 0 };
+  const ac = counts || { ac: 0, non_ac: 0, both: 0, total: 0 };
   const acRate = pricing.baseRateFor(type, 'ac');
   const nonAcRate = pricing.baseRateFor(type, 'non_ac');
   return {
@@ -58,8 +124,9 @@ function decorateRoomType(type, counts, rules) {
     ac_rate_difference: pricing.round2(acRate - nonAcRate),
     ac_room_count: ac.ac,
     non_ac_room_count: ac.non_ac,
+    both_room_count: ac.both || 0,
     total_room_count: ac.total,
-    ac_room_counts: { ac: ac.ac, non_ac: ac.non_ac },
+    ac_room_counts: { ac: ac.ac, non_ac: ac.non_ac, both: ac.both || 0 },
     ac_options: pricing.categoryAcOptions(type),
     rate_rules: rules || []
   };
@@ -289,10 +356,13 @@ router.get('/', authenticateToken, async (req, res) => {
     res.json({
       success: true,
       rooms: rooms.map(room => {
+        const capability = pricing.roomCapability(room);
         const rate = pricing.baseRateFor(room, room.ac_type);
         return {
           ...room,
           rate,
+          cooling_capability: capability,
+          cooling_label: pricing.capabilityLabel(capability),
           ac_type: pricing.normalizeAcType(room.ac_type) || 'ac',
           ac_label: pricing.acLabel(room.ac_type),
           ac_rate: pricing.baseRateFor(room, 'ac'),
@@ -310,11 +380,21 @@ router.post('/', authenticateToken, requireRoles(...MANAGER_ROLES), async (req, 
   try {
     const {
       room_number, room_type_id, floor, building, features,
-      bed_type = 'queen', ac_type = 'ac', smoking_allowed = 0,
-      accessible = 0, view_type = null, max_occupancy = null
+      bed_type = 'queen', ac_type = 'ac', cooling_capability,
+      smoking_allowed = 0, accessible = 0, view_type = null, max_occupancy = null
     } = req.body;
     if (!String(room_number || '').trim()) return res.status(400).json({ success: false, error: 'Room number is required' });
     if (!room_type_id) return res.status(400).json({ success: false, error: 'Room type is required' });
+
+    let capability;
+    try {
+      capability = coolingCapabilityValue(cooling_capability !== undefined ? cooling_capability : ac_type, ac_type);
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ success: false, error: err.message });
+    }
+    const legacyAcType = capability === 'both'
+      ? (ac_type === 'non_ac' ? 'non_ac' : 'ac')
+      : capability;
 
     const roomType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [room_type_id, req.user.property_id]);
     if (!roomType) return res.status(400).json({ success: false, error: 'Room type not found' });
@@ -328,13 +408,13 @@ router.post('/', authenticateToken, requireRoles(...MANAGER_ROLES), async (req, 
     await db.run(
       `INSERT INTO rooms (id, property_id, room_number, room_type_id, floor, building,
                           operational_status, housekeeping_status, features,
-                          bed_type, ac_type, smoking_allowed, accessible, view_type, max_occupancy)
-       VALUES (?, ?, ?, ?, ?, ?, 'available', 'clean', ?, ?, ?, ?, ?, ?, ?)`,
+                          bed_type, ac_type, cooling_capability, smoking_allowed, accessible, view_type, max_occupancy)
+       VALUES (?, ?, ?, ?, ?, ?, 'available', 'clean', ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id, req.user.property_id, String(room_number).trim(), roomType.id,
         floor || 'Floor 1', building || 'Main Wing', features || null,
         ['single', 'double', 'queen', 'king', 'twin'].includes(bed_type) ? bed_type : 'queen',
-        ac_type === 'non_ac' ? 'non_ac' : 'ac',
+        legacyAcType, capability,
         smoking_allowed ? 1 : 0, accessible ? 1 : 0, view_type || null,
         Number(max_occupancy) > 0 ? Number(max_occupancy) : null
       ]
@@ -432,10 +512,28 @@ router.patch('/:id', authenticateToken, requireRoles(...MANAGER_ROLES), async (r
     );
     if (duplicate) return res.status(409).json({ success: false, error: `Room ${roomNumber} already exists` });
 
+    const currentCapability = pricing.roomCapability(room);
+    const requestedCapability = req.body.cooling_capability !== undefined
+      ? req.body.cooling_capability
+      : (req.body.ac_type !== undefined ? req.body.ac_type : currentCapability);
+    let capability;
+    try {
+      capability = coolingCapabilityValue(requestedCapability, room.ac_type);
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ success: false, error: err.message });
+    }
+    if (capability !== currentCapability) {
+      const blocker = await coolingChangeBlocker(room, capability);
+      if (blocker) return res.status(409).json({ success: false, error: blocker });
+    }
+    const legacyAcType = capability === 'both'
+      ? (pricing.normalizeAcType(room.ac_type) || 'ac')
+      : capability;
+
     await db.run(
       `UPDATE rooms
        SET room_number = ?, room_type_id = ?, floor = ?, building = ?, features = ?,
-           bed_type = ?, ac_type = ?, smoking_allowed = ?, accessible = ?, view_type = ?, max_occupancy = ?
+           bed_type = ?, ac_type = ?, cooling_capability = ?, smoking_allowed = ?, accessible = ?, view_type = ?, max_occupancy = ?
        WHERE id = ?`,
       [
         roomNumber, roomType.id,
@@ -445,7 +543,7 @@ router.patch('/:id', authenticateToken, requireRoles(...MANAGER_ROLES), async (r
         req.body.bed_type !== undefined
           ? (['single', 'double', 'queen', 'king', 'twin'].includes(req.body.bed_type) ? req.body.bed_type : room.bed_type)
           : room.bed_type,
-        req.body.ac_type !== undefined ? (req.body.ac_type === 'non_ac' ? 'non_ac' : 'ac') : room.ac_type,
+        legacyAcType, capability,
         req.body.smoking_allowed !== undefined ? (req.body.smoking_allowed ? 1 : 0) : room.smoking_allowed,
         req.body.accessible !== undefined ? (req.body.accessible ? 1 : 0) : room.accessible,
         req.body.view_type !== undefined ? req.body.view_type : room.view_type,
@@ -457,8 +555,8 @@ router.patch('/:id', authenticateToken, requireRoles(...MANAGER_ROLES), async (r
     await logAudit({
       propertyId: req.user.property_id, userId: req.user.id, action: 'UPDATE_ROOM',
       entityType: 'room', entityId: room.id,
-      beforeValue: { room_number: room.room_number, room_type_id: room.room_type_id, floor: room.floor },
-      afterValue: { room_number: roomNumber, room_type_id: roomType.id, floor: req.body.floor ?? room.floor }, req
+      beforeValue: { room_number: room.room_number, room_type_id: room.room_type_id, floor: room.floor, cooling_capability: currentCapability },
+      afterValue: { room_number: roomNumber, room_type_id: roomType.id, floor: req.body.floor ?? room.floor, cooling_capability: capability }, req
     });
     res.json({ success: true, message: 'Room updated' });
   } catch (err) {
@@ -566,18 +664,26 @@ router.get('/availability', authenticateToken, async (req, res) => {
       params.push(room_type_id);
     }
     if (wantedAc) {
-      query += " AND COALESCE(r.ac_type, 'ac') = ?";
+      query += " AND (lower(COALESCE(r.cooling_capability, '')) = 'both' OR lower(COALESCE(r.ac_type, 'ac')) = ?)";
       params.push(wantedAc);
     }
 
     query += ' ORDER BY r.room_number ASC';
 
     const availableRooms = await db.all(query, params);
-    const priced = availableRooms.map(room => ({
-      ...room,
-      rate: pricing.baseRateFor(room, room.ac_type),
-      ac_label: pricing.acLabel(room.ac_type)
-    }));
+    const priced = availableRooms.map(room => {
+      // A 'both' room is priced for the cooling type the guest picked.
+      const sellingAc = wantedAc || pricing.normalizeAcType(room.ac_type) || 'ac';
+      const capability = pricing.roomCapability(room);
+      return {
+        ...room,
+        rate: pricing.baseRateFor(room, sellingAc),
+        cooling_capability: capability,
+        cooling_label: pricing.capabilityLabel(capability),
+        ac_type: sellingAc,
+        ac_label: pricing.acLabel(sellingAc)
+      };
+    });
 
     res.json({
       success: true,

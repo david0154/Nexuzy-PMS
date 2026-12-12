@@ -47,6 +47,42 @@ function acLabel(acType) {
   return normalizeAcType(acType) === 'non_ac' ? 'Non-AC' : 'AC';
 }
 
+/**
+ * Physical room cooling capability: 'ac', 'non_ac' or 'both'.
+ * A room without the new column falls back to its legacy ac_type.
+ */
+function normalizeCoolingCapability(value, fallbackAcType = null) {
+  const text = String(value === null || value === undefined ? '' : value)
+    .trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (text === 'both' || text === 'ac_non_ac' || text === 'any') return 'both';
+  if (text === 'non_ac' || text === 'nonac') return 'non_ac';
+  if (text === 'ac') return 'ac';
+  return normalizeAcType(fallbackAcType) || 'ac';
+}
+
+function roomCapability(room) {
+  if (!room) return 'ac';
+  return normalizeCoolingCapability(room.cooling_capability, room.ac_type);
+}
+
+/** True when the physical room can be sold as the requested cooling type. */
+function capabilitySupports(capability, acType) {
+  const wanted = normalizeAcType(acType);
+  if (!wanted) return true;
+  return normalizeCoolingCapability(capability) === 'both' || normalizeCoolingCapability(capability) === wanted;
+}
+
+function capabilityLabel(value) {
+  const capability = normalizeCoolingCapability(value);
+  if (capability === 'both') return 'AC / Non-AC';
+  return capability === 'non_ac' ? 'Non-AC' : 'AC';
+}
+
+/** Cooling type this room sells for a booking, honouring a 'both' room. */
+function sellingAcType(room, requested = null) {
+  return normalizeAcType(requested) || normalizeAcType(room && room.ac_type) || 'ac';
+}
+
 function flag(value) {
   return value === true || value === 1 || value === '1' || value === 'true';
 }
@@ -269,6 +305,11 @@ function quote(roomType, {
 }
 
 module.exports = {
+  normalizeCoolingCapability,
+  roomCapability,
+  capabilitySupports,
+  capabilityLabel,
+  sellingAcType,
   RULE_TYPES,
   ADJUSTMENT_TYPES,
   round2,

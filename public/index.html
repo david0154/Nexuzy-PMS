@@ -10,9 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.3.2.2">
-  <link rel="stylesheet" href="ncui.css?v=1.3.2.2">
-  <link rel="stylesheet" href="themes.css?v=1.3.2.2">
+  <link rel="stylesheet" href="styles.css?v=1.3.3">
+  <link rel="stylesheet" href="ncui.css?v=1.3.3">
+  <link rel="stylesheet" href="themes.css?v=1.3.3">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -67,7 +67,7 @@
             </div>
             <div>
               <label class="input-label">Country</label>
-              <input type="text" id="setup-country" value="India" class="input-field">
+              <input type="text" id="setup-country" value="India" list="country-options" class="input-field">
             </div>
           </div>
           <div>
@@ -1143,17 +1143,48 @@
           </div>
         </div>
 
+        <div class="flex flex-wrap items-end gap-2 mb-3">
+          <div class="flex-1 min-w-[180px]">
+            <label class="input-label">Find item</label>
+            <input type="search" id="inventory-search" oninput="filterInventoryRows()" placeholder="Name or store code (STK-0007)" class="input-field">
+          </div>
+          <div>
+            <label class="input-label">Category</label>
+            <select id="inventory-category-filter" onchange="filterInventoryRows()" class="input-field">
+              <option value="">All categories</option>
+              <option value="kitchen_ingredients">Kitchen ingredients</option>
+              <option value="beverages">Beverages</option>
+              <option value="housekeeping">Housekeeping</option>
+              <option value="amenities">Amenities</option>
+              <option value="linen">Linen</option>
+              <option value="maintenance">Maintenance</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label class="input-label">Show</label>
+            <select id="inventory-stock-filter" onchange="filterInventoryRows()" class="input-field">
+              <option value="">All stock</option>
+              <option value="low">Low stock only</option>
+              <option value="restaurant">Used by restaurant</option>
+            </select>
+          </div>
+          <div class="text-[11px] text-slate-500 pb-2" id="inventory-filter-note"></div>
+        </div>
+
         <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs text-slate-300">
               <thead class="bg-slate-800/60 text-slate-400 uppercase tracking-wider text-[11px]">
                 <tr>
+                  <th class="px-4 py-3">Code</th>
                   <th class="px-4 py-3">Item Name</th>
                   <th class="px-4 py-3">Category</th>
                   <th class="px-4 py-3">Current Stock</th>
                   <th class="px-4 py-3">Unit</th>
                   <th class="px-4 py-3">Min Level</th>
                   <th class="px-4 py-3">Cost Price</th>
+                  <th class="px-4 py-3">Restaurant</th>
                   <th class="px-4 py-3 text-center">Status</th>
                   <th class="px-4 py-3 text-right">Actions</th>
                 </tr>
@@ -2238,7 +2269,7 @@
                 </div>
                 <div>
                   <label class="input-label">Country</label>
-                  <input type="text" id="edit-hotel-country" class="input-field">
+                  <input type="text" id="edit-hotel-country" list="country-options" class="input-field">
                 </div>
               </div>
               <div class="grid grid-cols-2 gap-3">
@@ -2496,6 +2527,38 @@
             <input type="email" id="walkin-email" class="input-field" placeholder="john@example.com">
           </div>
         </div>
+        <div>
+          <label class="input-label">Address</label>
+          <input type="text" id="walkin-address" maxlength="300" class="input-field" placeholder="House / street / area, PIN code">
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="input-label">City</label>
+            <input type="text" id="walkin-city" maxlength="80" class="input-field" placeholder="Bengaluru">
+          </div>
+          <div>
+            <label class="input-label">State</label>
+            <input type="text" id="walkin-state" maxlength="80" class="input-field" placeholder="Karnataka">
+          </div>
+          <div>
+            <label class="input-label">Country</label>
+            <input type="text" id="walkin-country" maxlength="80" list="country-options" class="input-field" value="India" placeholder="India">
+          </div>
+          <div>
+            <label class="input-label">ID type</label>
+            <select id="walkin-id-type" class="input-field">
+              <option value="">No ID</option>
+              <option value="aadhaar">Aadhaar</option>
+              <option value="passport">Passport</option>
+              <option value="driving_license">Driving licence</option>
+              <option value="voter_id">Voter ID</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="input-label">ID number</label>
+          <input type="text" id="walkin-id-number" maxlength="40" class="input-field" placeholder="Optional">
+        </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="input-label">Room category</label>
@@ -2620,7 +2683,7 @@
             <input type="text" id="res-phone" required class="input-field">
           </div>
           <div><label class="input-label">Email</label><input type="email" id="res-email" class="input-field"></div>
-          <div><label class="input-label">Country</label><input type="text" id="res-country" class="input-field" placeholder="India"></div>
+          <div><label class="input-label">Country</label><input type="text" id="res-country" list="country-options" class="input-field" value="India" placeholder="India"></div>
           <div class="col-span-2"><label class="input-label">Guest Address</label><input type="text" id="res-address" class="input-field"></div>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -2900,12 +2963,13 @@
       <form id="form-group" onsubmit="handleGroupSubmit(event)" class="space-y-3">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="input-label">Group / Event Name *</label>
+            <label class="input-label" id="grp-name-label">Group / Event Name *</label>
             <input type="text" id="grp-name" required class="input-field" placeholder="e.g. Acme Corp Offsite">
+            <p id="grp-name-hint" class="text-[10px] text-slate-500 mt-1 hidden">Not needed for a direct group.</p>
           </div>
           <div>
             <label class="input-label">Booking Source</label>
-            <select id="grp-source" class="input-field">
+            <select id="grp-source" onchange="onGroupSourceChange()" class="input-field">
               <option value="corporate">Corporate</option>
               <option value="direct">Direct</option>
               <option value="wedding">Wedding / Family</option>
@@ -2915,12 +2979,32 @@
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="input-label">Main Contact Person *</label>
-            <input type="text" id="grp-contact-name" required class="input-field">
+            <label class="input-label">Main Contact Person</label>
+            <input type="text" id="grp-contact-name" class="input-field" placeholder="Optional">
           </div>
           <div>
-            <label class="input-label">Contact Phone *</label>
-            <input type="text" id="grp-contact-phone" required class="input-field">
+            <label class="input-label">Contact Phone</label>
+            <input type="text" id="grp-contact-phone" class="input-field" placeholder="Optional">
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="input-label">Address</label>
+            <input type="text" id="grp-address" class="input-field" placeholder="Street, area">
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="input-label">City</label>
+              <input type="text" id="grp-city" class="input-field" placeholder="City">
+            </div>
+            <div>
+              <label class="input-label">State</label>
+              <input type="text" id="grp-state" class="input-field" placeholder="State">
+            </div>
+            <div>
+              <label class="input-label">Country</label>
+              <input type="text" id="grp-country" list="country-options" class="input-field" placeholder="India" value="India">
+            </div>
           </div>
         </div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -2952,6 +3036,7 @@
         <div class="pt-2 border-t border-slate-800">
           <div class="flex justify-between items-center mb-2">
             <span class="text-xs font-bold text-slate-300">Room Allocations in Group</span>
+            <span class="text-[10px] text-slate-500">Guest names are optional. You can add them later.</span>
             <button type="button" onclick="addGroupRoomRow()" class="text-xs text-indigo-400 hover:underline">+ Add Room Slot</button>
           </div>
           <div id="grp-room-slots-container" class="space-y-2 max-h-48 overflow-y-auto">
@@ -3180,7 +3265,7 @@
             </div>
             <div class="grid grid-cols-3 gap-2">
               <select id="room-bed-type" class="input-field"><option value="">Bed type</option><option value="single">Single</option><option value="double">Double</option><option value="queen">Queen</option><option value="king">King</option><option value="twin">Twin</option></select>
-              <select id="room-ac-type" class="input-field"><option value="ac">AC</option><option value="non_ac">Non-AC</option></select>
+              <select id="room-ac-type" class="input-field" onchange="applyRoomCoolingNote()"><option value="ac">AC only</option><option value="non_ac">Non-AC only</option><option value="both">Both (AC / Non-AC)</option></select>
               <input type="number" id="room-max-occupancy" min="1" placeholder="Max guests" class="input-field">
             </div>
             <div class="grid grid-cols-3 gap-2 items-center">
@@ -3188,6 +3273,7 @@
               <label class="flex items-center gap-2 text-[11px] text-slate-300"><input type="checkbox" id="room-accessible" class="accent-indigo-500"> Accessible</label>
               <label class="flex items-center gap-2 text-[11px] text-slate-300"><input type="checkbox" id="room-smoking" class="accent-indigo-500"> Smoking allowed</label>
             </div>
+            <p id="room-cooling-note" class="text-[10px] text-slate-400 hidden">This physical room can be booked as either AC or Non-AC. Only one booking can occupy the room for a given date range.</p>
             <div class="flex justify-end gap-2">
               <button type="button" onclick="resetRoomForm()" class="btn-secondary text-xs">Clear</button>
               <button type="submit" class="btn-primary text-xs">Save Room</button>
@@ -3244,6 +3330,19 @@
               <label class="flex items-center gap-2 text-xs text-slate-300 px-2"><input type="checkbox" id="menu-item-available" checked class="rounded bg-slate-800 border-slate-700"> Available</label>
             </div>
             <input type="text" id="menu-item-description" placeholder="Description / portion notes" class="input-field">
+            <div id="menu-stock-block" class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end p-2 bg-slate-900/60 border border-slate-700 rounded-lg">
+              <div class="sm:col-span-2">
+                <label class="input-label">Takes stock from the store</label>
+                <select id="menu-item-stock" class="input-field">
+                  <option value="">No stock link (not tracked)</option>
+                </select>
+              </div>
+              <div>
+                <label class="input-label">Stock per portion</label>
+                <input type="number" id="menu-item-stock-qty" min="0.001" step="0.001" placeholder="1" class="input-field">
+              </div>
+              <p class="sm:col-span-3 text-[10px] text-slate-500">Any station can take store stock: kitchen, bar or bakery. Example: 1 bottle per drink, 0.2 kg of rice per thali. Leave it empty if the item is not tracked.</p>
+            </div>
             <div class="flex justify-end gap-2">
               <button type="button" onclick="resetMenuItemForm()" class="btn-secondary text-xs">Clear</button>
               <button type="submit" class="btn-primary text-xs">Save Item</button>
@@ -3389,10 +3488,71 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.3.2.2"></script>
+  <!-- Country choices: India is the default, any other country can be typed. -->
+  <datalist id="country-options">
+    <option value="India"></option>
+    <option value="Nepal"></option>
+    <option value="Bhutan"></option>
+    <option value="Bangladesh"></option>
+    <option value="Sri Lanka"></option>
+    <option value="Maldives"></option>
+    <option value="Pakistan"></option>
+    <option value="Afghanistan"></option>
+    <option value="Myanmar"></option>
+    <option value="Thailand"></option>
+    <option value="Malaysia"></option>
+    <option value="Singapore"></option>
+    <option value="Indonesia"></option>
+    <option value="Philippines"></option>
+    <option value="Vietnam"></option>
+    <option value="China"></option>
+    <option value="Japan"></option>
+    <option value="South Korea"></option>
+    <option value="Hong Kong"></option>
+    <option value="United Arab Emirates"></option>
+    <option value="Saudi Arabia"></option>
+    <option value="Qatar"></option>
+    <option value="Kuwait"></option>
+    <option value="Oman"></option>
+    <option value="Bahrain"></option>
+    <option value="Turkey"></option>
+    <option value="Israel"></option>
+    <option value="Egypt"></option>
+    <option value="South Africa"></option>
+    <option value="Kenya"></option>
+    <option value="Nigeria"></option>
+    <option value="Mauritius"></option>
+    <option value="United Kingdom"></option>
+    <option value="Ireland"></option>
+    <option value="France"></option>
+    <option value="Germany"></option>
+    <option value="Netherlands"></option>
+    <option value="Belgium"></option>
+    <option value="Switzerland"></option>
+    <option value="Austria"></option>
+    <option value="Italy"></option>
+    <option value="Spain"></option>
+    <option value="Portugal"></option>
+    <option value="Greece"></option>
+    <option value="Poland"></option>
+    <option value="Sweden"></option>
+    <option value="Norway"></option>
+    <option value="Denmark"></option>
+    <option value="Finland"></option>
+    <option value="Russia"></option>
+    <option value="United States"></option>
+    <option value="Canada"></option>
+    <option value="Mexico"></option>
+    <option value="Brazil"></option>
+    <option value="Argentina"></option>
+    <option value="Australia"></option>
+    <option value="New Zealand"></option>
+  </datalist>
+
+  <script src="app.js?v=1.3.3.4"></script>
   <script src="notifications.js?v=1.3.1.5"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
-  <script src="p0-ui.js?v=1.3.2"></script>
+  <script src="p0-ui.js?v=1.3.3"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
@@ -3402,6 +3562,7 @@
       </div>
       <form id="form-stock-item" onsubmit="handleAddStockItem(event)" class="space-y-3">
         <div><label class="input-label">Item name</label><input id="stock-item-name" required class="input-field" placeholder="Basmati Rice"></div>
+        <div><label class="input-label">Store code (optional)</label><input id="stock-item-code" class="input-field uppercase" placeholder="STK-0007 — leave blank to auto number"></div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="input-label">Category</label><select id="stock-item-category" class="input-field"><option value="kitchen_ingredients">Kitchen ingredients</option><option value="beverages">Beverages</option><option value="housekeeping">Housekeeping</option><option value="linen">Linen</option><option value="maintenance">Maintenance</option><option value="other">Other</option></select></div>
           <div><label class="input-label">Unit</label><input id="stock-item-unit" required class="input-field" placeholder="kg / bottle / piece"></div>
@@ -3532,11 +3693,11 @@
     </div>
   </div>
 
-  <script src="admin-ui.js?v=1.3.2"></script>
-  <script src="roomqr-ui.js?v=1.3.2"></script>
-  <script src="inventory-ui.js?v=1.3.0.1"></script>
+  <script src="admin-ui.js?v=1.3.3.4"></script>
+  <script src="roomqr-ui.js?v=1.3.3"></script>
+  <script src="inventory-ui.js?v=1.3.3"></script>
   <script src="allocation-ui.js?v=1.3.1.5"></script>
-  <script src="accounting-ui.js?v=1.3.2.1"></script>
+  <script src="accounting-ui.js?v=1.3.3"></script>
   <script>
   (function () {
     var termsCache = null;

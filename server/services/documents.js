@@ -5,6 +5,7 @@
 
 const { v4: uuidv4 } = require('uuid');
 const db = require('../config/database');
+const pricing = require('./pricing');
 
 const PREFIXES = {
   booking_quotation: 'QTN',
@@ -189,7 +190,7 @@ async function getBookingContext(conn, reservationId) {
   // Every room actually assigned to the booking, not only the primary
   // assigned_room_id, so a 2- or 3-room booking lists all of its rooms.
   const allocatedRooms = await conn.all(
-    `SELECT DISTINCT rm.room_number, rm.ac_type FROM room_allocations ra
+    `SELECT DISTINCT rm.room_number, rm.ac_type, rm.cooling_capability FROM room_allocations ra
      JOIN rooms rm ON rm.id = ra.room_id
      WHERE ra.reservation_id = ? AND ra.allocation_status IN ('assigned', 'checked_in')
      ORDER BY rm.room_number COLLATE NOCASE`,
@@ -199,22 +200,33 @@ async function getBookingContext(conn, reservationId) {
   reservation.room_numbers = roomNumbers.length ? roomNumbers.join(', ') : (reservation.room_number || null);
   reservation.allocated_rooms = roomNumbers;
 
-  // AC / Non-AC is a property of the room, not of the booking. It is resolved
-  // here so every bill prints the real category of the assigned room(s).
-  const acTypes = [...new Set(allocatedRooms
-    .map(row => String(row.ac_type || '').toLowerCase())
-    .filter(value => value === 'ac' || value === 'non_ac'))];
+  // AC / Non-AC on a bill is the type the guest booked and paid for. A room set
+  // to Both keeps 'ac' as its own default, so reading the room alone printed
+  // 'AC' on a Non-AC booking. The booked choice wins when the room can serve it.
+  const bookedAc = pricing.normalizeAcType(reservation.ac_preference);
+  const sellingAcFor = (row) => {
+    const capability = pricing.normalizeCoolingCapability(row.cooling_capability, row.ac_type);
+    if (bookedAc && pricing.capabilitySupports(capability, bookedAc)) return bookedAc;
+    return pricing.normalizeAcType(row.ac_type) || 'ac';
+  };
+  const roomTypes = allocatedRooms.map(sellingAcFor);
+  const acTypes = [...new Set(roomTypes)];
+  // A booking that is not assigned yet still prints the type its rate is for.
+  if (!acTypes.length && bookedAc) acTypes.push(bookedAc);
   reservation.ac_type = acTypes.length === 1 ? acTypes[0] : (acTypes.length > 1 ? 'mixed' : '');
   reservation.ac_label = reservation.ac_type === 'non_ac'
     ? 'Non-AC'
     : (reservation.ac_type === 'ac'
       ? 'AC'
       : (reservation.ac_type === 'mixed' ? 'AC + Non-AC' : ''));
-  reservation.room_details = allocatedRooms.map(row => ({
-    room_number: row.room_number,
-    ac_type: String(row.ac_type || '').toLowerCase() === 'non_ac' ? 'non_ac' : 'ac',
-    ac_label: String(row.ac_type || '').toLowerCase() === 'non_ac' ? 'Non-AC' : 'AC'
-  }));
+  reservation.room_details = allocatedRooms.map(row => {
+    const selling = sellingAcFor(row);
+    return {
+      room_number: row.room_number,
+      ac_type: selling,
+      ac_label: pricing.acLabel(selling)
+    };
+  });
 
   const payments = await conn.all(
          `SELECT p.*,

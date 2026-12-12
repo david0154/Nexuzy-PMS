@@ -1,6 +1,6 @@
 {
   "name": "nexuzy-pms",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Nexuzy PMS - Open-source Property, Restaurant, Bar, POS & Operations Management System",
   "main": "server/index.js",
   "scripts": {
@@ -11,7 +11,7 @@
     "build:installer": "node installer/build-installer.js",
     "build:installers": "node installer/build-installer.js && node installer/build-cross-platform.js",
     "migrate": "node server/db/migrate.js",
-    "test": "node test/run-tests.js && node test/financial-tests.js && node test/management-tests.js && node test/security-tests.js && node test/allocation-tests.js && node test/feature-tests.js && node test/role-access-tests.js && node test/lan-manager-tests.js && node test/dns-server-tests.js && node test/website-integration-tests.js && node test/live-updates-tests.js && node test/accounting-tests.js && node test/phase3-tests.js && node test/roomqr-tests.js && node test/ac-pricing-tests.js",
+    "test": "node test/run-tests.js && node test/financial-tests.js && node test/management-tests.js && node test/security-tests.js && node test/allocation-tests.js && node test/feature-tests.js && node test/role-access-tests.js && node test/lan-manager-tests.js && node test/dns-server-tests.js && node test/website-integration-tests.js && node test/live-updates-tests.js && node test/accounting-tests.js && node test/phase3-tests.js && node test/roomqr-tests.js && node test/ac-pricing-tests.js && node test/cooling-capability-tests.js && node test/group-billing-tests.js && node test/restaurant-stock-tests.js",
     "test:features": "node test/feature-tests.js",
     "test:roles": "node test/role-access-tests.js",
     "test:lan": "node test/lan-manager-tests.js",
@@ -23,6 +23,9 @@
     "test:phase3": "node test/phase3-tests.js",
     "test:roomqr": "node test/roomqr-tests.js",
     "test:pricing": "node test/ac-pricing-tests.js",
+    "test:cooling": "node test/cooling-capability-tests.js",
+    "test:groups": "node test/group-billing-tests.js",
+    "test:restaurant-stock": "node test/restaurant-stock-tests.js",
     "test:security": "node test/security-tests.js",
     "lint": "node scripts/lint.js",
     "verify": "node scripts/verify-release.js",

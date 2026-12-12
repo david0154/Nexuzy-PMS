@@ -836,7 +836,16 @@ final class PmsService
             $single = strtolower(trim((string) ($room['ac_type'] ?? '')));
             if (in_array($single, ['ac', 'non_ac'], true)) {
                 $clean[] = $single;
+            } elseif ($single === 'both' || $single === 'mixed') {
+                // A category whose rooms are set to Both sells either type.
+                $clean = ['ac', 'non_ac'];
             }
+        }
+        // A Both room counts in each list, so one value of "both" is enough to
+        // turn on the guest's choice.
+        if (in_array('both', array_map('strtolower', array_map('strval', $types)), true)
+            && !in_array('non_ac', $clean, true)) {
+            $clean[] = 'non_ac';
         }
         return $clean;
     }
@@ -848,9 +857,13 @@ final class PmsService
         if (!is_array($counts)) {
             return null;
         }
+        // The PMS counts a Both room in the AC list and in the Non-AC list,
+        // because it can be sold either way. The count is display data only;
+        // real inventory stays one physical room per unit.
         return [
             'ac' => max(0, (int) ($counts['ac'] ?? 0)),
             'non_ac' => max(0, (int) ($counts['non_ac'] ?? 0)),
+            'both' => max(0, (int) ($counts['both'] ?? 0)),
         ];
     }
 

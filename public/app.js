@@ -688,8 +688,8 @@ function updatePropertyUI() {
   document.getElementById('header-business-date').textContent = currentProperty.business_date;
   const logo = document.getElementById('header-logo');
   if (logo && currentProperty.logo_url) logo.src = currentProperty.logo_url;
-  const icon = document.querySelector('link[rel="icon"]');
-  if (icon && currentProperty.logo_url) icon.href = currentProperty.logo_url;
+  // The hotel logo is the brand mark inside the app only. The window and
+  // application icon stay the Nexuzy PMS icon, so a logo change never swaps it.
   // The saved hotel theme applies to every user of this property.
   if (currentProperty.ui_theme && typeof applyUiTheme === 'function') {
     applyUiTheme(currentProperty.ui_theme, true);
@@ -1242,11 +1242,26 @@ function renderGroupCard(group, rooms, masterFolio, container) {
   const advanceShare = rooms.length ? Math.round((Number(group.deposit_amount || 0) / rooms.length) * 100) / 100 : 0;
   const acRooms = rooms.filter(room => String(room.ac_type || 'ac') !== 'non_ac').length;
   const nonAcRooms = rooms.length - acRooms;
+  // A whole group can be cancelled only while every room is still reserved.
+  // Once a room is in house, those rooms must be checked out or cancelled one
+  // by one, so an occupied room is never released by mistake.
+  const liveRooms = rooms.filter(room => room.status !== 'cancelled');
+  const inHouseRooms = liveRooms.filter(room => ['checked_in', 'checked_out'].includes(room.status));
+  const reservedRooms = liveRooms.filter(room => room.status === 'reserved');
+  const canCancelGroup = !['cancelled', 'completed'].includes(group.status)
+    && inHouseRooms.length === 0
+    && reservedRooms.length > 0;
+  const cancelBlockedNote = !canCancelGroup
+    && !['cancelled', 'completed'].includes(group.status)
+    && inHouseRooms.length > 0
+    ? `Cancel each checked-in room separately`
+    : '';
   let statusBadge = 'bg-slate-800 text-slate-300 border-slate-700';
   if (group.status === 'partially_checked_in') statusBadge = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
   else if (group.status === 'fully_checked_in') statusBadge = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
   else if (group.status === 'partially_checked_out') statusBadge = 'bg-sky-500/20 text-sky-300 border-sky-500/30';
   else if (group.status === 'completed') statusBadge = 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30';
+  else if (group.status === 'cancelled') statusBadge = 'bg-rose-500/20 text-rose-300 border-rose-500/30';
 
   const card = document.createElement('div');
   card.className = 'bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl';
@@ -1259,7 +1274,7 @@ function renderGroupCard(group, rooms, masterFolio, container) {
           <span class="px-2 py-0.5 text-xs font-bold rounded uppercase tracking-wider border ${statusBadge}">${group.status.replace(/_/g, ' ')}</span>
         </div>
         <p class="text-xs text-slate-400 mt-1">
-          Organizer: <span class="text-white">${group.contact_name}</span> (${group.contact_phone}) | 
+          Organizer: <span class="text-white">${group.contact_name || group.group_name}</span>${group.contact_phone ? ` (${group.contact_phone})` : ''} | 
           Planning Dates: <span class="text-white">${group.planned_start_date}</span> to <span class="text-white">${group.planned_end_date}</span>
         </p>
         <div class="flex flex-wrap items-center gap-2 mt-2 text-[10px] font-bold uppercase tracking-wide">
@@ -1276,9 +1291,20 @@ function renderGroupCard(group, rooms, masterFolio, container) {
             Deposit: ₹${(group.deposit_amount || 0).toLocaleString()} | Balance: ₹${masterFolio ? (masterFolio.balance || 0).toLocaleString() : 0}
           </div>
         </div>
-        <button onclick="viewFolio('${group.master_folio_id}')" class="btn-secondary text-xs">
-          Master Folio
-        </button>
+        <div class="flex flex-wrap items-center gap-2 justify-end">
+          <button onclick="viewFolio('${group.master_folio_id}')" class="btn-secondary text-xs">
+            Master Folio
+          </button>
+          ${group.status !== 'cancelled'
+            ? `<button onclick="offerGroupAdvanceInvoice('${group.id}')" class="btn-secondary text-xs">Advance Bill</button>`
+            : ''}
+          ${canCancelGroup
+            ? `<button onclick="cancelGroupBooking('${group.id}')" class="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 rounded-lg text-xs font-bold transition">Cancel Group</button>`
+            : ''}
+          ${cancelBlockedNote
+            ? `<span class="px-2 py-1 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold" title="A room of this group is already checked in. Cancel those rooms one by one.">${cancelBlockedNote}</span>`
+            : ''}
+        </div>
       </div>
     </div>
 
@@ -1457,6 +1483,72 @@ async function checkoutGroupRoom(groupId, roomReservationId, balance, roomNumber
     const res = await api(`/groups/${groupId}/check-out-selected`, {
       method: 'POST',
       body: JSON.stringify({ room_reservation_ids: [roomReservationId], transfer_balance_to_master: transfer })
+    });
+    alert(res.message);
+    loadGroupsData();
+    loadDashboardData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// ---------- Group advance bill + WhatsApp share ----------
+async function downloadGroupBill(groupId) {
+  await downloadAuthorizedFile(`/groups/${groupId}/bill/pdf`, 'group-advance-bill.pdf');
+}
+
+async function whatsappGroupBill(groupId) {
+  try {
+    const share = await api(`/groups/${groupId}/whatsapp`);
+    if (!confirm(`Send this group bill to ${share.phone} on WhatsApp?\n\nThe PDF downloads first — attach it in the WhatsApp chat that opens.`)) return;
+    await downloadGroupBill(groupId);
+    window.open(share.url, '_blank', 'noopener');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// The advance bill is offered as soon as the group is created, so the desk can
+// print or send it without searching for the group again.
+function offerGroupAdvanceInvoice(groupId, details) {
+  if (!groupId) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4';
+  overlay.innerHTML = `
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
+      <h3 class="text-lg font-bold text-white">Group booking created</h3>
+      <p class="text-xs text-slate-400 whitespace-pre-line" data-details></p>
+      <p class="text-sm text-slate-300">Print or send the advance bill to the guest now?</p>
+      <div class="flex flex-col gap-2">
+        <button type="button" class="btn-primary w-full" data-action="pdf">Download advance bill PDF</button>
+        <button type="button" class="btn-secondary w-full" data-action="whatsapp">Share on WhatsApp</button>
+        <button type="button" class="text-xs text-slate-400 hover:text-white" data-action="close">Done</button>
+      </div>
+    </div>`;
+  overlay.querySelector('[data-details]').textContent = details || '';
+  const close = () => overlay.remove();
+  overlay.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-action]');
+    const action = button && button.dataset.action;
+    if (!action || action === 'close') return close();
+    if (action === 'pdf') {
+      try { await downloadGroupBill(groupId); } catch (err) { alert(err.message); }
+      return;
+    }
+    close();
+    await whatsappGroupBill(groupId);
+  });
+  document.body.appendChild(overlay);
+}
+
+// Cancel a whole group block. Rooms already in house must be handled first.
+async function cancelGroupBooking(groupId) {
+  const reason = prompt('Cancel this group booking?\n\nType a reason (optional):');
+  if (reason === null) return;
+  try {
+    const res = await api(`/groups/${groupId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
     });
     alert(res.message);
     loadGroupsData();
@@ -3005,6 +3097,7 @@ function showInvoiceDocument(inv) {
           <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Billed To:</span>
           <div class="font-bold text-slate-900 text-sm mt-0.5">${inv.customer.name}</div>
           ${inv.customer.company ? `<div class="text-slate-600">${inv.customer.company}</div>` : ''}
+          ${[inv.customer.address, inv.customer.city, inv.customer.state].filter(Boolean).length ? `<div class="text-slate-600">${[inv.customer.address, inv.customer.city, inv.customer.state].filter(Boolean).join(', ')}</div>` : ''}
           ${inv.customer.gstin ? `<div class="text-slate-700 font-mono font-semibold">Customer GSTIN: ${inv.customer.gstin}</div>` : ''}
         </div>
         <div class="text-right text-slate-500 text-[11px]">
@@ -3239,37 +3332,107 @@ async function handleCloseShift() {
 // =========================================================
 // 9. INVENTORY
 // =========================================================
+let inventoryCache = [];
+
 async function loadInventoryData() {
   try {
     const data = await api('/inventory/items');
-    const tbody = document.getElementById('tbody-inventory');
-    tbody.innerHTML = '';
-
-    data.items.forEach(it => {
-      const tr = document.createElement('tr');
-      tr.className = 'hover:bg-slate-800/40';
-      tr.innerHTML = `
-        <td class="px-4 py-3 font-medium text-white">${it.name}</td>
-        <td class="px-4 py-3 text-slate-400 uppercase text-[10px] font-bold">${it.category.replace('_', ' ')}</td>
-        <td class="px-4 py-3 font-mono font-bold ${it.is_low_stock ? 'text-rose-400' : 'text-white'}">${it.current_stock}</td>
-        <td class="px-4 py-3 text-slate-400">${it.unit}</td>
-        <td class="px-4 py-3 font-mono text-slate-500">${it.min_stock}</td>
-        <td class="px-4 py-3 font-mono">₹${it.cost_price}</td>
-        <td class="px-4 py-3 text-center">
-          ${it.is_low_stock 
-            ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">LOW STOCK</span>` 
-            : `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">Adequate</span>`}
-        </td>
-        <td class="px-4 py-3 text-right whitespace-nowrap">
-          <button onclick="openStockMovementModal('${it.id}')" class="text-[10px] font-bold text-indigo-300 hover:text-indigo-200 mr-2">Movement</button>
-          <button onclick="showStockLedger('${it.id}')" class="text-[10px] font-bold text-slate-400 hover:text-white">Ledger</button>
-        </td>
-      `;
-      tbody.appendChild(tr);
-    });
+    inventoryCache = data.items || [];
+    renderInventoryRows(inventoryCache);
   } catch (err) {
     console.error('Error loading inventory:', err);
   }
+}
+
+function invCell(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function renderInventoryRows(items) {
+  const tbody = document.getElementById('tbody-inventory');
+  if (!tbody) return;
+  if (!items.length) {
+    tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-6 text-center text-slate-500">No stock item matches this filter. Add an item or clear the filter.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = items.map(it => `
+    <tr class="hover:bg-slate-800/40" data-category="${invCell(it.category)}" data-low="${it.is_low_stock ? 1 : 0}" data-restaurant="${Number(it.restaurant_items) > 0 ? 1 : 0}">
+      <td class="px-4 py-3 font-mono text-[11px] text-indigo-300">${invCell(it.code || '—')}</td>
+      <td class="px-4 py-3 font-medium text-white">${invCell(it.name)}</td>
+      <td class="px-4 py-3 text-slate-400 uppercase text-[10px] font-bold">${invCell(String(it.category || '').replace(/_/g, ' '))}</td>
+      <td class="px-4 py-3 font-mono font-bold ${it.is_low_stock ? 'text-rose-400' : 'text-white'}">${invCell(it.current_stock)}</td>
+      <td class="px-4 py-3 text-slate-400">${invCell(it.unit)}</td>
+      <td class="px-4 py-3 font-mono text-slate-500">${invCell(it.min_stock)}</td>
+      <td class="px-4 py-3 font-mono">₹${invCell(it.cost_price)}</td>
+      <td class="px-4 py-3 text-[10px] ${Number(it.restaurant_items) > 0 ? 'text-emerald-300' : 'text-slate-500'}">${Number(it.restaurant_items) > 0 ? `${invCell(it.restaurant_items)} dish(es)` : 'Not used'}</td>
+      <td class="px-4 py-3 text-center">
+        ${it.is_low_stock
+          ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">LOW STOCK</span>'
+          : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">Adequate</span>'}
+      </td>
+      <td class="px-4 py-3 text-right whitespace-nowrap">
+        <button onclick="openStockAdjustModal('${invCell(it.id)}')" class="text-[10px] font-bold text-amber-300 hover:text-amber-200 mr-2">Adjust</button>
+        <button onclick="openStockMovementModal('${invCell(it.id)}')" class="text-[10px] font-bold text-indigo-300 hover:text-indigo-200 mr-2">Movement</button>
+        <button onclick="showStockLedger('${invCell(it.id)}')" class="text-[10px] font-bold text-slate-400 hover:text-white">Ledger</button>
+      </td>
+    </tr>`).join('');
+  filterInventoryRows();
+}
+
+// Search, category and "low stock only" filter run in the browser, so a store
+// keeper with 500 items never waits for a server round trip to find one.
+function filterInventoryRows() {
+  const search = String((document.getElementById('inventory-search') || {}).value || '').toLowerCase().trim();
+  const category = String((document.getElementById('inventory-category-filter') || {}).value || '');
+  const mode = String((document.getElementById('inventory-stock-filter') || {}).value || '');
+  const rows = document.querySelectorAll('#tbody-inventory tr[data-category]');
+  let shown = 0;
+  rows.forEach(row => {
+    const text = row.textContent.toLowerCase();
+    const matchSearch = !search || text.includes(search);
+    const matchCategory = !category || row.dataset.category === category;
+    const matchMode = !mode || (mode === 'low' ? row.dataset.low === '1' : row.dataset.restaurant === '1');
+    const visible = matchSearch && matchCategory && matchMode;
+    row.classList.toggle('hidden', !visible);
+    if (visible) shown += 1;
+  });
+  const note = document.getElementById('inventory-filter-note');
+  if (note) {
+    note.textContent = `${shown} of ${rows.length} item(s) shown`;
+  }
+}
+
+// Quick stock count: the store keeper types the counted quantity and the
+// difference is posted as one audited adjustment.
+function openStockAdjustModal(itemId) {
+  const item = inventoryCache.find(row => row.id === itemId);
+  if (!item) return;
+  const raw = prompt(
+    `${item.name} (${item.code || 'no code'})\nCurrent stock: ${item.current_stock} ${item.unit}\n\nType the counted quantity in ${item.unit}:`,
+    String(item.current_stock)
+  );
+  if (raw === null) return;
+  const counted = Number(raw);
+  if (!Number.isFinite(counted) || counted < 0) return alert('Enter the counted quantity as zero or more.');
+  const difference = Math.round((counted - Number(item.current_stock || 0)) * 1000) / 1000;
+  if (difference === 0) return alert('The counted quantity matches the stock. Nothing to adjust.');
+  const reason = prompt('Reason for this adjustment (stock count, breakage, short supply):', 'Stock count');
+  if (reason === null) return;
+  api('/inventory/movements', {
+    method: 'POST',
+    body: JSON.stringify({
+      stock_item_id: item.id,
+      movement_type: 'adjustment',
+      quantity: Math.abs(difference),
+      direction: difference > 0 ? 'increase' : 'decrease',
+      reason: reason.trim() || 'Stock count'
+    })
+  }).then(res => {
+    alert(res.message);
+    loadInventoryData();
+  }).catch(err => alert(err.message));
 }
 
 // =========================================================
@@ -4011,8 +4174,8 @@ async function uploadHotelLogo() {
     if (preview) preview.src = res.logo_url;
     const header = document.getElementById('header-logo');
     if (header) header.src = res.logo_url;
-    const icon = document.querySelector('link[rel="icon"]');
-    if (icon) icon.href = res.logo_url;
+    // Only the hotel logo changes. The browser tab icon and the application
+    // icon stay the Nexuzy PMS mark, so a logo upload never rebrands the app.
     if (currentProperty) currentProperty.logo_url = res.logo_url;
   } catch (err) {
     alert(err.message);
@@ -4420,7 +4583,15 @@ function closeModal(id) {
 let walkInRooms = [];
 
 function walkInAcLabel(room) {
+  if (String(room.cooling_capability || '') === 'both') return 'AC / Non-AC';
   return String(room.ac_type || 'ac') === 'non_ac' ? 'Non-AC' : 'AC';
+}
+
+// A 'both' room matches either cooling choice; a fixed room matches its own.
+function roomSupportsAc(room, acType) {
+  if (!acType || acType === 'any') return true;
+  const capability = String(room.cooling_capability || room.ac_type || 'ac');
+  return capability === 'both' || capability === acType;
 }
 
 // Lists only free rooms of the chosen category and AC type, with the room
@@ -4436,7 +4607,7 @@ function renderWalkInRoomOptions() {
 
   const list = walkInRooms.filter(room =>
     (!typeId || room.room_type_id === typeId)
-    && (acType === 'any' || String(room.ac_type || 'ac') === acType)
+    && roomSupportsAc(room, acType)
   );
 
   if (!list.length) {
@@ -4469,9 +4640,21 @@ async function openWalkInModal() {
   const acSelect = document.getElementById('walkin-ac');
   if (acSelect) acSelect.value = 'any';
 
+  // Clear the previous guest, so a new walk-in never starts with old details.
+  ['walkin-first-name', 'walkin-last-name', 'walkin-phone', 'walkin-email',
+    'walkin-address', 'walkin-city', 'walkin-state', 'walkin-id-number'].forEach(id => {
+    const field = document.getElementById(id);
+    if (field) field.value = '';
+  });
+  const idType = document.getElementById('walkin-id-type');
+  if (idType) idType.value = '';
+  const walkInCountry = document.getElementById('walkin-country');
+  if (walkInCountry) walkInCountry.value = 'India';
   document.getElementById('walkin-auto-assign').checked = false;
   document.getElementById('walkin-adults').value = 1;
   document.getElementById('walkin-children').value = 0;
+  document.getElementById('walkin-nights').value = 1;
+  document.getElementById('walkin-deposit').value = 0;
   renderWalkInRoomOptions();
   openModal('modal-walkin');
 }
@@ -4504,6 +4687,12 @@ async function handleWalkInSubmit(e) {
     last_name: document.getElementById('walkin-last-name').value,
     phone: document.getElementById('walkin-phone').value,
     email: document.getElementById('walkin-email').value,
+    address: document.getElementById('walkin-address') ? document.getElementById('walkin-address').value.trim() : '',
+    city: document.getElementById('walkin-city') ? document.getElementById('walkin-city').value.trim() : '',
+    state: document.getElementById('walkin-state') ? document.getElementById('walkin-state').value.trim() : '',
+    country: document.getElementById('walkin-country') ? (document.getElementById('walkin-country').value.trim() || 'India') : 'India',
+    id_type: document.getElementById('walkin-id-type') ? (document.getElementById('walkin-id-type').value || null) : null,
+    id_number: document.getElementById('walkin-id-number') ? (document.getElementById('walkin-id-number').value.trim() || null) : null,
     room_id: document.getElementById('walkin-auto-assign').checked ? null : (document.getElementById('walkin-room-select').value || null),
     auto_assign: document.getElementById('walkin-auto-assign').checked,
     room_type_id: document.getElementById('walkin-room-type') ? (document.getElementById('walkin-room-type').value || null) : null,
@@ -4581,7 +4770,7 @@ async function openNewReservationModal() {
   document.getElementById('res-internal-notes').value = '';
   document.getElementById('res-email').value = '';
   document.getElementById('res-address').value = '';
-  document.getElementById('res-country').value = '';
+  document.getElementById('res-country').value = 'India';
   onBookingSourceChange();
 
   onResRoomTypeChange();
@@ -5163,11 +5352,32 @@ async function downloadOtaCsv() {
   }
 }
 
+// A direct group needs no event or group name. Other sources keep the name.
+function onGroupSourceChange() {
+  const source = (document.getElementById('grp-source') || {}).value || 'direct';
+  const nameInput = document.getElementById('grp-name');
+  const label = document.getElementById('grp-name-label');
+  const hint = document.getElementById('grp-name-hint');
+  if (!nameInput) return;
+  const direct = source === 'direct';
+  nameInput.required = !direct;
+  nameInput.placeholder = direct ? 'Not needed for a direct group' : 'e.g. Acme Corp Offsite';
+  if (label) label.textContent = direct ? 'Group / Event Name (optional)' : 'Group / Event Name *';
+  if (hint) hint.classList.toggle('hidden', !direct);
+}
+
 async function openNewGroupModal() {
   const today = new Date().toISOString().slice(0, 10);
   const nextWeek = new Date(Date.now() + 86400000 * 4).toISOString().slice(0, 10);
   document.getElementById('grp-start-date').value = today;
   document.getElementById('grp-end-date').value = nextWeek;
+  ['grp-name', 'grp-contact-name', 'grp-contact-phone', 'grp-address', 'grp-city', 'grp-state'].forEach(id => {
+    const field = document.getElementById(id);
+    if (field) field.value = '';
+  });
+  const countryField = document.getElementById('grp-country');
+  if (countryField) countryField.value = 'India';
+  onGroupSourceChange();
 
   const container = document.getElementById('grp-room-slots-container');
   container.innerHTML = '';
@@ -5321,7 +5531,7 @@ async function addGroupRoomRow() {
     <select name="slot-room" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white" title="Free room for these dates">
       ${groupRoomOptions(firstType.id || '', div, firstMode === 'non_ac' ? 'non_ac' : 'ac')}
     </select>
-    <input type="text" name="slot-guest" placeholder="Guest Name" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
+    <input type="text" name="slot-guest" placeholder="Guest name (optional)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
     <div class="flex items-center space-x-1">
       <input type="number" name="slot-rate" value="${firstRate}" title="Nightly rate" class="w-full px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-white font-mono">
       <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1" title="Remove slot">&times;</button>
@@ -5344,7 +5554,7 @@ async function handleGroupSubmit(e) {
       room_type_id: row.querySelector('[name="slot-type"]').value,
       ac_type: row.querySelector('[name="slot-ac"]').value || 'ac',
       assigned_room_id: row.querySelector('[name="slot-room"]').value || null,
-      guest_name: row.querySelector('[name="slot-guest"]').value || 'Group Member',
+      guest_name: row.querySelector('[name="slot-guest"]').value || '',
       nightly_rate: Number(row.querySelector('[name="slot-rate"]').value) || 3500
     });
   });
@@ -5354,6 +5564,10 @@ async function handleGroupSubmit(e) {
     booking_source: document.getElementById('grp-source').value,
     contact_name: document.getElementById('grp-contact-name').value,
     contact_phone: document.getElementById('grp-contact-phone').value,
+    address: document.getElementById('grp-address').value,
+    city: document.getElementById('grp-city').value,
+    state: document.getElementById('grp-state').value,
+    country: document.getElementById('grp-country').value,
     planned_start_date: document.getElementById('grp-start-date').value,
     planned_end_date: document.getElementById('grp-end-date').value,
     deposit_amount: document.getElementById('grp-deposit').value,
@@ -5363,10 +5577,13 @@ async function handleGroupSubmit(e) {
 
   try {
     const res = await api('/groups', { method: 'POST', body: JSON.stringify(payload) });
-    alert(`Group booking created! Group #: ${res.groupBookingNumber}`);
     closeModal('modal-group');
     loadGroupsData();
     loadDashboardData();
+    offerGroupAdvanceInvoice(
+      res.groupId,
+      `Group #: ${res.groupBookingNumber}\nRooms: ${rooms.length}\nAdvance: ₹${Number(payload.deposit_amount || 0).toLocaleString()}`
+    );
   } catch (err) {
     alert(err.message);
   }

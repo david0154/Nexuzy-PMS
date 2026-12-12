@@ -188,9 +188,11 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
   const result = [];
   for (const room of rooms) {
     const capacity = Number(room.max_occupancy || room.room_type_capacity || 0);
-    // The rate follows the physical cooling type, so an AC room never shows a
-    // Non-AC price. A manual rate override still wins for that room.
-    const variantRate = pricing.nightlyRate(room, room.ac_type, checkIn, rateRules, stayNights).rate;
+    // The rate follows the cooling type the guest asked for. A 'both' room can
+    // be sold either way; an AC-only room never shows a Non-AC price.
+    const requestedAc = filters.ac_type && filters.ac_type !== 'any' ? filters.ac_type : null;
+    const sellingAc = pricing.sellingAcType(room, requestedAc);
+    const variantRate = pricing.nightlyRate(room, sellingAc, checkIn, rateRules, stayNights).rate;
     const rate = Number(room.rate_override || variantRate || 0);
     const roomStays = staysByRoom.get(room.id) || [];
     const roomReservations = resByRoom.get(room.id) || [];
@@ -229,7 +231,7 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
     if (filters.room_type_id && room.room_type_id !== filters.room_type_id) filterReason = 'Different room type';
     if (guests > 0 && capacity < guests) filterReason = `Sleeps ${capacity}; ${guests} guests requested`;
     if (filters.bed_type && filters.bed_type !== 'any' && normalized(room.bed_type) !== filters.bed_type) filterReason = 'Bed configuration does not match';
-    if (filters.ac_type && filters.ac_type !== 'any' && normalized(room.ac_type) !== filters.ac_type) filterReason = 'AC preference does not match';
+    if (filters.ac_type && filters.ac_type !== 'any' && !pricing.capabilitySupports(pricing.roomCapability(room), filters.ac_type)) filterReason = 'AC preference does not match';
     if (filters.floor && String(room.floor || '') !== String(filters.floor)) filterReason = 'Different floor';
     if (filters.building && String(room.building || '') !== String(filters.building)) filterReason = 'Different building';
     if (filters.accessible && !Number(room.accessible)) filterReason = 'Not an accessible room';
@@ -260,7 +262,9 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
       capacity,
       amenities: listValue(room.features).concat(listValue(room.type_amenities)),
       bed_type: room.bed_type || 'queen',
-      ac_type: room.ac_type || 'ac',
+      ac_type: sellingAc,
+      cooling_capability: pricing.roomCapability(room),
+      cooling_label: pricing.capabilityLabel(pricing.roomCapability(room)),
       accessible: Boolean(Number(room.accessible)),
       smoking_allowed: Boolean(Number(room.smoking_allowed)),
       available,
@@ -314,9 +318,9 @@ function scoreRoom(room, preferences = {}) {
     reasons.push(`${String(room.bed_type).replace(/_/g, ' ')} bed`);
   }
   const acPref = normalized(preferences.ac_preference);
-  if (acPref && acPref !== 'any' && normalized(room.ac_type) === acPref) {
+  if (acPref && acPref !== 'any' && pricing.capabilitySupports(pricing.roomCapability(room), acPref)) {
     score += 10;
-    reasons.push(room.ac_type === 'non_ac' ? 'non-AC as requested' : 'AC as requested');
+    reasons.push(acPref === 'non_ac' ? 'non-AC as requested' : 'AC as requested');
   }
   const floorPref = normalized(preferences.floor_preference);
   if (floorPref && normalized(room.floor) === floorPref) {
@@ -462,9 +466,9 @@ async function assertRoomAssignable(conn, {
   );
   if (!room) throw Object.assign(new Error('Room not found for this property'), { statusCode: 404 });
   const wantedAc = pricing.normalizeAcType(expectedAcType);
-  if (wantedAc && pricing.normalizeAcType(room.ac_type) !== wantedAc && !allowAcOverride) {
+  if (wantedAc && !pricing.capabilitySupports(pricing.roomCapability(room), wantedAc) && !allowAcOverride) {
     throw Object.assign(new Error(
-      `Room ${room.room_number} is ${pricing.acLabel(room.ac_type)} but this booking is priced for ${pricing.acLabel(wantedAc)}. `
+      `Room ${room.room_number} is ${pricing.capabilityLabel(pricing.roomCapability(room))} but this booking is priced for ${pricing.acLabel(wantedAc)}. `
       + 'Choose a matching room or obtain an authorised AC override.'
     ), { statusCode: 409 });
   }

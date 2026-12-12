@@ -4,7 +4,140 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.3] — 2026-12-12
+
+### Group bookings
+
+- **Group advance bill.** A new group booking now offers its advance bill at
+  once. The desk can download the PDF or send it to the guest on WhatsApp. The
+  group card keeps an **Advance Bill** button, so the bill can be printed again
+  at any time. The bill lists every room slot, its cooling type, its nightly
+  rate and the advance received. It is not a tax invoice; the GST invoice is
+  still issued at checkout.
+- **Guest names are optional.** A group booking can be created with only the
+  group name, the dates and the rooms. The contact name, the phone and every
+  occupant name can be filled in later. A room with no name shows the group
+  contact, so a bill or a check-in never fails for a missing name.
+- **Group address.** The group form now has Address, City, State and Country
+  fields. Country is India by default and other countries can be typed. The
+  group advance bill prints the address under the organizer name.
+- **No name for a direct group.** When the booking source is Direct, the
+  Group / Event Name field is optional and the form explains why. Such a group
+  is named "Direct group GRP-…" and the bill still prints it. Corporate,
+  wedding and agent groups still need a name.
+- **Bill number from Settings.** The group advance bill now prints the same
+  invoice prefix, date format and sequence as a reservation bill, for example
+  `INV-12122026-001`. The number is issued once per group, so a reprint or a
+  WhatsApp share keeps the same number. The group booking number stays on the
+  bill as the booking reference.
+- **No group cancel once a room is in house.** The **Cancel Group** button is
+  shown only while every room of the block is still reserved. When a room is
+  already checked in, the button is gone and a small note says to cancel those
+  rooms one by one. The server refuses the same request, so the rule holds even
+  if the screen is out of date.
+- **Cancel a whole group.** The group card has a **Cancel Group** button. It
+  cancels every reserved room in the block and keeps the advance in the master
+  folio for refund. A group with a room already checked in cannot be cancelled
+  as a whole; those rooms are cancelled one by one, so an occupied room is
+  never released by mistake.
+
+### Restaurant and stock
+
+- **A store option for every station.** The menu form now shows the store link
+  for kitchen, bar and bakery items. A water bottle can take 1 bottle per sale,
+  a fish thali can take 0.5 kg of rice, and a bun can take 0.25 kg of flour. The
+  link stays optional. The stock cuts once when the item is served, and the same
+  quantity goes back if the order is cleared.
+- **Order number cannot repeat.** A new order number now comes from the hotel
+  counter, not from the clock. The old number repeated every 16 minutes, so a
+  direct order could clash with a room order. Two orders never share a number.
+- **An open order can be cleared.** Table Management now has a **Clear order**
+  button when a table shows an open order. No bill is made: the order is
+  cancelled, the table becomes free and a served item puts its linked stock back
+  in the store. A settled or posted order cannot be cleared. On the next
+  start the app also frees any table that points at an order which is already
+  closed, and cancels an active order that has no items at all.
+
+### Fixes
+
+- **Restaurant order crashed on a saved database.** The database upgrade kept
+  only one of two changes to `order_items`, so `stock_deducted` was never added
+  and a serve failed with SQLITE_ERROR. The upgrade now adds the column, and a
+  database made by an older release gets it on the next start.
+- **The bill prints the type the guest booked.** A Non-AC booking on a room set
+  to Both printed "Deluxe Suite · AC" on the advance bill. The bill now reads
+  the booked cooling type and the rate that was charged, so booking, group,
+  walk-in and website bills all show AC or Non-AC correctly. A booking with no
+  room assigned yet still prints the booked type.
+- **Country has a list and defaults to India.** Setup, Hotel Profile, the
+  reservation guest form and the walk-in form show a country choice with India
+  already filled in. Any other country can still be typed.
+- **Restaurant stock goes down when the bill is paid.** Stock used to drop only
+  when the waiter marked the KOT served. Now settling the bill or posting it to
+  a room also cuts the linked stock, and each sold line is marked so a serve
+  plus a settle never deducts twice. The bill reply lists what was deducted.
+- **Both rooms no longer fail a walk-in.** A room set to Both accepts an AC or
+  a Non-AC walk-in. The old check compared only the room's own type, so a Both
+  room showed "Room 112 is AC, not Non-AC". The check now uses the room
+  capability, and the guest is charged the rate of the type they chose. A
+  Non-AC check-in for a Both room also prints Non-AC on the first room charge.
+- **Instant walk-in has an address.** The walk-in form now takes the guest
+  address, city, state, ID type and ID number. The address is saved on the guest
+  record, so it appears on the bill. The form also clears between guests.
+- **Hotel logo never changes the app icon.** Uploading or changing the hotel
+  logo in Settings or in first-time setup changes only the hotel logo. The
+  browser tab icon, the desktop shortcut icon and the Nexuzy PMS mark stay
+  Nexuzy. An earlier release removed most of the override; a leftover line in
+  the logo upload changed the tab icon, and it is now removed.
+
+### Inventory and restaurant stock
+
+- **Every store item has a store code.** A new item gets `STK-0001`, `STK-0002`
+  and so on (or the code the hotel types). The code is unique per hotel and
+  prints in the stock list, the ledger and the menu screen.
+- **A dish can take stock.** In Restaurant Menu Management a dish can point at
+  one store item, with the quantity one portion uses: 1 bottle, 0.25 ltr of
+  milk, 0.2 kg of rice. The menu screen shows the store code and the stock left.
+- **Stock cuts itself when the dish is served.** When the waiter marks the KOT
+  served, the linked stock is taken off the store and a ledger row is written
+  with the KOT number. A second "served" tap never deducts twice. Service is
+  never blocked by an empty shelf: the stock goes negative and the store sees it.
+- **Stock adjustment is one step.** The new **Adjust** button asks for the
+  counted quantity and posts the difference as one audited adjustment, so a
+  stock count does not need a separate movement form.
+- **A better stock list.** The list shows the store code, the number of dishes
+  that use the item, and has a search box plus category, low-stock and
+  restaurant filters.
+
+### Booking website (v1.2.5)
+
+- **Both rooms travel correctly to the website.** A room set to Both counts in
+  the AC list and in the Non-AC list, so the website shows the real choice. It
+  is still one room, so the same room is never counted twice as inventory.
+- **Website bookings use the same rule.** A website booking for AC or Non-AC can
+  use a Both room, and the PMS checks that room before it confirms.
+
 ## [1.3.2] — 2026-12-11 update
+
+### Room cooling configuration
+The owner complaint about the housekeeping note is fixed here: a guest request
+now becomes a plain task note, for example "Fresh towels", not
+"Guest request: Fresh towels when gust request via qr". The old prefix is gone
+from the source, the API and the packaged build.
+
+- **One room, three cooling choices.** A physical room is AC only, Non-AC only,
+  or Both. A Both room sells as either type, but it is still one room and can
+  never be booked twice for the same dates.
+- **Safe migration.** Existing rooms keep the AC type they already had. The
+  migration never promotes a room to Both by itself.
+- **Price follows the guest choice.** A Both room uses the AC rate for an AC
+  booking and the Non-AC rate for a Non-AC booking.
+- **Capability change is guarded.** A room cannot be changed while it is
+  occupied, or when a future booking or group slot needs the removed type. The
+  screen explains why the change is blocked.
+- **Application icon stays Nexuzy.** Uploading a hotel logo in Settings no
+  longer changes the window or app icon. The hotel logo still shows in the
+  header and on bills.
 
 ### Group bookings, weather, GST export and backup
 

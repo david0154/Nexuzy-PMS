@@ -1,6 +1,6 @@
 # AC and Non-AC room pricing
 
-Nexuzy PMS 1.3.2 lets one room category sell AC rooms, Non-AC rooms, or both,
+Nexuzy PMS 1.3.3 lets one room category sell AC rooms, Non-AC rooms, or both,
 each with its own nightly rate.
 
 ## Room category screen
@@ -35,6 +35,29 @@ had `ac_preference`; `group_room_reservations` gains `ac_type` and
 
 No existing table is dropped, rebuilt or reset. No rate is changed by the
 migration.
+
+## Room cooling capability
+
+A physical room now has `rooms.cooling_capability` with one of three values:
+
+| Value | Meaning |
+| --- | --- |
+| `ac` | AC only |
+| `non_ac` | Non-AC only |
+| `both` | Can be sold as AC or Non-AC |
+
+The migration copies each existing room's `ac_type` into the new column. It
+never sets a room to `both`. `ac_type` stays as the legacy default.
+
+One Both room is still one physical room:
+
+- Inventory counts it once, in its own `both` bucket.
+- The rate follows the guest choice: AC rate for an AC booking, Non-AC rate for
+  a Non-AC booking.
+- Two overlapping bookings on it are rejected by the same physical-room
+  conflict check, whatever cooling type each booking picked.
+- A capability change is blocked while the room is occupied, or when a future
+  reservation or group slot needs the type that would be removed.
 
 ## Legacy fallback
 

@@ -29,10 +29,11 @@ function openStockItemModal() {
 async function handleAddStockItem(event) {
   event.preventDefault();
   try {
-    await api('/inventory/items', {
+    const res = await api('/inventory/items', {
       method: 'POST',
       body: JSON.stringify({
         name: document.getElementById('stock-item-name').value.trim(),
+        code: document.getElementById('stock-item-code') ? document.getElementById('stock-item-code').value.trim() : undefined,
         category: document.getElementById('stock-item-category').value,
         unit: document.getElementById('stock-item-unit').value.trim(),
         current_stock: Number(document.getElementById('stock-item-opening').value || 0),
@@ -41,6 +42,7 @@ async function handleAddStockItem(event) {
       })
     });
     closeModal('modal-stock-item');
+    if (res && res.code) console.log(`Stock item ${res.code} added`);
     await loadInventoryData();
     await loadPurchasingData();
   } catch (err) {

@@ -5,8 +5,10 @@ const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const { allocateAdvanceToFolio, recalcFolio, round2 } = require('../../services/billing');
-const { nextDocumentNumber } = require('../../services/documents');
+const { nextDocumentNumber, insertDocument } = require('../../services/documents');
 const { findConflicts } = require('../../services/allocation');
+const { sendInvoicePdf } = require('../../services/pdf');
+const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
 const pricing = require('../../services/pricing');
 
 // Payment methods a hotel can record for an advance. The same list as the
@@ -21,6 +23,162 @@ function cleanAdvanceMethod(value, fallback = 'cash') {
 // Group blocks are a front-office function. Kitchen, waiter, housekeeping,
 // maintenance and store logins have no business reading or creating them.
 const GROUP_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
+
+function isoDay(value) {
+  return String(value || '').slice(0, 10);
+}
+
+function nightsBetween(from, to) {
+  const start = Date.parse(`${isoDay(from)}T00:00:00Z`);
+  const end = Date.parse(`${isoDay(to)}T00:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return 0;
+  return Math.round((end - start) / 86400000);
+}
+
+function billDate(value) {
+  const match = isoDay(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : isoDay(value);
+}
+
+// The group advance bill carries a real document number from Settings, built
+// from the same invoice prefix, date format and sequence as a reservation
+// booking bill. The number is issued once per group and then reused, so a
+// reprint or a WhatsApp share never takes a new number.
+async function ensureGroupBillNumber(group, propertyId, userId) {
+  const findIssued = `SELECT document_number FROM booking_documents
+     WHERE group_id = ? AND document_type = 'group_bill' AND status = 'issued'
+     ORDER BY created_at DESC, rowid DESC LIMIT 1`;
+  const existing = await db.get(findIssued, [group.id]);
+  if (existing && existing.document_number) return existing.document_number;
+
+  try {
+    return await db.transaction(async (conn) => {
+      const again = await conn.get(findIssued, [group.id]);
+      if (again && again.document_number) return again.document_number;
+      const number = await nextDocumentNumber(conn, propertyId, 'booking_bill');
+      await insertDocument(conn, {
+        propertyId,
+        groupId: group.id,
+        folioId: group.master_folio_id || null,
+        documentType: 'group_bill',
+        documentNumber: number,
+        issuedBy: userId || null
+      });
+      return number;
+    });
+  } catch (err) {
+    // A number that could not be issued must never block the bill: fall back to
+    // the group booking number the desk already has.
+    const retry = await db.get(findIssued, [group.id]).catch(() => null);
+    return retry && retry.document_number ? retry.document_number : null;
+  }
+}
+
+// The group advance bill shows every room slot the group holds and the advance
+// the hotel received. It is not a tax invoice: the GST invoice is issued at
+// checkout. The desk prints or shares it right after the group is created.
+async function buildGroupBill(conn, groupId, propertyId, userId) {
+  const group = await conn.get(
+    'SELECT * FROM group_reservations WHERE id = ? AND property_id = ?',
+    [groupId, propertyId]
+  );
+  if (!group) return null;
+
+  const property = await conn.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+  const rooms = await conn.all(
+    `SELECT gr.*, rt.name AS room_type_name, rt.tax_rate AS room_tax_rate, r.room_number
+     FROM group_room_reservations gr
+     JOIN room_types rt ON gr.room_type_id = rt.id
+     LEFT JOIN rooms r ON gr.assigned_room_id = r.id
+     WHERE gr.group_id = ? AND COALESCE(gr.status, 'reserved') != 'cancelled'
+     ORDER BY r.room_number ASC, gr.planned_check_in ASC`,
+    [groupId]
+  );
+  const payments = await conn.all(
+    'SELECT * FROM payments WHERE group_id = ? ORDER BY rowid ASC',
+    [groupId]
+  );
+
+  let subtotal = 0;
+  let totalTax = 0;
+  const roomNumbers = [];
+  const items = rooms.map((room) => {
+    const nights = Math.max(1, nightsBetween(room.planned_check_in, room.planned_check_out));
+    const rate = round2(Number(room.nightly_rate) || 0);
+    const base = round2(rate * nights);
+    const taxRate = Number(room.room_tax_rate) || 0;
+    const tax = round2(base * (taxRate / 100));
+    subtotal = round2(subtotal + base);
+    totalTax = round2(totalTax + tax);
+    if (room.room_number) roomNumbers.push(`#${room.room_number}`);
+    const place = room.room_number ? `Room ${room.room_number}` : 'Unassigned room';
+    return {
+      description: `${room.room_type_name || 'Room'} · ${place} (${pricing.acLabel(room.ac_type)}) — ${nights} night(s), ${billDate(room.planned_check_in)} to ${billDate(room.planned_check_out)}`,
+      hsn_sac: '996311',
+      quantity: nights,
+      unit_price: rate,
+      tax_rate: taxRate,
+      tax_amount: tax,
+      total_amount: round2(base + tax)
+    };
+  });
+
+  const paidAmount = round2(payments.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
+  const grandTotal = round2(subtotal + totalTax);
+  const balanceDue = round2(grandTotal - paidAmount);
+  const billNumber = await ensureGroupBillNumber(group, propertyId, userId);
+
+  return {
+    invoice_number: billNumber || group.group_booking_number,
+    booking_reference: group.group_booking_number,
+    date: new Date().toISOString().slice(0, 10),
+    document_label: 'GROUP BOOKING BILL / ADVANCE INVOICE',
+    is_tax_invoice: false,
+    disclaimer: 'Group booking bill showing the rooms held and the advance received. The GST tax invoice is issued at checkout.',
+    property: {
+      id: property && property.id,
+      name: (property && property.name) || 'Nexuzy PMS',
+      address: property && property.address,
+      city: property && property.city,
+      state: property && property.state,
+      gstin: property && property.gstin,
+      phone: property && property.phone,
+      email: property && property.email,
+      logo_url: property && property.logo_url,
+      bank_name: property && property.bank_name,
+      bank_account_number: property && property.bank_account_number,
+      bank_ifsc: property && property.bank_ifsc,
+      upi_id: property && property.upi_id
+    },
+    customer: {
+      name: group.contact_name || group.group_name,
+      company: group.group_name,
+      gstin: null,
+      phone: group.contact_phone || '',
+      address: group.address || null,
+      city: group.city || null,
+      state: group.state || null
+    },
+    room_number: roomNumbers.join(', '),
+    room_category: `${rooms.length} room(s) · ${group.group_name}`,
+    payment_method: payments.length ? payments[0].payment_method : null,
+    items,
+    subtotal,
+    taxable_value: subtotal,
+    total_tax: totalTax,
+    cgst: round2(totalTax / 2),
+    sgst: round2(totalTax - round2(totalTax / 2)),
+    grand_total: grandTotal,
+    paid_amount: paidAmount,
+    balance_due: balanceDue,
+    currency_symbol: '₹',
+    payments: payments.map((row) => ({
+      receipt_number: row.receipt_number,
+      payment_method: row.payment_method,
+      amount: Number(row.amount) || 0
+    }))
+  };
+}
 
 // Helper to re-evaluate and update group master status
 async function refreshGroupStatus(groupId, propertyId) {
@@ -121,15 +279,31 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
     const {
       group_name, contact_name, contact_phone, contact_email,
       booking_source, planned_start_date, planned_end_date,
+      address, city, state, country,
       rooms, deposit_amount, deposit_method, notes
     } = req.body;
 
-    if (!group_name || !contact_name || !contact_phone || !planned_start_date || !planned_end_date || !rooms || !rooms.length) {
-      return res.status(400).json({ success: false, error: 'Missing required group details or rooms' });
+    const source = String(booking_source || 'direct').trim() || 'direct';
+    const groupNo = `GRP-${Date.now().toString().slice(-6)}`;
+    const requestedName = String(group_name || '').trim();
+    const namedContact = String(contact_name || '').trim();
+
+    // A direct group has no event or group name. The desk fills only the dates
+    // and the rooms, and the bill prints a plain name. Corporate, wedding and
+    // agent groups still need a name, because the name is the booking label.
+    if (source !== 'direct' && !requestedName && !namedContact) {
+      return res.status(400).json({ success: false, error: 'Group or event name is required for this booking source' });
+    }
+    if (!planned_start_date || !planned_end_date || !rooms || !rooms.length) {
+      return res.status(400).json({ success: false, error: 'Dates and at least one room are required' });
     }
 
+    // The organizer name, the phone and every guest name are optional. The desk
+    // can create the block first and fill the rooming list when the names come.
+    const groupLabel = requestedName || namedContact || `Direct group ${groupNo}`;
+    const primaryContact = namedContact || groupLabel;
+    const contactNumber = String(contact_phone || '').trim();
     const groupId = uuidv4();
-    const groupNo = `GRP-${Date.now().toString().slice(-6)}`;
     const masterFolioId = uuidv4();
     const masterFolioNo = `FOL-GRP-${Date.now().toString().slice(-4)}`;
     const deposit = Number(deposit_amount) || 0;
@@ -142,9 +316,17 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
       // 1. Create the master group record first, without a folio link.
       await conn.run(
         `INSERT INTO group_reservations 
-         (id, group_booking_number, property_id, group_name, contact_name, contact_phone, contact_email, booking_source, planned_start_date, planned_end_date, total_rooms, status, notes, master_folio_id, deposit_amount, deposit_allocated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, NULL, ?, 0)`,
-        [groupId, groupNo, req.user.property_id, group_name, contact_name, contact_phone, contact_email || null, booking_source || 'direct', planned_start_date, planned_end_date, rooms.length, notes || null, deposit]
+         (id, group_booking_number, property_id, group_name, contact_name, contact_phone, contact_email, booking_source, planned_start_date, planned_end_date, total_rooms, status, notes, master_folio_id, deposit_amount, deposit_allocated, address, city, state, country)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, NULL, ?, 0, ?, ?, ?, ?)`,
+        [
+          groupId, groupNo, req.user.property_id, groupLabel, primaryContact, contactNumber,
+          contact_email || null, source, planned_start_date, planned_end_date, rooms.length,
+          notes || null, deposit,
+          String(address || '').trim() || null,
+          String(city || '').trim() || null,
+          String(state || '').trim() || null,
+          String(country || '').trim() || 'India'
+        ]
       );
 
       // 2. Create the master folio and link it back to the group.
@@ -185,7 +367,8 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
         const slotType = await conn.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [r.room_type_id, req.user.property_id]);
         if (slotType) {
           const wanted = pricing.resolveAcType(slotType, r.ac_type, property && property.default_ac_preference);
-          if (pricing.normalizeAcType(room.ac_type) !== wanted) {
+          // A 'both' room can serve either slot; a fixed room cannot.
+          if (!pricing.capabilitySupports(pricing.roomCapability(room), wanted)) {
             throw new Error(`Room ${room.room_number} is ${pricing.acLabel(room.ac_type)}, but this slot is priced for ${pricing.acLabel(wanted)}.`);
           }
         }
@@ -228,7 +411,7 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
             groupId,
             r.room_type_id,
             r.assigned_room_id || null,
-            r.guest_name || contact_name,
+            String(r.guest_name || '').trim() || primaryContact,
             r.planned_check_in || planned_start_date,
             r.planned_check_out || planned_end_date,
             nightlyRate,
@@ -592,6 +775,136 @@ router.post('/:id/rooms/:roomReservationId/cancel', authenticateToken, requireRo
     });
 
     res.json({ success: true, message: 'Room cancelled within group', groupStatus: newMasterStatus });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/v1/groups/:id/bill
+// Printable group advance bill. The desk prints it or sends it to the organizer.
+router.get('/:id/bill', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const invoice = await buildGroupBill(db, req.params.id, req.user.property_id, req.user.id);
+    if (!invoice) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+    res.json({ success: true, invoice });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/bill/pdf', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const invoice = await buildGroupBill(db, req.params.id, req.user.property_id, req.user.id);
+    if (!invoice) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+    await sendInvoicePdf(res, invoice, `group-advance-bill-${invoice.invoice_number}.pdf`);
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/whatsapp', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const group = await db.get(
+      'SELECT * FROM group_reservations WHERE id = ? AND property_id = ?',
+      [req.params.id, req.user.property_id]
+    );
+    if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+
+    const invoice = await buildGroupBill(db, req.params.id, req.user.property_id, req.user.id);
+    if (!invoice) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+
+    const phone = normalizePhone(req.query.phone || group.contact_phone, '91');
+    if (!phone) {
+      return res.status(400).json({
+        success: false,
+        error: 'Add a contact phone to the group, or pass one, to send this bill on WhatsApp.'
+      });
+    }
+
+    const lines = [
+      `*${invoice.property.name}*`,
+      `Group Booking Bill - ${invoice.invoice_number}`,
+      `Group booking no: ${group.group_booking_number}`,
+      `Group: ${group.group_name}`,
+      `Contact: ${group.contact_name || group.group_name}`,
+      `Check-in: ${billDate(group.planned_start_date)}`,
+      `Check-out: ${billDate(group.planned_end_date)}`,
+      `Rooms: ${invoice.room_number || `${invoice.items.length} room(s)`}`,
+      `Booking total: ${formatMoney(invoice.grand_total)}`,
+      `Advance received: ${formatMoney(invoice.paid_amount)}`,
+      `Balance due: ${formatMoney(invoice.balance_due)}`
+    ];
+    if (invoice.property.upi_id) lines.push(`Pay by UPI: ${invoice.property.upi_id}`);
+    if (invoice.property.phone) lines.push(`Hotel contact: ${invoice.property.phone}`);
+    lines.push('', 'Your PDF group advance bill is attached. Please contact us for any clarification.');
+
+    const message = lines.join('\n');
+    res.json({ success: true, phone, message, url: whatsappUrl(phone, message) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/v1/groups/:id/cancel
+// Cancels a whole group block while no room of it has checked in. A group with
+// a guest already in house must cancel room by room, so an occupied room is
+// never released by mistake.
+router.post('/:id/cancel', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const { reason } = req.body || {};
+    const group = await db.get(
+      'SELECT * FROM group_reservations WHERE id = ? AND property_id = ?',
+      [req.params.id, req.user.property_id]
+    );
+    if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+    if (group.status === 'cancelled') {
+      return res.status(400).json({ success: false, error: 'This group is already cancelled' });
+    }
+
+    const inHouse = await db.all(
+      "SELECT gr.id, r.room_number FROM group_room_reservations gr LEFT JOIN rooms r ON gr.assigned_room_id = r.id WHERE gr.group_id = ? AND gr.status IN ('checked_in','checked_out')",
+      [group.id]
+    );
+    if (inHouse.length) {
+      const numbers = inHouse.map(row => row.room_number).filter(Boolean).join(', ');
+      return res.status(400).json({
+        success: false,
+        error: `Room ${numbers || inHouse.length} already checked in. Check out or cancel those rooms one by one, then cancel the group.`
+      });
+    }
+
+    await db.transaction(async (conn) => {
+      await conn.run(
+        "UPDATE group_room_reservations SET status = 'cancelled' WHERE group_id = ? AND status IN ('reserved','no_show')",
+        [group.id]
+      );
+      await conn.run(
+        "UPDATE group_reservations SET status = 'cancelled', notes = COALESCE(notes, '') || ? WHERE id = ? AND property_id = ?",
+        [reason ? `\nCancelled: ${String(reason).slice(0, 500)}` : '', group.id, req.user.property_id]
+      );
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'CANCEL_GROUP_RESERVATION',
+      entityType: 'group_reservation',
+      entityId: group.id,
+      details: { reason: reason || null, groupNo: group.group_booking_number },
+      req
+    });
+
+    const deposit = round2(Number(group.deposit_amount) || 0);
+    res.json({
+      success: true,
+      message: deposit > 0
+        ? `Group ${group.group_booking_number} cancelled. Refund the advance of ₹${deposit} from the master folio.`
+        : `Group ${group.group_booking_number} cancelled.`,
+      deposit_amount: deposit,
+      refund_required: deposit > 0,
+      master_folio_id: group.master_folio_id || null,
+      groupStatus: 'cancelled'
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

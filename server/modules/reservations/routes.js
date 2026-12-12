@@ -917,6 +917,21 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       }
 
       if (assigned_room_id) {
+        // A room typed in by the front desk must still support the cooling
+        // choice the booking is priced for.
+        const chosenRoom = await conn.get(
+          'SELECT id, room_number, ac_type, cooling_capability FROM rooms WHERE id = ? AND property_id = ?',
+          [assigned_room_id, req.user.property_id]
+        );
+        if (!chosenRoom) throw new Error('Room not found for this property');
+        const chosenCapability = pricing.roomCapability(chosenRoom);
+        if (!pricing.capabilitySupports(chosenCapability, effectiveAc)) {
+          const error = new Error(
+            `Room ${chosenRoom.room_number} is ${pricing.capabilityLabel(chosenCapability)} and cannot be sold as ${pricing.acLabel(effectiveAc)}.`
+          );
+          error.statusCode = 409;
+          throw error;
+        }
         const conflict = await roomConflict(conn, assigned_room_id, check_in_date, check_out_date);
         if (conflict) throw new Error(conflict);
       }
@@ -1213,11 +1228,12 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
     if (roomId) {
       const selectedRoom = await db.get('SELECT * FROM rooms WHERE id = ? AND property_id = ?', [roomId, req.user.property_id]);
       if (!selectedRoom) return res.status(404).json({ success: false, error: 'Room not found' });
-      const roomAc = pricing.normalizeAcType(selectedRoom.ac_type);
-      if (roomAc && roomAc !== effectiveAc && !(req.body.ac_override && APPROVER_ROLES.includes(req.user.role))) {
+      // A 'both' room accepts either cooling type; a fixed room does not.
+      if (!pricing.capabilitySupports(pricing.roomCapability(selectedRoom), effectiveAc)
+        && !(req.body.ac_override && APPROVER_ROLES.includes(req.user.role))) {
         return res.status(409).json({
           success: false,
-          error: `Room ${selectedRoom.room_number} is ${pricing.acLabel(roomAc)}, but this booking is priced for ${pricing.acLabel(effectiveAc)}.`
+          error: `Room ${selectedRoom.room_number} is ${pricing.capabilityLabel(pricing.roomCapability(selectedRoom))}, but this booking is priced for ${pricing.acLabel(effectiveAc)}.`
         });
       }
       const conflict = await roomConflict(db, roomId, checkIn, checkOut, reservation.id);

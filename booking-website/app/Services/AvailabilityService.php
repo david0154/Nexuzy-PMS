@@ -229,7 +229,9 @@ final class AvailabilityService
             $type = strtolower(trim((string) ($room['ac_type'] ?? '')));
             if (in_array($type, ['ac', 'non_ac'], true)) {
                 $options[] = $type;
-            } elseif ($type === 'mixed') {
+            } elseif ($type === 'mixed' || $type === 'both') {
+                // Both means the category holds rooms set to AC and rooms that
+                // can serve either type, so the guest still picks a type.
                 $options = ['ac', 'non_ac'];
             }
         }

@@ -68,6 +68,24 @@ const COLUMNS = {
   restaurant_tables: [
     ['is_active', 'INTEGER DEFAULT 1']
   ],
+  // Short unique store code, so a restaurant dish can point at the exact
+  // stock product it sells (water bottle, soft drink, rice).
+  stock_items: [
+    ['code', 'TEXT']
+  ],
+  // A drink can use one stock item; stock_per_unit says how much one portion
+  // takes off. 0 or NULL means the item is not tracked in stock.
+  menu_items: [
+    ['inventory_item_id', 'TEXT'],
+    ['stock_per_unit', 'REAL DEFAULT 0']
+  ],
+  // Address of the group organizer, printed on the group advance bill.
+  group_reservations: [
+    ['address', 'TEXT'],
+    ['city', 'TEXT'],
+    ['state', 'TEXT'],
+    ['country', 'TEXT']
+  ],
   stays: [
     ['checked_in_by', 'TEXT'],
     ['checked_out_by', 'TEXT']
@@ -100,7 +118,10 @@ const COLUMNS = {
   ],
   order_items: [
     ['addons_json', 'TEXT'],
-    ['kot_round', 'INTEGER DEFAULT 0']
+    ['kot_round', 'INTEGER DEFAULT 0'],
+    // 1 means the sold line already took its stock off the store, so a serve
+    // plus a later settle never deducts the same drink twice.
+    ['stock_deducted', 'INTEGER DEFAULT 0']
   ],
   kitchen_tickets: [
     ['print_count', 'INTEGER DEFAULT 0'],
@@ -150,6 +171,8 @@ const COLUMNS = {
   rooms: [
     ['bed_type', "TEXT DEFAULT 'queen'"],
     ['ac_type', "TEXT DEFAULT 'ac'"],
+    // AC only, Non-AC only or both. Never set to 'both' by the migration.
+    ['cooling_capability', "TEXT DEFAULT 'ac'"],
     ['smoking_allowed', 'INTEGER DEFAULT 0'],
     ['accessible', 'INTEGER DEFAULT 0'],
     ['view_type', 'TEXT'],
@@ -265,6 +288,9 @@ const INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_purchase_orders_property ON purchase_orders(property_id, order_date)',
   'CREATE INDEX IF NOT EXISTS idx_purchase_order_items_po ON purchase_order_items(purchase_order_id)',
   'CREATE INDEX IF NOT EXISTS idx_menu_addons_item ON menu_addons(menu_item_id)',
+  'CREATE INDEX IF NOT EXISTS idx_menu_items_inventory ON menu_items(inventory_item_id)',
+  'CREATE INDEX IF NOT EXISTS idx_stock_movements_reference ON stock_movements(reference)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_items_code ON stock_items(property_id, code)',
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_items_unique_name ON stock_items(property_id, name COLLATE NOCASE)',
   'CREATE INDEX IF NOT EXISTS idx_room_allocations_room ON room_allocations(property_id, room_id, allocation_status)',
   'CREATE INDEX IF NOT EXISTS idx_room_allocations_reservation ON room_allocations(reservation_id, allocation_status)',
@@ -459,6 +485,44 @@ async function applyMigrations() {
       applied.push(`${table}.${name}`);
     }
   }
+
+  // Existing rooms keep the cooling type they already had. A room is never
+  // silently promoted to 'both'; the hotel must choose that in Room Management.
+  await db.run(
+    `UPDATE rooms
+     SET cooling_capability = CASE WHEN lower(COALESCE(ac_type, 'ac')) = 'non_ac' THEN 'non_ac' ELSE 'ac' END
+     WHERE cooling_capability IS NULL OR trim(cooling_capability) = ''`
+  );
+
+  // Every stock item gets a short store code once. The code is what a
+  // restaurant drink shows, so the bar and the store speak the same number.
+  await db.run(
+    `UPDATE stock_items
+     SET code = 'STK-' || printf('%04d', rowid)
+     WHERE code IS NULL OR trim(code) = ''`
+  );
+
+  // An active order with no items can never be billed. An older build left
+  // these behind after a failed save, and they block the table for ever.
+  await db.run(
+    `UPDATE restaurant_orders
+     SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+     WHERE status = 'active'
+       AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = restaurant_orders.id)`
+  ).catch(() => {});
+
+  // A table must only show OPEN while its order is really open. Older data kept
+  // the pointer after the bill was settled, so the floor showed an old order
+  // number on a free table.
+  await db.run(
+    `UPDATE restaurant_tables
+     SET status = 'available', current_order_id = NULL
+     WHERE current_order_id IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM restaurant_orders o
+         WHERE o.id = restaurant_tables.current_order_id AND o.status = 'active'
+       )`
+  ).catch(() => {});
 
   // An installation that had the legacy "round to nearest rupee" flag enabled
   // keeps that behaviour when the rounding mode column is first added.

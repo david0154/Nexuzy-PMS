@@ -299,7 +299,13 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
         );
 
         const firstNightTax = round2(Number(resv.rate_per_night) * (taxRate / 100));
-        const roomAcLabel = String(target.ac_type || resv.ac_preference || 'ac').toLowerCase() === 'non_ac' ? 'Non-AC' : 'AC';
+        // A Both room prints the cooling type the guest booked and pays for.
+        const bookedAc = pricing.normalizeAcType(resv.ac_preference);
+        const roomAcLabel = pricing.acLabel(
+          bookedAc && pricing.capabilitySupports(pricing.roomCapability(target), bookedAc)
+            ? bookedAc
+            : (pricing.normalizeAcType(target.ac_type) || 'ac')
+        );
         await conn.run(
           `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
            VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
@@ -417,7 +423,8 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
 router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), async (req, res) => {
   try {
     let {
-      first_name, last_name, phone, email, id_type, id_number, room_id, nights, rate_per_night,
+      first_name, last_name, phone, email, id_type, id_number, address, city, state, country,
+      room_id, nights, rate_per_night,
       deposit_paid, adults, children, auto_assign = false,
       room_type_id, bed_preference, ac_preference, floor_preference,
       accessibility_required, smoking_preference, amenities_preference
@@ -491,19 +498,26 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       [room_id, req.user.property_id]
     );
     if (!room) return res.status(404).json({ success: false, error: 'Room not found for this property' });
+    // A room set to Both can be sold as AC or as Non-AC. Only a room fixed to
+    // the other type is refused, so a Both room never loses the guest's choice.
     const roomAc = pricing.normalizeAcType(room.ac_type) || 'ac';
     const requestedAc = pricing.normalizeAcType(ac_preference);
-    if (requestedAc && requestedAc !== roomAc) {
+    const supportsRequested = requestedAc
+      ? pricing.capabilitySupports(pricing.roomCapability(room), requestedAc)
+      : false;
+    if (requestedAc && !supportsRequested) {
       return res.status(409).json({
         success: false,
-        error: `Room ${room.room_number} is ${pricing.acLabel(roomAc)}, not ${pricing.acLabel(requestedAc)}. Choose a matching room.`
+        error: `Room ${room.room_number} is ${pricing.capabilityLabel(pricing.roomCapability(room))}, not ${pricing.acLabel(requestedAc)}. Choose a matching room.`
       });
     }
+    // The cooling type the guest chose decides the price of a Both room.
+    const sellingAc = supportsRequested ? requestedAc : roomAc;
     // The physical room decides the cooling type; the category decides the
     // price. A browser-supplied rate is ignored once variant pricing is on.
     const walkInRules = await pricing.loadRateRules(db, req.user.property_id, room.room_type_id);
     const walkInQuote = pricing.quote(room, {
-      acType: roomAc,
+      acType: sellingAc,
       checkIn: checkInTime.slice(0, 10),
       checkOut: expectedCheckOut,
       rooms: 1,
@@ -543,11 +557,19 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
         requireReady: false
       });
 
-      // 1. Create Guest
+      // 1. Create Guest. The address is optional, but a walk-in can give it, so
+      // the guest record and the GST bill carry the real billing address.
       await conn.run(
-        `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, id_type, id_number)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [guestId, req.user.property_id, first_name, last_name || null, phone, email || null, id_type || null, id_number || null]
+        `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, id_type, id_number, address, city, state, country)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          guestId, req.user.property_id, first_name, last_name || null, phone, email || null,
+          id_type || null, id_number || null,
+          String(address || '').trim().slice(0, 300) || null,
+          String(city || '').trim().slice(0, 80) || null,
+          String(state || '').trim().slice(0, 80) || null,
+          String(country || '').trim().slice(0, 80) || 'India'
+        ]
       );
 
       // 2. Create Stay
@@ -568,7 +590,7 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       );
 
       const firstNightTax = round2(Number(rate_per_night) * (taxRate / 100));
-      const walkInAcLabel = String(room.ac_type || 'ac').toLowerCase() === 'non_ac' ? 'Non-AC' : 'AC';
+      const walkInAcLabel = pricing.acLabel(sellingAc);
       await conn.run(
         `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
          VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,

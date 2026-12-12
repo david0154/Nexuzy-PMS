@@ -4,6 +4,23 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.5] — 2026-12-12
+
+### Fixed — the Both cooling type from Nexuzy PMS
+
+- **A Both room shows the guest choice.** When the PMS marks a room as Both,
+  the website offers AC and Non-AC for that category. One Both room counts in
+  each list for display, but the room is still one unit of inventory, so the
+  same room is never sold twice.
+- **Older sync payloads still work.** A payload that sends a single `both` or
+  `mixed` value now shows the AC and Non-AC choice instead of no choice. A
+  category with no cooling data keeps its current behaviour.
+
+### Notes
+
+- Install over 1.2.4. No database change is needed. This release matches Nexuzy
+  PMS 1.3.3.
+
 ## [1.2.4] — 2026-12-11
 
 ### Fixed — room variant data stays correct after an update

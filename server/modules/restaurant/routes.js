@@ -9,6 +9,7 @@ const { effectiveRestaurantTaxRate } = require('../../services/tax');
 const { nextDocumentNumber, insertDocument } = require('../../services/documents');
 const { sendInvoicePdf } = require('../../services/pdf');
 const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
+const { recordMovement } = require('../../services/inventory');
 
 const SERVICE_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier', 'captain', 'waiter'];
 const APPROVER_ROLES = ['admin', 'general_manager'];
@@ -27,9 +28,90 @@ function validMenuPrice(value) {
   return Number.isFinite(price) && price >= 0 && price <= 1000000;
 }
 
+// Any menu item can take stock from the store: a bar drink, a bakery item or a
+// kitchen dish. One portion takes the quantity saved on the item.
+async function resolveStockLink(propertyId, inventoryItemId, stockPerUnit) {
+  const wanted = String(inventoryItemId || '').trim();
+  if (!wanted) return { inventoryItemId: null, stockPerUnit: 0 };
+  const stockItem = await db.get(
+    'SELECT id, name FROM stock_items WHERE id = ? AND property_id = ?',
+    [wanted, propertyId]
+  );
+  if (!stockItem) return { error: 'The chosen stock item does not belong to this hotel.' };
+
+  const raw = stockPerUnit === undefined || stockPerUnit === null || stockPerUnit === '' ? 1 : Number(stockPerUnit);
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return { error: 'Enter how much stock one portion uses, for example 1 for one bottle.' };
+  }
+  if (raw > 100000) return { error: 'Stock used per portion is too large.' };
+  return { inventoryItemId: stockItem.id, stockPerUnit: Math.round(raw * 1000) / 1000 };
+}
+
 function validTaxRate(value) {
   const rate = Number(value);
   return Number.isFinite(rate) && rate >= 0 && rate <= 28;
+}
+
+// Takes the linked store stock off for every sold line that has not been
+// deducted yet. It runs when a KOT is served and again when the bill is settled
+// or posted to a room, so a hotel that bills without the serve step still
+// reduces the store. order_items.stock_deducted stops a second deduction.
+async function deductOrderStock(conn, { propertyId, orderId, userId, kotId = null, reference, reasonPrefix }) {
+  const params = [orderId];
+  const scope = kotId ? ' AND oi.kot_id = ?' : '';
+  if (kotId) params.push(kotId);
+  const lines = await conn.all(
+    `SELECT oi.id, oi.item_name, oi.quantity, mi.inventory_item_id, mi.stock_per_unit
+     FROM order_items oi
+     JOIN menu_items mi ON oi.menu_item_id = mi.id
+     WHERE oi.order_id = ? AND oi.status != 'cancelled' AND COALESCE(oi.stock_deducted, 0) = 0${scope}`,
+    params
+  );
+
+  const notes = [];
+  for (const line of lines) {
+    const perPortion = Number(line.stock_per_unit) || 0;
+    const quantity = Math.round((Number(line.quantity) || 0) * perPortion * 1000) / 1000;
+    if (line.inventory_item_id && quantity > 0) {
+      try {
+        // Service is never blocked by an empty shelf: the ledger records the
+        // shortage and the store sees the negative balance.
+        await recordMovement(conn, {
+          propertyId,
+          stockItemId: line.inventory_item_id,
+          movementType: 'issue',
+          quantity,
+          reference,
+          reason: `${reasonPrefix}: ${line.item_name} x${line.quantity}`,
+          userId,
+          allowNegative: true
+        });
+        notes.push(`${line.item_name}: -${quantity}`);
+      } catch (stockErr) {
+        console.warn(`Stock deduct failed for ${line.item_name}: ${stockErr.message}`);
+      }
+    }
+    // Mark the line even without a link, so a later stock link never deducts an
+    // old order.
+    await conn.run('UPDATE order_items SET stock_deducted = 1 WHERE id = ?', [line.id]);
+  }
+  return notes;
+}
+
+// restaurant_orders.order_number is UNIQUE for the whole database. The old
+// time-only number repeated every 16 minutes, so a direct order and a room
+// order could clash. The number now comes from a counter and is checked
+// against every saved order before it is used.
+async function nextOrderNumber(conn, propertyId) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const candidate = await nextDocumentNumber(conn, propertyId, 'restaurant_order', { prefix: 'ORD' });
+    const taken = await conn.get(
+      'SELECT id FROM restaurant_orders WHERE order_number = ? LIMIT 1',
+      [candidate]
+    );
+    if (!taken) return candidate;
+  }
+  throw new Error('Could not create a new order number. Please try again.');
 }
 
 function idempotencyKey(req, body = {}) {
@@ -373,8 +455,11 @@ router.get('/menu/manage', authenticateToken, requireRoles(...APPROVER_ROLES), a
       [req.user.property_id]
     );
     const items = await db.all(
-      `SELECT i.*, c.name AS category_name
+      `SELECT i.*, c.name AS category_name,
+              s.code AS inventory_code, s.name AS inventory_name,
+              s.current_stock AS inventory_stock, s.unit AS inventory_unit
        FROM menu_items i JOIN menu_categories c ON i.category_id = c.id
+       LEFT JOIN stock_items s ON i.inventory_item_id = s.id AND s.property_id = i.property_id
        WHERE i.property_id = ? ORDER BY c.name ASC, i.name ASC`,
       [req.user.property_id]
     );
@@ -456,7 +541,10 @@ router.delete('/menu/categories/:id', authenticateToken, requireRoles(...APPROVE
 
 router.post('/menu/items', authenticateToken, requireRoles(...APPROVER_ROLES), async (req, res) => {
   try {
-    const { category_id, name, description, price, unit, station, tax_rate, hsn_sac, is_veg, is_available, code } = req.body;
+    const {
+      category_id, name, description, price, unit, station, tax_rate, hsn_sac,
+      is_veg, is_available, code, inventory_item_id, stock_per_unit
+    } = req.body;
     if (!category_id) return res.status(400).json({ success: false, error: 'Menu category is required' });
     if (!String(name || '').trim()) return res.status(400).json({ success: false, error: 'Item name is required' });
     if (!validMenuPrice(price)) return res.status(400).json({ success: false, error: 'Price must be between 0 and 10,00,000' });
@@ -471,16 +559,20 @@ router.post('/menu/items', authenticateToken, requireRoles(...APPROVER_ROLES), a
     );
     if (duplicate) return res.status(409).json({ success: false, error: 'A menu item with this name already exists' });
 
+    const link = await resolveStockLink(req.user.property_id, inventory_item_id, stock_per_unit);
+    if (link.error) return res.status(400).json({ success: false, error: link.error });
+
     const id = uuidv4();
     await db.run(
       `INSERT INTO menu_items
-       (id, property_id, category_id, name, code, description, price, unit, station, tax_rate, hsn_sac, is_available, is_veg)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, property_id, category_id, name, code, description, price, unit, station, tax_rate, hsn_sac, is_available, is_veg, inventory_item_id, stock_per_unit)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id, req.user.property_id, category.id, String(name).trim(), String(code || '').trim() || menuCode(name),
         description || null, Number(price), unit || 'portion', station || 'kitchen',
         tax_rate !== undefined ? Number(tax_rate) : 5, hsn_sac || '996331',
-        is_available === false ? 0 : 1, is_veg === false ? 0 : 1
+        is_available === false ? 0 : 1, is_veg === false ? 0 : 1,
+        link.inventoryItemId, link.stockPerUnit
       ]
     );
     await logAudit({
@@ -517,16 +609,32 @@ router.patch('/menu/items/:id', authenticateToken, requireRoles(...APPROVER_ROLE
     );
     if (duplicate) return res.status(409).json({ success: false, error: 'A menu item with this name already exists' });
 
+    // The stock link changes only when the form sends it, so an older screen
+    // that does not know the field never wipes a saved link.
+    let inventoryItemId = item.inventory_item_id || null;
+    let stockPerUnit = Number(item.stock_per_unit) || 0;
+    if (req.body.inventory_item_id !== undefined || req.body.stock_per_unit !== undefined) {
+      const link = await resolveStockLink(
+        req.user.property_id,
+        req.body.inventory_item_id !== undefined ? req.body.inventory_item_id : item.inventory_item_id,
+        req.body.stock_per_unit !== undefined ? req.body.stock_per_unit : item.stock_per_unit
+      );
+      if (link.error) return res.status(400).json({ success: false, error: link.error });
+      inventoryItemId = link.inventoryItemId;
+      stockPerUnit = link.stockPerUnit;
+    }
+
     await db.run(
       `UPDATE menu_items SET category_id = ?, name = ?, description = ?, price = ?, unit = ?,
-         station = ?, tax_rate = ?, hsn_sac = ?, is_available = ?, is_veg = ? WHERE id = ?`,
+         station = ?, tax_rate = ?, hsn_sac = ?, is_available = ?, is_veg = ?,
+         inventory_item_id = ?, stock_per_unit = ? WHERE id = ?`,
       [
         category.id, name, req.body.description !== undefined ? req.body.description : item.description,
         price, req.body.unit || item.unit, station, taxRate,
         req.body.hsn_sac !== undefined ? req.body.hsn_sac : item.hsn_sac,
         req.body.is_available !== undefined ? (req.body.is_available ? 1 : 0) : item.is_available,
         req.body.is_veg !== undefined ? (req.body.is_veg ? 1 : 0) : item.is_veg,
-        item.id
+        inventoryItemId, stockPerUnit, item.id
       ]
     );
     res.json({ success: true, message: 'Menu item updated' });
@@ -655,9 +763,10 @@ router.post('/orders', authenticateToken, requireRoles(...SERVICE_ROLES), async 
     }
 
     const orderId = uuidv4();
-    const orderNo = `ORD-${Date.now().toString().slice(-6)}`;
+    let orderNo = '';
 
     await db.transaction(async (conn) => {
+      orderNo = await nextOrderNumber(conn, req.user.property_id);
       await conn.run(
         `INSERT INTO restaurant_orders
          (id, order_number, property_id, table_id, order_type, stay_id, room_id, status,
@@ -908,11 +1017,32 @@ router.patch('/kds/:id/status', authenticateToken, requireRoles(...SERVICE_ROLES
     if (ticket.status === 'cancelled') {
       return res.status(400).json({ success: false, error: 'Cancelled KOTs cannot be progressed' });
     }
-    await db.transaction(async (conn) => {
+    const stockNotes = await db.transaction(async (conn) => {
+      // A served dish takes its linked stock off the store once. The lines that
+      // are already deducted are skipped, so marking a ticket served twice never
+      // cuts the stock twice.
+      const notes = status === 'served'
+        ? await deductOrderStock(conn, {
+          propertyId: req.user.property_id,
+          orderId: ticket.order_id,
+          userId: req.user.id,
+          kotId: req.params.id,
+          reference: `KOT ${ticket.kot_number}`,
+          reasonPrefix: 'Restaurant sale'
+        })
+        : [];
+
       await conn.run('UPDATE kitchen_tickets SET status = ? WHERE id = ?', [status, req.params.id]);
       await conn.run("UPDATE order_items SET status = ? WHERE kot_id = ? AND status != 'cancelled'", [status, req.params.id]);
+      return notes;
     });
-    res.json({ success: true, message: `KOT marked as ${status}` });
+    res.json({
+      success: true,
+      message: stockNotes.length
+        ? `KOT marked as ${status}. Stock deducted: ${stockNotes.join(', ')}`
+        : `KOT marked as ${status}`,
+      stock_deducted: stockNotes
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -1022,7 +1152,7 @@ router.post('/orders/:id/settle', authenticateToken, requireRoles(...SERVICE_ROL
       });
     }
 
-    const result = await db.transaction(async (conn) => {
+          const result = await db.transaction(async (conn) => {
       const fresh = await conn.get('SELECT * FROM restaurant_orders WHERE id = ? AND property_id = ?', [order.id, req.user.property_id]);
       if (!fresh || fresh.status !== 'active') throw new Error('Order is already settled or is not available in this property');
 
@@ -1034,6 +1164,15 @@ router.post('/orders/:id/settle', authenticateToken, requireRoles(...SERVICE_ROL
          WHERE id = ?`,
         [payment_method, billNo, order.id]
       );
+
+      // Bill it without the serve step? The store still needs the cut.
+      const stockNotes = await deductOrderStock(conn, {
+        propertyId: req.user.property_id,
+        orderId: order.id,
+        userId: req.user.id,
+        reference: `BILL ${billNo}`,
+        reasonPrefix: 'Restaurant sale'
+      });
 
       const receipt = await recordPayment(conn, {
         propertyId: req.user.property_id,
@@ -1086,7 +1225,7 @@ router.post('/orders/:id/settle', authenticateToken, requireRoles(...SERVICE_ROL
         await conn.run(`UPDATE cashier_shifts SET ${field} = ${field} + ? WHERE id = ?`, [order.total_amount, shift.id]);
       }
 
-      return { billNo, receipt, billDocId };
+      return { billNo, receipt, billDocId, stockNotes };
     });
 
     await logAudit({
@@ -1106,11 +1245,95 @@ router.post('/orders/:id/settle', authenticateToken, requireRoles(...SERVICE_ROL
 
     res.json({
       success: true,
-      message: 'Restaurant bill settled successfully',
+      message: result.stockNotes && result.stockNotes.length
+        ? `Restaurant bill settled. Stock deducted: ${result.stockNotes.join(', ')}`
+        : 'Restaurant bill settled successfully',
       orderId: order.id,
       billNumber: result.billNo,
       receiptNumber: result.receipt.payment.receipt_number,
-      totalAmount: order.total_amount
+      totalAmount: order.total_amount,
+      stock_deducted: result.stockNotes || []
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Cancel an open order (no bill is made)
+// ---------------------------------------------------------------
+// An order that was never billed can be left on a table by mistake, or a guest
+// can leave before paying. Only an open order can be cancelled, and a bar drink
+// that was already served puts its stock back.
+router.post('/orders/:id/cancel', authenticateToken, requireRoles(...APPROVER_ROLES), async (req, res) => {
+  try {
+    const order = await loadOrder(db, req.params.id, req.user.property_id);
+    if (!order) return res.status(404).json({ success: false, error: 'Order not found for this property' });
+    if (['settled', 'posted_to_room', 'cancelled'].includes(order.status)) {
+      return res.status(400).json({ success: false, error: 'This order is already closed. Only an open order can be cancelled.' });
+    }
+    const reason = String((req.body && req.body.reason) || '').trim().slice(0, 300) || 'Cancelled by staff';
+    const returned = [];
+    await db.transaction(async (conn) => {
+      const lines = await conn.all(
+        `SELECT oi.id, oi.item_name, oi.quantity, mi.inventory_item_id, mi.stock_per_unit
+         FROM order_items oi
+         JOIN menu_items mi ON oi.menu_item_id = mi.id
+         WHERE oi.order_id = ? AND oi.status != 'cancelled' AND COALESCE(oi.stock_deducted, 0) = 1`,
+        [order.id]
+      );
+      for (const line of lines) {
+        const quantity = Math.round((Number(line.quantity) || 0) * (Number(line.stock_per_unit) || 0) * 1000) / 1000;
+        if (line.inventory_item_id && quantity > 0) {
+          try {
+            await recordMovement(conn, {
+              propertyId: req.user.property_id,
+              stockItemId: line.inventory_item_id,
+              movementType: 'return',
+              quantity,
+              reference: `CANCEL ${order.order_number}`,
+              reason: `Cancelled order: ${line.item_name} x${line.quantity}`,
+              userId: req.user.id
+            });
+            returned.push(`${line.item_name}: +${quantity}`);
+          } catch (stockErr) {
+            console.warn(`Stock return failed for ${line.item_name}: ${stockErr.message}`);
+          }
+        }
+      }
+      await conn.run(
+        "UPDATE order_items SET status = 'cancelled' WHERE order_id = ? AND status != 'cancelled'",
+        [order.id]
+      );
+      await conn.run(
+        "UPDATE restaurant_orders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [order.id]
+      );
+      if (order.table_id) {
+        await conn.run(
+          "UPDATE restaurant_tables SET status = 'available', current_order_id = NULL WHERE id = ? AND current_order_id = ?",
+          [order.table_id, order.id]
+        );
+      }
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'CANCEL_RESTAURANT_ORDER',
+      entityType: 'restaurant_order',
+      entityId: order.id,
+      details: { order_number: order.order_number, reason, table_id: order.table_id, stock_returned: returned },
+      req
+    });
+
+    res.json({
+      success: true,
+      message: returned.length
+        ? `Order ${order.order_number} cancelled. Stock put back: ${returned.join(', ')}`
+        : `Order ${order.order_number} cancelled. The table is free.`,
+      orderNumber: order.order_number,
+      stock_returned: returned
     });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
@@ -1292,6 +1515,15 @@ router.post('/orders/:id/post-to-room', authenticateToken, requireRoles(...SERVI
          WHERE id = ?`,
         [stay.id, targetRoomId, stay.folio_id, order.id]
       );
+
+      // The guest is charged on the room folio, so the store is cut here too.
+      await deductOrderStock(conn, {
+        propertyId: req.user.property_id,
+        orderId: order.id,
+        userId: req.user.id,
+        reference: `ROOM POST ${order.order_number}`,
+        reasonPrefix: 'Restaurant sale posted to room'
+      });
 
       if (order.table_id) {
         await conn.run(

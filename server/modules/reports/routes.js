@@ -183,8 +183,12 @@ router.get('/room-mix', authenticateToken, requireRoles(...REPORT_ROLES), async 
       params
     );
 
+    // Inventory follows the physical room capability, so a Both room is
+    // reported once in its own column, never as two rooms.
     const rooms = await db.all(
-      `SELECT CASE WHEN lower(COALESCE(ac_type, 'ac')) = 'non_ac' THEN 'non_ac' ELSE 'ac' END AS ac_type,
+      `SELECT CASE WHEN lower(COALESCE(NULLIF(trim(cooling_capability), ''), ac_type, 'ac')) = 'both' THEN 'both'
+                   WHEN lower(COALESCE(NULLIF(trim(cooling_capability), ''), ac_type, 'ac')) = 'non_ac' THEN 'non_ac'
+                   ELSE 'ac' END AS ac_type,
               COUNT(*) AS total,
               SUM(CASE WHEN operational_status = 'occupied' THEN 1 ELSE 0 END) AS occupied
        FROM rooms WHERE property_id = ? GROUP BY ac_type`,
@@ -202,8 +206,11 @@ router.get('/room-mix', authenticateToken, requireRoles(...REPORT_ROLES), async 
     );
 
     const shape = (rows, key) => {
-      const out = { ac: 0, non_ac: 0 };
-      for (const row of rows) out[row.ac_type === 'non_ac' ? 'non_ac' : 'ac'] = Number(row[key]) || 0;
+      const out = { ac: 0, non_ac: 0, both: 0 };
+      for (const row of rows) {
+        const bucket = row.ac_type === 'both' ? 'both' : (row.ac_type === 'non_ac' ? 'non_ac' : 'ac');
+        out[bucket] = Number(row[key]) || 0;
+      }
       return out;
     };
     const revenueMap = new Map(revenue.map(row => [row.ac_type, row]));
@@ -217,7 +224,7 @@ router.get('/room-mix', authenticateToken, requireRoles(...REPORT_ROLES), async 
       const occupied = Number(room.occupied) || 0;
       return {
         ac_type: key,
-        ac_label: key === 'non_ac' ? 'Non-AC' : 'AC',
+        ac_label: key === 'both' ? 'AC / Non-AC' : (key === 'non_ac' ? 'Non-AC' : 'AC'),
         total_rooms: total,
         occupied_rooms: occupied,
         occupancy_percentage: total > 0 ? Math.round((occupied / total) * 100) : 0,
@@ -236,6 +243,7 @@ router.get('/room-mix', authenticateToken, requireRoles(...REPORT_ROLES), async 
       to,
       ac: side('ac'),
       non_ac: side('non_ac'),
+      both: side('both'),
       totals: {
         revenue: round2(revenue.reduce((sum, row) => sum + Number(row.net_amount || 0), 0)),
         rooms: shape(rooms, 'total'),

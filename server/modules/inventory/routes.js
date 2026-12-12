@@ -25,23 +25,53 @@ function sendError(res, err) {
   res.status(status).json({ success: false, error: err.message });
 }
 
+// A short store code the kitchen can quote on a requisition: STK-0007.
+// It is unique per property and never changes once it is printed.
+async function nextStockCode(propertyId) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const row = await db.get('SELECT COUNT(*) AS count FROM stock_items WHERE property_id = ?', [propertyId]);
+    const candidate = `STK-${String(Number(row.count) + 1 + attempt).padStart(4, '0')}`;
+    const used = await db.get(
+      'SELECT id FROM stock_items WHERE property_id = ? AND code = ?',
+      [propertyId, candidate]
+    );
+    if (!used) return candidate;
+  }
+  return `STK-${Date.now().toString().slice(-6)}`;
+}
+
+function cleanStockCode(value) {
+  const code = String(value || '').trim().toUpperCase();
+  if (!code) return '';
+  if (!/^[A-Z0-9][A-Z0-9-]{1,19}$/.test(code)) {
+    throw httpError('Store code must be 2 to 20 characters: letters, numbers or a dash.');
+  }
+  return code;
+}
+
 // GET /api/v1/inventory/items
 router.get('/items', authenticateToken, requireRoles(...INVENTORY_ROLES), async (req, res) => {
   try {
-    const where = ['property_id = ?'];
+    const where = ['s.property_id = ?'];
     const params = [req.user.property_id];
-    if (req.query.category) { where.push('category = ?'); params.push(req.query.category); }
+    if (req.query.category) { where.push('s.category = ?'); params.push(req.query.category); }
+    if (req.query.restaurant) {
+      where.push('EXISTS (SELECT 1 FROM menu_items mi WHERE mi.inventory_item_id = s.id)');
+    }
     if (req.query.search) {
-      where.push('name LIKE ?');
-      params.push(`%${String(req.query.search).slice(0, 80)}%`);
+      const term = `%${String(req.query.search).slice(0, 80)}%`;
+      where.push('(s.name LIKE ? OR COALESCE(s.code, \'\') LIKE ?)');
+      params.push(term, term);
     }
 
     const items = await db.all(
-      `SELECT *,
-              CASE WHEN current_stock <= min_stock THEN 1 ELSE 0 END AS is_low_stock
-       FROM stock_items
+      `SELECT s.*,
+              CASE WHEN s.current_stock <= s.min_stock THEN 1 ELSE 0 END AS is_low_stock,
+              (SELECT COUNT(*) FROM menu_items mi WHERE mi.inventory_item_id = s.id) AS restaurant_items,
+              (SELECT group_concat(mi.name, ', ') FROM menu_items mi WHERE mi.inventory_item_id = s.id) AS restaurant_item_names
+       FROM stock_items s
        WHERE ${where.join(' AND ')}
-       ORDER BY category ASC, name ASC`,
+       ORDER BY s.category ASC, s.name ASC`,
       params
     );
     res.json({ success: true, items, movement_types: Object.entries(MOVEMENT_LABELS).map(([value, label]) => ({ value, label })) });
@@ -110,6 +140,16 @@ router.post('/items', authenticateToken, requireRoles(...INVENTORY_ROLES), async
     }
     if (name.length > 120) return res.status(400).json({ success: false, error: 'Item name is too long' });
 
+    const requestedCode = cleanStockCode(req.body.code);
+    const code = requestedCode || await nextStockCode(req.user.property_id);
+    const codeTaken = await db.get(
+      'SELECT id FROM stock_items WHERE property_id = ? AND code = ?',
+      [req.user.property_id, code]
+    );
+    if (codeTaken) {
+      return res.status(409).json({ success: false, error: `Store code ${code} is already used by another item` });
+    }
+
     const currentStock = parseNonNegative(req.body.current_stock ?? 0, 'Opening stock');
     const minStock = parseNonNegative(req.body.min_stock ?? 10, 'Minimum stock');
     const costPrice = parseNonNegative(req.body.cost_price ?? 0, 'Cost price');
@@ -129,9 +169,9 @@ router.post('/items', authenticateToken, requireRoles(...INVENTORY_ROLES), async
     await db.transaction(async (conn) => {
       await conn.run(
         `INSERT INTO stock_items
-         (id, property_id, name, category, unit, current_stock, min_stock, cost_price, reorder_level)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, req.user.property_id, name, category, unit, currentStock, minStock, costPrice, reorderLevel]
+         (id, property_id, name, category, unit, code, current_stock, min_stock, cost_price, reorder_level)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, req.user.property_id, name, category, unit, code, currentStock, minStock, costPrice, reorderLevel]
       );
 
       // Opening stock is a real ledger entry, not an unexplained balance.
@@ -152,11 +192,11 @@ router.post('/items', authenticateToken, requireRoles(...INVENTORY_ROLES), async
       action: 'CREATE_STOCK_ITEM',
       entityType: 'stock_item',
       entityId: id,
-      details: { name, category, unit, current_stock: currentStock, cost_price: costPrice },
+      details: { name, category, unit, code, current_stock: currentStock, cost_price: costPrice },
       req
     });
 
-    res.status(201).json({ success: true, message: 'Stock item added', id });
+    res.status(201).json({ success: true, message: `Stock item ${code} added`, id, code });
   } catch (err) {
     sendError(res, err);
   }
