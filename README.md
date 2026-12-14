@@ -91,7 +91,7 @@ It brings essential hotel and hospitality operations into one integrated applica
 
 Nexuzy PMS is designed for self-hosted operation with no mandatory recurring software subscription fees.
 
-The application provides hotel management, front desk operations, room allocation, reservations, restaurant POS, kitchen management, guest services, GST billing, inventory, purchasing, expense tracking, reporting, backups and local network access.
+The application provides hotel management, front desk operations, room allocation, reservations, restaurant POS, kitchen management, guest services, GST billing, inventory, purchasing, expense tracking, cashier shifts, night audit, double-entry accounting, revenue management, reporting, backups and local network access.
 
 It supports Windows, Linux and macOS, with Docker deployment also available.
 
@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.3.3
+**Current documented release:** Nexuzy PMS 1.3.4
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.3.3 |
+| Current Documented Release | 1.3.4 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |
@@ -197,6 +197,14 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - Room transfer between guests.
 - Occupancy history.
 - Room allocation timeline.
+
+Room cooling type:
+
+- A physical room is AC only, Non-AC only, or Both.
+- A Both room sells as either type, but it is still one room and can never be booked twice for the same dates.
+- The rate and the bill follow the cooling type the guest booked.
+- A room cannot change its cooling type while it is occupied, or when a future booking needs the removed type.
+- An existing room keeps its old AC type after an upgrade. The upgrade never moves a room to Both by itself.
 
 ### 5. Reservations and Front Desk
 
@@ -342,6 +350,14 @@ Documentation: `docs/GUEST_QR.md`
 - Final invoice locking.
 - Audit trail for financial operations.
 - Duplicate financial submission prevention.
+- Configurable invoice number: prefix, date part, start number, digits of the number and the reset period (`daily`, `monthly`, `yearly` or `never`). A number is never reused inside its period.
+- A bill keeps its number on every reprint and on a WhatsApp share.
+- Optional bill note from Settings. It prints as a NOTE block on every PDF bill.
+- Editable terms and conditions from Settings. One condition per line.
+- Check-in and check-out time defaults (10:00 and 09:30), editable in Settings.
+- The bill header prints the room type and AC or Non-AC.
+- A typed rate on a walk-in, a reservation or a group room slot is saved as it is. An empty field uses the published rate.
+- A rate above ₹10,00,000 is refused, so a typing mistake cannot make a wrong bill.
 
 ### 14. Checkout Bill and Invoice Improvements
 
@@ -356,6 +372,14 @@ Documentation: `docs/GUEST_QR.md`
 - Checkout bill preview.
 - Staff confirmation.
 - Final invoice generation.
+- Guest address, city, state and phone on the advance bill, the checkout invoice and every booking document.
+- Two room-number switches in Settings: one for a reservation advance bill and one for a group advance bill. With a switch off, the bill hides the room number and the room numbers on its lines.
+- The final checkout tax invoice always prints the room number.
+- One line per room on a multi-room bill, with the rate of one room and the correct room total.
+- Advance, amount paid and remaining due are read from the payment records, never typed again.
+- The invoice window always shows Print and Close. A long bill scrolls inside the window, with the title and the buttons fixed at the top and bottom.
+- Printing shows the bill only, not the application screen.
+- Every date on a bill prints as DD/MM/YYYY.
 
 ### 15. Local Tax, GST and Rounding
 
@@ -397,18 +421,39 @@ Charges are included in the final checkout invoice and PDF.
 
 ### 17. Inventory and Purchasing
 
-- Stock item management.
-- Inventory balances.
-- Immutable stock movement history.
-- Before-and-after stock balances.
-- Low-stock alerts.
-- Supplier management.
-- Supplier ledgers.
+Stock items:
+
+- Stock item management with a store code (`STK-0001`, `STK-0002`, …) or a code the hotel types. The code is unique per hotel.
+- Category, unit, cost price, minimum stock and reorder level for each item.
+- Live stock balance, search box, and filters for category, low stock and restaurant use.
+- Low-stock flag. An item at or below its minimum stock is listed.
+- The stock list shows the store code and the number of dishes that use the item.
+
+Stock movement:
+
+- Immutable stock movement history. Every row keeps the balance before and after the move.
+- Movement types: purchase or receipt, issue, wastage, return, transfer in, transfer out and adjustment.
+- Wastage and adjustment ask for a reason.
+- **Adjust** button: type the counted quantity and the difference posts as one audited adjustment.
+- Negative stock is refused. Only an Admin or General Manager can allow it, with an explicit tick.
+- A repeated request with the same idempotency key is posted only once.
+- A dish can take stock. Link a menu item to one store item and the quantity one portion uses (for example 1 bottle, 0.25 ltr of milk, 0.2 kg of rice).
+- Stock cuts when the dish is served, and also when the bill is settled or posted to a room. It never cuts twice.
+- Stock goes back to the store when an order is cleared.
+- An empty shelf never stops service. The stock goes negative and the store sees it.
+
+Suppliers and purchase orders:
+
+- Supplier management with contact and GSTIN.
+- Supplier ledger: goods received, payments and the balance.
+- Supplier payments with payment mode.
 - Purchase order creation.
 - Draft purchase orders.
-- Purchase approval.
+- Purchase approval by an authorised role.
 - Purchase receiving.
+- Cancel a purchase order before it is received.
 - Stock increases only after approved purchase orders are received.
+- These screens are open to the Store, Management and Administrator roles.
 
 ### 18. OTA Booking Management
 
@@ -632,6 +677,8 @@ Features:
 - Administrator-only uninstall.
 - Hotel data preservation.
 
+A separate **About app** section in Settings shows the running version, the GitHub repository, the developer name and e-mail, and the licence.
+
 ### 29. Automatic Application Updates
 
 - Checks GitHub for new releases once daily in installed builds.
@@ -641,6 +688,95 @@ Features:
 - Verifies published SHA-256 checksums when available.
 - Starts the update process.
 - Does not block normal offline hotel operations.
+
+### 30. Revenue Management and Demand Pricing
+
+- A **Revenue Management** screen with its own date range and room category filter.
+- **Demand & Pricing** view: demand for each stay date, free and sold rooms, and the current price.
+- **Calendar** view: a full month with occupancy, free rooms, average selling rate, and a colour for high, normal and low demand. Previous and Next move between months.
+- Demand counts sellable rooms and every active booking, separately for each room category and for AC and Non-AC. Occupied rooms, confirmed and tentative bookings, group slots, blocked, out-of-order and out-of-service rooms all count. A checked-in stay is counted once.
+- **High demand** raises a new quotation by a percentage or a fixed amount. The increase is taken from the base rate and added once. It never compounds.
+- **Normal demand** removes the adjustment, so the room returns to its base or seasonal rate.
+- A recovery buffer between the high and normal thresholds stops the price from switching back and forth.
+- **Low demand** offers a promotional rate for the date, with the reason. The hotel can approve, edit or reject each offer.
+- Automatic low-demand pricing is off by default.
+- Price guard: minimum and maximum selling price, maximum increase and maximum daily change.
+- A seasonal or weekend rule is applied first, then the demand adjustment.
+- **Confirmed bookings never change.** The engine writes no reservation, stay, folio, invoice or receipt. Only new quotations use the demand rate.
+- The booking form, the walk-in form, the group room slots and the booking website use the same server price.
+- **Price preview**: choose a category, an AC type and dates, and the screen shows base rate, rule rate, demand adjustment and final rate. It creates no booking.
+- Off by default, per property. Every switch change goes to the audit trail.
+- It runs inside the local process and needs no internet connection.
+
+### 31. Cashier Shifts and Day End
+
+- Open a cashier shift with an opening float.
+- Each shift belongs to the signed-in cashier.
+- Live shift screen: collections, payments and the expected drawer amount.
+- Close a shift with the counted cash and the notes.
+- Shift history list: cashier, open and close time, float, collections and difference.
+- The Night Audit screen shows any shift that is still open.
+
+### 32. Night Audit
+
+- Post the nightly room rent and the room GST to every occupied folio.
+- Reconcile the day's totals.
+- Advance the property business date by one day.
+- A run is idempotent, so a double click never posts the night twice.
+- Status card shows the current business date, occupied rooms and open cashier shifts.
+- Past night audit runs are listed with rooms charged, revenue, tax and the new business date.
+- Only Admin, General Manager and Front Desk can run it.
+
+### 33. Accounting, GST Working Papers and Statements
+
+Double-entry books, written from the real hotel transactions:
+
+- Chart of accounts with account groups and codes.
+- Vouchers: Journal, Payment, Receipt and Contra. A voucher can be saved as a draft and posted later.
+- A voucher that does not balance is refused.
+- A posted voucher is corrected by a reversal, never by an edit.
+- The same hotel transaction cannot post twice.
+- General Ledger per account.
+- Day Book.
+- Trial Balance.
+- Profit and Loss.
+- Balance Sheet.
+- Audit Trail: each PMS activity with its user, the source record and the posted voucher.
+- Bills, guest payments, expenses, goods received and supplier payments post their own journals.
+- Receivables: guest invoices with an ageing bucket.
+- Payables: a statement for each supplier with goods received, payments and the balance.
+- Bank reconciliation: add a bank account, import the bank's CSV statement, match a line to a posted voucher by amount and reference, match by hand when needed, and confirm the reconciliation. A repeated file import is skipped.
+- GST working papers: output and input tax by rate, sales and purchase registers, HSN/SAC summary, and downloadable GSTR-1 and GSTR-3B working papers. These are working papers for the accountant, not a government filing.
+- Analytics view for the accounting screen.
+
+### 34. Reports and Hotel Analytics
+
+- Dashboard report with today's collections, occupancy and alerts.
+- Revenue report for a date range.
+- Room-mix report: AC and Non-AC revenue, stays, bookings and occupancy separately.
+- Tax ledger: taxable value, CGST, SGST and IGST per month and per invoice.
+- GST output report.
+- Profit and Loss report.
+- Hotel analytics: occupancy, ADR and RevPAR with a daily trend, revenue mix and bookings by source.
+- Performance report.
+- Audit report from the immutable log.
+- OTA booking report with CSV export.
+- Cancelled bookings are not counted as revenue. They stay in booking history and in the reports.
+- Dashboard weather panel: current weather and a 3-day forecast for the hotel city, plus a detail view with a 7-day forecast, pressure, wind and gusts, rain chance, sunrise and sunset, UV and a local cyclone-potential estimate. It needs internet; the rest of the dashboard keeps working without it.
+
+### 35. Group Bookings in Detail
+
+- One master group booking with many room slots.
+- Staggered arrival and departure for each room.
+- Each slot has its own room type, cooling type, rate and dates.
+- Guest names and contact details are optional at first and can be filled later.
+- Group address, city, state and country on the group form.
+- Group advance bill with the hotel invoice number, every room slot, its cooling type, its rate and the advance received. It can be printed again at any time or sent on WhatsApp.
+- Cancel the whole group while every room is still reserved. A group with a room already checked in is cancelled room by room.
+- Each group room can check in, take food orders, check out and pay on its own, or send the rest of its bill to the master folio.
+- The group advance is split over the rooms, one room at a time.
+
+The full change history for the current release is in `CHANGELOG.md`.
 
 ---
 
@@ -1196,6 +1332,9 @@ The documented automated test suite covers:
 - Night audit.
 - Financial and LAN functionality.
 - Management and PDF functionality.
+- A typed rate on a walk-in, a reservation and a group room slot.
+- Guest address and room-number switches on bills.
+- AC and Non-AC pricing.
 
 Run the test suite using:
 
@@ -1390,6 +1529,7 @@ https://github.com/david0154/Nexuzy-PMS/issues
 | Universal LAN | `docs/UNIVERSAL_LAN.md` |
 | LAN Setup | `docs/LAN_SETUP.md` |
 | DNS Server | `docs/DNS_SERVER.md` |
+| AC and Non-AC Pricing | `docs/AC_PRICING.md` |
 | Website Integration | `docs/WEBSITE_INTEGRATION.md` |
 | Notifications | `docs/NOTIFICATIONS.md` |
 | Installer Guide | `installer/README.md` |
