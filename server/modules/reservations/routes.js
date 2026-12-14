@@ -20,6 +20,7 @@ const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/wha
 const { assignReservationRoom } = require('../../services/allocation');
 const { estimateLocalTax } = require('../../services/tax');
 const pricing = require('../../services/pricing');
+const demandPricing = require('../../services/demand-pricing');
 const {
   BOOKING_SOURCES,
   LABELS,
@@ -291,7 +292,8 @@ function buildBookingBillInvoice(ctx) {
   if (roomCount > 1) {
     // A multi-room booking bills every room, even before the desk assigns them.
     // Assigned rooms print their number and AC type; the rest print their slot.
-    const lines = rooms.length
+    const showRoomNumber = Number(r.advance_bill_show_room === 0) ? false : true;
+    const lines = rooms.length && showRoomNumber
       ? rooms.map(room => ({ label: `Room ${room.room_number} (${room.ac_label})` }))
       : Array.from({ length: roomCount }, (_, index) => ({ label: `Room ${index + 1} of ${roomCount}` }));
     const perLineTax = round2(tax / lines.length);
@@ -364,9 +366,14 @@ function buildBookingBillInvoice(ctx) {
       name: r.guest_name,
       company: r.guest_company,
       gstin: r.guest_gstin,
-      phone: r.guest_phone
+      phone: r.guest_phone,
+      address: r.guest_address || null,
+      city: r.guest_city || null,
+      state: r.guest_state || null
     },
-    room_number: r.room_numbers || r.room_number,
+    // The hotel can hide the room number on a booking advance bill. The
+    // checkout tax invoice always prints it.
+    room_number: Number(r.advance_bill_show_room === 0) ? null : (r.room_numbers || r.room_number),
     room_category: [r.room_type_name, ctx.reservation.ac_label].filter(Boolean).join(' · '),
     payment_method: ctx.payments.length ? ctx.payments[0].payment_method : null,
     items,
@@ -776,6 +783,11 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
     }
     const effectiveAc = pricing.resolveAcType(roomTypeRow, requestedAc, property && property.default_ac_preference);
     const rateRules = await pricing.loadRateRules(db, req.user.property_id, roomTypeRow.id);
+    // Demand pricing is off unless the hotel turned it on. When it is on, the
+    // adjustment comes from stored inventory and bookings, never the browser.
+    const demand = await demandPricing.quoteContext(
+      req.user.property_id, roomTypeRow, effectiveAc, check_in_date, check_out_date
+    );
     const serverQuote = pricing.quote(roomTypeRow, {
       acType: effectiveAc,
       checkIn: check_in_date,
@@ -784,7 +796,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       adults: Number(adult_count || 1),
       children: Number(child_count || 0),
       discount: 0,
-      rules: rateRules
+      rules: rateRules,
+      demand
     });
     if (serverQuote.stop_sell) {
       return res.status(409).json({
@@ -792,12 +805,14 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
         error: `This room is closed for sale on ${serverQuote.stop_sell_dates.join(', ')}`
       });
     }
-    // Variant pricing is server-authoritative. A hotel without variant pricing
-    // keeps the existing negotiated-rate behaviour of the front desk.
+    // A rate typed by the front desk is kept, including when the category has
+    // separate AC and Non-AC rates. An empty field uses the server quote, so a
+    // booking never saves without a price.
     const clientRate = Number(rate_per_night);
-    const rate = pricing.variantPricingEnabled(roomTypeRow)
-      ? serverQuote.rate_per_night
-      : (clientRate > 0 ? clientRate : serverQuote.rate_per_night);
+    if (clientRate > 1000000) {
+      return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
+    }
+    const rate = clientRate > 0 ? clientRate : serverQuote.rate_per_night;
     const stayPricing = await priceStay(db, room_type_id, rate, check_in_date, check_out_date);
     if (!(Number(rate) > 0)) {
       return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
@@ -1206,6 +1221,9 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
     const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     const effectiveAc = pricing.resolveAcType(roomTypeRow, requestedAc, property && property.default_ac_preference);
     const rateRules = await pricing.loadRateRules(db, req.user.property_id, roomTypeRow.id);
+    const demand = await demandPricing.quoteContext(
+      req.user.property_id, roomTypeRow, effectiveAc, checkIn, checkOut
+    );
     const serverQuote = pricing.quote(roomTypeRow, {
       acType: effectiveAc,
       checkIn,
@@ -1213,15 +1231,17 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
       rooms: Math.max(1, Number(req.body.room_count !== undefined ? req.body.room_count : reservation.room_count || 1)),
       adults: Number(req.body.adult_count !== undefined ? req.body.adult_count : reservation.adult_count || 1),
       children: Number(req.body.child_count !== undefined ? req.body.child_count : reservation.child_count || 0),
-      rules: rateRules
+      rules: rateRules,
+      demand
     });
     if (serverQuote.stop_sell) {
       return res.status(409).json({ success: false, error: `This room is closed for sale on ${serverQuote.stop_sell_dates.join(', ')}` });
     }
     const requestedRate = req.body.rate_per_night !== undefined ? Number(req.body.rate_per_night) : Number(reservation.rate_per_night);
-    const rate = pricing.variantPricingEnabled(roomTypeRow)
-      ? serverQuote.rate_per_night
-      : (requestedRate > 0 ? requestedRate : serverQuote.rate_per_night);
+    if (requestedRate > 1000000) {
+      return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
+    }
+    const rate = requestedRate > 0 ? requestedRate : serverQuote.rate_per_night;
     if (!(rate > 0)) return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
     const roomId = req.body.assigned_room_id !== undefined ? (req.body.assigned_room_id || null) : reservation.assigned_room_id;
 

@@ -323,7 +323,44 @@ async function run() {
     assert.ok(!(scoped.body.notifications || []).some((n) => n.id === 'ntf-other'), 'Other properties must never leak into the inbox');
     console.log('✔ Test 8: notifications are isolated per property');
 
-    console.log('\n✔ 8 integration test groups passed');
+    // 8. A Both room is one physical room, never counted twice.
+    await db.run(
+      `INSERT INTO room_types (id, property_id, name, code, base_rate, max_occupancy)
+       VALUES ('dp-test-type', ?, 'Demand Count Type', 'DPT', 1500, 2)`,
+      [propertyId]
+    );
+    const bothType = { id: 'dp-test-type' };
+    await db.run(
+      `INSERT INTO rooms (id, property_id, room_number, room_type_id, operational_status, ac_type, cooling_capability)
+       VALUES ('dp-test-both-1', ?, 'DP-B1', ?, 'available', 'ac', 'both')`,
+      [propertyId, bothType.id]
+    );
+    await db.run(
+      `INSERT INTO rooms (id, property_id, room_number, room_type_id, operational_status, ac_type, cooling_capability)
+       VALUES ('dp-test-both-2', ?, 'DP-B2', ?, 'available', 'non_ac', 'both')`,
+      [propertyId, bothType.id]
+    );
+    await db.run(
+      `INSERT INTO rooms (id, property_id, room_number, room_type_id, operational_status, ac_type, cooling_capability)
+       VALUES ('dp-test-ac-1', ?, 'DP-A1', ?, 'available', 'ac', 'ac')`,
+      [propertyId, bothType.id]
+    );
+    const counted = (await sync.roomCountsByType(propertyId)).get(bothType.id);
+    assert.ok(counted, 'The category must appear in the count');
+    assert.strictEqual(counted.both, 2, JSON.stringify(counted));
+    assert.strictEqual(counted.ac, 3, JSON.stringify(counted));
+    assert.strictEqual(counted.non_ac, 2, JSON.stringify(counted));
+    // ac = 1 AC room + 2 Both = 3, non_ac = 2 Both. The two Both rooms are
+    // shared, so the category holds 3 physical rooms, not 5.
+    assert.strictEqual(counted.physical, 3, JSON.stringify(counted));
+    const realRooms = await db.get(
+      'SELECT COUNT(*) AS n FROM rooms WHERE property_id = ? AND room_type_id = ?',
+      [propertyId, bothType.id]
+    );
+    assert.strictEqual(counted.physical, Number(realRooms.n), 'physical must equal the real room rows');
+    console.log('✔ Test 9: a Both room counts once as a physical room');
+
+    console.log('\n✔ 9 integration test groups passed');
   } catch (err) {
     console.error('\n✗ Website integration test failed:', err.message);
     if (err.stack) console.error(err.stack);

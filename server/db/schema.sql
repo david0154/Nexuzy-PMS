@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS properties (
     auto_assign_on_booking INTEGER DEFAULT 0,
     auto_assign_on_checkin INTEGER DEFAULT 1,
     require_inspected_for_checkin INTEGER DEFAULT 1,
+    advance_bill_show_room INTEGER DEFAULT 1, -- room number on a reservation advance bill
+    group_advance_bill_show_room INTEGER DEFAULT 1, -- room number on a group advance bill
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -1109,6 +1111,70 @@ CREATE TABLE IF NOT EXISTS rate_rules (
     ac_type TEXT DEFAULT 'any',                  -- 'any', 'ac', 'non_ac'
     is_active INTEGER DEFAULT 1,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+);
+
+-- Demand-based dynamic room pricing (new in 1.3.4). One settings row per
+-- property; dynamic pricing stays off until the hotel turns it on.
+CREATE TABLE IF NOT EXISTS demand_pricing_settings (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL UNIQUE,
+    is_enabled INTEGER DEFAULT 0,
+    high_demand_enabled INTEGER DEFAULT 1,
+    high_demand_threshold REAL DEFAULT 80,
+    high_adjustment_type TEXT DEFAULT 'percent',   -- 'percent', 'fixed'
+    high_adjustment_value REAL DEFAULT 15,
+    max_increase_percent REAL DEFAULT 30,
+    normal_demand_threshold REAL DEFAULT 70,       -- recovery threshold (hysteresis)
+    low_demand_enabled INTEGER DEFAULT 1,
+    low_demand_threshold REAL DEFAULT 40,
+    low_adjustment_type TEXT DEFAULT 'percent',
+    low_adjustment_value REAL DEFAULT 10,
+    max_discount_percent REAL DEFAULT 25,
+    automatic_low_discount INTEGER DEFAULT 0,
+    min_room_price REAL DEFAULT 0,
+    max_room_price REAL DEFAULT 0,
+    max_daily_change_percent REAL DEFAULT 20,
+    evaluation_interval_minutes INTEGER DEFAULT 15,
+    minimum_available_rooms INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+);
+
+CREATE TABLE IF NOT EXISTS demand_pricing_snapshots (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    room_type_id TEXT NOT NULL,
+    ac_type TEXT NOT NULL,                        -- 'ac', 'non_ac'
+    stay_date TEXT NOT NULL,
+    total_sellable_rooms INTEGER DEFAULT 0,
+    booked_rooms INTEGER DEFAULT 0,
+    occupancy_percent REAL DEFAULT 0,
+    demand_level TEXT DEFAULT 'normal',            -- 'normal', 'high', 'low'
+    base_rate REAL DEFAULT 0,
+    selling_rate REAL DEFAULT 0,
+    calculated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+);
+
+CREATE TABLE IF NOT EXISTS demand_pricing_recommendations (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    room_type_id TEXT NOT NULL,
+    ac_type TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    original_rate REAL DEFAULT 0,
+    suggested_rate REAL DEFAULT 0,
+    discount_percent REAL DEFAULT 0,
+    reason TEXT,
+    status TEXT DEFAULT 'pending',                 -- 'pending', 'approved', 'rejected', 'expired'
+    created_by TEXT,
+    approved_by TEXT,
+    approved_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (property_id) REFERENCES properties(id)
 );
 

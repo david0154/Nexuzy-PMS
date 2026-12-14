@@ -58,7 +58,6 @@ async function createReservation(body) {
     },
     adult_count: 1,
     child_count: 0,
-    rate_per_night: 1,
     ...body
   });
 }
@@ -230,9 +229,8 @@ async function main() {
       ac_preference: 'non_ac',
       room_id: freeRoom.body.id,
       nights: 1,
-      // The screen sends the room's shown rate; the server must price the
-      // Non-AC choice for a Both category.
-      rate_per_night: 2500
+      // No rate typed: the server must price the Non-AC choice for a Both
+      // category. A rate typed by the desk is kept (test/rate-input-tests.js).
     });
     assert.strictEqual(walkIn.status, 200, JSON.stringify(walkIn.body));
     const walkInStay = await db.get('SELECT * FROM stays WHERE id = ?', [walkIn.body.stayId]);

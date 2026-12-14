@@ -235,6 +235,37 @@ async function loadRateRules(conn, propertyId, roomTypeId = null) {
  * Output: selected variant, base nightly rate, adjusted nightly, extra guest
  * charges, room subtotal, discount, taxable amount, GST and final total.
  */
+/**
+ * Applies one demand entry to a rate, after the seasonal and custom rules.
+ * The entry comes from the server only. It never stacks: the adjustment is
+ * calculated once from the rate that the rules produced.
+ */
+function applyDemand(rate, entry) {
+  if (!entry || !entry.level || entry.level === 'normal') {
+    return { rate, level: (entry && entry.level) || 'normal', adjustment: 0 };
+  }
+  const value = Number(entry.adjustment_value) || 0;
+  const type = entry.adjustment_type === 'fixed' ? 'fixed' : 'percent';
+  let adjustment = type === 'fixed' ? value : rate * (value / 100);
+  const cap = Number(entry.max_increase_percent);
+  if (adjustment > 0 && Number.isFinite(cap) && cap > 0) {
+    adjustment = Math.min(adjustment, rate * (cap / 100));
+  }
+  const next = Math.max(0, rate + adjustment);
+  return { rate: next, level: entry.level, adjustment: round2(next - rate) };
+}
+
+function clampPrice(rate, protection) {
+  let value = rate;
+  if (protection) {
+    const min = Number(protection.min_price);
+    const max = Number(protection.max_price);
+    if (Number.isFinite(min) && min > 0 && value < min) value = min;
+    if (Number.isFinite(max) && max > 0 && value > max) value = max;
+  }
+  return Math.max(0, value);
+}
+
 function quote(roomType, {
   acType = null,
   checkIn,
@@ -245,7 +276,9 @@ function quote(roomType, {
   discount = 0,
   taxRate = null,
   rules = [],
-  policy = null
+  policy = null,
+  demand = null,
+  priceProtection = null
 } = {}) {
   const nights = Math.max(1, nightsBetween(checkIn, checkOut));
   const roomCount = Math.max(1, Math.floor(Number(rooms) || 1));
@@ -254,13 +287,31 @@ function quote(roomType, {
   const nightly = [];
   const stopSellDates = [];
   const appliedRules = [];
+  const demandByDate = (demand && demand.by_date) || null;
+  const protection = priceProtection || (demand && demand.price_protection) || null;
+  const levelRank = { normal: 0, low: 1, high: 2 };
+  let demandLevel = 'normal';
+  let occupancyTotal = 0;
+  let occupancyCount = 0;
+  let demandAdjustmentTotal = 0;
+  let preDemandTotal = 0;
   let roomTotal = 0;
   for (let i = 0; i < nights; i += 1) {
     const date = addDays(checkIn, i);
     const priced = nightlyRate(roomType, selectedAc, date, rules, nights);
+    const entry = demandByDate ? demandByDate[date] : null;
+    const applied = applyDemand(priced.rate, entry);
+    const finalRate = round2(clampPrice(applied.rate, protection));
+    if (applied.level && levelRank[applied.level] > levelRank[demandLevel]) demandLevel = applied.level;
+    if (entry && Number.isFinite(Number(entry.occupancy_percent))) {
+      occupancyTotal += Number(entry.occupancy_percent);
+      occupancyCount += 1;
+    }
+    demandAdjustmentTotal = round2(demandAdjustmentTotal + (finalRate - priced.rate));
+    preDemandTotal = round2(preDemandTotal + priced.rate);
     dates.push(date);
-    nightly.push(priced.rate);
-    roomTotal = round2(roomTotal + priced.rate * roomCount);
+    nightly.push(finalRate);
+    roomTotal = round2(roomTotal + finalRate * roomCount);
     if (priced.stop_sell) stopSellDates.push(date);
     for (const item of priced.applied) appliedRules.push({ ...item, date });
   }
@@ -300,7 +351,15 @@ function quote(roomType, {
     total,
     applied_rules: appliedRules,
     stop_sell: stopSellDates.length > 0,
-    stop_sell_dates: stopSellDates
+    stop_sell_dates: stopSellDates,
+    // Demand details are additive. A hotel without dynamic pricing sees
+    // 'normal' and the same numbers as before.
+    demand_level: demandLevel,
+    occupancy_percent: occupancyCount ? round2(occupancyTotal / occupancyCount) : null,
+    original_base_rate: round2(baseRateFor(roomType, selectedAc)),
+    pre_demand_rate: round2(preDemandTotal / (nights * roomCount)),
+    demand_adjustment: round2(demandAdjustmentTotal / (nights * roomCount)),
+    final_nightly_rate: averageRate
   };
 }
 

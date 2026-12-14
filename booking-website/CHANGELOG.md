@@ -4,6 +4,24 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.6] — 2026-12-14
+
+### Fixed — room counts match the PMS
+
+- **A Both room is one room.** The website now reads the physical room count
+  from the PMS sync. A category with rooms set to AC / Non-AC no longer shows a
+  room twice, so a 17-room hotel shows 17 rooms, not 25.
+- **Availability is capped at the real inventory.** The available count sent by
+  the PMS can never be larger than the physical rooms of that category, even
+  with a payload from an older release.
+- **New fields are optional.** A payload without `physical_rooms` or
+  `total_rooms` behaves exactly as before, so an older PMS still syncs.
+
+### Notes
+
+- Install over 1.2.5. No database change is needed. This release matches Nexuzy
+  PMS 1.3.4.
+
 ## [1.2.5] — 2026-12-12
 
 ### Fixed — the Both cooling type from Nexuzy PMS

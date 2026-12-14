@@ -225,18 +225,20 @@ async function main() {
 
     // 10. Mixed booking requires a choice; price comes from the server
     const noChoice = await createReservation({
-      check_in_date: futureIn, check_out_date: futureOut, room_type_id: mixed.body.id, rate_per_night: 1
+      check_in_date: futureIn, check_out_date: futureOut, room_type_id: mixed.body.id
     });
     assert.strictEqual(noChoice.status, 400);
     assert.ok(/Choose AC or Non-AC/i.test(noChoice.body.error));
 
+    // With no rate typed, the server sets the Non-AC published rate. A rate
+    // typed by the desk is kept (covered by test/rate-input-tests.js).
     const nonAcBooking = await createReservation({
       check_in_date: futureIn, check_out_date: futureOut, room_type_id: mixed.body.id,
-      ac_preference: 'non_ac', auto_assign: true, rate_per_night: 1
+      ac_preference: 'non_ac', auto_assign: true
     });
     assert.strictEqual(nonAcBooking.status, 200, JSON.stringify(nonAcBooking.body));
     assert.strictEqual(nonAcBooking.body.ac_type, 'non_ac');
-    assert.strictEqual(Number(nonAcBooking.body.reservation.rate_per_night), 1900, 'Client price must be ignored');
+    assert.strictEqual(Number(nonAcBooking.body.reservation.rate_per_night), 1900, 'Server must price a booking with no typed rate');
     assert.strictEqual(nonAcBooking.body.reservation.ac_preference, 'non_ac');
     assert.ok(nonAcBooking.body.assignedRooms.length >= 1);
     const allocatedRoom = await db.get(
@@ -250,7 +252,7 @@ async function main() {
     // 11. AC booking never receives a Non-AC room
     const acBooking = await createReservation({
       check_in_date: day(125), check_out_date: day(127), room_type_id: mixed.body.id,
-      ac_preference: 'ac', auto_assign: true, rate_per_night: 1
+      ac_preference: 'ac', auto_assign: true
     });
     assert.strictEqual(acBooking.status, 200, JSON.stringify(acBooking.body));
     assert.strictEqual(Number(acBooking.body.reservation.rate_per_night), 3000);
@@ -277,7 +279,7 @@ async function main() {
     // 13. Single-variant category forces its type
     const forced = await createReservation({
       check_in_date: day(135), check_out_date: day(137), room_type_id: acOnly.body.id,
-      ac_preference: 'non_ac', auto_assign: true, rate_per_night: 1
+      ac_preference: 'non_ac', auto_assign: true
     });
     assert.strictEqual(forced.status, 200, JSON.stringify(forced.body));
     assert.strictEqual(forced.body.ac_type, 'ac');
@@ -334,7 +336,7 @@ async function main() {
     // 18. Non-AC-only category never prices an AC booking
     const nonOnlyBooking = await createReservation({
       check_in_date: day(155), check_out_date: day(157), room_type_id: nonOnly.body.id,
-      ac_preference: 'ac', auto_assign: true, rate_per_night: 1
+      ac_preference: 'ac', auto_assign: true
     });
     assert.strictEqual(nonOnlyBooking.status, 200, JSON.stringify(nonOnlyBooking.body));
     assert.strictEqual(nonOnlyBooking.body.ac_type, 'non_ac');

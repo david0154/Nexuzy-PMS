@@ -281,6 +281,7 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
     `SELECT s.*, r.room_number, r.floor, rt.name AS room_type_name, rt.tax_rate AS room_tax_rate,
             g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name,
             g.phone AS guest_phone, g.email AS guest_email, g.address AS guest_address,
+            g.city AS guest_city, g.state AS guest_state, g.country AS guest_country,
             g.gstin AS guest_gstin, g.company_name AS guest_company,
             f.id AS folio_id, f.folio_number, f.status AS folio_status, f.invoice_id,
             p.name AS property_name, p.address AS property_address, p.city AS property_city,
@@ -456,6 +457,9 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
         phone: stay.guest_phone,
         email: stay.guest_email,
         address: stay.guest_address,
+        city: stay.guest_city,
+        state: stay.guest_state,
+        country: stay.guest_country,
         gstin: stay.guest_gstin,
         company: stay.guest_company
       }
@@ -573,7 +577,10 @@ function checkoutBillPayload(preview) {
       company: guest.company || null,
       gstin: guest.gstin || null,
       phone: guest.phone || null,
-      email: guest.email || null
+      email: guest.email || null,
+      address: guest.address || null,
+      city: guest.city || null,
+      state: guest.state || null
     },
     room_number: stay.room_number || null,
     stay_number: stay.stay_number || null,
@@ -705,7 +712,8 @@ async function getInvoiceResponse(conn, invoiceId) {
   );
   const context = await conn.get(
     `SELECT f.folio_number, g.first_name, g.last_name, g.gstin AS guest_gstin,
-            g.company_name, g.phone AS guest_phone, s.stay_number, r.room_number,
+            g.company_name, g.phone AS guest_phone, g.address AS guest_address,
+            g.city AS guest_city, g.state AS guest_state, s.stay_number, r.room_number,
             p.name AS property_name, p.address AS property_address, p.city AS property_city,
             p.state AS property_state, p.gstin AS property_gstin, p.phone AS property_phone,
             p.email AS property_email, p.currency_symbol, p.logo_url,
@@ -758,7 +766,10 @@ async function getInvoiceResponse(conn, invoiceId) {
       name: context ? (`${context.first_name || ''} ${context.last_name || ''}`.trim() || context.company_name || 'Guest') : 'Guest',
       company: context ? context.company_name : null,
       gstin: context ? context.guest_gstin : null,
-      phone: context ? context.guest_phone : null
+      phone: context ? context.guest_phone : null,
+      address: context ? context.guest_address : null,
+      city: context ? context.guest_city : null,
+      state: context ? context.guest_state : null
     },
     folio_number: context ? context.folio_number : null,
     stay_number: context ? context.stay_number : null,
@@ -814,7 +825,8 @@ async function createFolioInvoice(conn, {
 
   const stay = await conn.get(
     `SELECT s.primary_guest_id, g.first_name, g.last_name, g.gstin AS guest_gstin,
-            g.company_name, g.phone AS guest_phone, r.room_number, p.state AS property_state,
+            g.company_name, g.phone AS guest_phone, g.address AS guest_address,
+            g.city AS guest_city, g.state AS guest_state, r.room_number, p.state AS property_state,
             p.gstin AS property_gstin, p.name AS property_name, p.address AS property_address,
             p.city AS property_city, p.phone AS property_phone, p.email AS property_email,
             p.currency_symbol, p.logo_url, p.invoice_prefix,
@@ -905,7 +917,10 @@ async function createFolioInvoice(conn, {
       name: customerName,
       company: stay.company_name,
       gstin: stay.guest_gstin,
-      phone: stay.guest_phone
+      phone: stay.guest_phone,
+      address: stay.guest_address || null,
+      city: stay.guest_city || null,
+      state: stay.guest_state || null
     } : { name: customerName },
     items: await displayInvoiceItems(conn, entries),
     restaurant_orders: await restaurantOrderDetails(conn, folioId),

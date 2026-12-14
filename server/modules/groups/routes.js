@@ -10,6 +10,7 @@ const { findConflicts } = require('../../services/allocation');
 const { sendInvoicePdf } = require('../../services/pdf');
 const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
 const pricing = require('../../services/pricing');
+const demandPricing = require('../../services/demand-pricing');
 
 // Payment methods a hotel can record for an advance. The same list as the
 // reservation form, so a UPI or bank advance prints as UPI or bank transfer on
@@ -110,8 +111,9 @@ async function buildGroupBill(conn, groupId, propertyId, userId) {
     const tax = round2(base * (taxRate / 100));
     subtotal = round2(subtotal + base);
     totalTax = round2(totalTax + tax);
-    if (room.room_number) roomNumbers.push(`#${room.room_number}`);
-    const place = room.room_number ? `Room ${room.room_number}` : 'Unassigned room';
+    const showRoom = Number(property && property.group_advance_bill_show_room === 0) ? false : true;
+    if (showRoom && room.room_number) roomNumbers.push(`#${room.room_number}`);
+    const place = showRoom && room.room_number ? `Room ${room.room_number}` : 'Unassigned room';
     return {
       description: `${room.room_type_name || 'Room'} · ${place} (${pricing.acLabel(room.ac_type)}) — ${nights} night(s), ${billDate(room.planned_check_in)} to ${billDate(room.planned_check_out)}`,
       hsn_sac: '996311',
@@ -391,17 +393,24 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
         if (!slotType) throw new Error('A chosen room category does not belong to this hotel.');
         const slotAc = pricing.resolveAcType(slotType, r.ac_type, property && property.default_ac_preference);
         const rateRules = await pricing.loadRateRules(conn, req.user.property_id, slotType.id);
+        const slotDemand = await demandPricing.quoteContext(
+          req.user.property_id, slotType, slotAc,
+          r.planned_check_in || planned_start_date,
+          r.planned_check_out || planned_end_date,
+          conn
+        );
         const slotQuote = pricing.quote(slotType, {
           acType: slotAc,
           checkIn: r.planned_check_in || planned_start_date,
           checkOut: r.planned_check_out || planned_end_date,
           rooms: 1,
           adults: 1,
-          rules: rateRules
+          rules: rateRules,
+          demand: slotDemand
         });
-        const nightlyRate = pricing.variantPricingEnabled(slotType)
-          ? slotQuote.rate_per_night
-          : (Number(r.nightly_rate) || slotQuote.rate_per_night);
+        // A rate typed for the slot is kept; the server quote is the fallback.
+        const typedslotRate = Number(r.nightly_rate);
+        const nightlyRate = typedslotRate > 0 ? typedslotRate : slotQuote.rate_per_night;
         await conn.run(
           `INSERT INTO group_room_reservations 
            (id, group_id, room_type_id, assigned_room_id, guest_name, planned_check_in, planned_check_out, nightly_rate, ac_type, rate_breakdown, status, notes)

@@ -25,6 +25,7 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../config/database');
 const allocation = require('./allocation');
 const pricing = require('./pricing');
+const demandPricing = require('./demand-pricing');
 const notifications = require('./notifications');
 
 const PERMISSIONS = [
@@ -48,6 +49,48 @@ const ROOM_CAPABILITY_SQL = `CASE
     WHEN lower(COALESCE(ac_type, 'ac')) = 'non_ac' THEN 'non_ac'
     ELSE 'ac'
   END`;
+
+/**
+ * Physical room counts for every category of one property.
+ *
+ * A room set to Both appears in the AC list and in the Non-AC list, because it
+ * can be sold either way. It is still one physical room, so `physical` removes
+ * it from the second list. The website must show this number, never the sum of
+ * the two lists, or a Both room is counted twice.
+ */
+async function roomCountsByType(propertyId, conn = db, { sellableOnly = false } = {}) {
+  const statusFilter = sellableOnly
+    ? "AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked')"
+    : '';
+  const rows = await conn.all(
+    `SELECT room_type_id, ${ROOM_CAPABILITY_SQL} AS capability, COUNT(*) AS total
+     FROM rooms WHERE property_id = ? ${statusFilter}
+     GROUP BY room_type_id, ${ROOM_CAPABILITY_SQL}`,
+    [propertyId]
+  );
+  const map = new Map();
+  for (const row of rows || []) {
+    const capability = String(row.capability).toLowerCase();
+    const total = Number(row.total) || 0;
+    const entry = map.get(row.room_type_id) || { ac: 0, non_ac: 0, both: 0, total: 0, physical: 0 };
+    entry.total += total;
+    if (capability === 'both') {
+      entry.ac += total;
+      entry.non_ac += total;
+      entry.both += total;
+    } else if (capability === 'non_ac') {
+      entry.non_ac += total;
+    } else {
+      entry.ac += total;
+    }
+    map.set(row.room_type_id, entry);
+  }
+  for (const entry of map.values()) {
+    // ac and non_ac both contain the Both rooms, so remove them once.
+    entry.physical = entry.ac + entry.non_ac - entry.both;
+  }
+  return map;
+}
 
 // --------------------------------------------------------------------------
 // Credential storage
@@ -749,40 +792,14 @@ async function pushRoomTypes(propertyId) {
   const row = await getConfig(propertyId);
   if (!row) return { ok: false, error: 'not_configured' };
   const types = await db.all('SELECT * FROM room_types WHERE property_id = ?', [propertyId]);
-  const roomCounts = await db.all(
-    'SELECT room_type_id, COUNT(*) AS total FROM rooms WHERE property_id = ? GROUP BY room_type_id',
-    [propertyId]
-  );
-  const counts = new Map(roomCounts.map((r) => [r.room_type_id, r.total]));
-
   // AC and Non-AC counts travel with each room type, so the website can show
-  // the real choice the hotel sells instead of guessing. A type with both is
-  // marked mixed, and the website can still show the two counts. A room that
-  // the hotel set to Both counts in each list, because it can be sold either way.
-  const acRows = await db.all(
-    `SELECT room_type_id, ${ROOM_CAPABILITY_SQL} AS capability, COUNT(*) AS total
-     FROM rooms WHERE property_id = ?
-     GROUP BY room_type_id, ${ROOM_CAPABILITY_SQL}`,
-    [propertyId]
-  );
-  const acCounts = new Map();
-  for (const row of acRows) {
-    const capability = String(row.capability).toLowerCase();
-    const current = acCounts.get(row.room_type_id) || { ac: 0, non_ac: 0, both: 0 };
-    const total = Number(row.total) || 0;
-    if (capability === 'both') {
-      current.ac += total;
-      current.non_ac += total;
-      current.both += total;
-    } else {
-      current[capability === 'non_ac' ? 'non_ac' : 'ac'] += total;
-    }
-    acCounts.set(row.room_type_id, current);
-  }
+  // the real choice the hotel sells instead of guessing. A room set to Both is
+  // listed in both, but it is one physical room.
+  const acCounts = await roomCountsByType(propertyId);
 
   const variantEnabled = pricing.variantPricingEnabled.bind(pricing);
   const roomTypes = types.map((type) => {
-    const ac = acCounts.get(type.id) || { ac: 0, non_ac: 0, both: 0 };
+    const ac = acCounts.get(type.id) || { ac: 0, non_ac: 0, both: 0, total: 0, physical: 0 };
     const acTypes = [];
     if (ac.ac > 0) acTypes.push('ac');
     if (ac.non_ac > 0) acTypes.push('non_ac');
@@ -804,7 +821,9 @@ async function pushRoomTypes(propertyId) {
       child_capacity: 1,
       extra_adult_rate: Number(type.extra_adult_rate) || 0,
       tax_rate: Number(type.tax_rate) || 0,
-      total_rooms: counts.get(type.id) || 0,
+      // Physical rooms. Never ac + non_ac: that counts a Both room twice.
+      total_rooms: ac.physical,
+      physical_rooms: ac.physical,
       description: type.description || null,
       amenities: safeJson(type.amenities, []),
       ac_types: acTypes,
@@ -840,27 +859,7 @@ async function pushAvailability(propertyId) {
      FROM room_types WHERE property_id = ?`,
     [propertyId]
   );
-  const roomTotals = await db.all(
-    `SELECT room_type_id, ${ROOM_CAPABILITY_SQL} AS capability, COUNT(*) AS total
-     FROM rooms WHERE property_id = ?
-       AND COALESCE(operational_status, 'available') NOT IN ('out_of_order','out_of_service','blocked')
-     GROUP BY room_type_id, ${ROOM_CAPABILITY_SQL}`,
-    [propertyId]
-  );
-  const totals = new Map();
-  for (const r of roomTotals) {
-    const capability = String(r.capability).toLowerCase();
-    const current = totals.get(r.room_type_id) || { ac: 0, non_ac: 0, both: 0 };
-    const total = Number(r.total) || 0;
-    if (capability === 'both') {
-      current.ac += total;
-      current.non_ac += total;
-      current.both += total;
-    } else {
-      current[capability === 'non_ac' ? 'non_ac' : 'ac'] += total;
-    }
-    totals.set(r.room_type_id, current);
-  }
+  const totals = await roomCountsByType(propertyId, db, { sellableOnly: true });
   const rules = await pricing.loadRateRules(db, propertyId);
 
   const placeholders = ACTIVE_RESERVATION_STATUSES.map(() => '?').join(', ');
@@ -900,14 +899,18 @@ async function pushAvailability(propertyId) {
     snapshot.push({
       date,
       rooms: types.map((type) => {
-        const total = totals.get(type.id) || { ac: 0, non_ac: 0, both: 0 };
+        const total = totals.get(type.id) || { ac: 0, non_ac: 0, both: 0, total: 0, physical: 0 };
         const taken = usedMap.get(type.id) || { ac: 0, non_ac: 0 };
         // A Both room is one physical unit. It can serve either cooling choice,
-        // but it is counted once in the total, so two bookings can never take it.
-        const physical = total.ac + total.non_ac + total.both;
+        // so it counts once: ac + non_ac - both. Adding both as well made the
+        // website show 25 rooms for a 17-room hotel.
+        const physical = total.physical;
+        const takenTotal = Math.min(physical, (Number(taken.ac) || 0) + (Number(taken.non_ac) || 0));
         return {
           pms_room_type_id: type.id,
-          available: Math.max(0, physical - taken.ac - taken.non_ac),
+          total_rooms: physical,
+          physical_rooms: physical,
+          available: Math.max(0, physical - takenTotal),
           rate: Number(type.base_rate) || 0,
           ac_available: Math.max(0, total.ac - taken.ac),
           non_ac_available: Math.max(0, total.non_ac - taken.non_ac),
@@ -1106,14 +1109,16 @@ async function handleReservationRequest(propertyId, payload) {
   }
   const effectiveAc = pricing.resolveAcType(roomType, requestedAc, property.default_ac_preference);
   const rateRules = await pricing.loadRateRules(db, propertyId, roomType.id);
+  const demand = await demandPricing.quoteContext(propertyId, roomType, effectiveAc, checkIn, checkOut);
   const serverQuote = pricing.quote(roomType, {
     acType: effectiveAc,
     checkIn,
     checkOut,
     rooms: Math.max(1, Number(payload.rooms ?? payload.room_count) || 1),
-    adults: Math.max(1, Number(payload.adults) || 1),
+    adults: Math.max(1, Number(payload.adults) || 0) || 1,
     children: Math.max(0, Number(payload.children) || 0),
-    rules: rateRules
+    rules: rateRules,
+    demand
   });
   if (serverQuote.stop_sell) {
     return { accepted: false, error: 'stop_sell' };
@@ -1790,6 +1795,7 @@ module.exports = {
   pushHotelProfile,
   pushRoomTypes,
   pushAvailability,
+  roomCountsByType,
   pushBookingStatus: (propertyId, reservation, type, reason = null, assignedRoom = null, extra = {}) =>
     pushBookingEvent(propertyId, type, reservation, reason, assignedRoom, extra),
   handleEvent,

@@ -559,11 +559,11 @@ const ROLE_TAB_ACCESS = {
   admin: null,
   general_manager: null,
   // Front office owns arrivals, bookings, folios and the guest-facing screens.
-  front_desk: ['dashboard', 'frontdesk', 'groups', 'reservations', 'rooms', 'allocation', 'roomqr', 'restaurant', 'folios', 'cashier', 'reports'],
+  front_desk: ['dashboard', 'frontdesk', 'groups', 'reservations', 'rooms', 'allocation', 'roomqr', 'revenue', 'restaurant', 'folios', 'cashier', 'reports'],
   cashier: ['dashboard', 'frontdesk', 'reservations', 'folios', 'cashier', 'expenses', 'restaurant', 'reports'],
   // The accountant owns the books and reads financial reports, but does not
   // need the front-office booking screens.
-  accountant: ['dashboard', 'folios', 'cashier', 'expenses', 'inventory', 'accounting', 'reports'],
+  accountant: ['dashboard', 'folios', 'cashier', 'expenses', 'inventory', 'accounting', 'revenue', 'reports'],
   // Operational roles never receive the management dashboard or booking screens.
   captain: ['restaurant'],
   waiter: ['restaurant'],
@@ -771,6 +771,10 @@ function switchTab(tabId) {
   else if (tabId === 'cashier') loadCashierShiftData();
   else if (tabId === 'expenses') loadExpensesData();
   else if (tabId === 'accounting' && typeof loadAccountingPage === 'function') loadAccountingPage();
+  else if (tabId === 'revenue' && typeof loadRevenuePage === 'function') {
+    loadRevenuePage();
+    if (typeof loadRevenuePreviewOptions === 'function') loadRevenuePreviewOptions();
+  }
   else if (tabId === 'inventory') { loadInventoryData(); if (typeof loadPurchasingData === 'function') loadPurchasingData(); }
   else if (tabId === 'nightaudit') loadNightAuditData();
   else if (tabId === 'reports') loadReportsData();
@@ -3070,6 +3074,9 @@ function showInvoiceDocument(inv) {
     window.currentInvoicePdfPath = inv && inv.folio_id ? `/folios/${inv.folio_id}/invoice/pdf` : null;
     const pdfButton = document.getElementById('invoice-download-pdf');
     if (pdfButton) pdfButton.classList.toggle('hidden', !window.currentInvoicePdfPath);
+    // A long bill must not push the Print and Close buttons off the screen.
+    const modal = document.getElementById('modal-invoice');
+    if (modal) modal.scrollTop = 0;
     document.getElementById('invoice-modal-title').textContent = 'Tax Invoice Preview (India GST Compliant)';
     const printable = document.getElementById('invoice-printable-content');
     printable.innerHTML = `
@@ -3098,6 +3105,8 @@ function showInvoiceDocument(inv) {
           <div class="font-bold text-slate-900 text-sm mt-0.5">${inv.customer.name}</div>
           ${inv.customer.company ? `<div class="text-slate-600">${inv.customer.company}</div>` : ''}
           ${[inv.customer.address, inv.customer.city, inv.customer.state].filter(Boolean).length ? `<div class="text-slate-600">${[inv.customer.address, inv.customer.city, inv.customer.state].filter(Boolean).join(', ')}</div>` : ''}
+          ${inv.customer.phone ? `<div class="text-slate-600">Phone: ${inv.customer.phone}</div>` : ''}
+          ${inv.room_number ? `<div class="text-slate-700"><strong>Room:</strong> ${inv.room_number}</div>` : ''}
           ${inv.customer.gstin ? `<div class="text-slate-700 font-mono font-semibold">Customer GSTIN: ${inv.customer.gstin}</div>` : ''}
         </div>
         <div class="text-right text-slate-500 text-[11px]">
@@ -3970,6 +3979,10 @@ async function loadSettingsData() {
     setValue('edit-invoice-start', p.invoice_start_number || 1);
     setValue('edit-invoice-padding', p.invoice_sequence_padding || 3);
     setValue('edit-invoice-reset', p.invoice_reset || 'daily');
+    const advanceRoom = document.getElementById('edit-advance-bill-show-room');
+    if (advanceRoom) advanceRoom.checked = Number(p.advance_bill_show_room ?? 1) !== 0;
+    const groupRoom = document.getElementById('edit-group-bill-show-room');
+    if (groupRoom) groupRoom.checked = Number(p.group_advance_bill_show_room ?? 1) !== 0;
 
     if (typeof populateTaxSettings === 'function') populateTaxSettings(p);
 
@@ -4007,7 +4020,11 @@ async function handleSaveHotelProfile(e) {
     invoice_date_format: document.getElementById('edit-invoice-date-format') ? document.getElementById('edit-invoice-date-format').value : undefined,
     invoice_start_number: document.getElementById('edit-invoice-start') ? Number(document.getElementById('edit-invoice-start').value) || 1 : undefined,
     invoice_sequence_padding: document.getElementById('edit-invoice-padding') ? Number(document.getElementById('edit-invoice-padding').value) || 3 : undefined,
-    invoice_reset: document.getElementById('edit-invoice-reset') ? document.getElementById('edit-invoice-reset').value : undefined
+    invoice_reset: document.getElementById('edit-invoice-reset') ? document.getElementById('edit-invoice-reset').value : undefined,
+    advance_bill_show_room: document.getElementById('edit-advance-bill-show-room')
+      ? document.getElementById('edit-advance-bill-show-room').checked : undefined,
+    group_advance_bill_show_room: document.getElementById('edit-group-bill-show-room')
+      ? document.getElementById('edit-group-bill-show-room').checked : undefined
   };
 
   try {
@@ -4578,9 +4595,18 @@ function closeModal(id) {
   document.getElementById(id).classList.add('hidden');
 }
 
+// Printing from the preview hides every other screen element through the print
+// stylesheet, so only the invoice reaches the paper.
+function printInvoiceDocument() {
+  window.print();
+}
+
 // Free rooms kept for the walk-in form, so the category and AC filters can
 // redraw the list without another server call.
 let walkInRooms = [];
+// Published AC and Non-AC rate of each category, so the walk-in rate field can
+// follow the AC choice and never show a stale price.
+let walkInTypeRates = {};
 
 function walkInAcLabel(room) {
   if (String(room.cooling_capability || '') === 'both') return 'AC / Non-AC';
@@ -4617,15 +4643,30 @@ function renderWalkInRoomOptions() {
     return;
   }
 
-  select.innerHTML = list.map(room =>
-    `<option value="${room.id}" data-rate="${room.rate || room.base_rate}">Room ${room.room_number} · ${room.room_type_name} · ${walkInAcLabel(room)} (₹${room.rate || room.base_rate}/night)</option>`
-  ).join('');
+  select.innerHTML = list.map(room => {
+    const rates = walkInTypeRates[room.room_type_id] || {};
+    const acRate = rates.ac_rate || room.rate || room.base_rate;
+    const nonAcRate = rates.non_ac_rate || room.rate || room.base_rate;
+    return `<option value="${room.id}" data-rate="${room.rate || room.base_rate}" data-ac-rate="${acRate}" data-non-ac-rate="${nonAcRate}">Room ${room.room_number} · ${room.room_type_name} · ${walkInAcLabel(room)} (₹${room.rate || room.base_rate}/night)</option>`;
+  }).join('');
   if (note) note.textContent = `${list.length} free room(s) match this choice.`;
   onWalkInRoomChange();
 }
 
 async function openWalkInModal() {
   walkInRooms = (await api('/rooms')).rooms.filter(r => r.operational_status === 'available');
+  walkInTypeRates = {};
+  try {
+    const typeList = (await api('/rooms/types')).roomTypes || [];
+    typeList.forEach(rt => {
+      walkInTypeRates[rt.id] = {
+        ac_rate: Number(rt.effective_ac_rate ?? rt.ac_base_rate ?? rt.base_rate) || 0,
+        non_ac_rate: Number(rt.effective_non_ac_rate ?? rt.non_ac_base_rate ?? rt.base_rate) || 0
+      };
+    });
+  } catch (err) {
+    walkInTypeRates = {};
+  }
   const typeSelect = document.getElementById('walkin-room-type');
   if (typeSelect) {
     const types = [];
@@ -4675,9 +4716,15 @@ function openWalkInModalWithRoom(roomId) {
 function onWalkInRoomChange() {
   const select = document.getElementById('walkin-room-select');
   const opt = select.selectedOptions[0];
-  if (opt) {
-    document.getElementById('walkin-rate').value = opt.dataset.rate || 2800;
-  }
+  if (!opt || !opt.value) return;
+  const acSelect = document.getElementById('walkin-ac');
+  const acWanted = acSelect ? acSelect.value : 'any';
+  // The rate field follows the cooling choice, so the desk sees the Non-AC
+  // price when it picks Non-AC. The desk can still type its own rate after.
+  let rate = opt.dataset.rate;
+  if (acWanted === 'non_ac' && opt.dataset.nonAcRate) rate = opt.dataset.nonAcRate;
+  if (acWanted === 'ac' && opt.dataset.acRate) rate = opt.dataset.acRate;
+  document.getElementById('walkin-rate').value = rate || 2800;
 }
 
 async function handleWalkInSubmit(e) {

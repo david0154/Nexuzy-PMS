@@ -1052,13 +1052,27 @@ final class PmsService
                 if (!isset($typeMap[$pmsId])) {
                     continue;
                 }
+                // Never sell more rooms than the hotel owns. The PMS sends the
+                // physical count; an older payload without it keeps its value.
+                $physical = null;
+                if (isset($room['total_rooms']) || isset($room['physical_rooms'])) {
+                    $physical = max(0, (int) ($room['total_rooms'] ?? $room['physical_rooms']));
+                }
+                $available = max(0, (int) ($room['available'] ?? 0));
+                $acAvailable = isset($room['ac_available']) ? max(0, (int) $room['ac_available']) : null;
+                $nonAcAvailable = isset($room['non_ac_available']) ? max(0, (int) $room['non_ac_available']) : null;
+                if ($physical !== null) {
+                    $available = min($available, $physical);
+                    if ($acAvailable !== null) $acAvailable = min($acAvailable, $physical);
+                    if ($nonAcAvailable !== null) $nonAcAvailable = min($nonAcAvailable, $physical);
+                }
                 $rows[] = [
                     'room_type_id' => $typeMap[$pmsId],
                     'stay_date' => $date,
-                    'available_count' => max(0, (int) ($room['available'] ?? 0)),
+                    'available_count' => $available,
                     'rate' => isset($room['rate']) && $room['rate'] !== '' ? round((float) $room['rate'], 2) : null,
-                    'ac_available_count' => isset($room['ac_available']) ? max(0, (int) $room['ac_available']) : null,
-                    'non_ac_available_count' => isset($room['non_ac_available']) ? max(0, (int) $room['non_ac_available']) : null,
+                    'ac_available_count' => $acAvailable,
+                    'non_ac_available_count' => $nonAcAvailable,
                     'ac_rate' => isset($room['ac_rate']) && $room['ac_rate'] !== '' ? round((float) $room['ac_rate'], 2) : null,
                     'non_ac_rate' => isset($room['non_ac_rate']) && $room['non_ac_rate'] !== '' ? round((float) $room['non_ac_rate'], 2) : null,
                 ];

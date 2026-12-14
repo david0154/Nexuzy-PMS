@@ -29,6 +29,7 @@ const {
   transferStayRoom
 } = require('../../services/allocation');
 const pricing = require('../../services/pricing');
+const demandPricing = require('../../services/demand-pricing');
 
 const APPROVER_ROLES = ['admin', 'general_manager'];
 // Only reception-side roles may create or change a stay.
@@ -516,6 +517,12 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
     // The physical room decides the cooling type; the category decides the
     // price. A browser-supplied rate is ignored once variant pricing is on.
     const walkInRules = await pricing.loadRateRules(db, req.user.property_id, room.room_type_id);
+    const walkInType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [room.room_type_id, req.user.property_id]);
+    const walkInDemand = walkInType
+      ? await demandPricing.quoteContext(
+        req.user.property_id, walkInType, sellingAc, checkInTime.slice(0, 10), expectedCheckOut
+      )
+      : null;
     const walkInQuote = pricing.quote(room, {
       acType: sellingAc,
       checkIn: checkInTime.slice(0, 10),
@@ -523,14 +530,20 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       rooms: 1,
       adults: adultCount,
       children: childCount,
-      rules: walkInRules
+      rules: walkInRules,
+      demand: walkInDemand
     });
     if (walkInQuote.stop_sell) {
       return res.status(409).json({ success: false, error: `This room is closed for sale on ${walkInQuote.stop_sell_dates.join(', ')}` });
     }
-    rate_per_night = pricing.variantPricingEnabled(room)
-      ? walkInQuote.rate_per_night
-      : (Number(rate_per_night) > 0 ? Number(rate_per_night) : walkInQuote.rate_per_night);
+    // A rate typed by the desk is a deliberate room rate and is kept. The
+    // server quote is only the fallback when the field is empty, so a Both
+    // room always starts at its own published rate.
+    const typedRate = Number(rate_per_night);
+    if (typedRate > 1000000) {
+      return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
+    }
+    rate_per_night = typedRate > 0 ? typedRate : walkInQuote.rate_per_night;
     if (!(Number(rate_per_night) > 0)) {
       return res.status(400).json({ success: false, error: 'A valid room rate is required' });
     }

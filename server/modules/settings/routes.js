@@ -74,7 +74,8 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
       wifi_name, wifi_password,
       reception_contact, emergency_contact,
       room_assignment_mode, auto_assign_on_booking, auto_assign_on_checkin,
-      require_inspected_for_checkin, default_ac_preference
+      require_inspected_for_checkin,
+      advance_bill_show_room, group_advance_bill_show_room, default_ac_preference
     } = req.body;
 
     const prop = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
@@ -200,6 +201,8 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
            auto_assign_on_booking = COALESCE(?, auto_assign_on_booking),
            auto_assign_on_checkin = COALESCE(?, auto_assign_on_checkin),
            require_inspected_for_checkin = COALESCE(?, require_inspected_for_checkin),
+           advance_bill_show_room = COALESCE(?, advance_bill_show_room),
+           group_advance_bill_show_room = COALESCE(?, group_advance_bill_show_room),
            default_ac_preference = COALESCE(?, default_ac_preference)
        WHERE id = ?`,
       [
@@ -242,6 +245,8 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         auto_assign_on_booking === undefined ? null : (auto_assign_on_booking ? 1 : 0),
         auto_assign_on_checkin === undefined ? null : (auto_assign_on_checkin ? 1 : 0),
         require_inspected_for_checkin === undefined ? null : (require_inspected_for_checkin ? 1 : 0),
+        advance_bill_show_room === undefined ? null : (advance_bill_show_room ? 1 : 0),
+        group_advance_bill_show_room === undefined ? null : (group_advance_bill_show_room ? 1 : 0),
         default_ac_preference === undefined ? null : String(default_ac_preference),
         prop.id
       ]

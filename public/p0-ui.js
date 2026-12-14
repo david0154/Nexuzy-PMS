@@ -1628,6 +1628,9 @@ async function loadAboutApp() {
   try {
     const data = await api('/system/about');
     window.__nexuzyAbout = data;
+    // The separate About section shows the running version at once.
+    const versionBadge = document.getElementById('about-version-badge');
+    if (versionBadge) versionBadge.textContent = `v${data.version || '—'}`;
     const developer = data.developer || {};
     const installation = data.installation || {};
     const donation = data.donation || {};

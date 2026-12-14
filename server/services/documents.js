@@ -170,12 +170,14 @@ async function getBookingContext(conn, reservationId) {
     `SELECT res.*,
             g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name,
             g.phone AS guest_phone, g.email AS guest_email, g.address AS guest_address,
+            g.city AS guest_city, g.state AS guest_state, g.country AS guest_country,
             g.gstin AS guest_gstin, g.company_name AS guest_company,
             rt.name AS room_type_name, rt.tax_rate AS room_tax_rate, rt.hsn_sac,
             r.room_number,
             p.name AS property_name, p.address AS property_address, p.city AS property_city,
             p.state AS property_state, p.gstin AS property_gstin, p.phone AS property_phone,
             p.email AS property_email, p.currency_symbol, p.logo_url,
+            p.advance_bill_show_room, p.group_advance_bill_show_room,
             p.bank_name, p.bank_account_number, p.bank_ifsc, p.upi_id, p.phone_country_code
      FROM reservations res
      JOIN guests g ON res.guest_id = g.id
@@ -297,7 +299,11 @@ async function buildBookingDocumentPayload(conn, reservationId, documentType) {
       phone: r.guest_phone,
       email: r.guest_email,
       gstin: r.guest_gstin,
-      company: r.guest_company
+      company: r.guest_company,
+      address: r.guest_address || null,
+      city: r.guest_city || null,
+      state: r.guest_state || null,
+      country: r.guest_country || null
     },
     booking: {
       reference: r.booking_reference,

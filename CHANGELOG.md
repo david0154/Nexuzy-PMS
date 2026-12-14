@@ -4,6 +4,105 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.4] — 2026-12-14
+
+### The rate typed at the desk is now used
+
+- **Instant walk-in.** A rate typed in the Nightly Rate field is saved as it is.
+  Before this fix, a category with separate AC and Non-AC rates always replaced
+  the typed rate with the published rate. An empty field still uses the
+  published rate, so the desk can leave it blank for the normal price.
+- **Reservation.** A negotiated rate typed on the booking form is kept, also
+  for a category with AC and Non-AC rates. The booking form and the edit form
+  use the same rule.
+- **Group room slot.** A rate typed for a room slot is kept; the category rate
+  is only the fallback.
+- **Protection.** A rate above ₹10,00,000 is refused on every one of these
+  screens, so a typing mistake cannot create a wrong bill.
+
+### Bills, windows and small fixes
+
+- **Guest address on every bill.** The booking advance bill, the checkout tax
+  invoice and the booking documents now print the guest address, city and state
+  with the phone and GSTIN. The PDF and the on-screen preview show the same
+  details.
+- **Room number switch for advance bills.** Settings → Hotel & billing has two
+  new switches: one for a reservation advance bill and one for a group advance
+  bill. With a switch off, the bill hides the room number (and the room numbers
+  on its lines). The final checkout tax invoice always prints the room number.
+- **The invoice window always shows Print and Close.** A long bill now scrolls
+  inside its window, with the title and the buttons fixed at the top and bottom.
+  Every modal is limited to the screen height, so no button can be pushed off
+  the screen on a small laptop or tablet. Printing shows the bill only.
+- **Instant walk-in window.** The window is wider and scrolls on a small screen.
+  The ID document fields are gone; only the details a desk needs at check-in
+  remain. The AC / Non-AC choice already filters the free rooms, and a room set
+  to AC / Non-AC can be sold either way.
+- **A room QR request no longer looks like cleaning work.** A guest request now
+  stays in the guest request inbox and the bell. It no longer creates a
+  housekeeping task on the Rooms & HK board.
+- **Separate About section.** Settings has its own **About app** section with the
+  running version, the GitHub repository, the developer name, e-mail and the
+  licence details.
+- **Revenue Management calendar.** A new **Calendar** view shows a whole month:
+  occupancy, free rooms, average selling rate and a colour for high, normal and
+  low demand. Previous and Next move between months.
+
+### Booking website room count
+
+- **A Both room is counted once.** A room set to AC / Non-AC appeared in the AC
+  list and in the Non-AC list. The booking website added the two lists, so a
+  17-room hotel showed 25 rooms and offered more rooms than it has. The PMS now
+  sends one physical count per category: `ac + non_ac - both`.
+- **Website availability matches the PMS.** The daily availability snapshot now
+  carries `physical_rooms` and `total_rooms` for each category, and its
+  `available` number is a real room count. Sold rooms are subtracted from that
+  one number, so a Both room can never be sold twice.
+- **One shared count.** The same helper builds the category total, the AC and
+  Non-AC lists and the availability snapshot, so the website and the PMS can not
+  disagree again.
+
+### Dynamic room pricing
+
+- **Revenue Management screen.** A new **Revenue Management** tab shows demand
+  and pricing. It has a demand dashboard, the pricing settings and the offer
+  list. Only an Admin or General Manager can change the settings.
+- **Demand from real rooms and bookings.** The engine counts sellable rooms and
+  every active booking for each stay date, separately for each room category and
+  for AC and Non-AC. Occupied rooms, confirmed bookings, tentative bookings,
+  group slots, blocked, out-of-order and out-of-service rooms all count.
+  A checked-in stay is counted once, so its reservation is not added twice.
+- **High demand raises new quotations.** When occupancy crosses the high-demand
+  threshold, a new quotation gets the configured increase: a percentage or a
+  fixed amount. The increase is taken from the original base rate, capped by the
+  maximum increase, and added once. It never compounds.
+- **Prices return to normal.** Below the normal-demand threshold the adjustment
+  is removed and the room sells at its base or seasonal rate again. A recovery
+  buffer between the high and normal thresholds stops the price from switching
+  back and forth.
+- **Low-demand offers.** Below the low-demand threshold the app suggests a
+  promotional rate for the date and explains why. The hotel can approve, edit or
+  reject each offer. Approved offers change a quotation only when the hotel turns
+  on automatic low-demand pricing; the default is off.
+- **Price protection.** A minimum and maximum selling price, a maximum increase
+  and a maximum daily change keep every automatic rate inside the hotel policy.
+  A seasonal or weekend rule is applied first, then the demand adjustment.
+- **Confirmed bookings never change.** The engine reads bookings and writes no
+  reservation, stay, folio, invoice or receipt. Only new quotations use the
+  demand rate. The booking form, walk-in, group slots and the booking website all
+  use the same server price.
+- **Off by default.** An existing hotel keeps its prices exactly as before until
+  the owner enables dynamic pricing in Settings. Every switch is per property and
+  every change is written to the audit trail.
+- **Price preview.** The Revenue Management screen calculates a sample price for
+  chosen dates and shows base rate, rule rate, demand adjustment and final rate.
+- **Offline.** The evaluator runs inside the local Node.js process, once shortly
+  after start and again on a timer. It needs no internet connection and never
+  duplicates a stored snapshot or offer.
+- New tables: `demand_pricing_settings`, `demand_pricing_snapshots` and
+  `demand_pricing_recommendations`. They are added by an additive migration, so
+  an upgraded database keeps all its rows.
+
 ## [1.3.3] — 2026-12-12
 
 ### Group bookings

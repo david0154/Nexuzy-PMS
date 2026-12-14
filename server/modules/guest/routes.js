@@ -871,14 +871,9 @@ guestRouter.post('/requests', async (req, res) => {
         ]
       );
 
-      if (REQUEST_CATEGORIES[category].housekeeping) {
-        await conn.run(
-          `INSERT INTO housekeeping_tasks
-           (id, property_id, room_id, task_type, status, priority, notes)
-           VALUES (?, ?, ?, 'guest_request', 'dirty', ?, ?)`,
-          [uuidv4(), property.id, req.guestStay.room_id, priority, description || REQUEST_CATEGORIES[category].label]
-        );
-      }
+      // A room QR request stays in the guest request inbox and the bell. It
+      // must not become a cleaning board task in Rooms & HK: the guest asked
+      // for towels or help, not a room to be cleaned.
     });
 
     // Housekeeping and maintenance staff see the request in the bell and as a

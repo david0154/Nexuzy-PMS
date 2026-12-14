@@ -50,6 +50,10 @@ const COLUMNS = {
     ['auto_assign_on_booking', 'INTEGER DEFAULT 0'],
     ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],
     ['require_inspected_for_checkin', 'INTEGER DEFAULT 1'],
+    // Room number on a booking advance bill. The checkout tax invoice always
+    // shows it. Reservation and group bills have their own switch.
+    ['advance_bill_show_room', 'INTEGER DEFAULT 1'],
+    ['group_advance_bill_show_room', 'INTEGER DEFAULT 1'],
     // One theme per hotel, set by the administrator. Staff and guests cannot
     // change the look of the property's screens.
     ['ui_theme', "TEXT DEFAULT 'classic'"],
@@ -501,6 +505,70 @@ async function applyMigrations() {
      SET code = 'STK-' || printf('%04d', rowid)
      WHERE code IS NULL OR trim(code) = ''`
   );
+
+  // Demand-based dynamic room pricing (new in 1.3.4). Additive only: an
+  // existing hotel keeps its rates and sees no change until it turns the
+  // feature on in Settings.
+  await db.exec(`CREATE TABLE IF NOT EXISTS demand_pricing_settings (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL UNIQUE,
+    is_enabled INTEGER DEFAULT 0,
+    high_demand_enabled INTEGER DEFAULT 1,
+    high_demand_threshold REAL DEFAULT 80,
+    high_adjustment_type TEXT DEFAULT 'percent',
+    high_adjustment_value REAL DEFAULT 15,
+    max_increase_percent REAL DEFAULT 30,
+    normal_demand_threshold REAL DEFAULT 70,
+    low_demand_enabled INTEGER DEFAULT 1,
+    low_demand_threshold REAL DEFAULT 40,
+    low_adjustment_type TEXT DEFAULT 'percent',
+    low_adjustment_value REAL DEFAULT 10,
+    max_discount_percent REAL DEFAULT 25,
+    automatic_low_discount INTEGER DEFAULT 0,
+    min_room_price REAL DEFAULT 0,
+    max_room_price REAL DEFAULT 0,
+    max_daily_change_percent REAL DEFAULT 20,
+    evaluation_interval_minutes INTEGER DEFAULT 15,
+    minimum_available_rooms INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS demand_pricing_snapshots (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    room_type_id TEXT NOT NULL,
+    ac_type TEXT NOT NULL,
+    stay_date TEXT NOT NULL,
+    total_sellable_rooms INTEGER DEFAULT 0,
+    booked_rooms INTEGER DEFAULT 0,
+    occupancy_percent REAL DEFAULT 0,
+    demand_level TEXT DEFAULT 'normal',
+    base_rate REAL DEFAULT 0,
+    selling_rate REAL DEFAULT 0,
+    calculated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS demand_pricing_recommendations (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    room_type_id TEXT NOT NULL,
+    ac_type TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    original_rate REAL DEFAULT 0,
+    suggested_rate REAL DEFAULT 0,
+    discount_percent REAL DEFAULT 0,
+    reason TEXT,
+    status TEXT DEFAULT 'pending',
+    created_by TEXT,
+    approved_by TEXT,
+    approved_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_demand_snapshot_key
+    ON demand_pricing_snapshots(property_id, room_type_id, ac_type, stay_date)`);
+  await db.exec(`CREATE INDEX IF NOT EXISTS idx_demand_recommendations_property
+    ON demand_pricing_recommendations(property_id, status, start_date)`);
 
   // An active order with no items can never be billed. An older build left
   // these behind after a failed save, and they block the table for ever.

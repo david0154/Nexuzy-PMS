@@ -34,6 +34,7 @@ const roomQrRoutes = require('./modules/roomqr/routes');
 const allocationRoutes = require('./modules/allocation/routes');
 const websiteRoutes = require('./modules/website/routes');
 const accountingRoutes = require('./modules/accounting/routes');
+const revenueRoutes = require('./modules/revenue/routes');
 const gstRoutes = require('./modules/gst/routes');
 const weatherRoutes = require('./modules/weather/routes');
 const notificationRoutes = require('./modules/notifications/routes');
@@ -157,6 +158,7 @@ app.use('/api/v1/allocation', allocationRoutes);
 // Nexuzy Booking website integration (optional, administrator-configured).
 app.use('/api/v1/website', websiteRoutes);
 app.use('/api/v1/accounting', accountingRoutes);
+app.use('/api/v1/revenue', revenueRoutes);
 app.use('/api/v1/gst', gstRoutes);
 app.use('/api/v1/weather', weatherRoutes);
 app.use('/api/v1/notifications', notificationRoutes);

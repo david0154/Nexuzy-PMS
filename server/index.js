@@ -10,6 +10,7 @@ const guestService = require('./modules/network/guest-service');
 const dnsServer = require('./modules/dns/server');
 const { createGuestApp } = require('./guest-app');
 const { autoConfigureGuestUrl } = require('./services/roomqr');
+const demandPricing = require('./services/demand-pricing');
 const pkg = require('../package.json');
 
 // An unexpected error in one request must not close the window on a staff
@@ -87,6 +88,9 @@ async function bootstrap() {
     // Refresh the query planner statistics once, so list screens and reports
     // pick the new indexes without waiting for SQLite to learn the data shape.
     await db.optimize();
+    // Demand-based pricing runs inside this same process. It is harmless when
+    // no hotel has turned it on, and it never needs the internet.
+    demandPricing.start();
 
     // 2. Check if property is initialized
     const prop = await db.get('SELECT name, code FROM properties LIMIT 1');

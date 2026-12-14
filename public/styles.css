@@ -94,6 +94,9 @@ body {
   background-color: rgba(2, 6, 23, 0.75);
   backdrop-filter: blur(4px);
   padding: 1rem;
+  /* A tall modal must scroll instead of hiding its buttons above the screen. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* A modal must stay invisible until the app opens it. The display rule above
@@ -114,6 +117,33 @@ body {
   padding: 1.5rem;
   width: 100%;
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+  /* Never taller than the window; the box scrolls inside. */
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  margin: auto 0;
+}
+
+/* Invoice preview: fixed head and foot, only the bill scrolls. The Print and
+   Close buttons stay on screen on every window size. */
+.invoice-modal-box {
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem;
+}
+.invoice-modal-head,
+.invoice-modal-foot {
+  flex: 0 0 auto;
+  background: #ffffff;
+}
+.invoice-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+}
+@media (max-width: 640px) {
+  .invoice-modal-box { padding: 0.75rem; }
+  .invoice-modal-body { padding: 0.5rem; }
+  .invoice-modal-head h3 { font-size: 0.75rem; }
 }
 
 .input-label {
@@ -444,6 +474,15 @@ html body.theme-light .modal-backdrop {
     border: none !important;
     width: 100% !important;
     max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+  /* The paper must use every page, not the scroll box on screen. */
+  .invoice-modal-box { display: block !important; }
+  .invoice-modal-body {
+    overflow: visible !important;
+    max-height: none !important;
     padding: 0 !important;
   }
 }
