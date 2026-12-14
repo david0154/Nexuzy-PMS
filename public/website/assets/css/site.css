@@ -532,7 +532,7 @@ button {
 
 .browser-shell img {
   width: 100%;
-  aspect-ratio: 1918 / 1030;
+  aspect-ratio: 16 / 10;
   object-fit: cover;
   object-position: top left;
 }

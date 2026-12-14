@@ -793,22 +793,44 @@ No separate website build step is required.
 | Illustrated Field Guide | [https://pms.nexuzy.in/docs.html](https://pms.nexuzy.in/docs.html) |
 | GitHub Repository | [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) |
 
-The field guide includes:
+The website and the field guide show version 1.3.4.
 
-- Installation.
-- First-time setup.
+The field guide has 27 sections:
+
+- Installation and first-time setup.
+- Sign in and roles.
+- Dashboard.
 - Front desk.
 - Reservations.
+- Group bookings.
 - Rooms and housekeeping.
-- Restaurant POS.
+- Room allocation.
+- Room QR and the guest portal.
+- Night audit.
+- Cashier shifts.
+- Restaurant menu, table bookings, POS and KDS.
+- Revenue management.
+- Guest folios.
 - GST invoices.
-- Expenses.
-- Reports.
+- Hotel expenses.
+- Inventory and purchasing.
+- Accounting, including GST working papers.
+- Reports and audit.
 - Backups.
 - LAN mode.
 - Application updates.
 - Uninstallation.
 - Troubleshooting.
+
+The homepage gallery and the guide use 33 screenshots that come from the running 1.3.4 app:
+
+- Dashboard, front desk, group bookings, reservations and the booking form.
+- Rooms and rates, room allocation, room QR, cashier shifts and night audit.
+- Menu, table bookings, POS and kitchen display.
+- Demand and pricing, revenue calendar, low-demand offers and the pricing policy.
+- Guest folios, the GST tax invoice, expenses and the accounting screens.
+- Inventory and purchasing, reports and settings.
+- The first-run setup screens.
 
 The guide includes annotated screenshots and can be printed or saved as a PDF.
 

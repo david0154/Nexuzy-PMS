@@ -2,6 +2,8 @@
 
 A static, dependency-free website that is served by the existing Nexuzy PMS Express server.
 
+Current version: **1.3.4**.
+
 ## Routes
 
 With the PMS running:
@@ -16,7 +18,7 @@ The homepage and guide are also ordinary static files, so they can be opened fro
 ```text
 public/website/
 ├── index.html                 Marketing homepage
-├── docs.html                  Complete illustrated guide
+├── docs.html                  Complete illustrated guide (27 sections)
 ├── README.md
 └── assets/
     ├── logo.png               Actual Nexuzy PMS logo
@@ -24,38 +26,56 @@ public/website/
     ├── css/site.css           Shared visual system + print styles
     ├── js/site.js             Homepage gallery, filters, lightbox, nav
     ├── js/docs.js             Guide search, TOC, progress, copy, lightbox
-    └── screenshots/           All 17 source screenshots
+    └── screenshots/           All 33 source screenshots
 ```
 
 ## Screenshot inventory
+
+All 33 images come from the running app (version 1.3.4) with demo data.
 
 | File | Screen |
 |---|---|
 | `dashboard.png` | Operations dashboard |
 | `front-desk.png` | Front desk and in-house stays |
+| `group-bookings.png` | Group master booking with staggered stays |
 | `reservation-app.png` | Reservations workspace |
 | `reservation-booking.png` | Create a reservation |
 | `rooms-and-rates.png` | Rooms, types and rates |
-| `restaurant-menu.png` | Menu management |
+| `room-allocation.png` | Smart room allocation |
+| `room-qr.png` | Guest room QR portal |
+| `cashier-shifts.png` | Cashier shifts and day end |
+| `night-audit.png` | Night audit and business date |
+| `revenue-demand.png` | Revenue management: demand and pricing |
+| `revenue-calendar.png` | Revenue calendar |
+| `revenue-offers.png` | Low-demand offers |
+| `revenue-settings.png` | Pricing policy and price guard |
+| `restaurant-menu.png` | Menu management and stock link |
 | `restaurant-tables.png` | Table bookings and advances |
-| `restaurant-order.png` | Restaurant POS and KDS |
-| `advance-booking-bill.png` | Advance booking receipt |
+| `restaurant-pos.png` | Restaurant POS |
+| `restaurant-kds.png` | Kitchen display system |
 | `billing-gst-folio.png` | Guest folio and payments |
 | `gst-invoice.png` | India GST tax invoice |
+| `accounting-dashboard.png` | Accounting dashboard |
+| `accounting-accounts.png` | Chart of accounts |
+| `accounting-vouchers.png` | Vouchers: JV, PV, RV and CV |
+| `accounting-trial-balance.png` | Trial balance |
+| `accounting-gst.png` | GST working papers |
+| `accounting-receivables.png` | Receivables and ageing |
+| `accounting-bank.png` | Bank reconciliation |
+| `inventory.png` | Store items, suppliers and purchase orders |
 | `expenses.png` | Hotel expense ledger |
-| `profit-loss-audit.png` | Profit, GST and audit trail |
+| `reports.png` | Occupancy, ADR and RevPAR |
 | `settings.png` | Settings, backups and integrations |
-| `setup-step-1.png` | First-run setup: property |
-| `setup-step-2.png` | First-run setup: operations |
-| `setup-complete.png` | Setup complete |
-
-All 17 images are used in the homepage gallery and in the guide.
+| `setup-step-1.png` | First-run setup: hotel and bank |
+| `setup-step-2.png` | First-run setup: banking, tax and master admin |
 
 ## Editing notes
 
 - There is no build step. Edit the HTML, CSS, or JS directly.
 - The homepage gallery data lives in `assets/js/site.js`; the guide content lives in `docs.html`.
 - The guide search indexes every section automatically; no separate index needs maintaining.
-- Use `Ctrl+P` / the guide’s **Print / save as PDF** action for a printable manual.
+- Use `Ctrl+P` / the guide's **Print / save as PDF** action for a printable manual.
 - Keep the screenshot filenames stable so the gallery and guide lightboxes continue to resolve.
 - The site has no external font or JavaScript dependency and works offline on the same machine as the PMS.
+- To refresh the screenshots, sign in as an admin on a demo database and capture each module at
+  1600 × 1000. Keep the seeded demo property so the numbers stay realistic.
