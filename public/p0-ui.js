@@ -1634,6 +1634,7 @@ async function loadAboutApp() {
     const developer = data.developer || {};
     const installation = data.installation || {};
     const donation = data.donation || {};
+    const booking = data.booking_website || {};
     const platformLabel = { win32: 'Windows', linux: 'Linux', darwin: 'macOS' }[data.platform] || data.platform;
 
     const links = [];
@@ -1653,8 +1654,33 @@ async function loadAboutApp() {
       ? `<button type="button" onclick="uninstallNexuzyPms()" class="px-3 py-2 bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 text-xs font-bold rounded-lg">Uninstall Nexuzy PMS</button>`
       : `<span class="text-[11px] text-slate-500">${installation.uninstall_available ? 'Only an administrator can uninstall this app.' : 'Uninstall is available in the installed Windows, Linux and macOS builds, not when running from source.'}</span>`;
 
+    const bookingBlock = booking.name
+      ? `<div class="mt-4 p-4 rounded-xl border border-sky-500/25 bg-sky-500/5">
+          <div class="flex flex-col sm:flex-row gap-4 items-start">
+            <img src="${uiEscape(String(booking.logo || '/logo_txt.png').startsWith('/') ? String(booking.logo || '/logo_txt.png') : '/logo_txt.png')}" alt="${uiEscape(booking.name)} logo" class="w-28 h-auto rounded-lg bg-slate-950 border border-slate-700 p-2 shrink-0 object-contain" style="max-height:96px">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <div class="text-sm font-bold text-white">${uiEscape(booking.name)}</div>
+                <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border border-sky-500/40 bg-sky-500/10 text-sky-300">Latest release ${uiEscape(booking.latest_release || '—')}</span>
+              </div>
+              <div class="text-[11px] text-slate-400 mt-1">Booking website for Nexuzy PMS</div>
+              <p class="text-xs text-slate-300 mt-2">${uiEscape(booking.description || '')}</p>
+              <div class="mt-3 flex flex-wrap items-center gap-3 text-xs">
+                ${booking.repository && booking.repository.url ? `<a class="text-indigo-400 hover:text-indigo-300 underline" href="${uiEscape(safeLink(booking.repository.url))}" target="_blank" rel="noopener">Booking website code on GitHub</a>` : ''}
+                ${booking.release_url ? `<a class="text-indigo-400 hover:text-indigo-300 underline" href="${uiEscape(safeLink(booking.release_url))}" target="_blank" rel="noopener">Latest release ${uiEscape(booking.latest_release || '')}</a>` : ''}
+              </div>
+            </div>
+          </div>
+        </div>`
+      : '';
+
     target.innerHTML = `
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="p-3 rounded-xl border border-slate-700 bg-slate-800/40">
+        <div class="text-[10px] uppercase font-bold text-slate-500">About this application</div>
+        <p class="text-xs text-slate-300 mt-1">${uiEscape(data.description || 'Nexuzy PMS is a complete hotel management system for front desk, rooms, billing, restaurant, inventory, accounting and reports.')}</p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
         <div class="p-3 rounded-xl border border-slate-700 bg-slate-800/40">
           <div class="text-[10px] uppercase font-bold text-slate-500">Product</div>
           <div class="text-sm font-bold text-white mt-1">${uiEscape(data.product)}</div>
@@ -1678,6 +1704,8 @@ async function loadAboutApp() {
       </div>
 
       <div class="mt-3 flex flex-wrap items-center gap-3 text-xs">${links.join('<span class="text-slate-700">·</span>')}</div>
+
+      ${bookingBlock}
 
       <div class="mt-4 p-4 rounded-xl border border-indigo-500/30 bg-indigo-500/10 flex flex-wrap items-center justify-between gap-3">
         <div>

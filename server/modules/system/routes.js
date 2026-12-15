@@ -694,6 +694,7 @@ router.get('/about', authenticateToken, (req, res) => {
     success: true,
     product: 'Nexuzy PMS',
     version: pkg.version,
+    description: 'Nexuzy PMS is a complete hotel management system. It handles the front desk, reservations, rooms, billing, restaurant, inventory, accounting and reports. It runs on your own computer and works on your local network without the internet.',
     node: process.version,
     platform: process.platform,
     arch: process.arch,
@@ -705,6 +706,14 @@ router.get('/about', authenticateToken, (req, res) => {
       website: 'https://pms.nexuzy.in'
     },
     repository: repo ? { label: 'GitHub', url: repo.url } : null,
+    booking_website: {
+      name: 'Nexuzy Booking',
+      description: 'Nexuzy Booking is the public hotel booking website made for Nexuzy PMS. Guests can see room types, photos and prices, check availability and send a booking request. Room and rate details stay in step with the PMS through the website sync.',
+      repository: { label: 'GitHub', url: 'https://github.com/david0154/nexuzy-booking' },
+      latest_release: 'v1.2.6',
+      release_url: 'https://github.com/david0154/nexuzy-booking/releases/latest',
+      logo: '/logo_txt.png'
+    },
     donation: {
       url: DONATION_URL,
       upi: DONATION_UPI,

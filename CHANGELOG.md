@@ -151,6 +151,22 @@ must match `package.json`.
 - New tests cover these guards. All 22 test files pass, including the HTTPS
   test with certificate validation on.
 
+### About the booking website, and Microsoft Store package — 2026-12-15 (third build)
+
+- **About screen.** It now has a short description of Nexuzy PMS. It also has a
+  Nexuzy Booking section with the booking logo (`public/logo_txt.png`), a short
+  description of the booking website, a link to the code repository
+  (`github.com/david0154/nexuzy-booking`) and the latest release (v1.2.6).
+- **Microsoft Store MSIX.** New `npm run build:msix` builds
+  `dist/msix/Nexuzy-PMS-1.3.5-x64.msix` for Store submission. Identity:
+  Publisher `CN=E54B8D03-46C8-49AA-A112-DA02AE06EB8D`, publisher display name
+  `Nexuzy Lab`, display name `Nexuzy PMS`, version `1.3.5.0`, x64, full trust.
+  The package is unsigned because the Microsoft Store re-signs MSIX packages
+  after certification. The package holds the same Windows payload as the
+  setup installer and a small launcher (`NexuzyPMS.exe`) that starts the app
+  without a console window.
+- All v1.3.5 artifacts are rebuilt with these changes.
+
 ## [1.3.4] — 2026-12-14
 
 ### Rebuild fixes — 2026-12-15
