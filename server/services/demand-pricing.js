@@ -285,7 +285,7 @@ function occupancyFor(window, roomTypeId, acType, date) {
   for (const stay of window.stays) {
     if (!covers(date, stay.from_date, stay.to_date)) continue;
     const room = typeRooms.find(item => item.id === stay.room_id);
-    if (!room) continue;
+    if (!room || !room.sellable) continue;
     if (!capabilitySupports(room.capability, acType)) continue;
     bookedRooms.add(room.id);
   }
@@ -294,7 +294,7 @@ function occupancyFor(window, roomTypeId, acType, date) {
     const roomId = res.allocated_room_id || res.assigned_room_id;
     if (roomId) {
       const room = typeRooms.find(item => item.id === roomId);
-      if (!room || !capabilitySupports(room.capability, acType)) continue;
+      if (!room || !room.sellable || !capabilitySupports(room.capability, acType)) continue;
       bookedRooms.add(room.id);
       continue;
     }
@@ -302,6 +302,8 @@ function occupancyFor(window, roomTypeId, acType, date) {
     const wanted = pricing.normalizeAcType(res.ac_preference);
     if (wanted && wanted !== acType) continue;
     // An unassigned booking still removes a room from sale for that date.
+    // The key is the same for AC and Non-AC passes, so a Both room booking is
+    // never counted twice in the daily total.
     const count = Math.max(1, Math.round(Number(res.room_count) || 1));
     for (let i = 0; i < count; i += 1) bookedRooms.add(`res-${res.id}-${i}`);
   }
@@ -309,7 +311,7 @@ function occupancyFor(window, roomTypeId, acType, date) {
     if (!covers(date, slot.from_date, slot.to_date)) continue;
     if (slot.assigned_room_id) {
       const room = typeRooms.find(item => item.id === slot.assigned_room_id);
-      if (!room || !capabilitySupports(room.capability, acType)) continue;
+      if (!room || !room.sellable || !capabilitySupports(room.capability, acType)) continue;
       bookedRooms.add(room.id);
       continue;
     }
@@ -325,7 +327,10 @@ function occupancyFor(window, roomTypeId, acType, date) {
     total_sellable_rooms: total,
     booked_rooms: booked,
     available_rooms: Math.max(0, total - booked),
-    occupancy_percent: total ? round2((booked / total) * 100) : 0
+    occupancy_percent: total ? round2((booked / total) * 100) : 0,
+    // The keys let the daily summary combine AC and Non-AC without counting a
+    // room twice when it is set to AC / Non-AC (Both).
+    booked_keys: bookedRooms
   };
 }
 
@@ -641,15 +646,23 @@ async function analytics(propertyId, { from = null, to = null, roomTypeId = null
 
   const categoryRows = [];
   const trend = [];
+  const dayTotals = new Map();
+  const dayBookedKeys = new Map();
+  // A physical room is one room on the calendar, even when it can sell as AC
+  // or Non-AC. Count each sellable room once for the chosen category filter.
+  const physicalSellable = window.rooms
+    .filter(room => room.sellable && (!roomTypeId || room.roomTypeId === roomTypeId))
+    .length;
   for (const date of dates) {
-    let dayTotal = 0;
     let dayBooked = 0;
     let dayRate = 0;
     let rateCount = 0;
+    const dateBookedKeys = new Set();
     for (const roomType of roomTypes) {
       if (roomTypeId && roomType.id !== roomTypeId) continue;
       for (const type of pricing.categoryAcOptions(roomType)) {
         const occ = occupancyFor(window, roomType.id, type, date);
+        if (occ.booked_keys) for (const key of occ.booked_keys) dateBookedKeys.add(key);
         if (!occ.total_sellable_rooms) continue;
         const level = decideLevel(
           occ.occupancy_percent, settings,
@@ -673,12 +686,14 @@ async function analytics(propertyId, { from = null, to = null, roomTypeId = null
           base_rate: round2(base),
           selling_rate: round2(selling)
         });
-        dayTotal += occ.total_sellable_rooms;
-        dayBooked += occ.booked_rooms;
         dayRate += Number(selling) || 0;
         rateCount += 1;
       }
     }
+    const dayTotal = physicalSellable;
+    dayBooked = Math.min(dayTotal, dateBookedKeys.size);
+    dayTotals.set(date, dayTotal);
+    dayBookedKeys.set(date, dayBooked);
     trend.push({
       date,
       total_sellable_rooms: dayTotal,
@@ -746,8 +761,8 @@ async function analytics(propertyId, { from = null, to = null, roomTypeId = null
   // demand level of that day.
   const daily = dates.map(date => {
     const rows = categoryRows.filter(row => row.stay_date === date);
-    const total = rows.reduce((sum, row) => sum + row.total_sellable_rooms, 0);
-    const booked = rows.reduce((sum, row) => sum + row.booked_rooms, 0);
+    const total = dayTotals.has(date) ? dayTotals.get(date) : 0;
+    const booked = dayBookedKeys.has(date) ? dayBookedKeys.get(date) : 0;
     const selling = rows.length
       ? round2(rows.reduce((sum, row) => sum + row.selling_rate, 0) / rows.length) : 0;
     const base = rows.length

@@ -45,6 +45,9 @@
   },
   "homepage": "https://pms.nexuzy.in",
   "license": "MIT",
+  "overrides": {
+    "tar": "^8.1.8"
+  },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",

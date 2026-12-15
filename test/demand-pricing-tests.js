@@ -340,6 +340,30 @@ async function main() {
     assert.ok(Array.isArray(offersApi.body.recommendations));
     pass('The demand dashboard and offer list load for an authorized user');
 
+    // 15. Calendar room count: a Both room is one physical room. It must not
+    // be counted in AC and Non-AC together (18 rooms must show as 18, not 25).
+    const propC = await createProperty('DPC');
+    const bothType = await createCategory(propC, 'Both Calendar', {
+      base_rate: 2000, ac_rate: 2000, non_ac_rate: 1500, sale_mode: 'both'
+    });
+    await createRooms(propC, bothType, 4, 'ac', 'CA');
+    await createRooms(propC, bothType, 2, 'non_ac', 'CN');
+    const bothRooms = await createRooms(propC, bothType, 3, 'both', 'CB');
+    // Two Both rooms are booked for the first night.
+    await bookRooms(propC, bothType, bothRooms.slice(0, 2), guest.id, isoDay(0), isoDay(2), 'ac');
+    const bothAnalytics = await demandPricing.analytics(propC, { from: isoDay(0), to: isoDay(1) });
+    const firstDay = bothAnalytics.daily[0];
+    assert.strictEqual(firstDay.total_sellable_rooms, 9,
+      `9 physical rooms (4 AC + 2 Non-AC + 3 Both), found ${firstDay.total_sellable_rooms}`);
+    assert.strictEqual(firstDay.booked_rooms, 2,
+      `Two booked Both rooms count once, found ${firstDay.booked_rooms}`);
+    assert.strictEqual(firstDay.available_rooms, 7);
+    assert.strictEqual(firstDay.occupancy_percent, 22.22);
+    assert.strictEqual(bothAnalytics.trend[0].total_sellable_rooms, 9);
+    assert.strictEqual(bothAnalytics.trend[0].booked_rooms, 2);
+    assert.strictEqual(bothAnalytics.kpi.total_sellable_rooms, 9);
+    pass('Calendar counts each Both room once (9 physical rooms, not 12)');
+
     console.log(`\n  ALL ${passCount} DEMAND PRICING TESTS PASSED\n`);
   } finally {
     server.close();

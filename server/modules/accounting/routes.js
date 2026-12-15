@@ -616,8 +616,19 @@ router.get('/payables', authenticateToken, requireRoles(...ACCOUNTING_ROLES), as
        LIMIT 200`,
       [propertyId(req)]
     );
+    const payments = await db.all(
+      `SELECT sp.id, sp.amount, sp.payment_method, sp.reference, sp.notes, sp.created_at,
+              sp.purchase_order_id, s.name AS supplier_name, po.po_number
+       FROM supplier_payments sp
+       JOIN suppliers s ON s.id = sp.supplier_id
+       LEFT JOIN purchase_orders po ON po.id = sp.purchase_order_id
+       WHERE sp.property_id = ?
+       ORDER BY sp.created_at DESC
+       LIMIT 100`,
+      [propertyId(req)]
+    );
     const total = accounting.money(suppliers.reduce((sum, row) => sum + Number(row.payable), 0));
-    res.json({ success: true, suppliers, orders, total });
+    res.json({ success: true, suppliers, orders, payments, total });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

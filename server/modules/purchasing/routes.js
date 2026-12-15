@@ -21,6 +21,23 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
+// The hotel's calendar date in its own time zone (India by default). A payment
+// recorded after midnight IST must not carry yesterday's UTC date.
+async function propertyToday(propertyId) {
+  let tz = 'Asia/Kolkata';
+  try {
+    const property = await db.get('SELECT timezone FROM properties WHERE id = ?', [propertyId]);
+    if (property && property.timezone) tz = property.timezone;
+  } catch (err) { /* use default */ }
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
+  } catch (err) {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
 // ------------------------------------------------------------------
 // Suppliers
 // ------------------------------------------------------------------
@@ -132,6 +149,23 @@ router.post('/suppliers/:id/payments', authenticateToken, requireRoles(...PURCHA
       return res.status(400).json({ success: false, error: `Payment method must be one of: ${PAYMENT_MODES.join(', ')}` });
     }
 
+    // A payment linked to a purchase order must belong to this supplier and
+    // this hotel, so a wrong order ID can never clear another supplier's bill.
+    let purchaseOrderId = req.body.purchase_order_id || null;
+    if (purchaseOrderId) {
+      const order = await db.get(
+        'SELECT id, supplier_id, status FROM purchase_orders WHERE id = ? AND property_id = ?',
+        [purchaseOrderId, req.user.property_id]
+      );
+      if (!order || order.supplier_id !== supplier.id) {
+        return res.status(400).json({ success: false, error: 'The purchase order does not belong to this supplier' });
+      }
+      if (order.status === 'cancelled') {
+        return res.status(409).json({ success: false, error: 'A cancelled purchase order cannot take a payment' });
+      }
+    }
+
+    const paymentDate = await propertyToday(req.user.property_id);
     const id = uuidv4();
     await db.transaction(async (conn) => {
       const fresh = await conn.get('SELECT * FROM suppliers WHERE id = ? AND property_id = ?', [supplier.id, req.user.property_id]);
@@ -140,7 +174,7 @@ router.post('/suppliers/:id/payments', authenticateToken, requireRoles(...PURCHA
          (id, property_id, supplier_id, purchase_order_id, amount, payment_method, reference, notes, paid_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          id, req.user.property_id, fresh.id, req.body.purchase_order_id || null,
+          id, req.user.property_id, fresh.id, purchaseOrderId,
           amount, method, req.body.reference || null, req.body.notes || null, req.user.id
         ]
       );
@@ -160,6 +194,7 @@ router.post('/suppliers/:id/payments', authenticateToken, requireRoles(...PURCHA
             created_at: new Date().toISOString(),
             supplier_name: fresh.name
           },
+          date: paymentDate,
           userId: req.user.id
         });
       } catch (accErr) {
@@ -170,7 +205,7 @@ router.post('/suppliers/:id/payments', authenticateToken, requireRoles(...PURCHA
     await logAudit({
       propertyId: req.user.property_id, userId: req.user.id, action: 'SUPPLIER_PAYMENT',
       entityType: 'supplier', entityId: supplier.id,
-      details: { amount, payment_method: method, reference: req.body.reference || null }, req
+      details: { supplier: supplier.name, amount, payment_method: method, purchase_order_id: purchaseOrderId, reference: req.body.reference || null }, req
     });
     res.json({ success: true, message: 'Supplier payment recorded', id });
   } catch (err) {
@@ -212,13 +247,38 @@ router.get('/purchase-orders', authenticateToken, requireRoles(...PURCHASING_ROL
 
     const orders = await db.all(
       `SELECT po.*, s.name AS supplier_name,
-              (SELECT COUNT(*) FROM purchase_order_items i WHERE i.purchase_order_id = po.id) AS item_count
+              (SELECT COUNT(*) FROM purchase_order_items i WHERE i.purchase_order_id = po.id) AS item_count,
+              (SELECT COALESCE(SUM(sp.amount), 0) FROM supplier_payments sp
+                WHERE sp.purchase_order_id = po.id AND sp.property_id = po.property_id) AS paid_amount
        FROM purchase_orders po
        JOIN suppliers s ON po.supplier_id = s.id
        WHERE ${where.join(' AND ')}
        ORDER BY date(po.order_date) DESC, po.created_at DESC`,
       params
     );
+    // Each order carries its product lines and the amount still to pay, so the
+    // list shows what was ordered and not only the supplier and total.
+    const itemMap = new Map();
+    if (orders.length) {
+      const ids = orders.map(order => order.id);
+      const items = await db.all(
+        `SELECT poi.*, si.name AS item_name, si.unit
+         FROM purchase_order_items poi
+         JOIN stock_items si ON poi.stock_item_id = si.id
+         WHERE poi.purchase_order_id IN (${ids.map(() => '?').join(',')})
+         ORDER BY si.name ASC`,
+        ids
+      );
+      for (const item of items) {
+        if (!itemMap.has(item.purchase_order_id)) itemMap.set(item.purchase_order_id, []);
+        itemMap.get(item.purchase_order_id).push(item);
+      }
+    }
+    for (const order of orders) {
+      order.items = itemMap.get(order.id) || [];
+      order.paid_amount = round2(Number(order.paid_amount) || 0);
+      order.pending_amount = round2(Math.max(0, Number(order.total_amount || 0) - order.paid_amount));
+    }
     res.json({ success: true, purchase_orders: orders });
   } catch (err) {
     sendError(res, err);

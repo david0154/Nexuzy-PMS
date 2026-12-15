@@ -3,6 +3,7 @@
 
 let stockItemsCache = [];
 let suppliersCache = [];
+let purchaseOrdersCache = [];
 
 function invEsc(value) {
   return String(value === null || value === undefined ? '' : value)
@@ -96,7 +97,7 @@ async function showStockLedger(itemId) {
     const tbody = document.getElementById('stock-ledger-body');
     tbody.innerHTML = data.movements.length ? data.movements.map(m => `
       <tr>
-        <td class="px-2 py-1.5 font-mono text-slate-500">${invEsc(String(m.created_at || '').slice(0, 16))}</td>
+        <td class="px-2 py-1.5 font-mono text-slate-500">${invEsc(formatNexuzyDateTime(m.created_at))}</td>
         <td class="px-2 py-1.5 uppercase text-[10px] font-bold text-indigo-300">${invEsc(String(m.movement_type).replace(/_/g, ' '))}</td>
         <td class="px-2 py-1.5 text-right font-mono">${invEsc(m.quantity)}</td>
         <td class="px-2 py-1.5 text-right font-mono text-slate-400">${invEsc(m.previous_stock)} → ${invEsc(m.new_stock)}</td>
@@ -117,8 +118,9 @@ async function loadPurchasingData() {
       api('/purchasing/purchase-orders')
     ]);
     suppliersCache = supplierRes.suppliers || [];
+    purchaseOrdersCache = poRes.purchase_orders || [];
     renderSuppliers(suppliersCache);
-    renderPurchaseOrders(poRes.purchase_orders || []);
+    renderPurchaseOrders(purchaseOrdersCache);
   } catch (err) {
     console.error('Error loading purchasing:', err);
   }
@@ -149,7 +151,7 @@ function renderPurchaseOrders(orders) {
   const tbody = document.getElementById('tbody-purchase-orders');
   if (!tbody) return;
   if (!orders.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-slate-500">No purchase orders yet</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-slate-500">No purchase orders yet</td></tr>';
     return;
   }
   const badge = s => {
@@ -157,20 +159,40 @@ function renderPurchaseOrders(orders) {
       : s === 'approved' ? 'bg-sky-500/20 text-sky-300'
       : s === 'cancelled' ? 'bg-rose-500/20 text-rose-300'
       : 'bg-amber-500/20 text-amber-300';
-    return `<span class="px-2 py-0.5 rounded text-[9px] font-bold uppercase ${tone}">${invEsc(s.replace(/_/g, ' '))}</span>`;
+    return `<span class="px-2 py-0.5 rounded text-[9px] font-bold uppercase ${tone}">${invEsc(String(s || '').replace(/_/g, ' '))}</span>`;
   };
-  tbody.innerHTML = orders.map(o => `
-    <tr class="hover:bg-slate-800/40">
-      <td class="px-3 py-2 font-mono text-white">${invEsc(o.po_number)}</td>
+  tbody.innerHTML = orders.map(o => {
+    const items = Array.isArray(o.items) ? o.items : [];
+    const lines = items.length
+      ? items.map(item => `<div class="flex flex-wrap gap-x-2 text-[10px] text-slate-400">
+          <span class="text-slate-300">${invEsc(item.item_name || item.description || 'Item')}</span>
+          <span>${Number(item.quantity)} ${invEsc(item.unit || '')}${Number(item.received_quantity) > 0 ? ` (received ${Number(item.received_quantity)})` : ''}</span>
+          <span>× ${invMoney(item.unit_cost)}</span>
+          <span class="text-slate-300">= ${invMoney(item.line_total)}</span>
+        </div>`).join('')
+      : '<div class="text-[10px] text-slate-500">No item lines saved on this order</div>';
+    const pending = Number(o.pending_amount) || 0;
+    const paid = Number(o.paid_amount) || 0;
+    const canPay = pending > 0 && ['approved', 'partially_received', 'received'].includes(o.status);
+    return `
+    <tr class="hover:bg-slate-800/40 align-top">
+      <td class="px-3 py-2">
+        <div class="font-mono text-white">${invEsc(o.po_number)}</div>
+        <div class="mt-1 space-y-0.5">${lines}</div>
+      </td>
       <td class="px-3 py-2 text-slate-300">${invEsc(o.supplier_name || '—')}</td>
       <td class="px-3 py-2 font-mono">${invMoney(o.total_amount)}</td>
+      <td class="px-3 py-2 font-mono text-emerald-300">${invMoney(paid)}</td>
+      <td class="px-3 py-2 font-mono ${pending > 0 ? 'text-amber-300' : 'text-slate-400'}">${invMoney(pending)}</td>
       <td class="px-3 py-2">${badge(o.status)}</td>
       <td class="px-3 py-2 text-right whitespace-nowrap">
+        ${canPay ? `<button onclick="openSupplierPayment('${invEsc(o.supplier_id)}', '${invEsc(o.id)}')" class="text-[10px] font-bold text-emerald-300 mr-2">Pay</button>` : ''}
         ${o.status === 'draft' ? `<button onclick="approvePurchaseOrder('${invEsc(o.id)}')" class="text-[10px] font-bold text-sky-300 mr-2">Approve</button>` : ''}
         ${['approved', 'partially_received'].includes(o.status) ? `<button onclick="receivePurchaseOrder('${invEsc(o.id)}')" class="text-[10px] font-bold text-emerald-300 mr-2">Receive</button>` : ''}
         ${['draft', 'pending_approval', 'approved'].includes(o.status) ? `<button onclick="cancelPurchaseOrder('${invEsc(o.id)}')" class="text-[10px] font-bold text-rose-300">Cancel</button>` : ''}
       </td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 }
 
 function openSupplierModal() {
@@ -200,20 +222,62 @@ async function handleAddSupplier(event) {
   }
 }
 
-async function openSupplierPayment(supplierId) {
+async function openSupplierPayment(supplierId, purchaseOrderId) {
   const supplier = suppliersCache.find(s => s.id === supplierId);
-  if (!supplier) return;
-  const raw = prompt(`Outstanding: ${invMoney(supplier.outstanding_balance)}\nAmount paid to ${supplier.name}:`);
-  if (raw === null) return;
-  const amount = Number(raw);
+  if (!supplier) return alert('Supplier not found. Reload the inventory page and try again.');
+  // Make sure the order list is fresh, so pending amounts are current.
+  if (!purchaseOrdersCache.length) {
+    try {
+      const poRes = await api('/purchasing/purchase-orders');
+      purchaseOrdersCache = poRes.purchase_orders || [];
+    } catch (err) { purchaseOrdersCache = []; }
+  }
+  document.getElementById('pay-supplier-id').value = supplier.id;
+  document.getElementById('pay-supplier-name').textContent = supplier.name;
+  document.getElementById('pay-supplier-outstanding').textContent = `Total outstanding: ${invMoney(supplier.outstanding_balance)}`;
+  const orders = purchaseOrdersCache.filter(o => o.supplier_id === supplier.id
+    && Number(o.pending_amount) > 0 && ['approved', 'partially_received', 'received'].includes(o.status));
+  const poSelect = document.getElementById('pay-po');
+  poSelect.innerHTML = '<option value="">General payment (no purchase order)</option>' + orders.map(o =>
+    `<option value="${invEsc(o.id)}" data-pending="${Number(o.pending_amount) || 0}">${invEsc(o.po_number)} · pending ${invMoney(o.pending_amount)}</option>`).join('');
+  if (purchaseOrderId) poSelect.value = purchaseOrderId;
+  document.getElementById('pay-method').value = 'upi';
+  document.getElementById('pay-reference').value = '';
+  document.getElementById('pay-notes').value = '';
+  syncSupplierPaymentAmount(Boolean(purchaseOrderId));
+  openModal('modal-supplier-payment');
+}
+
+function syncSupplierPaymentAmount(forcePending) {
+  const select = document.getElementById('pay-po');
+  const amountInput = document.getElementById('pay-amount');
+  if (!select || !amountInput) return;
+  const opt = select.selectedOptions && select.selectedOptions[0];
+  const pending = opt && opt.dataset ? Number(opt.dataset.pending) : 0;
+  if (pending > 0) amountInput.value = pending.toFixed(2);
+  else if (!forcePending && !amountInput.value) amountInput.value = '';
+}
+
+async function handleSupplierPayment(event) {
+  event.preventDefault();
+  const supplierId = document.getElementById('pay-supplier-id').value;
+  const amount = Number(document.getElementById('pay-amount').value);
   if (!Number.isFinite(amount) || amount <= 0) return alert('Enter a valid payment amount.');
-  const method = (prompt('Payment method: cash, upi, card or bank', 'upi') || '').toLowerCase();
-  if (!['cash', 'upi', 'card', 'bank'].includes(method)) return alert('Invalid payment method.');
+  const method = document.getElementById('pay-method').value;
+  const purchaseOrderId = document.getElementById('pay-po').value || undefined;
   try {
-    await api(`/purchasing/suppliers/${supplierId}/payments`, {
+    const res = await api(`/purchasing/suppliers/${supplierId}/payments`, {
       method: 'POST',
-      body: JSON.stringify({ amount, payment_method: method })
+      body: JSON.stringify({
+        amount,
+        payment_method: method,
+        purchase_order_id: purchaseOrderId,
+        reference: document.getElementById('pay-reference').value.trim() || undefined,
+        notes: document.getElementById('pay-notes').value.trim() || undefined
+      })
     });
+    closeModal('modal-supplier-payment');
+    alert(res.message || 'Supplier payment recorded');
     await loadPurchasingData();
   } catch (err) {
     alert(err.message);

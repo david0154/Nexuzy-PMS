@@ -784,14 +784,14 @@ async function postSupplierReceipt(conn, { propertyId, order, lines = [], receip
 }
 
 // A supplier payment clears part of the payable from cash or bank.
-async function postSupplierPayment(conn, { propertyId, payment, reference = null, userId = null }) {
+async function postSupplierPayment(conn, { propertyId, payment, reference = null, userId = null, date = null }) {
   if (!propertyId || !payment) return null;
   const amount = money(payment.amount);
   if (!(amount > 0)) return null;
   return postJournal(conn, {
     propertyId,
     voucherType: 'payment_voucher',
-    date: String(payment.created_at || today()).slice(0, 10),
+    date: date || String(payment.created_at || today()).slice(0, 10),
     reference: reference || payment.reference || payment.id,
     narration: `Payment to supplier${payment.supplier_name ? ` ${payment.supplier_name}` : ''}`,
     sourceModule: 'purchasing',

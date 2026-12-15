@@ -70,6 +70,46 @@ must match `package.json`.
   setup readiness reply, launcher health states and the startup gate markup.
   It is part of `npm test`.
 
+### Revenue calendar, Indian log time and purchase orders — 2026-12-15
+
+- **Revenue Management calendar counted a Both room twice.** The calendar
+  added the AC list and the Non-AC list together, so a hotel with 18 physical
+  rooms showed 25. A room set to AC / Non-AC (Both) now counts as one room per
+  day in the calendar, the daily trend and the occupancy percentage. A booked
+  Both room is also counted once, not in both lists. The AC / Non-AC split
+  still shows the room in both lists, because it can sell either way.
+- **Audit ledger, stock log and system logs show Indian time.** Times are saved
+  in UTC. The screen now converts them to the hotel time zone from Settings
+  (Asia/Kolkata by default), so the audit ledger, stock movement log, report
+  audit log and website sync log show the hotel clock, for example
+  `15/12/2026, 10:34:05 am`.
+- **Purchase orders show the products, quantity, price, paid and pending.**
+  Each purchase order row now lists every item line (name, ordered and
+  received quantity, unit cost, line total) and shows Total, Paid and Pending
+  amount. The list API returns the lines and the paid amount from supplier
+  payments linked to the order.
+- **Supplier payment has a proper popup and is traceable.** The old browser
+  prompt is replaced by a **Pay to Supplier** window with the supplier name,
+  outstanding balance, purchase order choice, amount, payment method (cash,
+  UPI, card, bank transfer), reference and notes. A payment can be linked to a
+  purchase order; the server refuses an order that belongs to another supplier.
+  Each received or approved order with a balance has its own **Pay** button
+  that fills the pending amount.
+- **Supplier payments show in Accounting → Payables.** A new **Payments to
+  suppliers** table lists the time (hotel time zone), supplier, purchase order,
+  method, reference and amount. A payment reduces the payable and cash or bank;
+  the purchase cost stays on the goods-received date, so paying a bill is not
+  counted as a second expense. The payment voucher date now uses the hotel's
+  own date, not the UTC date.
+
+### Dependency
+
+- `tar` is overridden to 8.1.8 (the fixed release) through `package.json`
+  `overrides`. `npm audit` now reports **0 vulnerabilities**. `tar` is only
+  used by `sqlite3` install tooling, not by the running app. The fixed release
+  asks for Node 22, so `npm install` prints an engine warning on Node 20; the
+  bundled Node 20 runtime and SQLite were tested and work.
+
 ## [1.3.4] — 2026-12-14
 
 ### Rebuild fixes — 2026-12-15

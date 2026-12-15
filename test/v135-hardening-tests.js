@@ -231,6 +231,20 @@ async function main() {
   assert.ok(/data\.product === 'Nexuzy PMS'/.test(launchJs) && /data\.database === 'ok'/.test(launchJs),
     'Launcher readiness checks the product and the database');
   assert.ok(/require\.main === module/.test(launchJs), 'Launcher can be tested without starting a server');
+  assert.ok(/function formatNexuzyDateTime/.test(appJs) && /Asia\/Kolkata/.test(appJs),
+    'Times are shown in the hotel time zone with India as the default');
+  const accountingUi = fs.readFileSync(path.join(root, 'public', 'accounting-ui.js'), 'utf8');
+  const inventoryUi = fs.readFileSync(path.join(root, 'public', 'inventory-ui.js'), 'utf8');
+  assert.ok(/formatNexuzyDateTime\(row\.created_at\)/.test(accountingUi), 'Audit ledger shows Indian local time');
+  assert.ok(/formatNexuzyDateTime\(m\.created_at\)/.test(inventoryUi), 'Inventory ledger shows Indian local time');
+  assert.ok(/paid_amount/.test(inventoryUi) && /pending_amount/.test(inventoryUi) && /item_name/.test(inventoryUi),
+    'Purchase order rows show items, paid and pending amount');
+  const purchasingRoutes = fs.readFileSync(path.join(root, 'server', 'modules', 'purchasing', 'routes.js'), 'utf8');
+  assert.ok(/paid_amount/.test(purchasingRoutes) && /pending_amount/.test(purchasingRoutes),
+    'Purchase order API returns paid and pending amounts');
+  assert.ok(/belong to this supplier/.test(purchasingRoutes), 'A supplier payment checks the purchase order owner');
+  const accountingRoutes = fs.readFileSync(path.join(root, 'server', 'modules', 'accounting', 'routes.js'), 'utf8');
+  assert.ok(/Payments to suppliers|supplier_payments/.test(accountingRoutes), 'Supplier payments are listed in Accounting');
   console.log('✔ Startup gate, timeout, retry and database-safety guards are present');
 
   console.log('\n========================================================');

@@ -32,6 +32,44 @@ function nexuzyClientId() {
   return id;
 }
 
+// Every log and audit time is stored in UTC. The screen shows it in the hotel's
+// time zone (India by default), so the audit ledger and stock log match the
+// hotel clock instead of UTC.
+function nexuzyTimeZone() {
+  const tz = currentProperty && currentProperty.timezone ? String(currentProperty.timezone) : '';
+  return tz || 'Asia/Kolkata';
+}
+
+function nexuzyParseServerTime(value) {
+  const text = String(value === null || value === undefined ? '' : value).trim();
+  if (!text) return null;
+  // "2026-12-15 05:04:37" from SQLite CURRENT_TIMESTAMP is UTC.
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) {
+    const d = new Date(text.replace(' ', 'T') + 'Z');
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(text);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatNexuzyDateTime(value, options) {
+  const d = nexuzyParseServerTime(value);
+  if (!d) return String(value === null || value === undefined ? '' : value);
+  const opts = Object.assign({
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true
+  }, options || {});
+  try {
+    return new Intl.DateTimeFormat('en-IN', { ...opts, timeZone: nexuzyTimeZone() }).format(d);
+  } catch (err) {
+    return new Intl.DateTimeFormat('en-IN', { ...opts, timeZone: 'Asia/Kolkata' }).format(d);
+  }
+}
+
+function formatNexuzyDate(value) {
+  return formatNexuzyDateTime(value, { hour: undefined, minute: undefined, second: undefined, hour12: undefined });
+}
+
 // Two screens asking for the same list at the same moment share one request.
 // Without this, a live-update refresh and a tab switch each opened their own
 // copy of the same slow query on a busy hotel server.
@@ -3823,7 +3861,7 @@ async function loadReportsData() {
       const tr = document.createElement('tr');
       tr.className = 'hover:bg-slate-800/40';
       tr.innerHTML = `
-        <td class="px-4 py-2.5 font-mono text-slate-400 text-[11px]">${l.created_at.slice(0, 19)}</td>
+        <td class="px-4 py-2.5 font-mono text-slate-400 text-[11px]">${formatNexuzyDateTime(l.created_at)}</td>
         <td class="px-4 py-2.5 text-slate-300">${l.user_full_name || 'System'}</td>
         <td class="px-4 py-2.5 font-bold font-mono text-indigo-400 text-[11px]">${l.action}</td>
         <td class="px-4 py-2.5 uppercase text-[10px] text-slate-400">${l.entity_type}</td>
@@ -6036,7 +6074,7 @@ async function loadWebsiteIntegration() {
             + '<td class="px-3 py-2 font-mono text-[11px] text-slate-300 break-all">' + row.key_id + current + '</td>'
             + '<td class="px-3 py-2 text-slate-400">' + (row.secret_hint || '—') + '</td>'
             + '<td class="px-3 py-2">' + badge + '</td>'
-            + '<td class="px-3 py-2 text-slate-400">' + (row.created_at || '') + '</td>'
+            + '<td class="px-3 py-2 text-slate-400">' + formatNexuzyDateTime(row.created_at) + '</td>'
             + '<td class="px-3 py-2 text-right whitespace-nowrap">'
             + (active ? '<button type="button" onclick="revokeApiKey(\'' + row.key_id + '\')" class="text-rose-300 hover:text-rose-200 font-bold mr-3">Revoke</button>' : '')
             + '<button type="button" onclick="deleteApiKey(\'' + row.key_id + '\')" class="text-slate-400 hover:text-rose-300 font-bold">Delete</button>'
@@ -6061,7 +6099,7 @@ async function loadWebsiteIntegration() {
             ? 'text-emerald-300'
             : (row.status === 'failed' ? 'text-rose-300' : 'text-amber-300');
           return '<tr class="border-b border-slate-800/60">'
-            + '<td class="px-3 py-2 text-slate-400">' + (row.created_at || '') + '</td>'
+            + '<td class="px-3 py-2 text-slate-400">' + formatNexuzyDateTime(row.created_at) + '</td>'
             + '<td class="px-3 py-2 text-slate-300">' + (row.direction || '') + '</td>'
             + '<td class="px-3 py-2 font-mono text-[11px] text-slate-300">' + (row.event_type || '') + '</td>'
             + '<td class="px-3 py-2 ' + tone + ' font-semibold">' + (row.status || '') + '</td>'

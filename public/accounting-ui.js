@@ -545,6 +545,19 @@ async function renderPayables() {
           <td class="px-3 py-2 text-slate-400">${accEsc(row.status)}</td>
           <td class="px-3 py-2 text-right">${accMoney(row.total_amount)}</td>
         </tr>`), 'No purchase orders')}
+      <h4 class="mt-5 mb-2 text-sm font-bold text-white">Payments to suppliers</h4>
+      ${accTable([
+        { label: 'Time' }, { label: 'Supplier' }, { label: 'PO' }, { label: 'Method' }, { label: 'Reference' }, { label: 'Amount', right: true }
+      ], (data.payments || []).map(row => `
+        <tr>
+          <td class="px-3 py-2 text-slate-300 whitespace-nowrap">${accEsc(formatNexuzyDateTime(row.created_at))}</td>
+          <td class="px-3 py-2 text-white">${accEsc(row.supplier_name || '')}</td>
+          <td class="px-3 py-2 font-mono text-indigo-300">${accEsc(row.po_number || '—')}</td>
+          <td class="px-3 py-2 text-slate-400">${accEsc(String(row.payment_method || '').replace(/_/g, ' '))}</td>
+          <td class="px-3 py-2 text-slate-400">${accEsc(row.reference || row.notes || '—')}</td>
+          <td class="px-3 py-2 text-right text-white">${accMoney(row.amount)}</td>
+        </tr>`), 'No supplier payments yet')}
+      <p class="mt-2 text-[11px] text-slate-500">A supplier payment clears the payable and reduces cash or bank. Goods received are the purchase cost; paying the bill later is not a second expense.</p>
     `;
   } catch (err) {
     host.innerHTML = `<div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-sm">${accEsc(err.message)}</div>`;
@@ -595,7 +608,7 @@ async function renderAuditTrail() {
         { label: 'Time' }, { label: 'User' }, { label: 'Action' }, { label: 'Record' }, { label: 'Voucher' }, { label: 'Details' }
       ], data.entries.map(row => `
         <tr>
-          <td class="px-3 py-2 text-slate-300 whitespace-nowrap">${accEsc(String(row.created_at || '').replace('T', ' ').slice(0, 19))}</td>
+          <td class="px-3 py-2 text-slate-300 whitespace-nowrap">${accEsc(formatNexuzyDateTime(row.created_at))}</td>
           <td class="px-3 py-2 text-slate-300">${accEsc(row.user_name || 'System')}<div class="text-[10px] text-slate-500">${accEsc(row.user_role || '')}</div></td>
           <td class="px-3 py-2"><span class="text-[11px] px-2 py-0.5 rounded bg-slate-700/70 text-slate-200">${accEsc(String(row.action || '').replace(/_/g, ' '))}</span></td>
           <td class="px-3 py-2 text-slate-300">${accEsc(String(row.entity_type || '').replace(/_/g, ' '))}</td>
