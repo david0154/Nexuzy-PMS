@@ -78,7 +78,10 @@ async function bootstrap() {
         // Secondary start path: a damaged or unreadable database file must not
         // stop the hotel from opening the PMS. The old file is kept next to the
         // database, and a new one is built from schema.sql.
-        if (!/not a database|malformed|disk image|readonly|unable to open/i.test(err.message)) throw err;
+        // Only a file that is not a readable SQLite database is moved aside.
+        // A temporary lock, a busy file or a permission problem keeps the
+        // existing hotel database exactly where it is and stops the start.
+        if (!/not a database|malformed|disk image|SQLITE_CORRUPT|database disk image is malformed/i.test(err.message)) throw err;
         const kept = await db.recoverBrokenFile();
         console.error(`Database could not be set up (${err.message}). The old file is kept as ${kept}. A new database is being created.`);
         await writeSchema();

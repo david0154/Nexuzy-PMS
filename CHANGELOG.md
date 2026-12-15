@@ -4,6 +4,72 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.5] — 2026-12-15
+
+### Startup — the logo can no longer be the last screen
+
+- **Startup screen with real states.** The app now shows a startup gate with a
+  status line: checking the server and database, checking setup, opening the
+  saved session, then the dashboard. It has inline styles, so it still appears
+  when a style file or script fails to load.
+- **Root cause of the logo-only window.** The first screen request had no time
+  limit. When the server accepted the connection but did not answer (busy or
+  blocked database), the start-up code waited forever: no login, no setup and
+  no error. Every startup request now stops after 15 seconds and shows a
+  recovery screen.
+- **Recovery screen with Retry.** A server, database, session or script failure
+  now shows what failed, the technical detail and a **Retry** button. Retry
+  repeats only safe start-up checks. It never resets hotel data or the saved
+  session.
+- **Login only for a real session problem.** A failed check no longer opens the
+  login form. The login screen appears only when there is no saved session, or
+  when the session is expired or revoked. A busy database or server error shows
+  the recovery screen instead.
+- **Window opens only after the server is ready.** The launcher now checks the
+  health endpoint, the product name and the database before it opens a window.
+  It also waits 45 seconds for readiness and reports a clear message instead of
+  opening a broken window. An existing but unready server is not started a
+  second time, so there are no duplicate servers or windows.
+- **Setup status proves the database.** `GET /api/v1/setup/status` now runs a
+  database query and returns `ready`, `database` and the version.
+- **A locked database is never replaced.** Start-up recovery moves a database
+  file aside only when SQLite reports that the file is not a readable database.
+  A temporary lock, busy file or permission problem keeps the hotel database
+  exactly where it is.
+
+### Security
+
+- **DNS blocklist fetch is SSRF-safe.** A blocklist source URL is now checked
+  before any request: only http and https, no username or password, every
+  resolved address must be a public address, and loopback, private networks,
+  link-local and cloud metadata (`169.254.169.254`, `100.100.100.200`,
+  `fd00:ec2::254`) are refused. Redirects are followed manually (at most 3) and
+  each new address is checked again. Every request has a 20-second limit and a
+  15 MB limit. New helper: `server/services/safe-fetch.js`.
+- **Room QR probe is local only.** The guest route check in diagnostics now
+  connects only to a private LAN address of this computer (never loopback in
+  normal use), does not follow redirects, reads no body and stops at 1.5
+  seconds.
+- **Google Drive folder ID and file name are validated.** The folder ID must
+  match a Drive ID (letters, numbers, `-`, `_`); anything else is refused before
+  a request is built. The folder ID is no longer pasted into a Drive query by
+  hand. Upload file names must be a plain `.nxp` name. A bad value returns a
+  clear 400 error instead of being sent to Google.
+
+### Dependencies
+
+- `nodemailer` updated to 10.6.7 in the same major version.
+- `npm audit fix` updated the transitive `tar` package and removed the high
+  severity advisory. No production dependency changed in a breaking way.
+
+### Tests
+
+- New `test/v135-hardening-tests.js` covers URL blocking (loopback, private,
+  metadata, IPv4-mapped IPv6, bad schemes, credentials), redirect blocking,
+  time and size limits, Google Drive folder ID and filename validation, the
+  setup readiness reply, launcher health states and the startup gate markup.
+  It is part of `npm test`.
+
 ## [1.3.4] — 2026-12-14
 
 ### Rebuild fixes — 2026-12-15

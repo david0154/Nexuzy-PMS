@@ -141,24 +141,47 @@ function readRuntime() {
   }
 }
 
-async function serverIsRunning(runtime) {
-  if (!runtime || !runtime.local_url) return false;
+// A port that answers is not enough. The server must say it is Nexuzy PMS and
+// its database must be reachable before a window is opened.
+// Returns { state: 'ready' | 'unhealthy' | 'none', url, detail }.
+async function healthCheck(runtime, timeoutMs = 2500) {
+  if (!runtime || !runtime.local_url) return { state: 'none', detail: 'No runtime address.' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 1500);
     const response = await fetch(`${runtime.local_url}/api/health`, { signal: controller.signal });
-    clearTimeout(timeout);
-    return response.ok;
+    let data = null;
+    try { data = await response.json(); } catch (err) { data = null; }
+    if (response.ok && data && data.product === 'Nexuzy PMS' && data.database === 'ok') {
+      return { state: 'ready', url: runtime.local_url, detail: `v${data.version || '?'}` };
+    }
+    return {
+      state: 'unhealthy',
+      url: runtime.local_url,
+      detail: data ? `HTTP ${response.status}, database ${data.database || 'unknown'}` : `HTTP ${response.status}`
+    };
   } catch (err) {
-    return false;
+    return { state: 'none', url: runtime.local_url, detail: err && err.name === 'AbortError' ? 'timeout' : ((err && (err.code || err.message)) || 'no answer') };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 async function main() {
   const existing = readRuntime();
-  if (await serverIsRunning(existing)) {
+  const probe = await healthCheck(existing);
+  if (probe.state === 'ready') {
     log(`Nexuzy PMS is already running. Opening ${existing.local_url}`);
     openAppWindow(existing.local_url);
+    return;
+  }
+  if (probe.state === 'unhealthy') {
+    // Another Nexuzy server owns this address but its database is not ready.
+    // Starting a second copy would only add a second window and a second
+    // writer, so report the real problem and leave the running process alone.
+    log(`An existing Nexuzy PMS server answered but is not ready (${probe.detail}). Not starting a second copy.`);
+    showFailure(`Nexuzy PMS is running but it is not ready yet (${probe.detail}). Wait a moment and open it again. Details: ${LOG_FILE}`);
+    process.exitCode = 1;
     return;
   }
 
@@ -177,20 +200,39 @@ async function main() {
   let child = null;
   const startedAt = Date.now();
 
-  const timer = setInterval(() => {
-    if (opened) return;
+  const READY_TIMEOUT = 45000;
+  let checking = false;
+  const timer = setInterval(async () => {
+    if (opened || checking) return;
     const runtime = readRuntime();
     if (runtime && runtime.local_url) {
-      opened = true;
-      clearInterval(timer);
-      log(`Opening Nexuzy PMS in its own window: ${runtime.local_url}`);
-      openAppWindow(runtime.local_url);
-    } else if (Date.now() - startedAt > 30000) {
+      checking = true;
+      const status = await healthCheck(runtime);
+      checking = false;
+      if (opened) return;
+      if (status.state === 'ready') {
+        // The window opens only after the server, the database and the setup
+        // endpoint are answering. This is what stopped the logo-only window.
+        opened = true;
+        clearInterval(timer);
+        log(`Server is ready (${status.detail}). Opening Nexuzy PMS in its own window: ${runtime.local_url}`);
+        openAppWindow(runtime.local_url);
+        return;
+      }
+      if (Date.now() - startedAt > READY_TIMEOUT) {
+        opened = true;
+        clearInterval(timer);
+        log(`Server did not become ready in time (${status.detail}).`);
+        showFailure(`Nexuzy PMS did not become ready within 45 seconds (${status.detail}). Details: ${LOG_FILE}`);
+        process.exit(1);
+      }
+    } else if (Date.now() - startedAt > READY_TIMEOUT) {
       clearInterval(timer);
       log('Server did not report a URL in time.');
-      showFailure(`Nexuzy PMS could not start within 30 seconds. Details: ${LOG_FILE}`);
+      showFailure(`Nexuzy PMS could not start within 45 seconds. Details: ${LOG_FILE}`);
+      process.exit(1);
     }
-  }, 400);
+  }, 700);
 
   function startServer() {
     child = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
@@ -243,4 +285,8 @@ async function main() {
   startServer();
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { healthCheck, readRuntime, findBrowser, openAppWindow, main };

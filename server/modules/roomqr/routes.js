@@ -56,13 +56,34 @@ async function lanEnabled() {
   }
 }
 
-function probe(url, timeoutMs = 1500) {
+// The probe only touches the guest portal address of this computer. It never
+// follows a redirect, it never talks to a public address, it closes the
+// response as soon as the status line arrives, and it has a short time limit.
+function probe(url, timeoutMs = 1500, allowedHosts = null) {
   return new Promise((resolve) => {
-    const request = http.get(url, { timeout: timeoutMs }, (response) => {
-      response.resume();
-      resolve({ ok: response.statusCode >= 200 && response.statusCode < 500, status: response.statusCode });
+    let parsed;
+    try { parsed = new URL(String(url || '')); } catch (err) {
+      return resolve({ ok: false, error: 'invalid-url' });
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return resolve({ ok: false, error: 'invalid-scheme' });
+    }
+    const host = parsed.hostname.replace(/^\[|\]$/g, '');
+    const allowLoopback = process.env.NODE_ENV === 'test' || process.env.NEXUZY_ALLOW_LOOPBACK_GUEST_URL;
+    const isLoopback = host === 'localhost' || host === '::1' || /^127\./.test(host);
+    if (isLoopback && !allowLoopback) return resolve({ ok: false, error: 'loopback' });
+    if (!isLoopback) {
+      const isLocal = Array.isArray(allowedHosts) && allowedHosts.includes(host);
+      if (!isLocal && !(network.isPrivateIp(host) && !network.isLoopback(host))) {
+        return resolve({ ok: false, error: 'not-a-local-address' });
+      }
+    }
+    const request = http.get(parsed, { timeout: timeoutMs }, (response) => {
+      const status = response.statusCode;
+      response.destroy();
+      resolve({ ok: status >= 200 && status < 500, status });
     });
-    request.on('timeout', () => request.destroy(new Error('timeout')));
+    request.on('timeout', () => { request.destroy(); resolve({ ok: false, error: 'timeout' }); });
     request.on('error', (err) => resolve({ ok: false, error: err.code || err.message }));
   });
 }
@@ -214,7 +235,9 @@ router.get('/diagnostics', authenticateToken, requireRoles(...MANAGE_ROLES), asy
         }
       }
     }
-    const guestProbe = base ? await probe(`${base}/guest-room.html`) : { ok: false, error: 'no-url' };
+    let localHosts = [];
+    try { localHosts = (await network.status()).addresses.map(row => row.address); } catch (err) { localHosts = []; }
+    const guestProbe = base ? await probe(`${base}/guest-room.html`, 1500, localHosts) : { ok: false, error: 'no-url' };
     const firewall = await network.firewallStatus([status.staff_port || status.port, status.guest_port_live || status.guest_port]);
     const firewallOk = !firewall.supported ? null : Boolean(firewall.enabled);
     const checks = [

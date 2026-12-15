@@ -58,24 +58,40 @@ async function apiRequest(path, options = {}) {
     ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
     ...(options.headers || {})
   };
+  const { timeoutMs, noLogout, ...fetchOptions } = options;
+  const limit = Number(timeoutMs) > 0 ? Number(timeoutMs) : 20000;
+  let controller = null;
+  let timer = null;
+  if (!fetchOptions.signal && typeof AbortController !== 'undefined') {
+    controller = new AbortController();
+    fetchOptions.signal = controller.signal;
+    timer = setTimeout(() => controller.abort(), limit);
+  }
 
   try {
-    const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-    if (res.status === 401) {
+    const res = await fetch(`${API_BASE}${path}`, { ...fetchOptions, headers });
+    if (res.status === 401 && !noLogout) {
       handleLogout();
       throw new Error('Session expired. Please log in.');
     }
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const error = new Error(data.error || 'Request failed');
+      const error = new Error(data.error || `Request failed (HTTP ${res.status})`);
       error.status = res.status;
       error.data = data;
       throw error;
     }
     return data;
   } catch (err) {
+    if (err && err.name === 'AbortError') {
+      const timeout = new Error(`The server did not answer within ${Math.round(limit / 1000)} seconds.`);
+      timeout.code = 'TIMEOUT';
+      throw timeout;
+    }
     console.error(`API Error [${path}]:`, err);
     throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -167,43 +183,155 @@ document.addEventListener('DOMContentLoaded', () => {
   initApp();
 });
 
+// Startup state. The screen must always end in login, first-time setup, the
+// dashboard or a clear recovery screen with Retry — never on the logo alone.
+let startupState = 'starting';
+let startupAttempt = 0;
+
+function startupGate() { return document.getElementById('startup-gate'); }
+
+function setStartupStatus(message) {
+  const el = document.getElementById('startup-status');
+  if (el) el.textContent = message;
+}
+
+function hideStartupGate() {
+  startupState = 'ready';
+  const gate = startupGate();
+  if (gate) gate.style.display = 'none';
+  const detail = document.getElementById('startup-detail');
+  if (detail) detail.style.display = 'none';
+  const retry = document.getElementById('startup-retry');
+  if (retry) retry.style.display = 'none';
+}
+
+// Shows why the app could not start, keeps the technical detail for support,
+// and offers a safe Retry. It never resets data or the saved session.
+function showStartupFailure(category, err) {
+  startupState = 'failed';
+  const gate = startupGate();
+  if (gate) gate.style.display = 'flex';
+  const text = {
+    server: 'Nexuzy PMS could not be reached. Check that the application is still running.',
+    database: 'The hotel database did not answer. It was not changed. Wait a moment and press Retry.',
+    setup: 'The setup status could not be read. Press Retry.',
+    auth: 'The sign-in check failed. Press Retry.',
+    app: 'The screen could not finish loading. Press Retry.',
+    script: 'A part of the application did not load. Check the network connection and press Retry.'
+  }[category] || 'Nexuzy PMS could not start. Press Retry.';
+  setStartupStatus(text);
+  const detail = document.getElementById('startup-detail');
+  if (detail) {
+    const technical = err && (err.message || String(err));
+    detail.textContent = `Error type: ${category}${technical ? ` — ${technical}` : ''}`;
+    detail.style.display = 'block';
+  }
+  const retry = document.getElementById('startup-retry');
+  if (retry) retry.style.display = 'inline-block';
+  document.getElementById('login-modal')?.classList.add('hidden');
+  document.getElementById('modal-setup-wizard')?.classList.add('hidden');
+  console.error(`[startup:${category}]`, err);
+}
+
+function retryStartup() {
+  const retry = document.getElementById('startup-retry');
+  if (retry) retry.style.display = 'none';
+  const detail = document.getElementById('startup-detail');
+  if (detail) detail.style.display = 'none';
+  initApp();
+}
+
+// An unexpected script error while the gate is still showing must become a
+// recovery screen, not a frozen logo.
+window.addEventListener('error', (event) => {
+  if (startupState === 'starting' && startupGate() && startupGate().style.display !== 'none') {
+    showStartupFailure('script', new Error(event.message || 'Script error'));
+  }
+});
+
 async function initApp() {
-  // A failed status check must never look like "please log in": on a new
-  // installation there is no account yet, so a login form is a dead end.
+  startupAttempt += 1;
+  const attempt = startupAttempt;
+  startupState = 'starting';
+  const gate = startupGate();
+  if (gate) gate.style.display = 'flex';
+  const retry = document.getElementById('startup-retry');
+  if (retry) retry.style.display = 'none';
+  const detail = document.getElementById('startup-detail');
+  if (detail) detail.style.display = 'none';
+  document.getElementById('login-modal')?.classList.add('hidden');
+  document.getElementById('modal-setup-wizard')?.classList.add('hidden');
+
+  // 1. Server and database readiness. A failed check never looks like
+  // "please log in": on a new installation there is no account yet.
+  setStartupStatus('Checking the server and database...');
   let statusRes;
   try {
-    statusRes = await api('/setup/status');
+    statusRes = await api('/setup/status', { timeoutMs: 15000, noLogout: true });
   } catch (err) {
-    showServerNotReady(err.message);
+    if (attempt !== startupAttempt) return;
+    if (err && err.status === 503) showStartupFailure('database', err);
+    else showStartupFailure('server', err);
+    return;
+  }
+  if (attempt !== startupAttempt) return;
+  if (!statusRes || statusRes.ready === false || (statusRes.database && statusRes.database !== 'ok')) {
+    showStartupFailure('database', new Error('Database check did not pass.'));
     return;
   }
   window.pmsSetupStatus = statusRes;
 
+  // 2. Setup state.
+  if (!statusRes.initialized) {
+    hideStartupGate();
+    showSetupWizard();
+    return;
+  }
+
+  // 3. Saved session. No token means the login screen; an expired or revoked
+  // token also means login. A server or database error does not.
+  const token = localStorage.getItem('nexuzy_token');
+  if (!token) {
+    hideStartupGate();
+    showLoginModal();
+    return;
+  }
+
+  setStartupStatus('Signing in to the saved session...');
+  let meRes;
   try {
-    // 1. Check if property is initialized
-    if (!statusRes.initialized) {
-      // Show First-Time Setup Wizard!
-      showSetupWizard();
-      return;
-    }
-
-    // 2. Check for token
-    const token = localStorage.getItem('nexuzy_token');
-    if (!token) {
+    meRes = await api('/auth/me', { timeoutMs: 15000, noLogout: true });
+  } catch (err) {
+    if (attempt !== startupAttempt) return;
+    if (err && (err.status === 401 || err.status === 403)) {
+      localStorage.removeItem('nexuzy_token');
+      currentUser = null;
+      hideStartupGate();
       showLoginModal();
+      const errorEl = document.getElementById('login-error');
+      if (errorEl) {
+        errorEl.textContent = 'Your session has ended. Please sign in again.';
+        errorEl.classList.remove('hidden');
+      }
       return;
     }
+    if (err && err.status === 503) showStartupFailure('database', err);
+    else showStartupFailure('auth', err);
+    return;
+  }
+  if (attempt !== startupAttempt) return;
 
-    const meRes = await api('/auth/me');
+  try {
     currentUser = meRes.user;
     updateUserUI();
-
-    const propRes = await api('/properties/current');
+    setStartupStatus('Loading the hotel...');
+    const propRes = await api('/properties/current', { timeoutMs: 15000 });
     currentProperty = propRes.property;
     updatePropertyUI();
 
     hideLoginModal();
     hideSetupWizard();
+    hideStartupGate();
     switchTab(defaultTabForCurrentUser());
     applyDeepLink();
     startKitchenOrderPolling();
@@ -211,40 +339,28 @@ async function initApp() {
     if (typeof startNotificationPolling === 'function') startNotificationPolling();
     if (typeof maybeAutoCheckUpdates === 'function') maybeAutoCheckUpdates();
   } catch (err) {
-    showLoginModal();
+    if (attempt !== startupAttempt) return;
+    showStartupFailure(err && err.status === 503 ? 'database' : 'app', err);
   }
 }
 
 let serverNotReadyTimer = null;
 
-// Shown while the server or its database cannot answer, and retried until it
-// can. Replaced the login form that used to appear on a brand-new install.
+// Kept for older callers: the recovery screen now lives on the startup gate.
 function showServerNotReady(message) {
-  let box = document.getElementById('server-not-ready');
-  if (!box) {
-    box = document.createElement('div');
-    box.id = 'server-not-ready';
-    box.className = 'fixed inset-0 z-[70] flex items-center justify-center bg-slate-950 text-center p-6';
-    box.innerHTML = '<div class="max-w-md text-slate-200">' +
-      '<h2 class="text-lg font-bold mb-2">Nexuzy PMS is not ready</h2>' +
-      '<p id="server-not-ready-message" class="text-sm text-slate-400 mb-4"></p>' +
-      '<p class="text-xs text-slate-500">Retrying automatically...</p></div>';
-    document.body.appendChild(box);
-  }
-  const messageEl = box.querySelector('#server-not-ready-message');
-  if (messageEl) messageEl.textContent = message || 'The server did not answer.';
-  document.getElementById('login-modal')?.classList.add('hidden');
-  document.getElementById('modal-setup-wizard')?.classList.add('hidden');
-
-  clearTimeout(serverNotReadyTimer);
-  serverNotReadyTimer = setTimeout(() => {
-    const current = document.getElementById('server-not-ready');
-    if (current) current.remove();
-    initApp();
-  }, 3000);
+  showStartupFailure('server', new Error(message || 'The server did not answer.'));
 }
 
+// If the main script itself never runs (missing file, failed download), the
+// gate must still not sit forever. Show a recovery screen after 25 seconds.
+setTimeout(() => {
+  if (startupState === 'starting' && document.getElementById('startup-status')?.textContent === 'Starting Nexuzy PMS...') {
+    showStartupFailure('script', new Error('The application script did not start. Reload the window or press Retry.'));
+  }
+}, 25000);
+
 function revealSetupWizard() {
+  hideStartupGate();
   document.getElementById('modal-setup-wizard').classList.remove('hidden');
   document.getElementById('login-modal').classList.add('hidden');
   document.getElementById('setup-terms-note')?.classList.add('hidden');
@@ -293,6 +409,7 @@ function hideSetupWizard() {
 }
 
 function showLoginModal() {
+  hideStartupGate();
   document.getElementById('login-modal').classList.remove('hidden');
   document.getElementById('modal-setup-wizard').classList.add('hidden');
 }
@@ -514,6 +631,8 @@ document.getElementById('login-form')?.addEventListener('submit', async (e) => {
     updatePropertyUI();
 
     hideLoginModal();
+    hideStartupGate();
+    errorEl.classList.add('hidden');
     switchTab(defaultTabForCurrentUser());
     startKitchenOrderPolling();
     startLiveUpdates();

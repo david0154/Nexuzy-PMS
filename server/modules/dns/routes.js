@@ -2,6 +2,7 @@
 
 const express = require('express');
 const router = express.Router();
+const { safeFetchText } = require('../../services/safe-fetch');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const db = require('../../config/database');
@@ -384,22 +385,24 @@ router.delete('/blocklist-sources/:id', async (req, res) => {
 router.post('/blocklist-sources/:id/update', async (req, res) => {
   const source = await db.get('SELECT * FROM dns_blocklist_sources WHERE id = ?', [req.params.id]);
   if (!source) return res.status(404).json({ success: false, error: 'Blocklist source not found' });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const response = await fetch(source.url, { signal: controller.signal, redirect: 'follow' });
-    if (!response.ok) throw new Error(`Source returned HTTP ${response.status}`);
-    const text = await response.text();
-    if (text.length > 15 * 1024 * 1024) throw new Error('Source is larger than 15 MB');
+    // Only a public http(s) address is fetched. Loopback, private networks,
+    // cloud metadata and redirects to them are refused before any request.
+    const fetched = await safeFetchText(source.url, {
+      allowPrivate: false,
+      timeoutMs: 20000,
+      maxBytes: 15 * 1024 * 1024,
+      maxRedirects: 3
+    });
+    const text = fetched.text;
     const result = await store.updateBlocklistSource(source, text);
     await dnsServer.refreshFilters();
     await audit(req, 'UPDATE_DNS_BLOCKLIST', { source: source.url, entries: result.patterns });
     res.json({ success: true, message: `Blocklist updated with ${result.patterns} domain(s)`, ...result });
   } catch (err) {
-    await store.recordSourceError(source.id, err.name === 'AbortError' ? 'Update timed out' : err.message);
-    res.status(400).json({ success: false, error: err.name === 'AbortError' ? 'Blocklist update timed out' : err.message });
-  } finally {
-    clearTimeout(timer);
+    const message = err.code === 'TIMEOUT' ? 'Blocklist update timed out' : err.message;
+    await store.recordSourceError(source.id, message);
+    res.status(400).json({ success: false, error: message });
   }
 });
 

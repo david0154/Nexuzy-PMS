@@ -11,6 +11,7 @@ const db = require('../../config/database');
 const { JWT_SECRET, authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const { saveHotelLogoDataUrl, removeUploadedLogo } = require('../../services/branding');
+const pkg = require('../../../package.json');
 
 function isThisComputer(req) {
   // Inside a container every request arrives from the Docker bridge gateway, so
@@ -41,6 +42,9 @@ function setupFromThisComputerOnly(req, res, next) {
 // Checks if the PMS is initialized or needs first-time setup
 router.get('/status', async (req, res) => {
   try {
+    // A real database round trip: the screen must not treat the app as ready
+    // when the database cannot answer.
+    await db.get('SELECT 1 AS ok');
     const propCount = await db.get('SELECT COUNT(*) as count FROM properties');
     const initialized = propCount && propCount.count > 0;
 
@@ -55,6 +59,9 @@ router.get('/status', async (req, res) => {
 
     res.json({
       success: true,
+      ready: true,
+      database: 'ok',
+      version: pkg.version,
       initialized,
       property,
       shortcut_supported: ['win32', 'linux', 'darwin'].includes(process.platform) && !bundledRuntime,

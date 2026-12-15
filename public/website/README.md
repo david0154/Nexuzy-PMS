@@ -2,7 +2,7 @@
 
 A static, dependency-free website that is served by the existing Nexuzy PMS Express server.
 
-Current version: **1.3.4**.
+Current version: **1.3.5**.
 
 ## Routes
 
@@ -31,7 +31,7 @@ public/website/
 
 ## Screenshot inventory
 
-All 33 images come from the running app (version 1.3.4) with demo data.
+All 33 images come from the running app (version 1.3.5) with demo data.
 
 | File | Screen |
 |---|---|

@@ -14,6 +14,38 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+// A Google Drive folder ID is a short base64url-style token. Refusing anything
+// else keeps quotes, slashes and query syntax out of the Drive API request.
+const FOLDER_ID_PATTERN = /^[A-Za-z0-9_-]{10,200}$/;
+
+function validateFolderId(value) {
+  const id = String(value || '').trim();
+  if (!id) return '';
+  if (!FOLDER_ID_PATTERN.test(id)) {
+    const error = new Error('The Google Drive folder ID is not valid. Copy the folder ID from the Drive folder link (letters, numbers, - and _ only).');
+    error.status = 400;
+    throw error;
+  }
+  return id;
+}
+
+function assertFolderId(value) {
+  const id = String(value || '').trim();
+  if (!id) throw Object.assign(new Error('Google Drive folder ID is missing. Create a folder and share it with the service account email.'), { status: 400 });
+  return validateFolderId(id);
+}
+
+// A backup name is written into the upload metadata and the local folder. Only
+// a plain .nxp file name is accepted.
+function safeUploadName(filename) {
+  const name = path.basename(String(filename || '').trim());
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.nxp$/.test(name)) {
+    const error = new Error('The backup filename is not valid.');
+    error.status = 400;
+    throw error;
+  }
+  return name;
+}
 
 function base64url(value) {
   return Buffer.from(value).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -46,7 +78,7 @@ async function saveConfig(config) {
   const clean = {
     mode: config.mode === 'api' ? 'api' : 'desktop',
     enabled: Boolean(config.enabled),
-    folder_id: String(config.folder_id || '').trim(),
+    folder_id: validateFolderId(config.folder_id),
     desktop_folder: String(config.desktop_folder || '').trim(),
     auto_every_entry: config.auto_every_entry !== false,
     client_email: String(config.client_email || '').trim(),
@@ -72,6 +104,9 @@ function credentialsProblem(config) {
   if (!config.client_email) return 'Google service account email is missing. Paste the service account JSON key in Settings.';
   if (!config.private_key || !/BEGIN PRIVATE KEY/.test(config.private_key)) return 'Google service account private key is missing or invalid. Paste the whole JSON key again.';
   if (!config.folder_id) return 'Google Drive folder ID is missing. Create a folder and share it with the service account email.';
+  if (!FOLDER_ID_PATTERN.test(String(config.folder_id).trim())) {
+    return 'The Google Drive folder ID is not valid. Copy the folder ID from the Drive folder link (letters, numbers, - and _ only).';
+  }
   return null;
 }
 
@@ -228,9 +263,11 @@ function driveError(status, data) {
 }
 
 async function uploadBuffer(config, buffer, filename, mimeType = 'application/json') {
+  const folderId = assertFolderId(config.folder_id);
+  const uploadName = safeUploadName(filename);
   const token = await getAccessToken(config);
   const boundary = `nexuzy${crypto.randomBytes(12).toString('hex')}`;
-  const metadata = JSON.stringify({ name: filename, parents: [config.folder_id], mimeType });
+  const metadata = JSON.stringify({ name: uploadName, parents: [folderId], mimeType });
   const body = Buffer.concat([
     Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`),
     Buffer.from(`--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`),
@@ -252,10 +289,12 @@ async function uploadBuffer(config, buffer, filename, mimeType = 'application/js
 }
 
 async function listBackups(config, limit = 50) {
+  const folderId = assertFolderId(config.folder_id);
   const token = await getAccessToken(config);
-  const query = encodeURIComponent(`'${config.folder_id.replace(/'/g, "\\'")}' in parents and trashed = false and name contains '.nxp'`);
+  const pageSize = Math.max(1, Math.min(1000, Number(limit) || 50));
+  const query = encodeURIComponent(`'${folderId}' in parents and trashed = false and name contains '.nxp'`);
   const fields = encodeURIComponent('files(id,name,size,createdTime,modifiedTime,webViewLink)');
-  const response = await fetch(`${DRIVE_API}/files?q=${query}&orderBy=createdTime desc&pageSize=${limit}&fields=${fields}`, {
+  const response = await fetch(`${DRIVE_API}/files?q=${query}&orderBy=createdTime desc&pageSize=${pageSize}&fields=${fields}`, {
     headers: { Authorization: `Bearer ${token}` }
   });
   const data = await response.json().catch(() => ({}));
@@ -298,5 +337,7 @@ module.exports = {
   desktopFolderProblem,
   saveDesktopBackup,
   listDesktopBackups,
-  readDesktopBackup
+  readDesktopBackup,
+  validateFolderId,
+  safeUploadName
 };
