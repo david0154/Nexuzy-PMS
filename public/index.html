@@ -1261,7 +1261,7 @@
           <div class="font-bold text-white text-sm mb-1">Price preview</div>
           <p class="text-[11px] text-slate-400 mb-3">Checks what a new quotation would cost for these dates. It does not create a booking.</p>
           <div class="grid grid-cols-2 lg:grid-cols-5 gap-2 items-end">
-            <div><label class="input-label">Category</label><select id="rev-preview-type" class="input-field"></select></div>
+            <div><label class="input-label">Category</label><select id="rev-preview-type" onchange="onRevenuePreviewTypeChange()" class="input-field"></select></div>
             <div><label class="input-label">AC type</label><select id="rev-preview-ac" class="input-field"><option value="">Category default</option><option value="ac">AC</option><option value="non_ac">Non-AC</option></select></div>
             <div><label class="input-label">Check-in</label><input type="date" id="rev-preview-in" class="input-field"></div>
             <div><label class="input-label">Check-out</label><input type="date" id="rev-preview-out" class="input-field"></div>
@@ -3593,7 +3593,7 @@
     <option value="New Zealand"></option>
   </datalist>
 
-  <script src="app.js?v=1.3.4"></script>
+  <script src="app.js?v=1.3.4-r2"></script>
   <script src="notifications.js?v=1.3.1.5"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
   <script src="p0-ui.js?v=1.3.4"></script>
@@ -3742,7 +3742,7 @@
   <script src="inventory-ui.js?v=1.3.3"></script>
   <script src="allocation-ui.js?v=1.3.1.5"></script>
   <script src="accounting-ui.js?v=1.3.3"></script>
-  <script src="revenue-ui.js?v=1.3.4"></script>
+  <script src="revenue-ui.js?v=1.3.4-r2"></script>
   <script>
   (function () {
     var termsCache = null;

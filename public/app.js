@@ -5474,14 +5474,22 @@ function groupRoomOptions(roomTypeId, currentRow, acType) {
     if (select.value) used.add(select.value);
   });
   const wantedAc = String(acType || '').toLowerCase();
-  const rooms = groupFreeRooms.filter(room =>
-    (!roomTypeId || room.room_type_id === roomTypeId) &&
-    (!wantedAc || String(room.ac_type || 'ac').toLowerCase() === wantedAc) &&
-    !used.has(room.id)
-  );
-  const unassigned = rooms.length ? 'Unassigned' : 'No free room for this cooling type';
+  const rooms = groupFreeRooms.filter(room => {
+    if (roomTypeId && room.room_type_id !== roomTypeId) return false;
+    if (used.has(room.id)) return false;
+    if (!wantedAc) return true;
+    // A room set to AC / Non-AC can fill an AC slot or a Non-AC slot.
+    const capability = String(room.cooling_capability || room.ac_type || 'ac').toLowerCase();
+    return capability === 'both' || capability === wantedAc;
+  });
+  const unassigned = rooms.length ? `Unassigned (${rooms.length} free)` : 'No free room for this cooling type';
+  const coolingLabel = (room) => {
+    const capability = String(room.cooling_capability || room.ac_type || 'ac').toLowerCase();
+    if (capability === 'both') return 'AC / Non-AC';
+    return capability === 'non_ac' ? 'Non-AC' : 'AC';
+  };
   return `<option value="">${unassigned}</option>${rooms
-    .map(room => `<option value="${room.id}">Room #${room.room_number} · ${String(room.ac_type || 'ac') === 'non_ac' ? 'Non-AC' : 'AC'}</option>`)
+    .map(room => `<option value="${room.id}">Room #${room.room_number} · ${coolingLabel(room)}</option>`)
     .join('')}`;
 }
 

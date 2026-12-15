@@ -6,6 +6,23 @@ must match `package.json`.
 
 ## [1.3.4] — 2026-12-14
 
+### Rebuild fixes — 2026-12-15
+
+- **Group booking Non-AC room list.** A room set to AC / Non-AC (Both) now
+  appears in a Non-AC slot and in an AC slot, for any free date. Before this
+  fix the group form matched only the room's old single AC type, so it said
+  "No free room for this cooling type" while the room was free.
+- **Revenue Management category list and price preview.** The Price preview
+  category list now loads every room category. The preview sends the right
+  field names to the server, so a quotation price is calculated instead of
+  failing with "Room category not found". The AC type choice follows the
+  selected category (AC, Non-AC or both) and the preview dates start at today.
+- **Recalculate demand now.** The demand dashboard has a **Recalculate demand**
+  button for Admin and General Manager. Saving settings with dynamic pricing on
+  also recalculates at once, so the dashboard shows the new demand rates without
+  waiting for the next scheduled run. The category filter keeps every category
+  after a filter is applied.
+
 ### The rate typed at the desk is now used
 
 - **Instant walk-in.** A rate typed in the Nightly Rate field is saved as it is.

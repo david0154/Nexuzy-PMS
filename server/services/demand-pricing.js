@@ -793,7 +793,17 @@ async function analytics(propertyId, { from = null, to = null, roomTypeId = null
   };
 }
 
-async function pricePreview(propertyId, { roomTypeId, acType, checkIn, checkOut, rooms = 1, adults = 1, children = 0 }) {
+async function pricePreview(propertyId, input = {}) {
+  // Accept both the camelCase names used by the API docs and the snake_case
+  // names sent by HTML forms, so a quotation preview never fails on a field name.
+  const roomTypeId = input.roomTypeId || input.room_type_id;
+  const acType = input.acType !== undefined ? input.acType : input.ac_type;
+  const checkIn = input.checkIn || input.check_in;
+  const checkOut = input.checkOut || input.check_out;
+  const rooms = input.rooms === undefined ? 1 : input.rooms;
+  const adults = input.adults === undefined ? 1 : input.adults;
+  const children = input.children === undefined ? 0 : input.children;
+  if (!roomTypeId) throw new Error('Choose a room category.');
   const roomType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [roomTypeId, propertyId]);
   if (!roomType) throw new Error('Room category not found for this property.');
   if (!validDate(checkIn) || !validDate(checkOut)) throw new Error('Enter valid check-in and check-out dates.');

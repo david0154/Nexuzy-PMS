@@ -8,6 +8,7 @@ let revenueState = {
   settings: null,
   analytics: null,
   recommendations: [],
+  previewTypes: [],
   from: '',
   to: '',
   roomTypeId: '',
@@ -219,12 +220,13 @@ async function loadRevenueDashboard() {
     const kpi = data.kpi;
     const categories = data.categories || [];
     const trend = data.trend || [];
-    const typeOptions = ['<option value="">All categories</option>']
-      .concat([...new Map(categories.map(c => [c.room_type_id, c.room_type_name])).entries()]
-        .map(([id, name]) => `<option value="${id}" ${revenueState.roomTypeId === id ? 'selected' : ''}>${revEsc(name)}</option>`))
-      .join('');
+    // The category filter always lists every category, also when one category
+    // is selected, so the desk can switch back to All categories.
+    const filterTypes = (revenueState.previewTypes && revenueState.previewTypes.length)
+      ? revenueState.previewTypes
+      : [...new Map(categories.map(c => [c.room_type_id, { id: c.room_type_id, name: c.room_type_name }])).values()];
     const typeSelect = document.getElementById('revenue-room-type');
-    if (typeSelect) typeSelect.innerHTML = typeOptions;
+    if (typeSelect) typeSelect.innerHTML = revenueCategoryOptions(filterTypes, revenueState.roomTypeId);
 
     host.innerHTML = `
       <div class="space-y-5">
@@ -235,9 +237,12 @@ async function loadRevenueDashboard() {
               ? 'New quotations follow the demand level. Confirmed bookings and bills do not change.'
               : 'All rooms keep their normal rate. Turn it on in Dynamic Pricing Settings.'}</div>
           </div>
-          <div class="text-[11px] text-slate-400 text-right">
-            High demand: ${data.settings.high_demand_threshold}% · Normal: ${data.settings.normal_demand_threshold}% · Low: ${data.settings.low_demand_threshold}%<br>
-            ${data.settings.high_adjustment_type === 'fixed' ? revMoney(data.settings.high_adjustment_value) : `${data.settings.high_adjustment_value}%`} increase · max ${data.settings.max_increase_percent}%
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="text-[11px] text-slate-400 text-right">
+              High demand: ${data.settings.high_demand_threshold}% · Normal: ${data.settings.normal_demand_threshold}% · Low: ${data.settings.low_demand_threshold}%<br>
+              ${data.settings.high_adjustment_type === 'fixed' ? revMoney(data.settings.high_adjustment_value) : `${data.settings.high_adjustment_value}%`} increase · max ${data.settings.max_increase_percent}%
+            </div>
+            ${canManageRevenue() ? '<button type="button" onclick="runRevenueEvaluation()" class="btn-secondary text-xs">Recalculate demand</button>' : ''}
           </div>
         </div>
 
@@ -403,8 +408,25 @@ async function saveRevenueSettings() {
     const res = await api('/revenue/settings', { method: 'PUT', body: JSON.stringify(payload) });
     if (note) note.textContent = res.message || 'Saved.';
     revenueState.settings = res.settings;
+    // Turning pricing on must show the new demand rates at once, not after the
+    // next scheduled run.
+    if (Number(res.settings.is_enabled)) {
+      const evalRes = await api('/revenue/evaluate', { method: 'POST', body: JSON.stringify({ days: 30 }) }).catch(() => null);
+      if (note && evalRes && evalRes.message) note.textContent = `${res.message || 'Saved.'} ${evalRes.message}`;
+    }
   } catch (err) {
     if (note) note.textContent = err.message;
+  }
+}
+
+// Runs the demand calculation now for the next 30 days and refreshes the screen.
+async function runRevenueEvaluation() {
+  try {
+    const res = await api('/revenue/evaluate', { method: 'POST', body: JSON.stringify({ days: 30 }) });
+    alert(res.message || 'Demand recalculated.');
+    loadRevenuePage();
+  } catch (err) {
+    alert(err.message);
   }
 }
 
@@ -519,10 +541,10 @@ async function previewDemandPrice() {
     const res = await api('/revenue/preview', {
       method: 'POST',
       body: JSON.stringify({
-        room_type_id: roomTypeId,
-        check_in: checkIn,
-        check_out: checkOut,
-        ac_type: document.getElementById('rev-preview-ac') ? document.getElementById('rev-preview-ac').value || null : null
+        roomTypeId,
+        checkIn,
+        checkOut,
+        acType: document.getElementById('rev-preview-ac') ? document.getElementById('rev-preview-ac').value || null : null
       })
     });
     const p = res.preview;
@@ -541,14 +563,50 @@ async function previewDemandPrice() {
   }
 }
 
+function revenueCategoryOptions(types, selectedId) {
+  return ['<option value="">All categories</option>']
+    .concat((types || []).map(t => `<option value="${t.id}" ${selectedId === t.id ? 'selected' : ''}>${revEsc(t.name)}</option>`))
+    .join('');
+}
+
+// The AC choice follows the chosen category: a category sold as AC only offers
+// AC, Non-AC only offers Non-AC, and a mixed category offers both.
+function onRevenuePreviewTypeChange() {
+  const typeSelect = document.getElementById('rev-preview-type');
+  const acSelect = document.getElementById('rev-preview-ac');
+  if (!typeSelect || !acSelect) return;
+  const type = (revenueState.previewTypes || []).find(t => t.id === typeSelect.value);
+  const options = (type && Array.isArray(type.ac_options) && type.ac_options.length)
+    ? type.ac_options
+    : ['ac', 'non_ac'];
+  acSelect.innerHTML = `<option value="">Category default</option>${options.map(value =>
+    `<option value="${value}">${value === 'non_ac' ? 'Non-AC' : 'AC'}</option>`).join('')}`;
+  const note = document.getElementById('revenue-preview-note');
+  if (note && type) {
+    const acRate = Number(type.effective_ac_rate ?? type.base_rate) || 0;
+    const nonAcRate = Number(type.effective_non_ac_rate ?? type.base_rate) || 0;
+    note.textContent = `${type.name}: AC ${revMoney(acRate)} · Non-AC ${revMoney(nonAcRate)} per night before rules and demand.`;
+  }
+}
+
 async function loadRevenuePreviewOptions() {
   const select = document.getElementById('rev-preview-type');
   if (!select) return;
   try {
     const data = await api('/rooms/types');
-    const types = data.room_types || data.types || [];
-    select.innerHTML = types.map(t => `<option value="${t.id}">${revEsc(t.name)}</option>`).join('')
-      || '<option value="">No categories</option>';
+    const types = data.roomTypes || data.room_types || data.types || [];
+    revenueState.previewTypes = types;
+    select.innerHTML = types.length
+      ? types.map(t => `<option value="${t.id}">${revEsc(t.name)}</option>`).join('')
+      : '<option value="">No categories</option>';
+    const filterSelect = document.getElementById('revenue-room-type');
+    if (filterSelect && types.length) filterSelect.innerHTML = revenueCategoryOptions(types, revenueState.roomTypeId);
+    // One night from today, so Calculate works without typing dates first.
+    const inInput = document.getElementById('rev-preview-in');
+    const outInput = document.getElementById('rev-preview-out');
+    if (inInput && !inInput.value) inInput.value = revToday(0);
+    if (outInput && !outInput.value) outInput.value = revToday(1);
+    onRevenuePreviewTypeChange();
   } catch (err) {
     select.innerHTML = '<option value="">Could not load categories</option>';
   }
