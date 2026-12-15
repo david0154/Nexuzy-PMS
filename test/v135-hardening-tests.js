@@ -245,6 +245,29 @@ async function main() {
   assert.ok(/belong to this supplier/.test(purchasingRoutes), 'A supplier payment checks the purchase order owner');
   const accountingRoutes = fs.readFileSync(path.join(root, 'server', 'modules', 'accounting', 'routes.js'), 'utf8');
   assert.ok(/Payments to suppliers|supplier_payments/.test(accountingRoutes), 'Supplier payments are listed in Accounting');
+
+  // CodeQL hardening guards.
+  const dnsServer = fs.readFileSync(path.join(root, 'server', 'modules', 'dns', 'server.js'), 'utf8');
+  assert.ok(!/execFile\('sh'/.test(dnsServer), 'DNS port lookup does not run a shell');
+  assert.ok(!/new RegExp\(`\[:\.\]/.test(dnsServer), 'DNS port lookup does not build a regular expression from input');
+  assert.ok(/MAX_DNS_MESSAGE/.test(dnsServer) && /safeFetch\(activeConfig\.doh_url/.test(dnsServer),
+    'DNS upstream replies are size-limited and the DoH URL is validated');
+  const networkService = fs.readFileSync(path.join(root, 'server', 'modules', 'network', 'service.js'), 'utf8');
+  assert.ok(/address-not-allowed/.test(networkService), 'The LAN probe refuses non-private addresses');
+  const roomqrService = fs.readFileSync(path.join(root, 'server', 'services', 'roomqr.js'), 'utf8');
+  assert.ok(!/\.replace\(\/\\\/\+\$\//.test(roomqrService) && /function trimTrailingSlashes/.test(roomqrService),
+    'Room QR URL trimming does not use a regular expression');
+  const systemRoutes = fs.readFileSync(path.join(root, 'server', 'modules', 'system', 'routes.js'), 'utf8');
+  assert.ok(/function safeInstallerName/.test(systemRoutes) && /function verifiedInstallerPath/.test(systemRoutes),
+    'Update installers must use a validated name and path before they run');
+  assert.ok(/function renderProfitLossReport/.test(appJs) && !/renderProfitLoss\(pl\)/.test(appJs),
+    'The reports Profit and Loss screen no longer clashes with Accounting');
+  const limitFile = fs.readFileSync(path.join(root, 'server', 'middleware', 'rate-limit.js'), 'utf8');
+  assert.ok(/apiLimiter/.test(limitFile) && /loginLimiter/.test(limitFile), 'API rate limits exist');
+  const appSource = fs.readFileSync(path.join(root, 'server', 'app.js'), 'utf8');
+  assert.ok(/app\.use\('\/api\/v1', rateLimits\.apiLimiter\)/.test(appSource), 'API rate limit is applied to all v1 routes');
+  const liveTests = fs.readFileSync(path.join(root, 'test', 'live-updates-tests.js'), 'utf8');
+  assert.ok(!/rejectUnauthorized: false/.test(liveTests), 'HTTPS tests keep certificate validation on');
   console.log('✔ Startup gate, timeout, retry and database-safety guards are present');
 
   console.log('\n========================================================');

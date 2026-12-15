@@ -30,8 +30,11 @@ function accMoney(value) {
 }
 
 function accEsc(value) {
+  // Escape every HTML-significant character, including single quotes, so a
+  // value can never break out of text or an attribute when placed in markup.
   return String(value === null || value === undefined ? '' : value)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function accDates() {

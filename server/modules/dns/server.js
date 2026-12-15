@@ -17,6 +17,8 @@ const { Packet } = dns2;
 const store = require('./store');
 const network = require('../network/service');
 const db = require('../../config/database');
+const { safeFetch } = require('../../services/safe-fetch');
+const MAX_DNS_MESSAGE = 65535;
 
 let server = null;
 let running = false;
@@ -48,19 +50,43 @@ function processPath(pid) {
   });
 }
 
+function parseUnixListener(output, portNumber) {
+  const needle = `:${portNumber} `;
+  const rows = String(output || '').split(/\r?\n/);
+  const line = rows.find(row => row.includes(needle));
+  if (!line) return null;
+  const usersAt = line.indexOf('users:((');
+  if (usersAt === -1) return { pid: null, name: null };
+  const segment = line.slice(usersAt + 8);
+  const closeName = segment.indexOf('"', 1);
+  const name = closeName > 1 ? segment.slice(1, closeName) : null;
+  const pidAt = segment.indexOf('pid=');
+  let pid = null;
+  if (pidAt !== -1) {
+    const digits = segment.slice(pidAt + 4).match(/^\d+/);
+    if (digits) pid = Number(digits[0]);
+  }
+  return { pid, name };
+}
+
 function portOwner(port) {
+  const portNumber = Number(port);
+  if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) return Promise.resolve(null);
   return new Promise((resolve) => {
     const finish = (value) => resolve(value || null);
     if (process.platform === 'win32') {
       execFile('netstat', ['-ano'], { timeout: 4000, windowsHide: true }, (err, stdout) => {
         if (err) return finish(null);
-        const portPattern = new RegExp(`[:.]${port}$`);
+        const matchesPort = (value) => {
+          const text = String(value || '');
+          return text.endsWith(`:${portNumber}`) || text.endsWith(`.${portNumber}`);
+        };
         const lines = String(stdout || '').split(/\r?\n/).map(line => line.trim().split(/\s+/));
-        const hit = lines.find(parts => parts.length >= 5 && portPattern.test(parts[1]) && /LISTENING/i.test(parts[3]))
-          || lines.find(parts => parts.length >= 5 && portPattern.test(parts[1]));
+        const hit = lines.find(parts => parts.length >= 5 && matchesPort(parts[1]) && /LISTENING/i.test(parts[3]))
+          || lines.find(parts => parts.length >= 5 && matchesPort(parts[1]));
         if (!hit) return finish(null);
         const pid = Number(hit[4]);
-        if (!pid) return finish(null);
+        if (!pid || !Number.isInteger(pid) || pid < 1) return finish(null);
         execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { timeout: 4000, windowsHide: true }, async (taskErr, taskOut) => {
           if (taskErr) return finish({ pid, name: null, path: null });
           const name = String(taskOut || '').split('","')[0].replace(/^"/, '').trim() || null;
@@ -72,10 +98,18 @@ function portOwner(port) {
       });
       return;
     }
-    execFile('sh', ['-c', `command -v ss >/dev/null 2>&1 && ss -lntup 2>/dev/null | grep -E ':${port} ' || true`], { timeout: 4000 }, (err, stdout) => {
-      if (err) return finish(null);
-      const match = String(stdout || '').match(/users:\(\("([^"]+)",pid=(\d+)/);
-      finish(match ? { pid: Number(match[2]), name: match[1] } : null);
+    // No shell is used here. The port is a checked integer and the command and
+    // arguments are fixed, so nothing from the request reaches a command line.
+    execFile('ss', ['-lntup'], { timeout: 4000 }, (err, stdout) => {
+      if (!err) return finish(parseUnixListener(stdout, portNumber));
+      execFile('lsof', ['-nP', `-iTCP:${portNumber}`, '-sTCP:LISTEN'], { timeout: 4000 }, (lsofErr, lsofOut) => {
+        if (lsofErr) return finish(null);
+        const row = String(lsofOut || '').split(/\r?\n/).slice(1).find(line => line.trim());
+        if (!row) return finish(null);
+        const parts = row.trim().split(/\s+/);
+        const pid = Number(parts[1]);
+        finish(pid ? { pid, name: parts[0] || null } : null);
+      });
     });
   });
 }
@@ -326,7 +360,10 @@ function udpQuery(buffer, host, port, timeoutMs) {
       if (err) reject(err); else resolve(result);
     };
     socket.once('error', err => finish(err));
-    socket.once('message', message => finish(null, message));
+    socket.once('message', message => {
+      if (!message || message.length > MAX_DNS_MESSAGE) return finish(new Error('DNS response is too large'));
+      finish(null, message);
+    });
     socket.send(buffer, port, host, err => {
       if (err) finish(err);
     });
@@ -340,6 +377,7 @@ function tcpQuery(buffer, host, port, timeoutMs, secure = false) {
       : net.connect({ host, port });
     const chunks = [];
     let expected = null;
+    let total = 0;
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error(`Timed out talking to ${host}:${port}`));
@@ -356,10 +394,24 @@ function tcpQuery(buffer, host, port, timeoutMs, secure = false) {
       socket.write(Buffer.concat([length, buffer]));
     });
     socket.on('data', chunk => {
+      total += chunk.length;
+      // A DNS message over TCP is at most 65,535 bytes plus the 2-byte length.
+      if (total > MAX_DNS_MESSAGE + 2) {
+        finish(new Error('DNS response is too large'));
+        return;
+      }
       chunks.push(chunk);
-      const all = Buffer.concat(chunks);
-      if (expected === null && all.length >= 2) expected = all.readUInt16BE(0);
-      if (expected !== null && all.length >= expected + 2) finish(null, all.subarray(2, expected + 2));
+      if (expected === null && total >= 2) {
+        const head = chunks[0].length >= 2 ? chunks[0] : Buffer.concat(chunks, total).subarray(0, 2);
+        expected = head.readUInt16BE(0);
+        if (expected > MAX_DNS_MESSAGE) {
+          finish(new Error('DNS response length is invalid'));
+          return;
+        }
+      }
+      if (expected !== null && total >= expected + 2) {
+        finish(null, Buffer.concat(chunks, total).subarray(2, expected + 2));
+      }
     });
   });
 }
@@ -377,20 +429,22 @@ function buildQuery(question) {
 }
 
 async function forwardOverDoH(buffer) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), activeConfig.timeout_ms);
-  try {
-    const response = await fetch(activeConfig.doh_url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' },
-      body: buffer,
-      signal: controller.signal
-    });
-    if (!response.ok) throw new Error(`DoH upstream returned HTTP ${response.status}`);
-    return Buffer.from(await response.arrayBuffer());
-  } finally {
-    clearTimeout(timer);
+  // The DoH endpoint is an administrator setting. It is checked by safeFetch:
+  // only https (or http) to a public address, no redirects, a time limit and a
+  // 65 KB response limit, so this path can never be an SSRF or memory drain.
+  const result = await safeFetch(activeConfig.doh_url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' },
+    body: buffer,
+    timeoutMs: activeConfig.timeout_ms || 5000,
+    maxBytes: MAX_DNS_MESSAGE,
+    maxRedirects: 0,
+    allowPrivate: false
+  });
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(`DoH upstream returned HTTP ${result.status}`);
   }
+  return result.buffer;
 }
 
 async function forwardRaw(buffer, upstream) {

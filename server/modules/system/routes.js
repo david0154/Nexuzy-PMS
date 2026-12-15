@@ -378,6 +378,24 @@ async function autoUpdateSummary(latestVersion, updateAvailable, state) {
   };
 }
 
+// Only a Nexuzy installer file name is accepted, and the resolved path must
+// stay inside the update folder. This keeps a crafted release asset name from
+// choosing the file path that is later executed.
+function safeInstallerName(name) {
+  const base = path.basename(String(name || ''));
+  if (!/^Nexuzy-PMS-[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(exe|run)$/.test(base)) return null;
+  if (base.includes('..')) return null;
+  return base;
+}
+
+function installerDestination(asset) {
+  const name = asset ? safeInstallerName(asset.name) : null;
+  if (!name) return null;
+  const root = path.resolve(UPDATE_DIR) + path.sep;
+  const destination = path.resolve(UPDATE_DIR, name);
+  return destination.startsWith(root) ? destination : null;
+}
+
 async function downloadVerifiedInstaller(release) {
   const asset = assetForThisComputer(release.assets || []);
   if (!asset || !allowedReleaseUrl(asset.browser_download_url)) {
@@ -387,8 +405,13 @@ async function downloadVerifiedInstaller(release) {
   }
 
   fs.mkdirSync(UPDATE_DIR, { recursive: true });
-  const filename = path.basename(asset.name);
-  const destination = path.join(UPDATE_DIR, filename);
+  const filename = safeInstallerName(asset.name);
+  const destination = installerDestination(asset);
+  if (!filename || !destination) {
+    const err = new Error('The published installer file name is not valid for this update.');
+    err.status = 400;
+    throw err;
+  }
 
   const response = await fetch(asset.browser_download_url, { headers: githubHeaders() });
   if (!response.ok) {
@@ -431,12 +454,29 @@ async function downloadVerifiedInstaller(release) {
 // Used by both the Install now button and the automatic installer. A backup is
 // taken before the installer is allowed to touch the program files, so an
 // update that goes wrong never costs the hotel its data.
+function verifiedInstallerPath(destination) {
+  const resolved = path.resolve(String(destination || ''));
+  const root = path.resolve(UPDATE_DIR) + path.sep;
+  if (!resolved.startsWith(root)) return null;
+  const name = safeInstallerName(path.basename(resolved));
+  if (!name) return null;
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
+  const allowed = process.platform === 'win32' ? name.toLowerCase().endsWith('.exe') : name.endsWith('.run');
+  return allowed ? resolved : null;
+}
+
 async function launchUpdateInstaller(destination, { reason = 'update', skipSnapshot = false } = {}) {
+  const installerPath = verifiedInstallerPath(destination);
+  if (!installerPath) {
+    const err = new Error('The downloaded update installer is not valid and was not started.');
+    err.status = 400;
+    throw err;
+  }
   const backup = skipSnapshot ? null : await snapshotBeforeUpdate(reason);
   setTimeout(() => {
     try {
       if (process.platform === 'win32') {
-        const child = spawn(destination, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], {
+        const child = spawn(installerPath, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART'], {
           detached: true,
           stdio: 'ignore'
         });
@@ -444,7 +484,8 @@ async function launchUpdateInstaller(destination, { reason = 'update', skipSnaps
       } else {
         // Linux installs without auto-launch so the old server has time to exit
         // before the new copy claims the port.
-        const child = spawn('sh', [destination, '--no-launch'], { detached: true, stdio: 'ignore' });
+        try { fs.chmodSync(installerPath, 0o700); } catch (chmodErr) { /* run with sh */ }
+        const child = spawn('/bin/sh', [installerPath, '--no-launch'], { detached: true, stdio: 'ignore' });
         child.unref();
       }
     } catch (err) {
@@ -544,7 +585,7 @@ async function runAutoUpdate({ force = false, trigger = 'schedule' } = {}) {
     }
 
     const asset = assetForThisComputer(release.assets || []);
-    const destination = asset ? path.join(UPDATE_DIR, path.basename(asset.name)) : null;
+    const destination = asset && allowedReleaseUrl(asset.browser_download_url) ? installerDestination(asset) : null;
     const canAutoInstall = Boolean(asset && destination) && (
       (process.platform === 'win32' && info.kind === 'inno' && destination.toLowerCase().endsWith('.exe')) ||
       (process.platform === 'linux' && info.kind === 'script' && destination.endsWith('.run'))
@@ -872,7 +913,10 @@ router.post('/update/install', authenticateToken, requireRoles('admin'), async (
     const asset = assetForThisComputer(release.assets || []);
     if (!asset) return res.status(404).json({ success: false, error: 'No installer is published for this platform.' });
 
-    const destination = path.join(UPDATE_DIR, path.basename(asset.name));
+    const destination = installerDestination(asset);
+    if (!destination) {
+      return res.status(400).json({ success: false, error: 'The published installer file name is not valid.' });
+    }
     if (!fs.existsSync(destination)) {
       return res.status(400).json({ success: false, error: 'Download the update first.' });
     }

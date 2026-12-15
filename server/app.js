@@ -6,6 +6,7 @@ const db = require('./config/database');
 const network = require('./modules/network/service');
 const realtime = require('./realtime');
 const perfCompression = require('./middleware/perf');
+const rateLimits = require('./middleware/rate-limit');
 
 const authRoutes = require('./modules/auth/routes');
 const propertyRoutes = require('./modules/properties/routes');
@@ -89,6 +90,14 @@ app.use(perfCompression);
 
 // Reject public/non-private clients and remote clients while LAN mode is off.
 app.use(network.lanGuard);
+
+// Rate limits come before any route work. Each client address gets its own
+// budget; a flood is stopped with HTTP 429 before touching the database.
+app.use('/api/v1/auth/login', rateLimits.loginLimiter);
+app.use('/api/v1/setup/initialize', rateLimits.setupLimiter);
+app.use('/api/v1/backup/restore-nxp', rateLimits.setupLimiter);
+app.use('/api/v1/guest-room', rateLimits.guestLimiter);
+app.use('/api/v1', rateLimits.apiLimiter);
 
 // Health Check
 app.get('/api/health', async (req, res) => {
@@ -197,6 +206,10 @@ const STAFF_ENTRY = {
 for (const [entry, target] of Object.entries(STAFF_ENTRY)) {
   app.get(entry, (req, res) => res.redirect(target));
 }
+
+// The field guide lived at /docs.html in older links. Send it to the real
+// guide instead of showing the application shell.
+app.get('/docs.html', (req, res) => res.redirect('/website/docs.html'));
 
 // Fallback to index.html for SPA client navigation
 app.use((req, res, next) => {

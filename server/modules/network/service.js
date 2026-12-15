@@ -575,12 +575,28 @@ async function status() {
 
 function httpProbe(url, timeoutMs = 1800) {
   return new Promise((resolve) => {
-    const request = http.get(url, { timeout: timeoutMs }, (response) => {
-      response.resume();
-      resolve({ ok: response.statusCode >= 200 && response.statusCode < 500, status: response.statusCode });
+    // Only this computer or the private hotel LAN is probed. A public address
+    // is refused so this helper can never be used to reach the internet.
+    let parsed;
+    try { parsed = new URL(String(url || '')); } catch (err) {
+      return resolve({ ok: false, error: 'invalid-url' });
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return resolve({ ok: false, error: 'invalid-scheme' });
+    }
+    const host = parsed.hostname.replace(/^\[|\]$/g, '');
+    const localName = host === 'localhost' || host === '::1' || host === '127.0.0.1';
+    if (!localName && !isPrivateIp(host)) {
+      return resolve({ ok: false, error: 'address-not-allowed' });
+    }
+    const request = http.get(parsed, { timeout: timeoutMs }, (response) => {
+      const status = response.statusCode;
+      response.destroy();
+      resolve({ ok: status >= 200 && status < 500, status });
     });
     request.on('timeout', () => {
-      request.destroy(new Error('Connection timed out'));
+      request.destroy();
+      resolve({ ok: false, error: 'timeout' });
     });
     request.on('error', (err) => {
       resolve({ ok: false, error: err.code || err.message });

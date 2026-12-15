@@ -19,6 +19,14 @@ function newQrToken() {
   return crypto.randomBytes(24).toString('hex');
 }
 
+// Remove trailing slashes without a regular expression. The input is a saved
+// or detected URL, so a plain loop keeps the work linear and bounded.
+function trimTrailingSlashes(value) {
+  let text = String(value === null || value === undefined ? '' : value);
+  while (text.endsWith('/')) text = text.slice(0, -1);
+  return text;
+}
+
 function isLoopbackHost(value) {
   return /^(https?:\/\/)?(localhost|127\.|\[::1\])/i.test(String(value || ''));
 }
@@ -70,7 +78,7 @@ async function guestPortalInfo(property, options = {}) {
     const match = lanCandidates.find(item => item.address === preferred);
     if (match) {
       return {
-        base_url: String(match.url).replace(/\/+$/, ''),
+        base_url: trimTrailingSlashes(match.url),
         configured: configured || null,
         warning: guestRunning
           ? null
@@ -107,7 +115,7 @@ async function guestPortalInfo(property, options = {}) {
           corrected_port: guestPort
         };
       }
-      if (!warning) return { base_url: configured.replace(/\/+$/, ''), configured, warning: null };
+      if (!warning) return { base_url: trimTrailingSlashes(configured), configured, warning: null };
     }
   }
 
@@ -123,7 +131,7 @@ async function guestPortalInfo(property, options = {}) {
       ...lanCandidates.map(item => item.url)
     ].filter(Boolean))].filter(url => !isLoopbackHost(url));
     if (candidates.length) {
-      const chosen = String(candidates[0]).replace(/\/+$/, '');
+      const chosen = trimTrailingSlashes(candidates[0]);
       const address = (chosen.match(/\/\/(\d{1,3}(?:\.\d{1,3}){3}):/) || [])[1] || null;
       return {
         base_url: chosen,
@@ -278,7 +286,7 @@ async function posterNetworkBases() {
         subnet: row.subnet || '',
         has_gateway: row.has_gateway !== false,
         peer_count: row.peer_count || 0,
-        base: String(row.guest_url).replace(/\/+$/, '')
+        base: trimTrailingSlashes(row.guest_url)
       }))
       .filter(row => {
         if (seen.has(row.base)) return false;
@@ -319,10 +327,10 @@ async function streamPosterPdf(res, property, rooms, options = {}) {
       throw new Error(check.error || 'The guest portal URL cannot be printed.');
     }
     const qrBuffer = await qrPngBuffer(url, 1400);
-    const usedBase = baseUrl ? String(baseUrl).replace(/\/+$/, '') : '';
+    const usedBase = trimTrailingSlashes(baseUrl);
     const alternates = [];
     for (const item of networkBases) {
-      if (String(item.base).replace(/\/+$/, '') === usedBase) continue;
+      if (trimTrailingSlashes(item.base) === usedBase) continue;
       const alternateUrl = guestUrl(item.base, room.qr_token, room.room_number);
       const checkAlt = await printableGuestUrl(alternateUrl, room.qr_token);
       if (!checkAlt.ok) continue;

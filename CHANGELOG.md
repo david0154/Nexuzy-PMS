@@ -110,6 +110,47 @@ must match `package.json`.
   asks for Node 22, so `npm install` prints an engine warning on Node 20; the
   bundled Node 20 runtime and SQLite were tested and work.
 
+### Security alerts and code quality — 2026-12-15 (second build)
+
+- **Dependency alerts (node-tar).** `package-lock.json` now contains only
+  `tar@8.1.8` (through the `overrides` entry). The `npm audit` result is **0
+  vulnerabilities**. GitHub alerts on the old lock file clear after this change
+  is pushed to the repository; local files cannot update GitHub's report.
+- **Uncontrolled command line (CodeQL #298, #299).** The DNS port lookup no
+  longer runs a shell (`ss` or `lsof` are called with fixed arguments and a
+  checked port number). Update installers are run only after the file name and
+  path are validated: the file must sit inside the update folder and be a
+  Nexuzy `Nexuzy-PMS-*.exe` or `.run` file.
+- **Regular expression injection (#297).** The Windows `netstat` port match is
+  a plain string check, not a regular expression built from input.
+- **SSRF (#295, #296, #340).** The DNS over HTTPS upstream now goes through the
+  safe-fetch helper (public address only, no redirect, time and size limit).
+  The LAN health probe accepts only this computer or a private LAN address and
+  drops the reply body. The Room QR probe already accepted only a private local
+  address; it still reads no body and stops at 1.5 seconds.
+- **Resource exhaustion (#292, #293, #294).** UDP and TCP DNS upstream replies
+  are capped at a valid DNS message size (65,535 bytes); a larger or invalid
+  reply closes the socket. DoH replies are capped at 65,535 bytes.
+- **Polynomial regular expression (#301).** Room QR URL trailing-slash cleanup
+  uses a bounded loop instead of a regular expression.
+- **DOM text to HTML (#300).** The Accounting escape helper now also escapes
+  single quotes, so every value placed in Accounting markup is escaped.
+- **HTTPS test validation (#9).** The live-update test now trusts the app's own
+  generated certificate as the CA and keeps certificate validation on.
+- **Rate limiting (CodeQL #288–#339).** Added `express-rate-limit` and a new
+  `server/middleware/rate-limit.js`: 5,000 requests per minute per client for
+  the API, 100 failed sign-ins per 15 minutes, 100 setup/restore requests per
+  15 minutes and 600 guest-portal requests per minute. A flood now gets HTTP
+  429 before any database work.
+- **Profit & Loss report screen.** The report renderer in `public/app.js` was
+  renamed to `renderProfitLossReport`, so it no longer clashes with the
+  Accounting screen function of the same name. The report opens instead of
+  staying on "Loading profit summary".
+- **Old `/docs.html` link.** It now redirects to the real field guide at
+  `/website/docs.html` instead of showing the application shell.
+- New tests cover these guards. All 22 test files pass, including the HTTPS
+  test with certificate validation on.
+
 ## [1.3.4] — 2026-12-14
 
 ### Rebuild fixes — 2026-12-15

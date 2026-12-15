@@ -3712,7 +3712,7 @@ async function executeNightAudit() {
 // =========================================================
 // 11. REPORTS & AUDIT
 // =========================================================
-function renderProfitLoss(pl) {
+function renderProfitLossReport(pl) {
   const summary = document.getElementById('profit-summary');
   if (!summary) return;
   const s = pl.summary;
@@ -3811,7 +3811,7 @@ async function loadReportsData() {
     if (toInput && !toInput.value) toInput.value = new Date().toISOString().slice(0, 10);
 
     const pl = await api(`/reports/profit-loss?from=${encodeURIComponent(fromInput.value)}&to=${encodeURIComponent(toInput.value)}`);
-    renderProfitLoss(pl);
+    renderProfitLossReport(pl);
     loadPerformanceReport(fromInput.value, toInput.value);
 
     const revData = await api('/reports/revenue');

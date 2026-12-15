@@ -44,8 +44,12 @@ function request(method, urlPath, body = null, bearer = token) {
 }
 
 function requestHttps(pathname) {
+  // Trust this installation's own generated certificate as the CA, so normal
+  // certificate and hostname checks stay ON during the test.
+  const info = tlsService.certificateInfo();
+  const ca = info.exists ? fs.readFileSync(info.cert_file, 'utf8') : undefined;
   return new Promise((resolve, reject) => {
-    const req = https.get({ host: '127.0.0.1', port: PORT, path: pathname, rejectUnauthorized: false }, (res) => {
+    const req = https.get({ host: '127.0.0.1', port: PORT, path: pathname, ca, rejectUnauthorized: true }, (res) => {
       let data = '';
       res.on('data', chunk => { data += chunk; });
       res.on('end', () => resolve({ status: res.statusCode, body: data, peer: req.socket.getPeerCertificate() }));
