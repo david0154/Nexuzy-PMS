@@ -436,7 +436,8 @@ async function generateCredentials(propertyId, { rotate = false } = {}) {
  * then pushes the hotel profile, room types and availability immediately.
  */
 async function connectWithCredentials(propertyId, { base_url, key_id, secret } = {}) {
-  const url = String(base_url || '').trim().replace(/\/+$/, '');
+  let url = String(base_url || '').trim();
+  while (url.endsWith('/')) url = url.slice(0, -1);
   const key = String(key_id || '').trim();
   const sec = String(secret || '').trim();
 

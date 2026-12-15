@@ -123,7 +123,8 @@ router.patch('/', authenticateToken, requireRoles('admin'), async (req, res) => 
     const patch = {};
 
     if (body.base_url !== undefined) {
-      const raw = String(body.base_url || '').trim().replace(/\/+$/, '');
+      let raw = String(body.base_url || '').trim();
+      while (raw.endsWith('/')) raw = raw.slice(0, -1);
       if (raw) {
         let parsed;
         try {

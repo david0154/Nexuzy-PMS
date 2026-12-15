@@ -13,10 +13,20 @@ function trim(value) {
 function normalizeSmtpConfig(raw) {
   const config = raw || {};
   let host = trim(config.host);
-  host = host.replace(/^smtps?:\/\//i, '').replace(/\/+$/, '');
-  const portMatch = host.match(/:(\d+)$/);
-  const port = Number(portMatch ? portMatch[1] : config.port) || 587;
-  host = host.replace(/:\d+$/, '');
+  const lowerHost = host.toLowerCase();
+  if (lowerHost.startsWith('smtps://')) host = host.slice(8);
+  else if (lowerHost.startsWith('smtp://')) host = host.slice(7);
+  while (host.endsWith('/')) host = host.slice(0, -1);
+  let port = Number(config.port) || 587;
+  const colon = host.lastIndexOf(':');
+  if (colon > 0 && host.indexOf(':') === colon) {
+    const portText = host.slice(colon + 1);
+    const isDigits = portText.length >= 1 && portText.length <= 5 && [...portText].every(ch => ch >= '0' && ch <= '9');
+    if (isDigits) {
+      port = Number(portText) || port;
+      host = host.slice(0, colon);
+    }
+  }
 
   // Port 465 is implicit TLS. Sending plaintext to it looks like a hung
   // connection ("Greeting never received"), so TLS is forced for that port even
@@ -57,18 +67,40 @@ function normalizeSmtpConfig(raw) {
 // accepted by people but break the SMTP envelope, which needs the bare mailbox.
 function bareAddress(value) {
   const text = trim(value);
-  const angled = text.match(/<([^<>]+)>/);
-  const candidate = trim(angled ? angled[1] : text).replace(/^["']|["']$/g, '').trim();
-  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(candidate) ? candidate : '';
+  let candidate = text;
+  const open = text.indexOf('<');
+  const close = open === -1 ? -1 : text.indexOf('>', open + 1);
+  if (open !== -1 && close !== -1) candidate = text.slice(open + 1, close).trim();
+  while (candidate.startsWith('"') || candidate.startsWith("'")) candidate = candidate.slice(1);
+  while (candidate.endsWith('"') || candidate.endsWith("'")) candidate = candidate.slice(0, -1);
+  candidate = candidate.trim();
+  const at = candidate.indexOf('@');
+  if (at <= 0 || at !== candidate.lastIndexOf('@')) return '';
+  const local = candidate.slice(0, at);
+  const domain = candidate.slice(at + 1);
+  const bad = /[\s<>]/;
+  if (!local || !domain || bad.test(local) || bad.test(domain)) return '';
+  if (!domain.includes('.') || domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) return '';
+  return candidate;
 }
 
 // Mail passwords may legitimately contain spaces, so only Google app passwords
 // (16 letters/digits shown in four groups) are collapsed to their real value.
 function cleanPassword(host, pass) {
-  const value = String(pass === undefined || pass === null ? '' : pass).replace(/^\s+|\s+$/g, '');
+  const value = String(pass === undefined || pass === null ? '' : pass).trim();
   const googleHost = /(^|\.)(gmail\.com|googlemail\.com)$/i.test(trim(host));
-  if (googleHost && /^[A-Za-z0-9]{4}(\s+[A-Za-z0-9]{4}){3}$/.test(value)) {
-    return value.replace(/\s+/g, '');
+  if (googleHost && value.length > 16 && value.length <= 40) {
+    let compact = '';
+    let spaces = 0;
+    let other = false;
+    for (const ch of value) {
+      if (ch === ' ' || ch === '\t') { spaces += 1; continue; }
+      const code = ch.charCodeAt(0);
+      const isAlnum = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+      if (!isAlnum) { other = true; break; }
+      compact += ch;
+    }
+    if (!other && spaces > 0 && compact.length === 16) return compact;
   }
   return value;
 }

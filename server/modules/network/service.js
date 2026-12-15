@@ -11,6 +11,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const dgram = require('dgram');
+const dnsPromises = require('dns').promises;
 const tlsCert = require('../../services/tls');
 const { execFile } = require('child_process');
 const db = require('../../config/database');
@@ -48,8 +49,16 @@ function setGuestRuntime(info) {
   guestRuntime = { running: false, port: null, error: null, ...info };
 }
 
+function stripHttpPrefix(value) {
+  let text = String(value || '').trim().toLowerCase();
+  if (text.startsWith('https://')) text = text.slice(8);
+  else if (text.startsWith('http://')) text = text.slice(7);
+  const slash = text.indexOf('/');
+  return slash === -1 ? text : text.slice(0, slash);
+}
+
 function normalizeHostname(value, fallback) {
-  const text = String(value || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const text = stripHttpPrefix(value);
   return text || fallback;
 }
 
@@ -573,34 +582,63 @@ async function status() {
   };
 }
 
-function httpProbe(url, timeoutMs = 1800) {
+async function httpProbe(url, timeoutMs = 1800) {
+  // Only this computer or the private hotel LAN is probed. The host name is
+  // resolved once, every address is checked, and the socket is opened to the
+  // checked address itself (not to the name again). A public address is refused
+  // so this helper can never be used to reach the internet.
+  let parsed;
+  try { parsed = new URL(String(url || '')); } catch (err) {
+    return { ok: false, error: 'invalid-url' };
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    return { ok: false, error: 'invalid-scheme' };
+  }
+  const rawHost = parsed.hostname.replace(/^\[|\]$/g, '');
+  let addresses;
+  if (net.isIP(rawHost)) {
+    addresses = [rawHost];
+  } else if (rawHost.toLowerCase() === 'localhost') {
+    addresses = ['127.0.0.1'];
+  } else {
+    try {
+      const rows = await dnsPromises.lookup(rawHost, { all: true, verbatim: true });
+      addresses = (rows || []).map(row => row.address);
+    } catch (err) {
+      return { ok: false, error: 'dns-failed' };
+    }
+  }
+  if (!addresses.length) return { ok: false, error: 'dns-failed' };
+  for (const address of addresses) {
+    if (!isPrivateIp(address)) return { ok: false, error: 'address-not-allowed' };
+  }
+  const address = addresses[0];
   return new Promise((resolve) => {
-    // Only this computer or the private hotel LAN is probed. A public address
-    // is refused so this helper can never be used to reach the internet.
-    let parsed;
-    try { parsed = new URL(String(url || '')); } catch (err) {
-      return resolve({ ok: false, error: 'invalid-url' });
-    }
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      return resolve({ ok: false, error: 'invalid-scheme' });
-    }
-    const host = parsed.hostname.replace(/^\[|\]$/g, '');
-    const localName = host === 'localhost' || host === '::1' || host === '127.0.0.1';
-    if (!localName && !isPrivateIp(host)) {
-      return resolve({ ok: false, error: 'address-not-allowed' });
-    }
-    const request = http.get(parsed, { timeout: timeoutMs }, (response) => {
+    let settled = false;
+    const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
+    const transport = parsed.protocol === 'https:' ? https : http;
+    const options = {
+      host: address,
+      port: Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80),
+      path: `${parsed.pathname || '/'}${parsed.search || ''}`,
+      method: 'GET',
+      headers: { Host: parsed.host },
+      timeout: timeoutMs
+    };
+    if (parsed.protocol === 'https:') options.servername = rawHost;
+    const request = transport.request(options, (response) => {
       const status = response.statusCode;
       response.destroy();
-      resolve({ ok: status >= 200 && status < 500, status });
+      finish({ ok: status >= 200 && status < 500, status });
     });
-    request.on('timeout', () => {
+    request.setTimeout(timeoutMs, () => {
       request.destroy();
-      resolve({ ok: false, error: 'timeout' });
+      finish({ ok: false, error: 'timeout' });
     });
     request.on('error', (err) => {
-      resolve({ ok: false, error: err.code || err.message });
+      finish({ ok: false, error: err.code || err.message });
     });
+    request.end();
   });
 }
 

@@ -6,6 +6,10 @@
 // metadata address (169.254.169.254).
 const dns = require('dns').promises;
 const net = require('net');
+const http = require('http');
+const https = require('https');
+const HARD_MAX_BYTES = 50 * 1024 * 1024;
+const MAX_TIMEOUT_MS = 60 * 1000;
 
 const METADATA_ADDRESSES = new Set(['169.254.169.254', '169.254.170.2', '100.100.100.200', 'fd00:ec2::254']);
 
@@ -114,80 +118,130 @@ async function validateUrl(target, options = {}) {
   return { parsed, addresses };
 }
 
-async function readLimited(response, maxBytes) {
-  if (!response.body) return Buffer.alloc(0);
-  const limit = Number(maxBytes) > 0 ? Number(maxBytes) : 5 * 1024 * 1024;
-  const declared = Number(response.headers.get('content-length') || 0);
-  if (declared > limit) {
-    const err = new Error(`The response is larger than ${Math.round(limit / 1024)} KB.`);
-    err.status = 400;
-    throw err;
-  }
-  const chunks = [];
-  let total = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      try { await reader.cancel(); } catch (err) { /* ignore */ }
-      const err = new Error(`The response is larger than ${Math.round(limit / 1024)} KB.`);
-      err.status = 400;
-      throw err;
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
+function sizeError(limit) {
+  const err = new Error(`The response is larger than ${Math.round(limit / 1024)} KB.`);
+  err.status = 400;
+  return err;
 }
 
-// fetch with address checks, manual redirects, a time limit and a byte limit.
-// Options: allowPrivate, allowLoopback, timeoutMs, maxBytes, maxRedirects,
-// headers, method, body.
+function timeoutError(timeoutMs) {
+  const err = new Error(`The request did not answer within ${Math.round(timeoutMs / 1000)} seconds.`);
+  err.status = 504;
+  err.code = 'TIMEOUT';
+  return err;
+}
+
+// Reads an IncomingMessage with a hard byte limit. The stream is destroyed as
+// soon as the limit is crossed, so a large or endless reply cannot fill memory.
+function readLimited(response, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const limit = Math.min(Number(maxBytes) > 0 ? Number(maxBytes) : 5 * 1024 * 1024, HARD_MAX_BYTES);
+    const declared = Number(response.headers && response.headers['content-length']);
+    if (Number.isFinite(declared) && declared > limit) {
+      reject(sizeError(limit));
+      response.destroy();
+      return;
+    }
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const finish = (err, buffer) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err); else resolve(buffer);
+    };
+    response.on('data', (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > limit) {
+        finish(sizeError(limit));
+        response.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    response.on('end', () => finish(null, Buffer.concat(chunks, total)));
+    response.on('error', err => finish(err));
+    response.on('aborted', () => finish(new Error('The response was interrupted.')));
+  });
+}
+
+// Opens one HTTP(S) request to the already-checked IP address. The host name
+// from the URL is used only for the Host header and TLS certificate check, so
+// a second DNS lookup (DNS rebinding) cannot move the socket to another host.
+function requestOnce(parsed, address, options, method, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const transport = parsed.protocol === 'https:' ? https : http;
+    const headers = Object.assign({}, options.headers || {});
+    headers.Host = parsed.host;
+    let payload = null;
+    if (body !== undefined && body !== null && method !== 'GET' && method !== 'HEAD') {
+      payload = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
+      if (!Object.keys(headers).some(name => name.toLowerCase() === 'content-length')) {
+        headers['Content-Length'] = String(payload.length);
+      }
+    }
+    const requestOptions = {
+      host: address,
+      port: Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80),
+      path: `${parsed.pathname || '/'}${parsed.search || ''}`,
+      method,
+      headers,
+      timeout: timeoutMs
+    };
+    if (parsed.protocol === 'https:') requestOptions.servername = parsed.hostname;
+    let timedOut = false;
+    const req = transport.request(requestOptions, (response) => {
+      resolve({ status: response.statusCode || 0, headers: response.headers || {}, stream: response });
+    });
+    req.setTimeout(timeoutMs, () => {
+      timedOut = true;
+      req.destroy();
+    });
+    req.on('error', (err) => {
+      reject(timedOut ? timeoutError(timeoutMs) : err);
+    });
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+// Fetch with address checks, pinned IP connection, manual redirects, a time
+// limit and a byte limit. Options: allowPrivate, allowLoopback, timeoutMs,
+// maxBytes, maxRedirects, headers, method, body, onlyHead.
 async function safeFetch(target, options = {}) {
-  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
-  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : 5 * 1024 * 1024;
-  const maxRedirects = Number.isInteger(options.maxRedirects) ? options.maxRedirects : 3;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    let current = target;
-    for (let hop = 0; hop <= maxRedirects; hop += 1) {
-      await validateUrl(current, options);
-      const response = await fetch(current, {
-        method: hop === 0 ? (options.method || 'GET') : 'GET',
-        headers: options.headers || undefined,
-        body: hop === 0 ? options.body : undefined,
-        redirect: 'manual',
-        signal: controller.signal
-      });
-      if ([301, 302, 303, 307, 308].includes(response.status)) {
-        const location = response.headers.get('location');
-        try { await response.body?.cancel(); } catch (err) { /* ignore */ }
-        if (!location) throw badRequest('The server sent a redirect with no target.');
-        if (hop === maxRedirects) throw badRequest('Too many redirects.');
-        current = new URL(location, current).toString();
-        continue;
-      }
-      if (options.onlyHead) {
-        try { await response.body?.cancel(); } catch (err) { /* ignore */ }
-        return { status: response.status, headers: response.headers, buffer: Buffer.alloc(0), url: current };
-      }
-      const buffer = await readLimited(response, maxBytes);
-      return { status: response.status, headers: response.headers, buffer, url: current };
+  const timeoutMs = Math.min(
+    Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000,
+    MAX_TIMEOUT_MS
+  );
+  const maxBytes = Math.min(
+    Number(options.maxBytes) > 0 ? Number(options.maxBytes) : 5 * 1024 * 1024,
+    HARD_MAX_BYTES
+  );
+  const maxRedirects = Number.isInteger(options.maxRedirects) ? Math.max(0, Math.min(options.maxRedirects, 10)) : 3;
+  let current = target;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const checked = await validateUrl(current, options);
+    const parsed = checked.parsed;
+    const address = checked.addresses[0];
+    const method = hop === 0 ? String(options.method || 'GET').toUpperCase() : 'GET';
+    const response = await requestOnce(parsed, address, options, method, hop === 0 ? options.body : null, timeoutMs);
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.location;
+      response.stream.destroy();
+      if (!location) throw badRequest('The server sent a redirect with no target.');
+      if (hop === maxRedirects) throw badRequest('Too many redirects.');
+      current = new URL(location, current).toString();
+      continue;
     }
-    throw badRequest('Too many redirects.');
-  } catch (err) {
-    if (err && err.name === 'AbortError') {
-      const timeout = new Error(`The request did not answer within ${Math.round(timeoutMs / 1000)} seconds.`);
-      timeout.status = 504;
-      timeout.code = 'TIMEOUT';
-      throw timeout;
+    if (options.onlyHead) {
+      response.stream.destroy();
+      return { status: response.status, headers: response.headers, buffer: Buffer.alloc(0), url: current };
     }
-    throw err;
-  } finally {
-    clearTimeout(timer);
+    const buffer = await readLimited(response.stream, maxBytes);
+    return { status: response.status, headers: response.headers, buffer, url: current };
   }
+  throw badRequest('Too many redirects.');
 }
 
 async function safeFetchText(target, options = {}) {

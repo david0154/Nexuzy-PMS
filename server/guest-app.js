@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { guestRouter } = require('./modules/guest/routes');
 const network = require('./modules/network/service');
+const rateLimits = require('./middleware/rate-limit');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const DATA_DIR = process.env.DB_PATH
@@ -18,6 +19,9 @@ const DATA_DIR = process.env.DB_PATH
 function createGuestApp() {
   const app = express();
   app.disable('x-powered-by');
+  // Rate limits cover every guest page, image and API route.
+  app.use(rateLimits.guestPageLimiter);
+  app.use('/api/v1/guest-room', rateLimits.guestLimiter);
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   // Guests must be on the hotel's private network. A public client is rejected

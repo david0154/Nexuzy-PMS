@@ -45,6 +45,16 @@ const { authenticateToken, requireRoles } = require('./middleware/auth');
 const app = express();
 app.disable('x-powered-by');
 
+// Rate limits are the first middleware, before body parsers and before every
+// route (including the large restore upload and static pages). Each client
+// address gets its own budget; a flood gets HTTP 429 before any real work.
+app.use(rateLimits.pageLimiter);
+app.use('/api/v1/auth/login', rateLimits.loginLimiter);
+app.use('/api/v1/setup/initialize', rateLimits.setupLimiter);
+app.use('/api/v1/backup/restore-nxp', rateLimits.setupLimiter);
+app.use('/api/v1/guest-room', rateLimits.guestLimiter);
+app.use('/api/v1', rateLimits.apiLimiter);
+
 // The UI is served by this same server. Only enable CORS for an explicitly
 // configured origin; a wildcard is not an access-control mechanism.
 if (process.env.CORS_ORIGIN) {
@@ -91,13 +101,6 @@ app.use(perfCompression);
 // Reject public/non-private clients and remote clients while LAN mode is off.
 app.use(network.lanGuard);
 
-// Rate limits come before any route work. Each client address gets its own
-// budget; a flood is stopped with HTTP 429 before touching the database.
-app.use('/api/v1/auth/login', rateLimits.loginLimiter);
-app.use('/api/v1/setup/initialize', rateLimits.setupLimiter);
-app.use('/api/v1/backup/restore-nxp', rateLimits.setupLimiter);
-app.use('/api/v1/guest-room', rateLimits.guestLimiter);
-app.use('/api/v1', rateLimits.apiLimiter);
 
 // Health Check
 app.get('/api/health', async (req, res) => {

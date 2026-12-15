@@ -624,6 +624,46 @@ async function renderAuditTrail() {
   }
 }
 
+function gstNode(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function gstCard(label, value, valueClass) {
+  const card = gstNode('div', 'p-4 rounded-xl bg-slate-800/50 border border-slate-700');
+  card.appendChild(gstNode('div', 'text-[10px] uppercase font-bold text-slate-500', label));
+  card.appendChild(gstNode('div', `text-lg font-bold mt-1 ${valueClass || 'text-white'}`, value));
+  return card;
+}
+
+function gstTable(headers, rows, emptyText, cellClass) {
+  if (!rows.length) return gstNode('div', 'text-xs text-slate-500 p-3', emptyText);
+  const wrap = gstNode('div', 'overflow-x-auto rounded-xl border border-slate-800');
+  const table = gstNode('table', 'w-full text-left text-xs');
+  const head = gstNode('thead', 'bg-slate-800/60 text-slate-400 uppercase text-[10px]');
+  const headRow = gstNode('tr');
+  for (const header of headers) {
+    const th = gstNode('th', `px-3 py-2${header.right ? ' text-right' : ''}`, header.label);
+    headRow.appendChild(th);
+  }
+  head.appendChild(headRow);
+  const body = gstNode('tbody', 'divide-y divide-slate-800');
+  for (const row of rows) {
+    const tr = gstNode('tr');
+    row.forEach((cell, index) => {
+      const isRight = headers[index] && headers[index].right;
+      tr.appendChild(gstNode('td', `px-3 py-2${isRight ? ' text-right' : ''} ${cellClass ? cellClass(index) : 'text-slate-300'}`, cell));
+    });
+    body.appendChild(tr);
+  }
+  table.appendChild(head);
+  table.appendChild(body);
+  wrap.appendChild(table);
+  return wrap;
+}
+
 async function renderGstReports() {
   const host = document.getElementById('accounting-body');
   try {
@@ -632,42 +672,49 @@ async function renderGstReports() {
       api(`/gst/hsn-summary?${accDates()}`),
       api(`/gst/purchase-register?${accDates()}`)
     ]);
-    host.innerHTML = `
-      <div class="mb-3 text-xs text-amber-300">${accEsc(summary.note)}</div>
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-        ${accCard('Output tax', accMoney(summary.output.total_tax))}
-        ${accCard('Input tax', accMoney(summary.input.total_tax))}
-        ${accCard('Net payable', accMoney(summary.net_payable), Number(summary.net_payable) > 0 ? 'text-amber-400' : 'text-emerald-400')}
-        ${accCard('Invoices', summary.invoice_count)}
-      </div>
-      <div class="flex flex-wrap gap-2 mb-4">
-        <button type="button" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold" onclick="accDownload('/gst/gstr1-export?${accDates()}', 'GSTR1-working-paper.csv')">Download GSTR-1 working paper</button>
-        <button type="button" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold" onclick="accDownload('/gst/gstr3b-export?${accDates()}', 'GSTR3B-working-paper.csv')">Download GSTR-3B working paper</button>
-      </div>
-      <h4 class="mb-2 text-sm font-bold text-white">Tax by rate</h4>
-      ${accTable([
-        { label: 'SAC' }, { label: 'Rate %', right: true }, { label: 'Taxable value', right: true }, { label: 'CGST', right: true }, { label: 'SGST', right: true }, { label: 'Total tax', right: true }
-      ], hsn.rows.map(row => `<tr>
-        <td class="px-3 py-2 text-slate-300">${accEsc(row.sac)}</td>
-        <td class="px-3 py-2 text-right">${accEsc(row.tax_rate)}%</td>
-        <td class="px-3 py-2 text-right">${accMoney(row.taxable_value)}</td>
-        <td class="px-3 py-2 text-right">${accMoney(row.cgst)}</td>
-        <td class="px-3 py-2 text-right">${accMoney(row.sgst)}</td>
-        <td class="px-3 py-2 text-right">${accMoney(row.total_tax)}</td>
-      </tr>`), 'No sales tax for these dates')}
-      <h4 class="mt-5 mb-2 text-sm font-bold text-white">Purchase register (input tax)</h4>
-      ${accTable([
-        { label: 'Date' }, { label: 'Supplier' }, { label: 'Description' }, { label: 'Taxable', right: true }, { label: 'Tax', right: true }
-      ], purchases.purchases.map(row => `<tr>
-        <td class="px-3 py-2 text-slate-300">${accEsc(row.purchase_date)}</td>
-        <td class="px-3 py-2 text-white">${accEsc(row.supplier)}</td>
-        <td class="px-3 py-2 text-slate-300">${accEsc(row.description)}</td>
-        <td class="px-3 py-2 text-right">${accMoney(row.taxable_value)}</td>
-        <td class="px-3 py-2 text-right">${accMoney(row.total_tax)}</td>
-      </tr>`), 'No purchases for these dates')}
-    `;
+    // Built with DOM nodes and textContent, never with HTML strings.
+    host.replaceChildren();
+    host.appendChild(gstNode('div', 'mb-3 text-xs text-amber-300', summary.note));
+    const cards = gstNode('div', 'grid grid-cols-2 md:grid-cols-4 gap-3 mb-4');
+    cards.appendChild(gstCard('Output tax', accMoney(summary.output.total_tax)));
+    cards.appendChild(gstCard('Input tax', accMoney(summary.input.total_tax)));
+    cards.appendChild(gstCard('Net payable', accMoney(summary.net_payable), Number(summary.net_payable) > 0 ? 'text-amber-400' : 'text-emerald-400'));
+    cards.appendChild(gstCard('Invoices', summary.invoice_count));
+    host.appendChild(cards);
+
+    const actions = gstNode('div', 'flex flex-wrap gap-2 mb-4');
+    const btn1 = gstNode('button', 'px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold', 'Download GSTR-1 working paper');
+    btn1.type = 'button';
+    btn1.addEventListener('click', () => accDownload(`/gst/gstr1-export?${accDates()}`, 'GSTR1-working-paper.csv'));
+    const btn2 = gstNode('button', 'px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold', 'Download GSTR-3B working paper');
+    btn2.type = 'button';
+    btn2.addEventListener('click', () => accDownload(`/gst/gstr3b-export?${accDates()}`, 'GSTR3B-working-paper.csv'));
+    actions.appendChild(btn1);
+    actions.appendChild(btn2);
+    host.appendChild(actions);
+
+    host.appendChild(gstNode('h4', 'mb-2 text-sm font-bold text-white', 'Tax by rate'));
+    host.appendChild(gstTable(
+      [{ label: 'SAC' }, { label: 'Rate %', right: true }, { label: 'Taxable value', right: true }, { label: 'CGST', right: true }, { label: 'SGST', right: true }, { label: 'Total tax', right: true }],
+      (hsn.rows || []).map(row => [
+        row.sac, `${row.tax_rate}%`, accMoney(row.taxable_value), accMoney(row.cgst), accMoney(row.sgst), accMoney(row.total_tax)
+      ]),
+      'No sales tax for these dates'
+    ));
+
+    host.appendChild(gstNode('h4', 'mt-5 mb-2 text-sm font-bold text-white', 'Purchase register (input tax)'));
+    host.appendChild(gstTable(
+      [{ label: 'Date' }, { label: 'Supplier' }, { label: 'Description' }, { label: 'Taxable', right: true }, { label: 'Tax', right: true }],
+      (purchases.purchases || []).map(row => [
+        row.purchase_date, row.supplier, row.description, accMoney(row.taxable_value), accMoney(row.total_tax)
+      ]),
+      'No purchases for these dates',
+      index => (index === 1 ? 'text-white' : 'text-slate-300')
+    ));
   } catch (err) {
-    host.innerHTML = `<div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-sm">${accEsc(err.message)}</div>`;
+    host.replaceChildren();
+    const box = gstNode('div', 'p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-sm', err.message);
+    host.appendChild(box);
   }
 }
 

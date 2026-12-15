@@ -167,6 +167,34 @@ must match `package.json`.
   without a console window.
 - All v1.3.5 artifacts are rebuilt with these changes.
 
+### Group booking search, today summary and security hardening — 2026-12-15 (fourth build)
+
+- **Group Bookings screen.** Added a search box. It filters by group name,
+  booking number, status, organizer, phone, email, planned dates, room number
+  or guest name. Added summary cards at the top: **Today check-in (arrivals)**,
+  **Today expected check-out**, **Overdue check-in** and **Active group
+  bookings**, using the hotel time zone.
+- **SSRF alerts #342, #343.** Outbound requests in `safe-fetch.js` and the LAN
+  health probe now resolve the host name once, check every address, and open
+  the socket directly to the checked IP (with the original Host header and TLS
+  server name). A second DNS lookup can no longer move the request to a private
+  address.
+- **Resource exhaustion #341.** Safe-fetch reads replies with a hard byte cap
+  (50 MB maximum), checks Content-Length first and stops the stream as soon as
+  the limit is crossed.
+- **Rate limiting #302, #10, #12–#15.** All page routes and APIs now pass a rate
+  limiter first, before body parsers and before the restore upload route. The
+  guest portal applies its own page and API limits.
+- **DOM XSS #300.** The GST report in Accounting is built with DOM nodes and
+  `textContent` instead of HTML strings.
+- **Polynomial regular expressions #2, #3, #4, #5, #6, #8.** Hostname cleanup,
+  SMTP host parsing, Google app-password cleanup and website URL trimming now
+  use bounded string operations instead of regular expressions.
+- **DNS resource limits #292, #293.** UDP, TCP and DoH replies stay capped at
+  one DNS message (65,535 bytes).
+- **CI workflow #1.** Added `permissions: contents: read`.
+- MSIX rebuilt with these changes and all publisher details.
+
 ## [1.3.4] — 2026-12-14
 
 ### Rebuild fixes — 2026-12-15

@@ -14,7 +14,11 @@ const DEVICE_TYPES = ['staff', 'kds', 'reception', 'service', 'housekeeping', 'm
 const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
 
 function cleanHostname(value) {
-  return String(value || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  let text = String(value || '').trim().toLowerCase();
+  if (text.startsWith('https://')) text = text.slice(8);
+  else if (text.startsWith('http://')) text = text.slice(7);
+  const slash = text.indexOf('/');
+  return slash === -1 ? text : text.slice(0, slash);
 }
 
 // The browser that opens the QR panel already knows which of this computer's

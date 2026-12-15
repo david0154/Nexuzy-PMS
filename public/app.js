@@ -1378,24 +1378,119 @@ async function handleCheckInReservation(resId) {
 // =========================================================
 // 3. GROUP BOOKINGS (STAGGERED CHECK-IN/OUT)
 // =========================================================
+let groupListCards = [];
+
+function groupTodayIso() {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: nexuzyTimeZone(), year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const map = {};
+    for (const part of parts) map[part.type] = part.value;
+    if (map.year && map.month && map.day) return `${map.year}-${map.month}-${map.day}`;
+  } catch (err) { /* fall through */ }
+  return new Date().toISOString().slice(0, 10);
+}
+
+function groupSummaryCard(label, value, note, tone) {
+  const card = document.createElement('div');
+  card.className = 'rounded-2xl border border-slate-800 bg-slate-900 p-4';
+  const title = document.createElement('div');
+  title.className = 'text-[10px] uppercase font-bold tracking-wide text-slate-400';
+  title.textContent = label;
+  const number = document.createElement('div');
+  number.className = `text-2xl font-black mt-1 ${tone || 'text-white'}`;
+  number.textContent = String(value);
+  const sub = document.createElement('div');
+  sub.className = 'text-[11px] text-slate-400 mt-0.5';
+  sub.textContent = note;
+  card.appendChild(title);
+  card.appendChild(number);
+  card.appendChild(sub);
+  return card;
+}
+
+function renderGroupTodaySummary(groupsData, today) {
+  const host = document.getElementById('group-today-summary');
+  if (!host) return;
+  host.replaceChildren();
+  let todayIn = 0;
+  let todayOut = 0;
+  let overdueIn = 0;
+  let activeGroups = 0;
+  for (const entry of groupsData) {
+    const group = entry.group;
+    if (!['cancelled', 'completed'].includes(group.status)) activeGroups += 1;
+    for (const room of entry.rooms || []) {
+      if (room.status === 'reserved') {
+        if (room.planned_check_in === today) todayIn += 1;
+        else if (room.planned_check_in < today) overdueIn += 1;
+      }
+      if (room.status === 'checked_in' && room.planned_check_out === today) todayOut += 1;
+    }
+  }
+  host.appendChild(groupSummaryCard('Today check-in (arrivals)', todayIn, 'Reserved group rooms due to arrive today', 'text-emerald-300'));
+  host.appendChild(groupSummaryCard('Today expected check-out', todayOut, 'Checked-in group rooms due to leave today', 'text-sky-300'));
+  host.appendChild(groupSummaryCard('Overdue check-in', overdueIn, 'Reserved rooms with arrival date before today', 'text-amber-300'));
+  host.appendChild(groupSummaryCard('Active group bookings', activeGroups, `Today: ${today}`, 'text-indigo-300'));
+}
+
 async function loadGroupsData() {
   try {
     const data = await api('/groups');
     const container = document.getElementById('groups-list-container');
     container.innerHTML = '';
+    groupListCards = [];
 
     if (!data.groups.length) {
       container.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-slate-500">No group reservations found. Click "Create Group Booking" above.</div>`;
+      renderGroupTodaySummary([], groupTodayIso());
+      updateGroupSearchCount(0, 0);
       return;
     }
 
+    const groupsData = [];
     for (const g of data.groups) {
-      const fullGroup = await api(`/groups/${g.id}`);
-      renderGroupCard(fullGroup.group, fullGroup.rooms, fullGroup.masterFolio, container);
+      try {
+        const fullGroup = await api(`/groups/${g.id}`);
+        groupsData.push(fullGroup);
+        const card = renderGroupCard(fullGroup.group, fullGroup.rooms, fullGroup.masterFolio, container);
+        const group = fullGroup.group;
+        const searchParts = [
+          group.group_name, group.group_booking_number, group.status, group.contact_name,
+          group.contact_phone, group.contact_email, group.planned_start_date, group.planned_end_date,
+          ...(fullGroup.rooms || []).flatMap(room => [room.room_number, room.guest_name, room.status, room.ac_type])
+        ];
+        card.dataset.groupSearch = searchParts.filter(Boolean).join(' ').toLowerCase();
+        groupListCards.push(card);
+      } catch (err) {
+        console.error('Error loading group', g.id, err);
+      }
     }
+    renderGroupTodaySummary(groupsData, groupTodayIso());
+    filterGroupsList();
   } catch (err) {
     console.error('Error loading groups:', err);
   }
+}
+
+function updateGroupSearchCount(shown, total) {
+  const counter = document.getElementById('group-search-count');
+  if (counter) counter.textContent = total ? `Showing ${shown} of ${total} group booking${total === 1 ? '' : 's'}` : '';
+  const empty = document.getElementById('group-search-empty');
+  if (empty) empty.classList.toggle('hidden', shown > 0 || total === 0);
+}
+
+function filterGroupsList() {
+  const input = document.getElementById('group-search-input');
+  const query = input ? input.value.trim().toLowerCase() : '';
+  let shown = 0;
+  for (const card of groupListCards) {
+    const match = !query || (card.dataset.groupSearch || '').includes(query);
+    card.classList.toggle('hidden', !match);
+    if (match) shown += 1;
+  }
+  updateGroupSearchCount(shown, groupListCards.length);
 }
 
 function renderGroupCard(group, rooms, masterFolio, container) {
@@ -1549,6 +1644,7 @@ function renderGroupCard(group, rooms, masterFolio, container) {
   `;
 
   container.appendChild(card);
+  return card;
 }
 
 function getStayStatusBadge(status) {
