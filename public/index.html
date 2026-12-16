@@ -10,9 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.3.5">
-  <link rel="stylesheet" href="ncui.css?v=1.3.5">
-  <link rel="stylesheet" href="themes.css?v=1.3.5">
+  <link rel="stylesheet" href="styles.css?v=1.3.6">
+  <link rel="stylesheet" href="ncui.css?v=1.3.6">
+  <link rel="stylesheet" href="themes.css?v=1.3.6">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -436,6 +436,22 @@
           <div id="dashboard-room-rack" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-5 gap-3">
             <!-- Dynamically populated room cards -->
           </div>
+        </div>
+
+        <!-- Repeat Guest & Loyalty Dashboard -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 mb-6">
+          <div class="flex flex-wrap items-end justify-between gap-3 mb-4">
+            <div>
+              <h3 class="font-bold text-white text-base">Loyalty &amp; Repeat Guest Report</h3>
+              <p class="text-xs text-slate-400">Repeat guest share, loyalty discounts given by channel and tier.</p>
+            </div>
+            <div class="flex flex-wrap items-end gap-2">
+              <div><label class="input-label">From</label><input type="date" id="loyalty-report-from" class="input-field"></div>
+              <div><label class="input-label">To</label><input type="date" id="loyalty-report-to" class="input-field"></div>
+              <button type="button" onclick="loadLoyaltyReport()" class="btn-secondary text-xs">Load report</button>
+            </div>
+          </div>
+          <div id="loyalty-report-panel" class="text-xs text-slate-400">Load the report to see repeat guest numbers and discounts.</div>
         </div>
       </section>
 
@@ -1500,6 +1516,7 @@
           <button type="button" data-settings-filter="network" onclick="showSettingsGroup('network')">Network</button>
           <button type="button" data-settings-filter="system" onclick="showSettingsGroup('system')">System &amp; updates</button>
           <button type="button" data-settings-filter="access" onclick="showSettingsGroup('access')">Staff access</button>
+          <button type="button" data-settings-filter="loyalty" onclick="showSettingsGroup('loyalty')">Loyalty</button>
           <button type="button" data-settings-filter="about" onclick="showSettingsGroup('about')">About app</button>
         </nav>
 
@@ -2458,6 +2475,60 @@
             </form>
           </div>
 
+          <!-- 7a. Repeat guest recognition & loyalty pricing -->
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2" data-settings-group="loyalty" id="loyalty-settings-card">
+            <div>
+              <h3 class="font-bold text-white text-base">Guest Management · Loyalty &amp; Repeat Guest Pricing</h3>
+              <p class="text-xs text-slate-400">Recognise repeat guests and give a room-rent discount. Off by default. The discount never applies to GST or add-ons.</p>
+            </div>
+            <form id="form-loyalty-settings" onsubmit="handleSaveLoyaltySettings(event)" class="space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300">
+                <label class="flex items-center gap-2"><input type="checkbox" id="loy-enabled" class="accent-indigo-500"> Enable repeat guest loyalty pricing</label>
+                <label class="flex items-center gap-2"><input type="checkbox" id="loy-auto-recognize" class="accent-indigo-500"> Auto-recognise guests on booking</label>
+                <label class="flex items-center gap-2"><input type="checkbox" id="loy-allow-stacking" class="accent-indigo-500"> Allow stacking with coupon / promotion</label>
+                <label class="flex items-center gap-2"><input type="checkbox" id="loy-allow-override" class="accent-indigo-500"> Allow manager manual override</label>
+              </div>
+              <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div><label class="input-label">Minimum nights</label><input type="number" id="loy-min-nights" min="1" max="365" class="input-field" value="1"></div>
+                <div><label class="input-label">Maximum discount %</label><input type="number" id="loy-max-percent" min="0" max="100" step="0.01" class="input-field" value="100"></div>
+                <div><label class="input-label">Maximum discount amount (₹)</label><input type="number" id="loy-max-amount" min="0" step="0.01" class="input-field" value="0"></div>
+                <div><label class="input-label">Minimum room price (₹ / night)</label><input type="number" id="loy-min-room-price" min="0" step="0.01" class="input-field" value="0"></div>
+              </div>
+              <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div><label class="input-label">Offer starts</label><input type="date" id="loy-offer-start" class="input-field"></div>
+                <div><label class="input-label">Offer ends</label><input type="date" id="loy-offer-end" class="input-field"></div>
+                <div class="md:col-span-2"><label class="input-label">Channels (comma separated, blank = all)</label><input type="text" id="loy-channels" class="input-field" placeholder="direct, website, walk_in, phone"></div>
+              </div>
+              <div>
+                <label class="input-label">Allowed check-in weekdays (no tick = all days)</label>
+                <div class="flex flex-wrap gap-3 text-xs text-slate-300">
+                  <label class="flex items-center gap-1"><input type="checkbox" class="loy-weekday accent-indigo-500" value="0"> Sun</label>
+                  <label class="flex items-center gap-1"><input type="checkbox" class="loy-weekday accent-indigo-500" value="1"> Mon</label>
+                  <label class="flex items-center gap-1"><input type="checkbox" class="loy-weekday accent-indigo-500" value="2"> Tue</label>
+                  <label class="flex items-center gap-1"><input type="checkbox" class="loy-weekday accent-indigo-500" value="3"> Wed</label>
+                  <label class="flex items-center gap-1"><input type="checkbox" class="loy-weekday accent-indigo-500" value="4"> Thu</label>
+                  <label class="flex items-center gap-1"><input type="checkbox" class="loy-weekday accent-indigo-500" value="5"> Fri</label>
+                  <label class="flex items-center gap-1"><input type="checkbox" class="loy-weekday accent-indigo-500" value="6"> Sat</label>
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <label class="input-label mb-0">Loyalty tiers</label>
+                  <button type="button" onclick="addLoyaltyTierRow()" class="btn-secondary text-xs">Add tier</button>
+                </div>
+                <div class="overflow-x-auto rounded-xl border border-slate-700">
+                  <table class="w-full text-left text-xs">
+                    <thead class="bg-slate-800/60 text-slate-400"><tr><th class="p-2">Tier name</th><th class="p-2">Metric</th><th class="p-2">Min</th><th class="p-2">Max</th><th class="p-2">Type</th><th class="p-2">Value</th><th class="p-2">Active</th><th class="p-2"></th></tr></thead>
+                    <tbody id="loy-tiers-body"></tbody>
+                  </table>
+                </div>
+                <p class="text-[10px] text-slate-500 mt-1">Stays, nights or revenue (₹). Leave Max blank for no upper limit. A tier is picked only from completed, checked-out stays. Cancelled and no-show bookings do not count.</p>
+              </div>
+              <button type="submit" class="btn-primary text-xs">Save loyalty settings</button>
+              <span id="loy-save-note" class="text-xs text-slate-400 ml-2"></span>
+            </form>
+          </div>
+
           <!-- 7b. Tax Configuration & Guest Portal -->
           <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2" data-settings-group="general">
             <div class="flex items-center space-x-2">
@@ -2590,27 +2661,28 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="input-label">First Name *</label>
-            <input type="text" id="walkin-first-name" required class="input-field" placeholder="John">
+            <input type="text" id="walkin-first-name" required class="input-field" placeholder="John" oninput="scheduleGuestResolve('walkin')">
           </div>
           <div>
             <label class="input-label">Last Name</label>
-            <input type="text" id="walkin-last-name" class="input-field" placeholder="Doe">
+            <input type="text" id="walkin-last-name" class="input-field" placeholder="Doe" oninput="scheduleGuestResolve('walkin')">
           </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="input-label">Phone Number *</label>
-            <input type="text" id="walkin-phone" required class="input-field" placeholder="+91 98765 43210">
+            <input type="text" id="walkin-phone" required class="input-field" placeholder="+91 98765 43210" oninput="scheduleGuestResolve('walkin')">
           </div>
           <div>
             <label class="input-label">Email</label>
-            <input type="email" id="walkin-email" class="input-field" placeholder="john@example.com">
+            <input type="email" id="walkin-email" class="input-field" placeholder="john@example.com" oninput="scheduleGuestResolve('walkin')">
           </div>
         </div>
         <div>
           <label class="input-label">Address</label>
           <input type="text" id="walkin-address" maxlength="300" class="input-field" placeholder="House / street / area, PIN code">
         </div>
+        <div id="walkin-loyalty-panel" class="hidden rounded-xl border border-slate-700 bg-slate-800/40 p-3 text-xs"></div>
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="input-label">City</label>
@@ -2742,16 +2814,17 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="input-label">Guest First Name *</label>
-            <input type="text" id="res-first-name" required class="input-field">
+            <input type="text" id="res-first-name" required class="input-field" oninput="scheduleGuestResolve('res')">
           </div>
           <div>
             <label class="input-label">Guest Phone *</label>
-            <input type="text" id="res-phone" required class="input-field">
+            <input type="text" id="res-phone" required class="input-field" oninput="scheduleGuestResolve('res')">
           </div>
-          <div><label class="input-label">Email</label><input type="email" id="res-email" class="input-field"></div>
+          <div><label class="input-label">Email</label><input type="email" id="res-email" class="input-field" oninput="scheduleGuestResolve('res')"></div>
           <div><label class="input-label">Country</label><input type="text" id="res-country" list="country-options" class="input-field" value="India" placeholder="India"></div>
           <div class="col-span-2"><label class="input-label">Guest Address</label><input type="text" id="res-address" class="input-field"></div>
         </div>
+        <div id="res-loyalty-panel" class="hidden rounded-xl border border-slate-700 bg-slate-800/40 p-3 text-xs"></div>
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="input-label">Check-In Date *</label>
@@ -3619,10 +3692,10 @@
     <option value="New Zealand"></option>
   </datalist>
 
-  <script src="app.js?v=1.3.5-r4"></script>
+  <script src="app.js?v=1.3.6-r1"></script>
   <script src="notifications.js?v=1.3.1.5"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
-  <script src="p0-ui.js?v=1.3.5-r3"></script>
+  <script src="p0-ui.js?v=1.3.6-r1"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
@@ -3797,9 +3870,9 @@
 
   <script src="admin-ui.js?v=1.3.3.4"></script>
   <script src="roomqr-ui.js?v=1.3.3"></script>
-  <script src="inventory-ui.js?v=1.3.5-r3"></script>
+  <script src="inventory-ui.js?v=1.3.6-r1"></script>
   <script src="allocation-ui.js?v=1.3.1.5"></script>
-  <script src="accounting-ui.js?v=1.3.5-r4"></script>
+  <script src="accounting-ui.js?v=1.3.6-r1"></script>
   <script src="revenue-ui.js?v=1.3.4-r2"></script>
   <script>
   (function () {

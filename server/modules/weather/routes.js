@@ -8,6 +8,7 @@ const router = express.Router();
 const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
+const { buildAddressCandidates } = require('../../services/weather-location');
 
 const CACHE_MS = 30 * 60 * 1000;
 const cache = new Map();
@@ -62,15 +63,13 @@ function addressText(property) {
 // then the city, so a street line that is not in the place database still falls
 // back to the correct town.
 async function geocodeAddress(property) {
-  const candidates = [];
+  // City and state are tried first when present. When they are empty, the
+  // place names inside the full address are tried (most specific to broadest),
+  // so an address like "12 MG Road, Bengaluru, Karnataka 560001" still finds
+  // the weather location without a city or state field.
+  const candidates = buildAddressCandidates(property);
   const full = addressText(property);
   const city = String(property.city || '').trim();
-  if (full) candidates.push({ text: full, mode: 'address' });
-  if (city && city.toLowerCase() !== full.toLowerCase()) candidates.push({ text: city, mode: 'city' });
-  const name = String(property.name || '').trim();
-  if (name && !candidates.some(candidate => candidate.text.toLowerCase() === name.toLowerCase())) {
-    candidates.push({ text: name, mode: 'name' });
-  }
   if (!candidates.length) {
     throw new Error('The hotel has no address or city. Add the address in Settings so the weather can find the hotel.');
   }
@@ -99,7 +98,7 @@ async function geocodeAddress(property) {
     }
   }
   if (lastError) throw lastError;
-  throw new Error(`The address "${full || city}" was not found. Set exact coordinates in the weather panel, or check the city and country in Settings.`);
+  throw new Error(`The address "${full || city || String(property.address || '')}" was not found. Set exact coordinates in the weather panel, or check the city and country in Settings.`);
 }
 
 async function geocode(property) {

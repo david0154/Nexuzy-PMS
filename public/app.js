@@ -4244,6 +4244,7 @@ async function loadSettingsData() {
     if (typeof loadStaffUsers === 'function') await loadStaffUsers();
     if (typeof loadAboutApp === 'function') await loadAboutApp();
     if (typeof loadWebsiteIntegration === 'function') await loadWebsiteIntegration();
+    if (typeof loadLoyaltySettings === 'function') await loadLoyaltySettings();
   } catch (err) {
     console.error('Error loading settings:', err);
   }
@@ -4945,6 +4946,7 @@ async function openWalkInModal() {
   const walkInCountry = document.getElementById('walkin-country');
   if (walkInCountry) walkInCountry.value = 'India';
   document.getElementById('walkin-auto-assign').checked = false;
+  if (typeof resetGuestRecognition === 'function') resetGuestRecognition('walkin');
   document.getElementById('walkin-adults').value = 1;
   document.getElementById('walkin-children').value = 0;
   document.getElementById('walkin-nights').value = 1;
@@ -5001,7 +5003,8 @@ async function handleWalkInSubmit(e) {
     children: Number(document.getElementById('walkin-children').value || 0),
     nights: document.getElementById('walkin-nights').value,
     rate_per_night: document.getElementById('walkin-rate').value,
-    deposit_paid: document.getElementById('walkin-deposit').value
+    deposit_paid: document.getElementById('walkin-deposit').value,
+    ...(typeof getGuestLoyaltyPayload === 'function' ? getGuestLoyaltyPayload('walkin') : {})
   };
 
   try {
@@ -5052,6 +5055,7 @@ async function openNewReservationModal() {
   document.getElementById('res-ota-reference').value = '';
   document.getElementById('res-ota-platform-name').value = '';
   document.getElementById('res-ota-notes').value = '';
+  if (typeof resetGuestRecognition === 'function') resetGuestRecognition('res');
   document.getElementById('res-ota-paid-amount').value = 0;
   document.getElementById('res-hotel-received').value = 0;
   document.getElementById('res-ota-commission-rate').value = 0;
@@ -5194,7 +5198,8 @@ async function handleReservationSubmit(e) {
     accessibility_required: document.getElementById('res-accessible').checked,
     rate_per_night: document.getElementById('res-rate').value,
     deposit_amount: document.getElementById('res-deposit').value,
-    deposit_method: document.getElementById('res-deposit-method').value || 'cash'
+    deposit_method: document.getElementById('res-deposit-method').value || 'cash',
+    ...(typeof getGuestLoyaltyPayload === 'function' ? getGuestLoyaltyPayload('res') : {})
   };
 
   const source = document.getElementById('res-booking-source').value;
@@ -5840,6 +5845,7 @@ async function addGroupRoomRow() {
       ${groupRoomOptions(firstType.id || '', div, firstMode === 'non_ac' ? 'non_ac' : 'ac')}
     </select>
     <input type="text" name="slot-guest" placeholder="Guest name (optional)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
+    <input type="text" name="slot-guest-phone" placeholder="Guest phone" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white w-32">
     <div class="flex items-center space-x-1">
       <input type="number" name="slot-rate" value="${firstRate}" title="Nightly rate" class="w-full px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-white font-mono">
       <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1" title="Remove slot">&times;</button>
@@ -5863,6 +5869,7 @@ async function handleGroupSubmit(e) {
       ac_type: row.querySelector('[name="slot-ac"]').value || 'ac',
       assigned_room_id: row.querySelector('[name="slot-room"]').value || null,
       guest_name: row.querySelector('[name="slot-guest"]').value || '',
+      guest_phone: (row.querySelector('[name="slot-guest-phone"]') || {}).value || '',
       nightly_rate: Number(row.querySelector('[name="slot-rate"]').value) || 3500
     });
   });
@@ -6347,5 +6354,298 @@ async function revokeWebsiteIntegration() {
     await loadWebsiteIntegration();
   } catch (err) {
     alert(err.message);
+  }
+}
+
+// =========================================================
+// Repeat guest recognition & loyalty pricing UI
+// =========================================================
+const guestRecognition = {
+  res: { guestId: null, profile: null, candidates: [], timer: null },
+  walkin: { guestId: null, profile: null, candidates: [], timer: null }
+};
+
+function loyEsc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function resetGuestRecognition(kind) {
+  const state = guestRecognition[kind];
+  if (!state) return;
+  clearTimeout(state.timer);
+  state.guestId = null;
+  state.profile = null;
+  state.candidates = [];
+  const panel = document.getElementById(`${kind}-loyalty-panel`);
+  if (panel) {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+  }
+}
+
+function scheduleGuestResolve(kind) {
+  const state = guestRecognition[kind];
+  if (!state) return;
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => resolveGuestIdentity(kind), 400);
+}
+
+function guestRecognitionInput(kind) {
+  if (kind === 'walkin') {
+    return {
+      first_name: (document.getElementById('walkin-first-name') || {}).value || '',
+      last_name: (document.getElementById('walkin-last-name') || {}).value || '',
+      phone: (document.getElementById('walkin-phone') || {}).value || '',
+      email: (document.getElementById('walkin-email') || {}).value || ''
+    };
+  }
+  return {
+    first_name: (document.getElementById('res-first-name') || {}).value || '',
+    last_name: '',
+    phone: (document.getElementById('res-phone') || {}).value || '',
+    email: (document.getElementById('res-email') || {}).value || ''
+  };
+}
+
+async function resolveGuestIdentity(kind) {
+  const state = guestRecognition[kind];
+  if (!state) return;
+  const fields = guestRecognitionInput(kind);
+  const name = `${fields.first_name} ${fields.last_name}`.trim();
+  if (!name && !fields.phone && !fields.email) {
+    resetGuestRecognition(kind);
+    return;
+  }
+  try {
+    const result = await api('/reservations/guests/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ name, phone: fields.phone, email: fields.email })
+    });
+    state.candidates = result.candidates || [];
+    if (result.auto_link && state.candidates[0]) {
+      await selectGuestForBooking(kind, state.candidates[0].guest_id, true);
+    } else {
+      state.guestId = null;
+      state.profile = null;
+      renderGuestPanel(kind, { candidates: state.candidates });
+    }
+  } catch (err) {
+    console.warn('Guest recognition failed:', err.message);
+  }
+}
+
+async function selectGuestForBooking(kind, guestId, silent) {
+  const state = guestRecognition[kind];
+  if (!state) return;
+  try {
+    const data = await api(`/reservations/guests/${encodeURIComponent(guestId)}/loyalty`);
+    if (!data.profile) return;
+    state.guestId = guestId;
+    state.profile = data.profile;
+    state.candidates = [];
+    renderGuestPanel(kind, { profile: data.profile });
+  } catch (err) {
+    if (!silent) alert(err.message);
+  }
+}
+
+function renderGuestPanel(kind, payload) {
+  const panel = document.getElementById(`${kind}-loyalty-panel`);
+  if (!panel) return;
+  const state = guestRecognition[kind];
+  if (payload.profile && state.profile) {
+    const profile = state.profile;
+    const settings = profile.settings || {};
+    const tier = profile.loyalty_tier;
+    const repeat = profile.status === 'REPEAT_GUEST';
+    const tierText = tier ? `${loyEsc(tier.name)} · ${tier.discount_type === 'fixed' ? `₹${tier.discount_value}` : `${tier.discount_value}%`}` : 'No loyalty tier';
+    const history = (profile.history || []).slice(0, 4).map(h => {
+      const when = h.check_out || h.check_in || '';
+      const room = h.room_type || h.room_category || 'Stay';
+      return `<li>${loyEsc(when)} · ${loyEsc(room)}</li>`;
+    }).join('');
+    const applyChecked = repeat && settings.enabled ? 'checked' : '';
+    const overrideBox = settings.allow_manual_override
+      ? `<label class="flex items-center gap-2">Manual override % <input type="number" id="${kind}-loyalty-override" min="0" max="${Number(settings.max_discount_percent) || 100}" step="0.01" class="input-field !w-24 !min-h-0 !py-1" placeholder="0"></label>`
+      : '';
+    panel.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div><b class="text-slate-100">${loyEsc(profile.guest && profile.guest.name)}</b>
+          <span class="ml-2 px-2 py-0.5 rounded-full border ${repeat ? 'border-emerald-500 text-emerald-300' : 'border-slate-600 text-slate-300'}">${repeat ? 'Repeat guest' : 'New guest'}</span>
+        </div>
+        ${state.candidates.length ? '' : `<button type="button" class="text-[11px] underline text-slate-400" onclick="resetGuestRecognition('${kind}')">Not this guest — start new profile</button>`}
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-2 text-slate-300">
+        <div><span class="text-slate-400">Completed stays</span><br><b class="text-slate-100">${Number(profile.completed_stays) || 0}</b></div>
+        <div><span class="text-slate-400">Nights</span><br><b class="text-slate-100">${Number(profile.completed_nights) || 0}</b></div>
+        <div><span class="text-slate-400">Loyalty tier</span><br><b class="text-slate-100">${tierText}</b></div>
+        <div><span class="text-slate-400">Last checkout</span><br><b class="text-slate-100">${loyEsc(profile.last_checkout || '—')}</b></div>
+      </div>
+      ${history ? `<ul class="list-disc pl-4 mb-2 space-y-0.5 text-slate-300">${history}</ul>` : ''}
+      <div class="flex flex-wrap items-center gap-3 text-slate-300">
+        ${repeat ? `<label class="flex items-center gap-2"><input type="checkbox" id="${kind}-apply-loyalty" class="accent-indigo-500" ${applyChecked} ${settings.enabled ? '' : 'disabled'}> Apply loyalty discount</label>` : ''}
+        ${overrideBox}
+        <span class="text-[11px] text-slate-400">${settings.enabled ? 'Discount applies to room rent only, not GST or add-ons.' : 'Loyalty pricing is off in Settings → Loyalty.'}</span>
+      </div>`;
+    panel.classList.remove('hidden');
+    return;
+  }
+  const candidates = payload.candidates || [];
+  if (!candidates.length) {
+    panel.innerHTML = `<div class="flex items-center justify-between gap-2"><span class="text-slate-300">No saved guest profile matches. This booking will create a new guest profile.</span></div>`;
+    panel.classList.remove('hidden');
+    return;
+  }
+  const rows = candidates.slice(0, 5).map(c => `
+    <div class="flex items-center justify-between gap-2 py-1 border-b border-slate-700 last:border-0">
+      <div><b class="text-slate-100">${loyEsc(c.name)}</b> · ${loyEsc(c.phone || '')} ${c.email ? '· ' + loyEsc(c.email) : ''}
+        <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded border border-slate-600 text-slate-300">${loyEsc(c.match_type)} · confirm</span></div>
+      <button type="button" class="btn-secondary !py-1 !px-2 text-[11px]" onclick="selectGuestForBooking('${kind}', '${loyEsc(c.guest_id)}', false)">Use this guest</button>
+    </div>`).join('');
+  panel.innerHTML = `<p class="text-slate-300 mb-1">Possible repeat guest. Check the name and use the right profile. The system does not link a shared phone or email automatically.</p>${rows}<div class="mt-2"><button type="button" class="text-[11px] underline text-slate-400" onclick="resetGuestRecognition('${kind}')">None of these — create new guest</button></div>`;
+  panel.classList.remove('hidden');
+}
+
+function getGuestLoyaltyPayload(kind) {
+  const state = guestRecognition[kind];
+  if (!state || !state.guestId) return {};
+  const payload = { guest_id: state.guestId, apply_loyalty: false };
+  const apply = document.getElementById(`${kind}-apply-loyalty`);
+  if (apply && apply.checked) payload.apply_loyalty = true;
+  const override = document.getElementById(`${kind}-loyalty-override`);
+  if (override && override.value !== '' && Number(override.value) > 0) {
+    payload.loyalty_override_percent = Number(override.value);
+    payload.loyalty_override_reason = 'Manual override by staff';
+  }
+  return payload;
+}
+
+async function loadLoyaltySettings() {
+  try {
+    const data = await api('/settings/loyalty');
+    const s = data.settings || {};
+    const setCheck = (id, value) => { const el = document.getElementById(id); if (el) el.checked = Boolean(value); };
+    const setVal = (id, value) => { const el = document.getElementById(id); if (el) el.value = value == null ? '' : value; };
+    setCheck('loy-enabled', s.enabled);
+    setCheck('loy-auto-recognize', s.auto_recognition !== false);
+    setCheck('loy-allow-stacking', s.allow_stacking);
+    setCheck('loy-allow-override', s.allow_manual_override);
+    setVal('loy-min-nights', s.min_booking_nights || 1);
+    setVal('loy-max-percent', s.max_discount_percent != null ? s.max_discount_percent : 100);
+    setVal('loy-max-amount', s.max_discount_per_booking || 0);
+    setVal('loy-min-room-price', s.min_room_price || 0);
+    setVal('loy-offer-start', s.offer_start || '');
+    setVal('loy-offer-end', s.offer_end || '');
+    setVal('loy-channels', (s.channels || []).join(', '));
+    const days = (s.weekdays || []).map(Number);
+    document.querySelectorAll('.loy-weekday').forEach(cb => { cb.checked = days.includes(Number(cb.value)); });
+    const tbody = document.getElementById('loy-tiers-body');
+    if (tbody) {
+      tbody.innerHTML = '';
+      (data.tiers || data.defaults || []).forEach(t => addLoyaltyTierRow(t));
+    }
+  } catch (err) {
+    console.warn('Loyalty settings load failed:', err.message);
+  }
+}
+
+function addLoyaltyTierRow(tier) {
+  const tbody = document.getElementById('loy-tiers-body');
+  if (!tbody) return;
+  const t = tier || { name: '', metric: 'stays', min_value: 0, max_value: null, discount_type: 'percent', discount_value: 0, is_active: true };
+  const tr = document.createElement('tr');
+  tr.className = 'border-t border-slate-700';
+  tr.innerHTML = `
+    <td class="p-1"><input type="text" class="loy-tier-name input-field !min-h-0 !py-1" value="${loyEsc(t.name || '')}" placeholder="Tier name"></td>
+    <td class="p-1"><select class="loy-tier-metric input-field !min-h-0 !py-1">
+      <option value="stays" ${t.metric === 'stays' ? 'selected' : ''}>Stays</option>
+      <option value="nights" ${t.metric === 'nights' ? 'selected' : ''}>Nights</option>
+      <option value="revenue" ${t.metric === 'revenue' ? 'selected' : ''}>Revenue</option></select></td>
+    <td class="p-1"><input type="number" class="loy-tier-min input-field !min-h-0 !py-1 !w-20" min="0" step="0.01" value="${t.min_value != null ? t.min_value : 0}"></td>
+    <td class="p-1"><input type="number" class="loy-tier-max input-field !min-h-0 !py-1 !w-20" min="0" step="0.01" value="${t.max_value != null ? t.max_value : ''}" placeholder="No limit"></td>
+    <td class="p-1"><select class="loy-tier-type input-field !min-h-0 !py-1">
+      <option value="percent" ${t.discount_type !== 'fixed' ? 'selected' : ''}>Percent</option>
+      <option value="fixed" ${t.discount_type === 'fixed' ? 'selected' : ''}>Fixed ₹</option></select></td>
+    <td class="p-1"><input type="number" class="loy-tier-value input-field !min-h-0 !py-1 !w-20" min="0" step="0.01" value="${t.discount_value != null ? t.discount_value : 0}"></td>
+    <td class="p-1 text-center"><input type="checkbox" class="loy-tier-active accent-indigo-500" ${t.is_active !== false ? 'checked' : ''}></td>
+    <td class="p-1"><button type="button" class="text-rose-400 font-bold px-1" onclick="this.closest('tr').remove()" title="Remove tier">&times;</button></td>`;
+  tbody.appendChild(tr);
+}
+
+async function handleSaveLoyaltySettings(e) {
+  e.preventDefault();
+  const note = document.getElementById('loy-save-note');
+  const tiers = [];
+  document.querySelectorAll('#loy-tiers-body tr').forEach(tr => {
+    const name = (tr.querySelector('.loy-tier-name').value || '').trim();
+    if (!name) return;
+    const maxRaw = tr.querySelector('.loy-tier-max').value;
+    tiers.push({
+      name,
+      metric: tr.querySelector('.loy-tier-metric').value,
+      min_value: Number(tr.querySelector('.loy-tier-min').value || 0),
+      max_value: maxRaw === '' ? null : Number(maxRaw),
+      discount_type: tr.querySelector('.loy-tier-type').value,
+      discount_value: Number(tr.querySelector('.loy-tier-value').value || 0),
+      is_active: tr.querySelector('.loy-tier-active').checked,
+      sort_order: tiers.length + 1
+    });
+  });
+  const settingsPayload = {
+    enabled: document.getElementById('loy-enabled').checked,
+    auto_recognition: document.getElementById('loy-auto-recognize').checked,
+    allow_stacking: document.getElementById('loy-allow-stacking').checked,
+    allow_manual_override: document.getElementById('loy-allow-override').checked,
+    min_booking_nights: Number(document.getElementById('loy-min-nights').value || 1),
+    max_discount_percent: Number(document.getElementById('loy-max-percent').value || 0),
+    max_discount_per_booking: Number(document.getElementById('loy-max-amount').value || 0),
+    min_room_price: Number(document.getElementById('loy-min-room-price').value || 0),
+    offer_start: document.getElementById('loy-offer-start').value || null,
+    offer_end: document.getElementById('loy-offer-end').value || null,
+    channels: document.getElementById('loy-channels').value.split(',').map(c => c.trim()).filter(Boolean),
+    weekdays: Array.from(document.querySelectorAll('.loy-weekday')).filter(cb => cb.checked).map(cb => Number(cb.value))
+  };
+  try {
+    await api('/settings/loyalty', { method: 'PATCH', body: JSON.stringify(settingsPayload) });
+    await api('/settings/loyalty/tiers', { method: 'PUT', body: JSON.stringify({ tiers }) });
+    if (note) note.textContent = 'Saved.';
+    await loadLoyaltySettings();
+  } catch (err) {
+    if (note) note.textContent = '';
+    alert(err.message);
+  }
+}
+
+async function loadLoyaltyReport() {
+  const panel = document.getElementById('loyalty-report-panel');
+  if (!panel) return;
+  const from = document.getElementById('loyalty-report-from').value;
+  const to = document.getElementById('loyalty-report-to').value;
+  const query = new URLSearchParams();
+  if (from) query.set('from', from);
+  if (to) query.set('to', to);
+  panel.textContent = 'Loading…';
+  try {
+    const data = await api('/reports/loyalty' + (query.toString() ? '?' + query.toString() : ''));
+    const r = data.report || data;
+    const cards = [
+      ['Repeat guests', Number(r.total_repeat_guests) || 0],
+      ['New guests', Number(r.total_new_guests) || 0],
+      ['Repeat guest share', `${Number(r.repeat_guest_percentage) || 0}%`],
+      ['Repeat booking revenue', `₹${Number(r.repeat_booking_revenue) || 0}`],
+      ['Loyalty discounts given', `₹${Number(r.loyalty_discounts) || 0}`],
+      ['Avg repeat booking value', `₹${Number(r.average_repeat_booking_value) || 0}`]
+    ];
+    const statHtml = cards.map(([label, value]) => `<div class="rounded-xl border border-slate-700 bg-slate-800/40 p-3"><div class="text-[11px] text-slate-400">${label}</div><div class="text-lg font-bold text-slate-100 mt-0.5">${value}</div></div>`).join('');
+    const channelRows = (r.loyalty_by_channel || []).map(x => `<tr><td class="p-2">${loyEsc(x.channel)}</td><td class="p-2">${Number(x.uses) || 0}</td><td class="p-2">₹${Number(x.discount) || 0}</td></tr>`).join('');
+    const tierRows = (r.loyalty_by_tier || []).map(x => `<tr><td class="p-2">${loyEsc(x.tier)}</td><td class="p-2">${Number(x.uses) || 0}</td><td class="p-2">₹${Number(x.discount) || 0}</td></tr>`).join('');
+    const guestRows = (r.most_frequent_guests || []).map(g => `<tr><td class="p-2">${loyEsc(g.name)}</td><td class="p-2">${Number(g.completed_stays) || 0}</td><td class="p-2">${Number(g.completed_nights) || 0}</td><td class="p-2">₹${Number(g.lifetime_revenue) || 0}</td><td class="p-2">${loyEsc(g.loyalty_tier || '—')}</td></tr>`).join('');
+    const table = (title, head, rows, empty) => `<div class="mt-4"><h4 class="font-bold text-slate-200 mb-1">${title}</h4><div class="overflow-x-auto rounded-xl border border-slate-700"><table class="w-full text-left text-xs"><thead class="bg-slate-800/60 text-slate-400"><tr>${head.map(h => `<th class="p-2">${h}</th>`).join('')}</tr></thead><tbody class="divide-y divide-slate-800">${rows || `<tr><td class="p-2 text-slate-400" colspan="${head.length}">${empty}</td></tr>`}</tbody></table></div></div>`;
+    panel.innerHTML = `<div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">${statHtml}</div>`
+      + table('Discounts by channel', ['Channel', 'Uses', 'Discount'], channelRows, 'No loyalty discounts in this date range.')
+      + table('Discounts by tier', ['Tier', 'Uses', 'Discount'], tierRows, 'No loyalty discounts in this date range.')
+      + table('Most frequent guests', ['Guest', 'Stays', 'Nights', 'Revenue', 'Tier'], guestRows, 'No repeat guests found.');
+  } catch (err) {
+    panel.textContent = err.message || 'Could not load the loyalty report.';
   }
 }

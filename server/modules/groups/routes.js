@@ -11,6 +11,7 @@ const { sendInvoicePdf } = require('../../services/pdf');
 const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
 const pricing = require('../../services/pricing');
 const demandPricing = require('../../services/demand-pricing');
+const loyalty = require('../../services/loyalty');
 
 // Payment methods a hotel can record for an advance. The same list as the
 // reservation form, so a UPI or bank advance prints as UPI or bank transfer on
@@ -387,48 +388,119 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
         }
       }
 
+      const groupSettings = await loyalty.getSettings(req.user.property_id, conn);
       for (const r of rooms) {
         const grId = uuidv4();
         const slotType = await conn.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [r.room_type_id, req.user.property_id]);
         if (!slotType) throw new Error('A chosen room category does not belong to this hotel.');
         const slotAc = pricing.resolveAcType(slotType, r.ac_type, property && property.default_ac_preference);
+        const checkInSlot = r.planned_check_in || planned_start_date;
+        const checkOutSlot = r.planned_check_out || planned_end_date;
+        const slotNights = Math.max(1, nightsBetween(checkInSlot, checkOutSlot));
         const rateRules = await pricing.loadRateRules(conn, req.user.property_id, slotType.id);
         const slotDemand = await demandPricing.quoteContext(
-          req.user.property_id, slotType, slotAc,
-          r.planned_check_in || planned_start_date,
-          r.planned_check_out || planned_end_date,
-          conn
+          req.user.property_id, slotType, slotAc, checkInSlot, checkOutSlot, conn
         );
         const slotQuote = pricing.quote(slotType, {
-          acType: slotAc,
-          checkIn: r.planned_check_in || planned_start_date,
-          checkOut: r.planned_check_out || planned_end_date,
-          rooms: 1,
-          adults: 1,
-          rules: rateRules,
-          demand: slotDemand
+          acType: slotAc, checkIn: checkInSlot, checkOut: checkOutSlot, rooms: 1, adults: 1, rules: rateRules, demand: slotDemand
         });
-        // A rate typed for the slot is kept; the server quote is the fallback.
-        const typedslotRate = Number(r.nightly_rate);
-        const nightlyRate = typedslotRate > 0 ? typedslotRate : slotQuote.rate_per_night;
+
+        // Each room slot has its own guest and its own loyalty result. The
+        // group contact person's history is never used for every room.
+        const slotGuestName = String(r.guest_name || '').trim();
+        let slotGuestId = null;
+        if (r.guest_id) {
+          const owned = await conn.get('SELECT id FROM guests WHERE id = ? AND property_id = ?', [r.guest_id, req.user.property_id]);
+          if (!owned) throw new Error('A room guest does not belong to this hotel.');
+          slotGuestId = owned.id;
+        } else if (slotGuestName || r.guest_phone || r.guest_email) {
+          const identity = await loyalty.searchGuestIdentity(req.user.property_id, {
+            name: slotGuestName, phone: r.guest_phone, email: r.guest_email
+          }, conn);
+          if (identity.auto_link) {
+            slotGuestId = identity.candidates[0].guest_id;
+          } else if (slotGuestName) {
+            slotGuestId = uuidv4();
+            const nameParts = slotGuestName.split(/\s+/);
+            await conn.run(
+              `INSERT INTO guests (id, property_id, first_name, last_name, phone, email)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+              [slotGuestId, req.user.property_id, nameParts[0] || 'Group', nameParts.slice(1).join(' ') || null,
+                String(r.guest_phone || contactNumber || 'Not provided').trim(), String(r.guest_email || '').trim() || null]
+            );
+          }
+        }
+
+        // A typed/negotiated slot rate is preserved and does not stack with a
+        // loyalty discount. An empty rate gets the server quote and, when the
+        // guest is a repeat guest and loyalty is on, the individual discount.
+        const typedSlotRate = Number(r.nightly_rate);
+        const negotiated = typedSlotRate > 0;
+        let nightlyRate = negotiated ? typedSlotRate : slotQuote.rate_per_night;
+        const baseAmount = round2(nightlyRate * slotNights);
+        let loyaltyResult = { eligible: false, discount_amount: 0, loyalty_tier: null, reason: slotGuestId ? (negotiated ? 'negotiated_rate' : 'loyalty_off') : 'new_guest' };
+        let loyaltyDiscount = 0;
+        let slotProfile = null;
+        if (slotGuestId) {
+          slotProfile = await loyalty.getGuestLoyaltyProfile(req.user.property_id, slotGuestId, conn);
+          if (!negotiated && groupSettings.enabled && slotProfile) {
+            loyaltyResult = loyalty.calculateDiscount(slotProfile, groupSettings, {
+              roomTotal: baseAmount, nights: slotNights, rooms: 1, roomTypeId: slotType.id, channel: 'group', checkIn: checkInSlot
+            });
+            const combined = loyalty.combineDiscounts({
+              roomTotal: baseAmount, nights: slotNights, rooms: 1,
+              loyaltyAmount: loyaltyResult.discount_amount || 0, otherAmount: 0, settings: groupSettings
+            });
+            loyaltyDiscount = combined.loyalty_discount;
+            if (loyaltyDiscount > 0) {
+              nightlyRate = round2(Math.max(0, baseAmount - loyaltyDiscount) / slotNights);
+            }
+          }
+        }
+        const slotBreakdown = {
+          nightly_rates: slotQuote.nightly_rates, ac_type: slotAc, nights: slotNights,
+          base_nightly_rate: slotQuote.rate_per_night, base_room_amount: baseAmount,
+          negotiated_rate: negotiated ? typedSlotRate : null,
+          final_nightly_rate: nightlyRate, final_room_amount: round2(nightlyRate * slotNights),
+          loyalty: loyaltyResult, loyalty_discount: loyaltyDiscount,
+          guest_status: slotProfile ? slotProfile.status : (slotGuestId ? 'NEW_GUEST' : null),
+          loyalty_tier: loyaltyResult.loyalty_tier || null
+        };
         await conn.run(
           `INSERT INTO group_room_reservations 
-           (id, group_id, room_type_id, assigned_room_id, guest_name, planned_check_in, planned_check_out, nightly_rate, ac_type, rate_breakdown, status, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
+           (id, group_id, room_type_id, assigned_room_id, guest_id, guest_name, planned_check_in, planned_check_out, nightly_rate, ac_type, rate_breakdown, status, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
           [
-            grId,
-            groupId,
-            r.room_type_id,
-            r.assigned_room_id || null,
-            String(r.guest_name || '').trim() || primaryContact,
-            r.planned_check_in || planned_start_date,
-            r.planned_check_out || planned_end_date,
-            nightlyRate,
-            slotAc,
-            JSON.stringify({ nightly_rates: slotQuote.nightly_rates, ac_type: slotAc }),
-            r.notes || null
+            grId, groupId, r.room_type_id, r.assigned_room_id || null, slotGuestId,
+            slotGuestName || primaryContact, checkInSlot, checkOutSlot, nightlyRate, slotAc,
+            JSON.stringify(slotBreakdown), r.notes || null
           ]
         );
+        if (slotGuestId) {
+          try {
+            await loyalty.recordQuote(req.user.property_id, {
+              guest_id: slotGuestId, room_type_id: slotType.id, check_in: checkInSlot, check_out: checkOutSlot,
+              nights: slotNights, rooms: 1, channel: 'group', base_room_amount: baseAmount,
+              demand_adjustment: pricing.round2((slotQuote.demand_adjustment || 0) * slotNights),
+              loyalty: loyaltyResult, loyalty_discount: loyaltyDiscount,
+              final_room_amount: round2(nightlyRate * slotNights), total_amount: round2(nightlyRate * slotNights * (1 + Number(slotType.tax_rate || 0) / 100))
+            }, req.user.id, conn);
+            await loyalty.recordAudit(req.user.property_id, {
+              guest_id: slotGuestId, booking_id: groupId, booking_channel: 'group',
+              loyalty_tier: loyaltyResult.loyalty_tier || null,
+              completed_stays_at_quote: slotProfile ? slotProfile.completed_stays : 0,
+              completed_nights_at_quote: slotProfile ? slotProfile.completed_nights : 0,
+              lifetime_revenue_at_quote: slotProfile ? slotProfile.lifetime_revenue : 0,
+              base_room_amount: baseAmount, extra_guest_charges: 0, loyalty_discount: loyaltyDiscount,
+              final_room_amount: round2(nightlyRate * slotNights),
+              taxable_amount: round2(nightlyRate * slotNights),
+              gst_amount: round2(nightlyRate * slotNights * (Number(slotType.tax_rate || 0) / 100)),
+              staff_id: req.user.id, breakdown: slotBreakdown
+            }, conn);
+          } catch (auditErr) {
+            console.warn('Group loyalty audit could not be saved:', auditErr.message);
+          }
+        }
       }
     });
 
@@ -916,6 +988,60 @@ router.post('/:id/cancel', authenticateToken, requireRoles(...GROUP_ROLES), asyn
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PATCH /api/v1/groups/:id/rooms/:roomReservationId/guest — identify or attach
+// the actual guest for one group room slot and preview that guest's loyalty.
+router.patch('/:id/rooms/:roomReservationId/guest', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const group = await db.get('SELECT * FROM group_reservations WHERE id = ? AND property_id = ?', [req.params.id, req.user.property_id]);
+    if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+    const room = await db.get('SELECT * FROM group_room_reservations WHERE id = ? AND group_id = ?', [req.params.roomReservationId, group.id]);
+    if (!room) return res.status(404).json({ success: false, error: 'Group room not found' });
+    const body = req.body || {};
+    const guestName = String(body.guest_name || body.name || '').trim();
+    let guestId = null;
+    if (body.guest_id) {
+      const owned = await db.get('SELECT id FROM guests WHERE id = ? AND property_id = ?', [body.guest_id, req.user.property_id]);
+      if (!owned) return res.status(400).json({ success: false, error: 'Guest does not belong to this hotel.' });
+      guestId = owned.id;
+    } else {
+      const identity = await loyalty.searchGuestIdentity(req.user.property_id, { name: guestName, phone: body.phone || body.guest_phone, email: body.email || body.guest_email });
+      if (identity.auto_link) guestId = identity.candidates[0].guest_id;
+      else if (guestName) {
+        guestId = uuidv4();
+        const parts = guestName.split(/\s+/);
+        await db.run('INSERT INTO guests (id, property_id, first_name, last_name, phone, email) VALUES (?, ?, ?, ?, ?, ?)', [
+          guestId, req.user.property_id, parts[0] || 'Group', parts.slice(1).join(' ') || null,
+          String(body.phone || body.guest_phone || group.contact_phone || 'Not provided').trim(), String(body.email || body.guest_email || '').trim() || null
+        ]);
+      } else {
+        return res.status(400).json({ success: false, error: 'Enter a guest name or choose a guest profile.' });
+      }
+    }
+    const profile = await loyalty.getGuestLoyaltyProfile(req.user.property_id, guestId);
+    const settings = profile ? profile.settings : await loyalty.getSettings(req.user.property_id);
+    const nights = Math.max(1, nightsBetween(room.planned_check_in, room.planned_check_out));
+    const baseAmount = round2(Number(room.nightly_rate || 0) * nights);
+    const loyaltyResult = profile ? loyalty.calculateDiscount(profile, settings, {
+      roomTotal: baseAmount, nights, rooms: 1, roomTypeId: room.room_type_id, channel: 'group', checkIn: room.planned_check_in
+    }) : { eligible: false, discount_amount: 0, loyalty_tier: null };
+    let breakdown = {};
+    try { breakdown = JSON.parse(room.rate_breakdown || '{}'); } catch (err) { breakdown = {}; }
+    breakdown.guest_status = profile ? profile.status : 'NEW_GUEST';
+    breakdown.loyalty = loyaltyResult;
+    breakdown.loyalty_tier = loyaltyResult.loyalty_tier || null;
+    await db.run('UPDATE group_room_reservations SET guest_id = ?, guest_name = ?, rate_breakdown = ? WHERE id = ?',
+      [guestId, guestName || (profile && profile.guest.name) || room.guest_name, JSON.stringify(breakdown), room.id]);
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id, action: 'GROUP_ROOM_GUEST_ASSIGNED',
+      entityType: 'group_room_reservation', entityId: room.id,
+      details: { group_id: group.id, guest_id: guestId, loyalty_tier: loyaltyResult.loyalty_tier || null }, req
+    });
+    res.json({ success: true, guest_id: guestId, profile, loyalty: loyaltyResult, message: profile && profile.status === 'REPEAT_GUEST' ? 'Repeat guest recognised' : 'Guest saved' });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 

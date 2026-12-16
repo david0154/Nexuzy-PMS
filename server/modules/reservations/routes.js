@@ -21,6 +21,7 @@ const { assignReservationRoom } = require('../../services/allocation');
 const { estimateLocalTax } = require('../../services/tax');
 const pricing = require('../../services/pricing');
 const demandPricing = require('../../services/demand-pricing');
+const loyalty = require('../../services/loyalty');
 const {
   BOOKING_SOURCES,
   LABELS,
@@ -449,18 +450,107 @@ async function resolveReservationBill(conn, reservationId, propertyId) {
 router.get('/guests', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
     const { search } = req.query;
-    let query = 'SELECT * FROM guests';
-    const params = [];
-    if (search) {
-      query += ' WHERE first_name LIKE ? OR last_name LIKE ? OR phone LIKE ? OR email LIKE ?';
-      const s = `%${search}%`;
-      params.push(s, s, s, s);
+    // Every guest query is limited to the logged-in property.
+    const params = [req.user.property_id];
+    let query = 'SELECT * FROM guests WHERE property_id = ?';
+    const term = String(search || '').trim();
+    if (term) {
+      const like = `%${term}%`;
+      const phoneDigits = loyalty.normalizePhone(term, req.user.phone_country_code || '91');
+      query += ' AND (first_name LIKE ? OR last_name LIKE ? OR phone LIKE ? OR email LIKE ? OR (phone != "" AND phone LIKE ?))';
+      params.push(like, like, like, like, `%${phoneDigits.slice(-10)}%`);
     }
     query += ' ORDER BY created_at DESC LIMIT 50';
     const guests = await db.all(query, params);
     res.json({ success: true, guests });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /guests/resolve — match a name, mobile and email against this property's
+// guest profiles. Never auto-links a shared phone/email under a different name.
+router.post('/guests/resolve', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await loyalty.searchGuestIdentity(req.user.property_id, {
+      name: body.name || `${body.first_name || ''} ${body.last_name || ''}`,
+      phone: body.phone || body.mobile,
+      email: body.email
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// GET /guests/:id/loyalty — repeat guest profile and previous stays.
+router.get('/guests/:id/loyalty', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const profile = await loyalty.getGuestLoyaltyProfile(req.user.property_id, req.params.id);
+    if (!profile) return res.status(404).json({ success: false, error: 'Guest not found for this hotel' });
+    res.json({ success: true, profile });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /loyalty/quote — server-side price preview with loyalty discount.
+router.post('/loyalty/quote', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const roomType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [body.room_type_id, req.user.property_id]);
+    if (!roomType) return res.status(404).json({ success: false, error: 'Room type not found' });
+    const checkIn = pricing.dateOnly(body.check_in_date || body.check_in);
+    const checkOut = pricing.dateOnly(body.check_out_date || body.check_out);
+    if (!pricing.validDate(checkIn) || !pricing.validDate(checkOut) || pricing.nightsBetween(checkIn, checkOut) <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid check-in and check-out dates are required' });
+    }
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    const requestedAc = pricing.normalizeAcType(body.ac_preference || body.ac_type);
+    if (pricing.requiresAcChoice(roomType) && !requestedAc) {
+      return res.status(400).json({ success: false, error: 'Choose AC or Non-AC for this room category.' });
+    }
+    const effectiveAc = pricing.resolveAcType(roomType, requestedAc, property && property.default_ac_preference);
+    const rooms = Math.max(1, Math.min(50, Number(body.rooms || body.room_count) || 1));
+    const nights = Math.max(1, pricing.nightsBetween(checkIn, checkOut));
+    const adults = Math.max(1, Number(body.adults || body.adult_count) || 1);
+    const children = Math.max(0, Number(body.children || body.child_count) || 0);
+    const rateRules = await pricing.loadRateRules(db, req.user.property_id, roomType.id);
+    const demand = await demandPricing.quoteContext(req.user.property_id, roomType, effectiveAc, checkIn, checkOut);
+    const quote = pricing.quote(roomType, { acType: effectiveAc, checkIn, checkOut, rooms, adults, children, rules: rateRules, demand });
+    const guestId = body.guest_id;
+    let profile = null;
+    if (guestId) {
+      profile = await loyalty.getGuestLoyaltyProfile(req.user.property_id, guestId);
+      if (!profile) return res.status(404).json({ success: false, error: 'Guest not found for this hotel' });
+    }
+    const settings = await loyalty.getSettings(req.user.property_id);
+    const loyaltyResult = profile ? loyalty.calculateDiscount(profile, settings, {
+      roomTotal: quote.room_total, nights, rooms, roomTypeId: roomType.id,
+      channel: body.channel || body.booking_source || 'direct', checkIn
+    }) : { eligible: false, reason: 'guest_not_found', discount_amount: 0, loyalty_tier: null };
+    const channel = body.channel || body.booking_source || 'direct';
+    const breakdown = {
+      guest_id: guestId || null, room_type_id: roomType.id, channel, check_in: checkIn, check_out: checkOut,
+      nights, rooms, base_room_rate: quote.base_nightly_rate, base_room_amount: quote.room_total,
+      seasonal_adjustment: 0, demand_adjustment: pricing.round2(quote.demand_adjustment * nights * rooms),
+      extra_guest_charges: quote.extra_adult_total, loyalty: loyaltyResult,
+      loyalty_discount: loyaltyResult.discount_amount || 0,
+      taxable_amount: pricing.round2(Math.max(0, quote.room_total + quote.extra_adult_total - (loyaltyResult.discount_amount || 0))),
+      gst: pricing.round2(Math.max(0, quote.room_total - (loyaltyResult.discount_amount || 0)) * (quote.gst_rate / 100)),
+      total: pricing.round2(quote.total - (loyaltyResult.discount_amount || 0)),
+      quote
+    };
+    await loyalty.recordQuote(req.user.property_id, breakdown, req.user.id);
+    res.json({ success: true, breakdown, profile: profile ? {
+      status: profile.status, completed_stays: profile.completed_stays, completed_nights: profile.completed_nights,
+      last_checkout: profile.last_checkout, previous_room_category: profile.previous_room_category,
+      previous_booking_channel: profile.previous_booking_channel, lifetime_revenue: profile.lifetime_revenue,
+      loyalty_tier: profile.loyalty_tier, history: profile.history
+    } : null });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 
@@ -760,7 +850,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       room_count, additional_charges, discount, internal_notes,
       bed_preference, ac_preference, floor_preference, accessibility_required,
       smoking_preference, amenities_preference, preference_notes,
-      assignment_mode, auto_assign
+      assignment_mode, auto_assign,
+      apply_loyalty, loyalty_override_percent, loyalty_override_reason
     } = req.body;
 
     if (!check_in_date || !check_out_date || !room_type_id) {
@@ -828,9 +919,51 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
     if (discountValue > grossBeforeAdjust + 0.004) {
       return res.status(400).json({ success: false, error: 'Discount cannot be larger than the booking amount' });
     }
-    // Authoritative booking total. Additional charges and discount are part of
-    // the reservation value but never alter GST, which is calculated on room rent.
-    const bookingTotal = round2(grossBeforeAdjust - discountValue);
+
+    // Guest ownership and repeat guest loyalty pricing. Browser totals are
+    // ignored; the discount is calculated here from completed stay history.
+    let loyaltyProfile = null;
+    let loyaltySettings = null;
+    let loyaltyResult = { eligible: false, discount_amount: 0, loyalty_tier: null, reason: 'no_guest' };
+    let loyaltyAmount = 0;
+    let overrideUsed = false;
+    if (guest_id) {
+      const ownedGuest = await db.get('SELECT id FROM guests WHERE id = ? AND property_id = ?', [guest_id, req.user.property_id]);
+      if (!ownedGuest) return res.status(400).json({ success: false, error: 'Guest does not belong to this hotel' });
+      loyaltyProfile = await loyalty.getGuestLoyaltyProfile(req.user.property_id, guest_id);
+      loyaltySettings = loyaltyProfile ? loyaltyProfile.settings : await loyalty.getSettings(req.user.property_id);
+      const channel = String(booking_source || 'direct').toLowerCase();
+      if (apply_loyalty !== false && loyaltySettings.enabled && loyaltyProfile) {
+        loyaltyResult = loyalty.calculateDiscount(loyaltyProfile, loyaltySettings, {
+          roomTotal, nights: bookingNights, rooms: roomCount, roomTypeId: room_type_id, channel, checkIn: check_in_date
+        });
+        loyaltyAmount = loyaltyResult.discount_amount || 0;
+      }
+      if (loyalty_override_percent !== undefined && loyalty_override_percent !== null && loyalty_override_percent !== '') {
+        if (!loyaltySettings.allow_manual_override || !['admin', 'general_manager'].includes(req.user.role)) {
+          return res.status(403).json({ success: false, error: 'Manual loyalty discount override is not allowed for this user.' });
+        }
+        const percent = Number(loyalty_override_percent);
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          return res.status(400).json({ success: false, error: 'Override discount percent must be between 0 and 100.' });
+        }
+        const override = loyalty.combineDiscounts({ roomTotal, nights: bookingNights, rooms: roomCount, loyaltyAmount: roomTotal * (percent / 100), otherAmount: 0, settings: loyaltySettings });
+        loyaltyAmount = override.loyalty_discount;
+        loyaltyResult = { ...loyaltyResult, eligible: loyaltyAmount > 0, discount_amount: loyaltyAmount, applied_percent: percent, reason: 'manual_override', loyalty_tier: loyaltyResult.loyalty_tier || 'Manual override' };
+        overrideUsed = true;
+      }
+    }
+    let combinedDiscount = { combined_discount: discountValue, loyalty_discount: 0, other_discount: discountValue, stacking: false, capped: false };
+    if (loyaltySettings && loyaltySettings.enabled && loyaltyAmount > 0) {
+      combinedDiscount = loyalty.combineDiscounts({
+        roomTotal, nights: bookingNights, rooms: roomCount, loyaltyAmount, otherAmount: discountValue, settings: loyaltySettings
+      });
+    }
+    const effectiveDiscount = combinedDiscount.combined_discount;
+    const appliedLoyaltyDiscount = combinedDiscount.loyalty_discount || 0;
+    // Authoritative booking total. Loyalty/manual discount is separate and GST
+    // is still calculated on room rent, never on the discount.
+    const bookingTotal = round2(Math.max(0, grossBeforeAdjust - effectiveDiscount));
 
     // OTA details are validated rather than dropped, so a malformed reference
     // or amount is reported back to the receptionist.
@@ -861,7 +994,16 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       room_total: roomTotal,
       gst_amount: gstAmount,
       additional_charges: additionalCharges,
-      discount: discountValue,
+      discount: effectiveDiscount,
+      loyalty_discount: appliedLoyaltyDiscount,
+      loyalty: {
+        eligible: Boolean(loyaltyResult.eligible), loyalty_tier: loyaltyResult.loyalty_tier || null,
+        discount_type: loyaltyResult.discount_type || 'percent', discount_value: loyaltyResult.discount_value || 0,
+        discount_amount: appliedLoyaltyDiscount, override: overrideUsed, reason: loyaltyResult.reason || null,
+        completed_stays: loyaltyProfile ? loyaltyProfile.completed_stays : 0,
+        completed_nights: loyaltyProfile ? loyaltyProfile.completed_nights : 0
+      },
+      stacking: combinedDiscount.stacking,
       booking_total: bookingTotal,
       local_tax: {
         enabled: localTax.enabled,
@@ -1112,6 +1254,39 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       return { resId, bookingRef, reservation: saved, receipt, assignment, assignmentWarning };
     });
 
+    // Save the pricing quote and loyalty audit trail for this booking.
+    try {
+      if (result.reservation.guest_id) {
+        const quoteBreakdown = {
+          guest_id: result.reservation.guest_id, room_type_id, channel: String(booking_source || 'direct').toLowerCase(),
+          check_in: check_in_date, check_out: check_out_date, nights: bookingNights, rooms: roomCount,
+          base_room_amount: roomTotal, demand_adjustment: pricing.round2((serverQuote.demand_adjustment || 0) * bookingNights * roomCount),
+          extra_guest_charges: serverQuote.extra_adult_total || 0, manual_discount: discountValue,
+          loyalty: loyaltyResult, loyalty_discount: appliedLoyaltyDiscount,
+          final_room_amount: pricing.round2(roomTotal - appliedLoyaltyDiscount),
+          taxable_amount: pricing.round2(roomTotal - appliedLoyaltyDiscount + (serverQuote.extra_adult_total || 0)),
+          gst_amount: gstAmount, total_amount: bookingTotal, booking_id: result.resId
+        };
+        await loyalty.recordQuote(req.user.property_id, quoteBreakdown, req.user.id);
+        await loyalty.recordAudit(req.user.property_id, {
+          guest_id: result.reservation.guest_id, booking_id: result.resId, booking_channel: quoteBreakdown.channel,
+          loyalty_tier: loyaltyResult.loyalty_tier || null,
+          completed_stays_at_quote: loyaltyProfile ? loyaltyProfile.completed_stays : 0,
+          completed_nights_at_quote: loyaltyProfile ? loyaltyProfile.completed_nights : 0,
+          lifetime_revenue_at_quote: loyaltyProfile ? loyaltyProfile.lifetime_revenue : 0,
+          base_room_amount: roomTotal, demand_adjustment: quoteBreakdown.demand_adjustment,
+          extra_guest_charges: quoteBreakdown.extra_guest_charges,
+          loyalty_discount: appliedLoyaltyDiscount, promotion_discount: discountValue,
+          final_room_amount: quoteBreakdown.final_room_amount, taxable_amount: quoteBreakdown.taxable_amount,
+          gst_amount: gstAmount, total_amount: bookingTotal,
+          staff_id: req.user.id, override_reason: overrideUsed ? String(loyalty_override_reason || '').slice(0, 300) : null,
+          breakdown: quoteBreakdown
+        });
+      }
+    } catch (auditErr) {
+      console.warn('Loyalty audit could not be saved:', auditErr.message);
+    }
+
     // Every booking taken at the desk raises a staff alert, paid or unpaid.
     try {
       const guestRow = await db.get('SELECT first_name, last_name FROM guests WHERE id = ?', [result.reservation.guest_id]);
@@ -1178,6 +1353,12 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       bookingSourceLabel: LABELS.booking_source[otaFields.booking_source],
       otaReference: otaFields.ota_reference,
       localTax: { enabled: localTax.enabled, name: localTax.name, amount: localTax.amount },
+      loyalty: {
+        eligible: Boolean(loyaltyResult.eligible), loyalty_tier: loyaltyResult.loyalty_tier || null,
+        discount_amount: appliedLoyaltyDiscount, discount_type: loyaltyResult.discount_type || 'percent',
+        discount_value: loyaltyResult.discount_value || 0, reason: loyaltyResult.reason || null,
+        override: overrideUsed
+      },
       reservation: decorateOta(result.reservation)
     });
   } catch (err) {

@@ -507,6 +507,7 @@ final class PmsService
             'hold' => AvailabilityService::holdEnabled(),
             'hold_until' => $booking['hold_until'],
             'special_requests' => $booking['special_requests'],
+            'guest_verified' => !empty($booking['customer_id']) || !empty($booking['guest_verified']),
             'guest' => [
                 'name' => $booking['guest_name'],
                 'email' => $booking['guest_email'],
@@ -515,6 +516,7 @@ final class PmsService
                 'city' => $booking['guest_city'],
                 'country' => $booking['guest_country'],
                 'gstin' => $booking['guest_gstin'],
+                'verified' => !empty($booking['customer_id']) || !empty($booking['guest_verified']),
             ],
             'payments' => array_map(static fn ($p) => [
                 'amount' => (float) $p['amount'],
@@ -727,6 +729,15 @@ final class PmsService
         App::forgetHotel();
         Settings::set('currency_symbol', $fields['currency_symbol'] ?? '₹');
         Settings::set('currency_code', $fields['currency_code'] ?? 'INR');
+        // Repeat guest loyalty policy and tiers pushed by the PMS. The website
+        // reads these for the checkout preview; the PMS still recalculates the
+        // final price when the booking request reaches it.
+        if (isset($payload['loyalty']) && is_array($payload['loyalty'])) {
+            Settings::set('loyalty_settings', $payload['loyalty']);
+        }
+        if (isset($payload['loyalty_tiers']) && is_array($payload['loyalty_tiers'])) {
+            Settings::set('loyalty_tiers', $payload['loyalty_tiers']);
+        }
 
         // The administrator only has to paste the three credentials: the hotel
         // name and confirmation mailbox are completed from the PMS profile when

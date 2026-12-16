@@ -94,7 +94,11 @@ final class BookingService
             throw new ValidationException(reset($errors), $errors);
         }
 
-        $quote = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, $couponCode, $acPreference);
+        // Identity verification: a signed-in customer is verified by their
+        // account; guest checkout must pass OTP verification (guest_verified).
+        $verified = $customerId !== null || !empty($input['guest_verified']);
+        $loyaltyProfile = LoyaltyService::profileFor($name, $email, $phone, $customerId, $verified);
+        $quote = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, $couponCode, $acPreference, $loyaltyProfile);
         if ($couponCode !== '' && $quote['coupon'] === null) {
             throw new ValidationException('That coupon code is not valid for this stay.', [
                 'coupon_code' => 'Coupon is invalid, expired or does not meet the minimum amount.',
@@ -173,7 +177,7 @@ final class BookingService
                 'ac_preference' => $acPreference,
                 'rate_per_night' => $quote['average_rate'],
                 'room_total' => $quote['room_total'] + $quote['extra_adult_total'],
-                'discount_total' => $quote['discount'],
+                'discount_total' => round(($quote['discount'] ?? 0) + ($quote['loyalty_discount'] ?? 0), 2),
                 'tax_total' => $quote['tax'],
                 'total_amount' => $quote['total'],
                 'advance_amount' => $method === 'advance' ? $quote['advance'] : ($method === 'full' ? $quote['total'] : 0),

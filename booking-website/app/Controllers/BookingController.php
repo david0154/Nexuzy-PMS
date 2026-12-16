@@ -49,12 +49,19 @@ final class BookingController extends Controller
 
         $availability = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
         $acInfo = AvailabilityService::acInfo($roomType);
+        // A signed-in customer is a verified repeat guest candidate. Their
+        // loyalty tier and discount are shown before checkout.
+        $loyaltyUser = Auth::user() ?: [];
+        $loyaltyProfile = LoyaltyService::profileFor(
+            (string) ($loyaltyUser['name'] ?? ''), (string) ($loyaltyUser['email'] ?? ''),
+            isset($loyaltyUser['phone']) ? (string) $loyaltyUser['phone'] : '', Auth::id(), true
+        );
         $acQuotes = [];
         foreach (($acInfo['options'] ?: ['ac']) as $option) {
-            $acQuotes[$option] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, $option);
+            $acQuotes[$option] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, $option, $loyaltyProfile);
         }
         $selectedAc = $acInfo['options'][0] ?? 'ac';
-        $quote = $acQuotes[$selectedAc] ?? PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
+        $quote = $acQuotes[$selectedAc] ?? PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, null, $loyaltyProfile);
         $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
         $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
 

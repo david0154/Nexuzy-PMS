@@ -27,6 +27,7 @@ const allocation = require('./allocation');
 const pricing = require('./pricing');
 const demandPricing = require('./demand-pricing');
 const notifications = require('./notifications');
+const loyalty = require('./loyalty');
 
 const PERMISSIONS = [
   'hotel.profile',
@@ -777,7 +778,11 @@ async function pushHotelProfile(propertyId) {
     checkout_time: property.checkout_time || '11:00',
     currency: property.currency || 'INR',
     currency_symbol: property.currency_symbol || '₹',
-    timezone: property.timezone || 'Asia/Kolkata'
+    timezone: property.timezone || 'Asia/Kolkata',
+    // The website uses the same loyalty policy and tiers for its preview and
+    // checkout quote. The PMS still recalculates the final price on booking.
+    loyalty: await loyalty.getSettings(propertyId),
+    loyalty_tiers: await loyalty.listTiers(propertyId)
   };
 
   const result = await callWebsite(row, 'push', [{
@@ -948,35 +953,28 @@ function guestNameKey(first, last) {
 }
 
 async function findOrCreateGuest(propertyId, guest) {
-  const email = guest && guest.email ? String(guest.email).trim().toLowerCase() : null;
-  const phone = guest && guest.phone ? String(guest.phone).trim() : null;
+  const email = guest && guest.email ? loyalty.normalizeEmail(guest.email) : '';
+  const phoneRaw = guest && guest.phone ? String(guest.phone).trim() : '';
+  const phone = phoneRaw ? loyalty.normalizePhone(phoneRaw) : '';
   const { first, last } = splitName(guest && guest.name);
-  const wantedName = guestNameKey(first, last);
+  const fullName = `${first || ''} ${last || ''}`.trim();
 
-  // A guest record is shared by the bookings that name the same person. Email
-  // and phone are not unique enough on their own: a family or the hotel's own
-  // address gets reused, and rewriting the shared record made an older booking
-  // suddenly display the newest guest's name. Only a record whose name matches
-  // is reused; the same email/phone under a different name gets its own record,
-  // so every reservation keeps the name the guest actually booked with.
-  const candidates = [];
-  if (email) {
-    candidates.push(...await db.all(
-      'SELECT * FROM guests WHERE property_id = ? AND lower(email) = ? ORDER BY created_at DESC',
-      [propertyId, email]
-    ));
+  // Use the shared identity resolver. A record is reused only when the name
+  // AND the phone or email match (strong match). A shared family mobile or
+  // email with a different name always gets its own new guest record.
+  const identity = await loyalty.searchGuestIdentity(propertyId, {
+    name: fullName, phone: phoneRaw, email
+  });
+  const strong = identity.candidates.filter(candidate => candidate.match_type === 'strong');
+  let existing = strong.length === 1 ? strong[0].guest : null;
+  // A website booking may include the exact guest_id only when the website
+  // received it from a verified previous booking; such an id is still checked
+  // for property ownership.
+  if (!existing && guest && guest.pms_guest_id) {
+    existing = await db.get('SELECT * FROM guests WHERE id = ? AND property_id = ?', [String(guest.pms_guest_id), propertyId]);
   }
-  if (phone) {
-    candidates.push(...await db.all(
-      'SELECT * FROM guests WHERE property_id = ? AND phone = ? ORDER BY created_at DESC',
-      [propertyId, phone]
-    ));
-  }
-  const existing = candidates.find(row => guestNameKey(row.first_name, row.last_name) === wantedName) || null;
 
   if (existing) {
-    // Fill in details the record is missing, but never overwrite what is there:
-    // the same email or phone may belong to more than one guest.
     const updates = {};
     if (phone && (!existing.phone || existing.phone === 'Not provided')) updates.phone = phone;
     if (email && !existing.email) updates.email = email;
@@ -989,7 +987,7 @@ async function findOrCreateGuest(propertyId, guest) {
         `UPDATE guests SET ${columns.map(column => `${column} = ?`).join(', ')} WHERE id = ? AND property_id = ?`,
         [...columns.map(column => updates[column]), existing.id, propertyId]
       );
-      return db.get('SELECT * FROM guests WHERE id = ?', [existing.id]);
+      return db.get('SELECT * FROM guests WHERE id = ? AND property_id = ?', [existing.id, propertyId]);
     }
     return existing;
   }
@@ -999,9 +997,9 @@ async function findOrCreateGuest(propertyId, guest) {
     `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, address, city, country, gstin, notes)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      id, propertyId, first, last,
-      phone || 'Not provided',
-      email,
+      id, propertyId, first || 'Website', last || null,
+      phoneRaw || 'Not provided',
+      email || null,
       guest && guest.address ? String(guest.address) : null,
       guest && guest.city ? String(guest.city) : null,
       (guest && guest.country) || 'India',
@@ -1174,13 +1172,41 @@ async function handleReservationRequest(propertyId, payload) {
   const reservationId = uuidv4();
   const mode = String(payload.mode || 'guest');
   const paid = Number(payload.paid_amount) || 0;
+
+  // Loyalty discount for a verified website guest. Identity is confirmed by the
+  // website (logged-in account or verified checkout contact) before the flag is
+  // set; private stay history is never sent back to the website.
+  const guestVerified = Boolean(payload.guest_verified || (payload.guest && payload.guest.verified) || payload.customer_id);
+  const bookingNights = Math.max(1, await nightsBetween(checkIn, checkOut));
+  const bookingRooms = Math.max(1, Number(payload.rooms ?? payload.room_count) || 1);
+  let websiteLoyalty = { eligible: false, discount_amount: 0, loyalty_tier: null, reason: 'not_verified' };
+  let websiteLoyaltyDiscount = 0;
+  let websiteProfile = null;
+  if (guestVerified && guest) {
+    websiteProfile = await loyalty.getGuestLoyaltyProfile(propertyId, guest.id);
+    if (websiteProfile && websiteProfile.settings.enabled) {
+      websiteLoyalty = loyalty.calculateDiscount(websiteProfile, websiteProfile.settings, {
+        roomTotal: serverQuote.room_total, nights: bookingNights, rooms: bookingRooms,
+        roomTypeId: roomType.id, channel: 'website', checkIn
+      });
+      websiteLoyaltyDiscount = websiteLoyalty.discount_amount || 0;
+    } else if (websiteProfile) {
+      websiteLoyalty = { ...websiteLoyalty, reason: 'loyalty_disabled' };
+    }
+  }
+
   // The PMS prices the stay again. A browser or website total is never used as
-  // the authoritative room price when variant pricing is enabled.
+  // the authoritative room price when variant pricing or loyalty applies.
   const websiteTotal = Number(payload.total_amount) || 0;
-  const total = pricing.variantPricingEnabled(roomType) ? serverQuote.total : (websiteTotal || serverQuote.total);
-  const rate = pricing.variantPricingEnabled(roomType)
-    ? serverQuote.rate_per_night
-    : (Number(payload.rate_per_night) || serverQuote.rate_per_night);
+  const serverTotalAfterLoyalty = pricing.round2(Math.max(0, serverQuote.total - websiteLoyaltyDiscount));
+  const total = websiteLoyaltyDiscount > 0
+    ? serverTotalAfterLoyalty
+    : (pricing.variantPricingEnabled(roomType) ? serverQuote.total : (websiteTotal || serverQuote.total));
+  const rate = websiteLoyaltyDiscount > 0
+    ? pricing.round2(Math.max(0, serverQuote.room_total - websiteLoyaltyDiscount) / (bookingNights * bookingRooms))
+    : (pricing.variantPricingEnabled(roomType)
+      ? serverQuote.rate_per_night
+      : (Number(payload.rate_per_night) || serverQuote.rate_per_night));
   const advance = Number(payload.advance_amount) || 0;
   const confirmed = mode === 'staff_confirm' || paid > 0;
   const status = confirmed ? 'confirmed' : 'tentative';
@@ -1231,7 +1257,10 @@ async function handleReservationRequest(propertyId, payload) {
         base_nightly_rate: serverQuote.base_nightly_rate,
         room_total: serverQuote.room_total,
         gst: serverQuote.gst,
-        total: serverQuote.total
+        base_total: serverQuote.total,
+        loyalty: websiteLoyalty,
+        loyalty_discount: websiteLoyaltyDiscount,
+        total
       }),
       payload.website_booking_id ? String(payload.website_booking_id) : null,
       payload.request_reference ? String(payload.request_reference) : null,

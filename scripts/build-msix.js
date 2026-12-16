@@ -22,7 +22,7 @@ const { spawnSync } = require('child_process');
 
 const root = path.join(__dirname, '..');
 const pkg = require(path.join(root, 'package.json'));
-const version = String(pkg.version || '1.3.5');
+const version = String(pkg.version || '1.3.6');
 const version4 = /^\d+\.\d+\.\d+\.\d+$/.test(version) ? version : `${version}.0`;
 
 const IDENTITY_NAME = process.env.MSIX_IDENTITY_NAME || 'NexuzyLab.NexuzyPMS';

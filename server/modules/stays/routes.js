@@ -30,6 +30,7 @@ const {
 } = require('../../services/allocation');
 const pricing = require('../../services/pricing');
 const demandPricing = require('../../services/demand-pricing');
+const loyalty = require('../../services/loyalty');
 
 const APPROVER_ROLES = ['admin', 'general_manager'];
 // Only reception-side roles may create or change a stay.
@@ -428,7 +429,8 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       room_id, nights, rate_per_night,
       deposit_paid, adults, children, auto_assign = false,
       room_type_id, bed_preference, ac_preference, floor_preference,
-      accessibility_required, smoking_preference, amenities_preference
+      accessibility_required, smoking_preference, amenities_preference,
+      guest_id, apply_loyalty, loyalty_override_percent, loyalty_override_reason
     } = req.body;
 
     if (!first_name || !phone) {
@@ -554,7 +556,53 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       return res.status(409).json({ success: false, error: `Room ${room.room_number} is ${room.operational_status.replace(/_/g, ' ')}` });
     }
 
-    const guestId = uuidv4();
+    // Repeat guest recognition. An existing guest_id must belong to this
+    // property. A typed nightly rate is preserved unless loyalty is explicitly
+    // applied; the discount is stored in the audit trail either way.
+    let existingGuest = null;
+    if (guest_id) {
+      existingGuest = await db.get('SELECT * FROM guests WHERE id = ? AND property_id = ?', [guest_id, req.user.property_id]);
+      if (!existingGuest) return res.status(400).json({ success: false, error: 'Guest does not belong to this hotel' });
+    }
+    const originalRate = Number(rate_per_night);
+    let walkInLoyalty = { eligible: false, discount_amount: 0, loyalty_tier: null, reason: existingGuest ? 'loyalty_off' : 'new_guest' };
+    let walkInDiscount = 0;
+    let loyaltyProfile = null;
+    let loyaltySettings = null;
+    let overrideUsed = false;
+    if (existingGuest) {
+      loyaltyProfile = await loyalty.getGuestLoyaltyProfile(req.user.property_id, existingGuest.id);
+      loyaltySettings = loyaltyProfile ? loyaltyProfile.settings : await loyalty.getSettings(req.user.property_id);
+      if (apply_loyalty === true && loyaltySettings.enabled && loyaltyProfile) {
+        walkInLoyalty = loyalty.calculateDiscount(loyaltyProfile, loyaltySettings, {
+          roomTotal: round2(originalRate * stayNights), nights: stayNights, rooms: 1,
+          roomTypeId: room.room_type_id, channel: 'walk_in', checkIn: checkInTime.slice(0, 10)
+        });
+        walkInDiscount = walkInLoyalty.discount_amount || 0;
+      }
+      if (loyalty_override_percent !== undefined && loyalty_override_percent !== null && loyalty_override_percent !== '') {
+        if (!loyaltySettings.allow_manual_override || !APPROVER_ROLES.includes(req.user.role)) {
+          return res.status(403).json({ success: false, error: 'Manual loyalty discount override is not allowed for this user.' });
+        }
+        const percent = Number(loyalty_override_percent);
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          return res.status(400).json({ success: false, error: 'Override discount percent must be between 0 and 100.' });
+        }
+        const override = loyalty.combineDiscounts({
+          roomTotal: round2(originalRate * stayNights), nights: stayNights, rooms: 1,
+          loyaltyAmount: round2(originalRate * stayNights) * (percent / 100), otherAmount: 0, settings: loyaltySettings
+        });
+        walkInDiscount = override.loyalty_discount;
+        walkInLoyalty = { ...walkInLoyalty, eligible: walkInDiscount > 0, discount_amount: walkInDiscount, applied_percent: percent, reason: 'manual_override', loyalty_tier: walkInLoyalty.loyalty_tier || 'Manual override' };
+        overrideUsed = true;
+      }
+      if (walkInDiscount > 0) {
+        const discountedTotal = Math.max(0, round2(originalRate * stayNights) - walkInDiscount);
+        const nextNightly = round2(discountedTotal / stayNights);
+        if (nextNightly > 0) rate_per_night = nextNightly;
+      }
+    }
+    const guestId = existingGuest ? existingGuest.id : uuidv4();
     const stayId = uuidv4();
     const stayNo = `STY-WLK-${Date.now().toString().slice(-6)}-${room.room_number}`;
     const folioId = uuidv4();
@@ -570,20 +618,23 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
         requireReady: false
       });
 
-      // 1. Create Guest. The address is optional, but a walk-in can give it, so
-      // the guest record and the GST bill carry the real billing address.
-      await conn.run(
-        `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, id_type, id_number, address, city, state, country)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          guestId, req.user.property_id, first_name, last_name || null, phone, email || null,
-          id_type || null, id_number || null,
-          String(address || '').trim().slice(0, 300) || null,
-          String(city || '').trim().slice(0, 80) || null,
-          String(state || '').trim().slice(0, 80) || null,
-          String(country || '').trim().slice(0, 80) || 'India'
-        ]
-      );
+      // 1. Use the recognised guest profile, or create a new guest. The
+      // address is optional, but a walk-in can give it, so the guest record
+      // and the GST bill carry the real billing address.
+      if (!existingGuest) {
+        await conn.run(
+          `INSERT INTO guests (id, property_id, first_name, last_name, phone, email, id_type, id_number, address, city, state, country)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            guestId, req.user.property_id, first_name, last_name || null, phone, email || null,
+            id_type || null, id_number || null,
+            String(address || '').trim().slice(0, 300) || null,
+            String(city || '').trim().slice(0, 80) || null,
+            String(state || '').trim().slice(0, 80) || null,
+            String(country || '').trim().slice(0, 80) || 'India'
+          ]
+        );
+      }
 
       // 2. Create Stay
       await conn.run(
@@ -638,13 +689,30 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       await recalcFolio(conn, folioId);
     });
 
+    try {
+      await loyalty.recordAudit(req.user.property_id, {
+        guest_id: guestId, stay_id: stayId, booking_channel: 'walk_in',
+        loyalty_tier: walkInLoyalty.loyalty_tier || null,
+        completed_stays_at_quote: loyaltyProfile ? loyaltyProfile.completed_stays : 0,
+        completed_nights_at_quote: loyaltyProfile ? loyaltyProfile.completed_nights : 0,
+        lifetime_revenue_at_quote: loyaltyProfile ? loyaltyProfile.lifetime_revenue : 0,
+        base_room_amount: round2(originalRate * stayNights), extra_guest_charges: 0,
+        loyalty_discount: walkInDiscount, final_room_amount: round2(originalRate * stayNights - walkInDiscount),
+        taxable_amount: round2(originalRate * stayNights - walkInDiscount),
+        staff_id: req.user.id, override_reason: overrideUsed ? String(loyalty_override_reason || '').slice(0, 300) : null,
+        breakdown: { original_rate: originalRate, final_rate: rate_per_night, nights: stayNights, loyalty: walkInLoyalty }
+      });
+    } catch (auditErr) {
+      console.warn('Loyalty audit could not be saved:', auditErr.message);
+    }
+
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
       action: 'WALK_IN_CHECK_IN',
       entityType: 'stay',
       entityId: stayId,
-      details: { room_number: room.room_number, guest: first_name },
+      details: { room_number: room.room_number, guest: first_name, guest_id: guestId, loyalty_discount: walkInDiscount },
       req
     });
 
@@ -654,6 +722,12 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       stayId,
       stayNo,
       room: { id: room.id, room_number: room.room_number },
+      loyalty: {
+        eligible: Boolean(walkInLoyalty.eligible), loyalty_tier: walkInLoyalty.loyalty_tier || null,
+        discount_amount: walkInDiscount, discount_type: walkInLoyalty.discount_type || 'percent',
+        discount_value: walkInLoyalty.discount_value || 0, original_rate: originalRate,
+        final_rate: rate_per_night, reason: walkInLoyalty.reason || null, override: overrideUsed
+      },
       housekeeping_warning: !['clean', 'inspected'].includes(room.housekeeping_status)
         ? `Room ${room.room_number} is ${String(room.housekeeping_status).replace(/_/g, ' ')}; housekeeping should complete it.`
         : null

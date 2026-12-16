@@ -108,7 +108,7 @@ final class PricingService
      *
      * @return array<string, mixed>
      */
-    public static function quote(array $roomType, string $checkIn, string $checkOut, int $rooms = 1, int $adults = 1, int $children = 0, ?string $couponCode = null, ?string $acType = null): array
+    public static function quote(array $roomType, string $checkIn, string $checkOut, int $rooms = 1, int $adults = 1, int $children = 0, ?string $couponCode = null, ?string $acType = null, ?array $loyaltyProfile = null): array
     {
         $rooms = max(1, $rooms);
         $nights = max(1, App::nights($checkIn, $checkOut));
@@ -149,6 +149,26 @@ final class PricingService
         $advance = self::advanceAmount($rounded, $adults + $children);
         $averageRate = round($roomTotal / $nights, 2);
 
+        // Repeat guest loyalty discount. It applies to room rent only and is
+        // calculated after GST, exactly like the PMS reservation calculation.
+        $loyaltySettings = LoyaltyService::settings();
+        $loyaltyResult = ['eligible' => false, 'discount_amount' => 0.0, 'loyalty_tier' => null, 'reason' => 'no_profile'];
+        $loyaltyDiscount = 0.0;
+        if ($loyaltyProfile !== null) {
+            $loyaltyResult = LoyaltyService::discountFor(
+                $loyaltyProfile, $loyaltySettings, $roomTotal, $nights, $checkIn, 'website', (int) ($roomType['id'] ?? 0), $rooms
+            );
+            $loyaltyDiscount = (float) ($loyaltyResult['discount_amount'] ?? 0);
+            // Coupons and loyalty do not stack unless the hotel allows it.
+            if ($coupon !== null && !$loyaltySettings['allow_stacking'] && $discount > $loyaltyDiscount) {
+                $loyaltyDiscount = 0.0;
+                $loyaltyResult = array_merge($loyaltyResult, ['eligible' => false, 'discount_amount' => 0.0, 'reason' => 'coupon_better_non_stacking']);
+            }
+        }
+        $totalWithLoyalty = round(max(0.0, $rounded - $loyaltyDiscount), 2);
+        $rounded = $totalWithLoyalty;
+        $advance = self::advanceAmount($rounded, $adults + $children);
+
         return [
             'nights' => $nights,
             'rooms' => $rooms,
@@ -166,6 +186,12 @@ final class PricingService
             'coupon_code' => $coupon['code'] ?? null,
             'tax_rate' => $taxRate,
             'tax' => $tax,
+            'loyalty_discount' => round($loyaltyDiscount, 2),
+            'loyalty_tier' => $loyaltyResult['loyalty_tier'] ?? null,
+            'loyalty' => $loyaltyResult,
+            'repeat_guest' => $loyaltyProfile !== null && ($loyaltyProfile['status'] ?? '') === 'REPEAT_GUEST',
+            'completed_stays' => (int) ($loyaltyProfile['completed_stays'] ?? 0),
+            'total_before_loyalty' => $total,
             'total' => $rounded,
             'rounding' => $rounding ? round($rounded - $total, 2) : 0.0,
             'advance' => $advance,

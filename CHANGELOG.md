@@ -4,6 +4,36 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.6] — 2026-12-16
+
+### Repeat guest recognition and smart loyalty pricing
+
+- **Loyalty settings.** New Settings → Loyalty card: enable switch, auto
+  recognition, stacking, manual override permission, minimum nights, maximum
+  discount percent and amount, minimum room price, offer dates, channels,
+  weekdays and editable tiers. Loyalty is off by default. Default tiers are
+  0 stays → 0%, 2 → 3%, 3–5 → 5%, 6–10 → 7%, more than 10 → 10%.
+- **Guest search and history.** Reservation and walk-in forms look up repeat
+  guests by name, phone and e-mail inside the property only. A full match
+  links automatically. A shared phone or e-mail with a different name needs
+  staff confirmation and never merges people. Name-only hits are suggestions.
+- **Discount rules.** The discount applies to room rent only, never GST or
+  add-ons. Caps, minimum room price, channels, weekdays, offer dates and
+  minimum nights are checked on the server. Coupon and loyalty discounts do
+  not stack unless the hotel allows it. Changes are audited.
+- **Group bookings and website.** Group room slots accept guest phone for
+  recognition. The PHP booking website uses synced settings for preview only,
+  requires a verified guest identity, and the PMS recalculates the final price
+  on reservation request.
+- **Dashboard report.** New Loyalty & Repeat Guest report shows repeat share,
+  discounts by channel and tier, and frequent guests.
+- **Weather by address.** When city or state is empty, weather location now
+  uses place names found inside the guest or property address.
+- **Light theme.** Primary button text and the new loyalty cards now follow
+  the light theme contrast variables.
+- **Tests.** Added `test/loyalty-tests.js` for matching, tiers, caps, stacking,
+  quote, report, property isolation, PHP parity files and weather fallback.
+
 ## [1.3.5] — 2026-12-15
 
 ### Startup — the logo can no longer be the last screen

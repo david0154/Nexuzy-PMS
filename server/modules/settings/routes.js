@@ -13,6 +13,7 @@ const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const { LOCAL_TAX_TYPES, ROUNDING_MODES } = require('../../services/tax');
 const gdrive = require('../../services/gdrive');
+const loyalty = require('../../services/loyalty');
 
 const INVOICE_DATE_FORMATS = ['DDMMYYYY', 'YYYYMMDD', 'DD-MM-YYYY', 'YYYY-MM-DD'];
 const INVOICE_RESET_MODES = ['daily', 'monthly', 'yearly', 'never'];
@@ -645,6 +646,63 @@ router.post('/gdrive', authenticateToken, requireRoles('admin'), async (req, res
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/v1/settings/loyalty — repeat guest loyalty policy and tiers.
+router.get('/loyalty', authenticateToken, requireRoles('admin', 'general_manager'), async (req, res) => {
+  try {
+    const settings = await loyalty.getSettings(req.user.property_id);
+    const tiers = await loyalty.listTiers(req.user.property_id);
+    res.json({ success: true, settings, tiers, defaults: loyalty.DEFAULT_TIERS });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PATCH /api/v1/settings/loyalty — save loyalty controls.
+router.patch('/loyalty', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    const settings = await loyalty.saveSettings(req.user.property_id, req.body || {}, req.user.id);
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'UPDATE_LOYALTY_SETTINGS',
+      entityType: 'settings',
+      entityId: req.user.property_id,
+      details: {
+        enabled: settings.enabled, auto_recognition: settings.auto_recognition,
+        min_booking_nights: settings.min_booking_nights, max_discount_percent: settings.max_discount_percent,
+        max_discount_per_booking: settings.max_discount_per_booking, min_room_price: settings.min_room_price,
+        channels: settings.channels, room_types: settings.room_type_ids, weekdays: settings.weekdays,
+        offer_start: settings.offer_start, offer_end: settings.offer_end,
+        allow_stacking: settings.allow_stacking, allow_manual_override: settings.allow_manual_override
+      },
+      req
+    });
+    res.json({ success: true, message: 'Loyalty settings saved', settings });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// PUT /api/v1/settings/loyalty/tiers — replace the full tier list for this hotel.
+router.put('/loyalty/tiers', authenticateToken, requireRoles('admin'), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const tiers = await loyalty.replaceTiers(req.user.property_id, body.tiers || body || []);
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'UPDATE_LOYALTY_TIERS',
+      entityType: 'settings',
+      entityId: req.user.property_id,
+      details: { count: tiers.length, tiers: tiers.map(t => ({ name: t.name, metric: t.metric, min: t.min_value, max: t.max_value, discount: t.discount_value })) },
+      req
+    });
+    res.json({ success: true, message: 'Loyalty tiers saved', tiers });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 

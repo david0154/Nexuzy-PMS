@@ -684,6 +684,7 @@ async function applyMigrations() {
   // existing property gets the default chart of accounts once. A hotel that
   // already renamed or added accounts keeps every row it has.
   await ensureAccountingSchema(db);
+  await ensureLoyaltySchema(db);
   const accountsCreated = await ensureAllProperties(db);
   if (accountsCreated) console.log(`✓ Default chart of accounts ready for existing properties`);
 
@@ -693,4 +694,45 @@ async function applyMigrations() {
   return applied;
 }
 
-module.exports = { applyMigrations, COLUMNS };
+// Repeat guest recognition and loyalty pricing. Every table is additive and
+// safe for existing hotel databases. Loyalty stays disabled until configured.
+async function ensureLoyaltySchema(conn) {
+  await conn.exec(`
+    CREATE TABLE IF NOT EXISTS loyalty_settings (
+      property_id TEXT PRIMARY KEY, enabled INTEGER DEFAULT 0, auto_recognition INTEGER DEFAULT 1,
+      min_booking_nights INTEGER DEFAULT 1, max_discount_percent REAL DEFAULT 100,
+      max_discount_per_booking REAL DEFAULT 0, min_room_price REAL DEFAULT 0,
+      room_type_ids TEXT, channels TEXT, weekdays TEXT, offer_start TEXT, offer_end TEXT,
+      allow_stacking INTEGER DEFAULT 0, allow_manual_override INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS loyalty_tiers (
+      id TEXT PRIMARY KEY, property_id TEXT NOT NULL, name TEXT NOT NULL, metric TEXT DEFAULT 'stays',
+      min_value REAL DEFAULT 0, max_value REAL, discount_type TEXT DEFAULT 'percent',
+      discount_value REAL DEFAULT 0, sort_order INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS loyalty_quotes (
+      id TEXT PRIMARY KEY, property_id TEXT NOT NULL, guest_id TEXT, room_type_id TEXT,
+      check_in TEXT, check_out TEXT, nights INTEGER, rooms INTEGER, channel TEXT,
+      breakdown TEXT, created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS loyalty_discount_audit (
+      id TEXT PRIMARY KEY, property_id TEXT NOT NULL, guest_id TEXT, booking_id TEXT, stay_id TEXT,
+      booking_channel TEXT, loyalty_tier TEXT, completed_stays_at_quote INTEGER DEFAULT 0,
+      completed_nights_at_quote INTEGER DEFAULT 0, lifetime_revenue_at_quote REAL DEFAULT 0,
+      base_room_amount REAL DEFAULT 0, seasonal_adjustment REAL DEFAULT 0, demand_adjustment REAL DEFAULT 0,
+      extra_guest_charges REAL DEFAULT 0, loyalty_discount REAL DEFAULT 0, promotion_discount REAL DEFAULT 0,
+      final_room_amount REAL DEFAULT 0, taxable_amount REAL DEFAULT 0, gst_amount REAL DEFAULT 0,
+      total_amount REAL DEFAULT 0, staff_id TEXT, override_reason TEXT, breakdown TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_loyalty_tiers_property ON loyalty_tiers(property_id);
+    CREATE INDEX IF NOT EXISTS idx_loyalty_quotes_property ON loyalty_quotes(property_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_loyalty_audit_property ON loyalty_discount_audit(property_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_guests_property_phone ON guests(property_id, phone);
+    CREATE INDEX IF NOT EXISTS idx_guests_property_email ON guests(property_id, email);
+  `);
+}
+
+module.exports = { applyMigrations, COLUMNS, ensureLoyaltySchema };

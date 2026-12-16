@@ -407,7 +407,7 @@ body:not(.theme-light) .stat-card > div:nth-child(2) {
 .btn-secondary:hover { background: var(--surface-alt); border-color: var(--muted); }
 .btn-secondary.is-active { background: var(--navy); border-color: var(--navy); color: #FFFFFF; }
 
-body.theme-light .btn-primary { background-color: var(--brass) !important; color: #1B2433 !important; }
+body.theme-light .btn-primary { background-color: var(--brass) !important; color: var(--btn-ink, #FFFFFF) !important; }
 body.theme-light .btn-secondary { background-color: var(--surface) !important; color: var(--text) !important; border-color: var(--border-strong) !important; }
 
 /* ---------- Forms ---------- */

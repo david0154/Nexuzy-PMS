@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
+const loyalty = require('../../services/loyalty');
 
 // Financial reporting is a management/cashier responsibility. Operational
 // screens stay open so a kitchen or housekeeping login cannot read revenue.
@@ -823,6 +824,22 @@ router.get('/ota', authenticateToken, requireRoles(...REPORT_ROLES), async (req,
     }
 
     res.json(payload);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/v1/reports/loyalty — repeat guest and loyalty usage for the date range.
+router.get('/loyalty', authenticateToken, requireRoles(...REPORT_ROLES), async (req, res) => {
+  try {
+    const from = req.query.from ? String(req.query.from).slice(0, 10) : null;
+    const to = req.query.to ? String(req.query.to).slice(0, 10) : null;
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if ((from && !datePattern.test(from)) || (to && !datePattern.test(to))) {
+      return res.status(400).json({ success: false, error: 'Dates must use YYYY-MM-DD.' });
+    }
+    const report = await loyalty.loyaltyReport(req.user.property_id, { from, to });
+    res.json({ success: true, ...report });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
