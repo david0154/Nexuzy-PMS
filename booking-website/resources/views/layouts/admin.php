@@ -32,6 +32,7 @@ $navGroups = [
         ['key' => 'gallery', 'label' => 'Gallery', 'href' => '/admin/gallery', 'icon' => '▣'],
         ['key' => 'faq', 'label' => 'FAQ', 'href' => '/admin/faq', 'icon' => '?'],
         ['key' => 'testimonials', 'label' => 'Testimonials', 'href' => '/admin/testimonials', 'icon' => '❝'],
+        ['key' => 'reviews', 'label' => 'Guest reviews', 'href' => '/admin/reviews', 'icon' => '★'],
         ['key' => 'amenities', 'label' => 'Amenities', 'href' => '/admin/amenities', 'icon' => '✦'],
     ],
 ];
@@ -42,6 +43,12 @@ if ($isAdmin) {
         ['key' => 'staff', 'label' => 'Staff & roles', 'href' => '/admin/staff', 'icon' => '☗'],
         ['key' => 'backups', 'label' => 'Backups', 'href' => '/admin/backups', 'icon' => '⇩'],
     ];
+}
+if (!\App\Core\Auth::canManage()) {
+    $navGroups['Hotel & rooms'] = array_values(array_filter($navGroups['Hotel & rooms'], static fn ($item) => !in_array($item['key'], ['rates', 'coupons'], true)));
+}
+if (!$isAdmin) {
+    $navGroups['Website content'] = array_values(array_filter($navGroups['Website content'], static fn ($item) => $item['key'] !== 'pages'));
 }
 $navGroups['System'] = [
     ['key' => 'logs', 'label' => 'Synchronisation logs', 'href' => '/admin/logs', 'icon' => '≡'],

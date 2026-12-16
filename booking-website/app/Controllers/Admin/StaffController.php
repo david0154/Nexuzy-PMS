@@ -90,8 +90,10 @@ final class StaffController extends Controller
             $data['password_hash'] = Auth::hashPassword($password);
         }
         DB::update('users', $data, 'id = ?', [$user['id']]);
-        if ($active === 0 || ($password !== '' && (int) $user['id'] !== (int) Auth::id())) {
-            DB::run('DELETE FROM sessions WHERE user_id = ?', [$user['id']]);
+        if ($active === 0) {
+            Auth::invalidateSessions((int) $user['id']);
+        } elseif ($password !== '') {
+            Auth::invalidateSessions((int) $user['id'], (int) $user['id'] === (int) Auth::id());
         }
         Logger::activity('staff.updated', 'user', (int) $user['id'], ['role' => $role, 'active' => $active]);
         Session::flash('success', 'Staff account updated.');
@@ -116,7 +118,7 @@ final class StaffController extends Controller
             }
         }
         DB::run('UPDATE users SET is_active = 0 WHERE id = ?', [$user['id']]);
-        DB::run('DELETE FROM sessions WHERE user_id = ?', [$user['id']]);
+        Auth::invalidateSessions((int) $user['id']);
         Logger::activity('staff.deactivated', 'user', (int) $user['id']);
         Session::flash('success', 'Staff account deactivated. Historical records are preserved.');
         return Response::redirect('/admin/staff');

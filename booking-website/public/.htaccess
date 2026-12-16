@@ -33,7 +33,7 @@ DirectoryIndex index.php
 </IfModule>
 
 # Protect sensitive file types even if they are copied into public by mistake.
-<FilesMatch "^(\\.env.*|composer\\.(json|lock)|version\\.json|.*\\.sql|.*\\.log|.*\\.lock|.*\\.md|.*\\.json|.*\\.yml|.*\\.yaml)$">
+<FilesMatch "^(\.env.*|composer\.(json|lock)|version\.json|.*\.sql|.*\.log|.*\.lock|.*\.md|.*\.json|.*\.yml|.*\.yaml)$">
     Require all denied
 </FilesMatch>
 

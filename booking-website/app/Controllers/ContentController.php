@@ -175,6 +175,45 @@ final class ContentController extends Controller
         return Response::redirect('/contact');
     }
 
+    public function feedback(Request $request): Response
+    {
+        $key = 'feedback:' . $request->ip();
+        if (RateLimit::tooManyAttempts($key, 5, 1800)) {
+            Session::flash('error', 'Too many feedback submissions. Please try again later.');
+            return Response::redirect('/contact#feedback');
+        }
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|min:2|max:160',
+            'email' => 'required|email|max:190',
+            'message' => 'required|min:5|max:3000',
+        ]);
+        if ($validator->fails()) {
+            Session::setOld($request->all());
+            Session::flash('error', $validator->firstError() ?? 'Please check the feedback form.');
+            return Response::redirect('/contact#feedback');
+        }
+        $category = trim((string) $request->input('category', 'Feedback'));
+        $category = in_array($category, ['Feedback', 'Complaint', 'Suggestion', 'Appreciation'], true) ? $category : 'Feedback';
+        $reference = mb_substr(trim((string) $request->input('booking_reference', '')), 0, 80);
+        $message = trim((string) $request->input('message'));
+        if ($reference !== '') {
+            $message = 'Booking reference: ' . $reference . "\n\n" . $message;
+        }
+        SupportInbox::store([
+            'name' => mb_substr(trim((string) $request->input('name')), 0, 160),
+            'email' => mb_substr(trim((string) $request->input('email')), 0, 190),
+            'phone' => ($phone = trim((string) $request->input('phone', ''))) !== '' ? mb_substr($phone, 0, 40) : null,
+            'subject' => 'Guest ' . strtolower($category),
+            'message' => mb_substr($message, 0, 3000),
+            'status' => 'new',
+            'ip' => mb_substr((string) $request->ip(), 0, 45),
+        ]);
+        Logger::activity('guest.feedback', 'feedback', null, ['category' => $category]);
+        Session::clearOld();
+        Session::flash('success', 'Thank you for your ' . strtolower($category) . '. The hotel team will review it.');
+        return Response::redirect('/contact#feedback');
+    }
+
     public function sitemap(Request $request): Response
     {
         $urls = [

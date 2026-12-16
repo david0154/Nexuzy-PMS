@@ -252,4 +252,83 @@
         }, 20000);
         window.addEventListener('beforeunload', function () { window.clearInterval(timer); });
     }
+
+    /* ---------------- support / AI chat widget ---------------- */
+    var supportWidget = doc.querySelector('[data-support-widget]');
+    if (supportWidget) {
+        var supportToggle = supportWidget.querySelector('[data-support-toggle]');
+        var supportPanel = supportWidget.querySelector('[data-support-panel]');
+        var supportClose = supportWidget.querySelector('[data-support-close]');
+        var supportMessages = supportWidget.querySelector('[data-support-messages]');
+        var aiForm = supportWidget.querySelector('[data-ai-form]');
+        var csrfMeta = doc.querySelector('meta[name="csrf-token"]');
+        var csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
+
+        var setSupportOpen = function (open) {
+            if (!supportPanel || !supportToggle) { return; }
+            supportPanel.hidden = !open;
+            supportToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            if (open) {
+                var input = supportPanel.querySelector('input[name="message"]');
+                if (input) { input.focus(); }
+            }
+        };
+        if (supportToggle) {
+            supportToggle.addEventListener('click', function () {
+                setSupportOpen(supportPanel ? supportPanel.hidden : false);
+            });
+        }
+        if (supportClose) {
+            supportClose.addEventListener('click', function () { setSupportOpen(false); });
+        }
+        var addSupportMessage = function (text, who) {
+            if (!supportMessages) { return null; }
+            var bubble = doc.createElement('div');
+            bubble.className = 'support-msg support-msg--' + who;
+            bubble.textContent = text;
+            supportMessages.appendChild(bubble);
+            supportMessages.scrollTop = supportMessages.scrollHeight;
+            return bubble;
+        };
+        if (aiForm) {
+            aiForm.addEventListener('submit', function (event) {
+                event.preventDefault();
+                var input = aiForm.querySelector('input[name="message"]');
+                var button = aiForm.querySelector('button[type="submit"]');
+                var message = input ? input.value.trim() : '';
+                if (!message) { return; }
+                addSupportMessage(message, 'user');
+                if (input) { input.value = ''; }
+                if (button) { button.disabled = true; }
+                var thinking = addSupportMessage('Thinking…', 'bot support-msg--thinking');
+                fetch(aiForm.getAttribute('data-ai-endpoint'), {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-Token': csrfToken
+                    },
+                    body: JSON.stringify({ message: message })
+                })
+                    .then(function (r) { return r.json(); })
+                    .then(function (data) {
+                        if (thinking) { thinking.remove(); }
+                        if (data && data.success && data.reply) {
+                            addSupportMessage(data.reply, 'bot');
+                        } else {
+                            addSupportMessage((data && data.error) ? data.error : 'The assistant could not answer. Please contact the hotel team.', 'bot');
+                        }
+                    })
+                    .catch(function () {
+                        if (thinking) { thinking.remove(); }
+                        addSupportMessage('The assistant is unavailable right now. Please contact the hotel team.', 'bot');
+                    })
+                    .finally(function () {
+                        if (button) { button.disabled = false; }
+                        if (input) { input.focus(); }
+                    });
+            });
+        }
+    }
 }());

@@ -269,7 +269,7 @@ final class DocumentService
             (int) $booking['nights'] . ' night(s) · ' . (int) $booking['adults'] . ' adult(s)'
                 . ((int) $booking['children'] > 0 ? ' · ' . (int) $booking['children'] . ' child(ren)' : ''),
         ];
-        if (!empty($booking['pms_assigned_room'])) {
+        if (Settings::bool('show_room_numbers', false) && !empty($booking['pms_assigned_room'])) {
             $stayLines[] = 'Room: ' . $booking['pms_assigned_room'];
         }
         $lineY = $y;
@@ -361,6 +361,42 @@ final class DocumentService
         $pdf->text($left, $y, 'CANCELLATION POLICY', 8.5, 'bold', [0.45, 0.49, 0.53]);
         $y = $pdf->paragraph($left, $y + 13, $policy, 8.5, 12, 'regular', $width, [0.35, 0.39, 0.43]);
 
+        // ---------- Authorised signature ----------
+        $signaturePath = trim((string) Settings::get('signature_image', ''));
+        $signatureName = trim((string) Settings::get('signature_name', ''));
+        $signatureTitle = trim((string) Settings::get('signature_title', ''));
+        if ($signaturePath !== '' || $signatureName !== '' || $signatureTitle !== '') {
+            $signatureJpeg = $signaturePath !== '' ? self::signatureJpeg($signaturePath) : null;
+            $signatureTop = $y + 22;
+            $signatureHeight = ($signatureJpeg !== null ? 54 : 0) + ($signatureName !== '' ? 20 : 0) + ($signatureTitle !== '' ? 14 : 0) + 18;
+            if ($signatureTop + $signatureHeight > 750) {
+                $pdf->addPage();
+                $signatureTop = 70;
+            }
+            $sigWidth = 120.0;
+            $sigLeft = $right - $sigWidth;
+            $cursor = $signatureTop;
+            if ($signatureJpeg !== null) {
+                $size = @getimagesizefromstring($signatureJpeg);
+                $naturalW = $size ? max(1, (int) $size[0]) : 240;
+                $naturalH = $size ? max(1, (int) $size[1]) : 80;
+                $drawW = min($sigWidth, 120.0);
+                $drawH = max(18.0, min(48.0, $drawW * ($naturalH / $naturalW)));
+                $pdf->imageJpeg($signatureJpeg, $sigLeft + ($sigWidth - $drawW) / 2, $cursor, $drawW, $drawH);
+                $cursor += $drawH + 4;
+            }
+            $pdf->line($sigLeft, $cursor, $right, $cursor, 0.5, [0.55, 0.58, 0.62]);
+            $cursor += 13;
+            if ($signatureName !== '') {
+                $pdf->textRight($right, $cursor, $signatureName, 9.5, 'bold', [0.10, 0.14, 0.17]);
+                $cursor += 12;
+            }
+            if ($signatureTitle !== '') {
+                $pdf->textRight($right, $cursor, $signatureTitle, 8.5, 'regular', [0.38, 0.42, 0.46]);
+            }
+            $y = $cursor + 12;
+        }
+
         // ---------- Footer ----------
         $pdf->line($left, 770, $right, 770, 0.5, [0.88, 0.90, 0.92]);
         $pdf->textCenter($pageWidth / 2, 792, 'Nexuzy PMS', 8, 'bold', [0.36, 0.40, 0.44]);
@@ -445,6 +481,41 @@ final class DocumentService
             'info' => [0.09, 0.36, 0.62],
             default => [0.35, 0.38, 0.42],
         };
+    }
+
+    private static function signatureJpeg(string $path): ?string
+    {
+        $path = trim($path);
+        if ($path === '') {
+            return null;
+        }
+        $file = strpos($path, 'uploads/') === 0 ? NXB_PUBLIC . '/' . $path : NXB_ROOT . '/' . ltrim($path, '/');
+        if (!is_file($file) || filesize($file) > 3 * 1024 * 1024) {
+            return null;
+        }
+        $info = @getimagesize($file);
+        if (!$info) {
+            return null;
+        }
+        if ($info[2] === IMAGETYPE_JPEG) {
+            return (string) file_get_contents($file);
+        }
+        if (function_exists('imagecreatefromstring')) {
+            $image = @imagecreatefromstring((string) file_get_contents($file));
+            if ($image === false) {
+                return null;
+            }
+            $canvas = imagecreatetruecolor((int) imagesx($image), (int) imagesy($image));
+            $white = imagecolorallocate($canvas, 255, 255, 255);
+            imagefill($canvas, 0, 0, $white);
+            imagecopy($canvas, $image, 0, 0, 0, 0, (int) imagesx($image), (int) imagesy($image));
+            ob_start();
+            imagejpeg($canvas, null, 90);
+            $jpeg = (string) ob_get_clean();
+            imagedestroy($canvas);
+            return $jpeg;
+        }
+        return null;
     }
 
     /** Returns a JPEG byte string for the hotel logo when one can be embedded. */

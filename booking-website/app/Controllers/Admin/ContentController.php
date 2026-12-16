@@ -11,6 +11,8 @@ use App\Core\Logger;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
+use App\Services\HtmlSanitizer;
+use App\Services\SupportInbox;
 use App\Services\UploadService;
 
 final class ContentController extends Controller
@@ -57,7 +59,7 @@ final class ContentController extends Controller
         $id = DB::insert('pages', [
             'slug' => $slug,
             'title' => mb_substr($title, 0, 190),
-            'content' => (string) $request->input('content', ''),
+            'content' => HtmlSanitizer::clean((string) $request->input('content', '')),
             'is_published' => 1,
             'sort_order' => (int) DB::value('SELECT COALESCE(MAX(sort_order),0) + 1 FROM pages'),
         ]);
@@ -74,7 +76,7 @@ final class ContentController extends Controller
         }
         DB::update('pages', [
             'title' => mb_substr(trim((string) $request->input('title', $page['title'])), 0, 190),
-            'content' => (string) $request->input('content', $page['content']),
+            'content' => HtmlSanitizer::clean((string) $request->input('content', $page['content'])),
             'meta_title' => mb_substr(trim((string) $request->input('meta_title', '')), 0, 190) ?: null,
             'meta_description' => mb_substr(trim((string) $request->input('meta_description', '')), 0, 400) ?: null,
             'is_published' => $request->boolean('is_published') ? 1 : 0,
@@ -190,6 +192,38 @@ final class ContentController extends Controller
             Session::flash('success', 'Photograph removed.');
         }
         return Response::redirect('/admin/gallery');
+    }
+
+    public function reviews(Request $request): Response
+    {
+        return $this->adminView('admin/content/reviews', [
+            'title' => 'Guest reviews — ' . App::hotel()['name'],
+            'metaDescription' => '',
+            'reviews' => DB::fetchAll('SELECT * FROM guest_reviews ORDER BY id DESC LIMIT 200'),
+            'active' => 'reviews',
+        ]);
+    }
+
+    public function approveReview(Request $request, string $id): Response
+    {
+        DB::run("UPDATE guest_reviews SET status = 'approved', updated_at = UTC_TIMESTAMP() WHERE id = ?", [(int) $id]);
+        Logger::activity('review.approved', 'guest_review', (int) $id);
+        Session::flash('success', 'Review published on the website.');
+        return Response::redirect('/admin/reviews');
+    }
+
+    public function rejectReview(Request $request, string $id): Response
+    {
+        DB::run("UPDATE guest_reviews SET status = 'rejected', updated_at = UTC_TIMESTAMP() WHERE id = ?", [(int) $id]);
+        Session::flash('success', 'Review hidden.');
+        return Response::redirect('/admin/reviews');
+    }
+
+    public function deleteReview(Request $request, string $id): Response
+    {
+        DB::run('DELETE FROM guest_reviews WHERE id = ?', [(int) $id]);
+        Session::flash('success', 'Review deleted.');
+        return Response::redirect('/admin/reviews');
     }
 
     public function testimonials(Request $request): Response

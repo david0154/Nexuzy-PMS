@@ -78,6 +78,20 @@ final class BookingController extends Controller
             ? 'none'
             : (($pmsOnline && !$availability['stale']) ? 'live' : 'cached');
 
+        $today = gmdate('Y-m-d');
+        $publicOffers = [];
+        try {
+            $publicOffers = DB::fetchAll(
+                'SELECT code, title, description, offer_details, discount_type, discount_value, max_discount, min_amount
+                 FROM coupons WHERE is_active = 1 AND show_on_website = 1
+                 AND (valid_from IS NULL OR valid_from <= ?) AND (valid_to IS NULL OR valid_to >= ?)
+                 ORDER BY id DESC LIMIT 4',
+                [$today, $today]
+            );
+        } catch (\Throwable $e) {
+            $publicOffers = [];
+        }
+
         return $this->view('booking/checkout', [
             'title' => 'Complete your booking — ' . App::hotel()['name'],
             'metaDescription' => 'Secure booking at ' . App::hotel()['name'] . '.',
@@ -96,6 +110,7 @@ final class BookingController extends Controller
             'pmsOnline' => $pmsOnline,
             'availabilityMode' => $availabilityMode,
             'razorpayEnabled' => RazorpayService::enabled(),
+            'publicOffers' => $publicOffers,
             'bodyClass' => 'page-checkout',
         ]);
     }

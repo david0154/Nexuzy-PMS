@@ -15,7 +15,7 @@
 <section class="section">
     <div class="container split">
         <div class="prose">
-            <?= !empty($page['content']) ? $page['content'] : '<p>Our kitchen cooks to the season, with familiar dishes done properly and a short menu that changes through the year. Breakfast is included for every room and served until late on weekends.</p><p>Dietary requirements are happily accommodated — please tell us when you book.</p>' ?>
+            <?= !empty($page['content']) ? safe_html($page['content']) : '<p>Our kitchen cooks to the season, with familiar dishes done properly and a short menu that changes through the year. Breakfast is included for every room and served until late on weekends.</p><p>Dietary requirements are happily accommodated — please tell us when you book.</p>' ?>
         </div>
         <div>
             <img src="<?= e(media_url('img/restaurant.jpg')) ?>" alt="Dining room" style="border-radius:var(--radius);box-shadow:var(--shadow-md);width:100%">

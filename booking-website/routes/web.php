@@ -3,11 +3,13 @@
 declare(strict_types=1);
 
 use App\Controllers\AccountController;
+use App\Controllers\AiController;
 use App\Controllers\AuthController;
 use App\Controllers\BookingController;
 use App\Controllers\ContentController;
 use App\Controllers\HomeController;
 use App\Controllers\PaymentController;
+use App\Controllers\ReviewController;
 use App\Controllers\RoomController;
 use App\Controllers\WebhookController;
 use App\Core\Router;
@@ -63,6 +65,14 @@ return static function (Router $router): void {
     $router->get('/faq', [ContentController::class, 'faq']);
     $router->get('/contact', [ContentController::class, 'contact']);
     $router->post('/contact', [ContentController::class, 'sendContact'], ['csrf']);
+    $router->post('/feedback', [ContentController::class, 'feedback'], ['csrf']);
+
+    // Guest reviews
+    $router->get('/reviews', [ReviewController::class, 'index']);
+    $router->post('/reviews', [ReviewController::class, 'store'], ['csrf']);
+
+    // Website AI assistant
+    $router->post('/ai/chat', [AiController::class, 'chat'], ['csrf']);
 
     // Policies and legal pages are database-managed
     foreach (['terms', 'privacy', 'booking-policy', 'cancellation', 'refund', 'cookie', 'payment-policy'] as $slug) {

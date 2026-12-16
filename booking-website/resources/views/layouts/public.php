@@ -13,6 +13,15 @@ $csrf = $csrf ?? \App\Core\Csrf::token();
 $currentPath = $currentPath ?? ('/' . ltrim((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH), '/'));
 $isStaff = $isStaff ?? \App\Core\Auth::isStaff();
 $isAdmin = $isAdmin ?? \App\Core\Auth::isAdmin();
+$aiEnabled = false;
+try {
+    $aiEnabled = \App\Services\GeminiService::enabled();
+} catch (\Throwable $e) {
+    $aiEnabled = false;
+}
+$supportWaNumber = preg_replace('/[^0-9]/', '', (string) ($hotel['whatsapp_number'] ?? ($hotel['phone'] ?? '')));
+$supportPhone = trim((string) ($hotel['phone'] ?? ''));
+$supportEmail = trim((string) ($hotel['email'] ?? ''));
 
 $pageTitle = $title ?? ($hotel['name'] ?? 'Nexuzy Booking');
 $metaDescription = $metaDescription ?? (string) ($hotel['tagline'] ?? '');
@@ -60,6 +69,7 @@ $hotelJson = [
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="<?= e($csrf) ?>">
     <title><?= e($pageTitle) ?></title>
     <meta name="description" content="<?= e($metaDescription) ?>">
     <meta name="robots" content="<?= e($robots) ?>">
@@ -118,6 +128,7 @@ $hotelJson = [
                 <?php endif; ?>
                 <li><a href="<?= e(url('gallery')) ?>">Gallery</a></li>
                 <li><a href="<?= e(url('about')) ?>">About</a></li>
+                <li><a href="<?= e(url('reviews')) ?>" <?= str_starts_with((string) ($currentPath ?? ''), '/reviews') ? 'aria-current="page"' : '' ?>>Reviews</a></li>
                 <li><a href="<?= e(url('contact')) ?>">Contact</a></li>
             </ul>
             <div class="primary-nav__actions">
@@ -142,14 +153,6 @@ $hotelJson = [
     </div>
 </header>
 
-<?php if (!empty($pmsStatus['connected']) && empty($pmsStatus['online'])): ?>
-    <div class="notice-bar" role="status">
-        <div class="container">
-            <strong>You can still book right now.</strong>
-            The hotel system is reconnecting, so this page is selling from the last availability it published<?= !empty($pmsStatus['last_sync']) ? ' (' . e(dt_local((string) $pmsStatus['last_sync'], 'd M, H:i')) . ')' : '' ?>. Send a reservation request — our team confirms it by hand, and no online payment is taken until then.
-        </div>
-    </div>
-<?php endif; ?>
 
 <main id="main">
     <div class="container flash-wrap">
@@ -183,6 +186,8 @@ $hotelJson = [
                 <li><a href="<?= e(url('gallery')) ?>">Gallery</a></li>
                 <li><a href="<?= e(url('restaurant')) ?>">Restaurant</a></li>
                 <li><a href="<?= e(url('faq')) ?>">FAQ</a></li>
+                <li><a href="<?= e(url('reviews')) ?>">Guest reviews</a></li>
+                <li><a href="<?= e(url('contact')) ?>#feedback">Feedback</a></li>
             </ul>
         </div>
         <div>
@@ -221,6 +226,40 @@ $hotelJson = [
         </p>
     </div>
 </footer>
+
+<div class="support-widget" data-support-widget>
+    <button type="button" class="support-widget__toggle" data-support-toggle aria-expanded="false" aria-controls="support-panel">
+        <span aria-hidden="true">💬</span> Support
+    </button>
+    <section class="support-panel" id="support-panel" data-support-panel hidden aria-label="Hotel support">
+        <div class="support-panel__head">
+            <strong>How can we help?</strong>
+            <button type="button" class="support-panel__close" data-support-close aria-label="Close support chat">×</button>
+        </div>
+        <div class="support-panel__messages" data-support-messages>
+            <div class="support-msg support-msg--bot">
+                <?php if ($aiEnabled): ?>
+                    Hello! Ask me about rooms, facilities or your stay. For booking confirmation or payment help, please contact the hotel team directly.
+                <?php else: ?>
+                    Hello! Our AI assistant is currently off. You can call, email or WhatsApp the hotel team using the options below.
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php if ($aiEnabled): ?>
+            <form class="support-panel__form" data-ai-form data-ai-endpoint="<?= e(url('ai/chat')) ?>">
+                <input type="text" name="message" maxlength="1500" placeholder="Type your question…" autocomplete="off" required aria-label="Your question">
+                <button type="submit" class="btn btn--primary btn--sm">Send</button>
+            </form>
+            <p class="support-panel__note">AI answers can be wrong. For room confirmation, contact the hotel.</p>
+        <?php endif; ?>
+        <div class="support-panel__contact">
+            <?php if ($supportPhone !== ''): ?><a href="tel:<?= e(preg_replace('/[^0-9+]/', '', $supportPhone)) ?>">Call hotel</a><?php endif; ?>
+            <?php if ($supportWaNumber !== ''): ?><a href="https://wa.me/<?= e($supportWaNumber) ?>" target="_blank" rel="noopener">WhatsApp</a><?php endif; ?>
+            <?php if ($supportEmail !== ''): ?><a href="mailto:<?= e($supportEmail) ?>">Email</a><?php endif; ?>
+            <a href="<?= e(url('contact')) ?>#feedback">Feedback</a>
+        </div>
+    </section>
+</div>
 
 <script src="<?= e(asset('js/site.js')) ?>" defer></script>
 <?php if ($gaId !== ''): ?>

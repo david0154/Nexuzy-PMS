@@ -14,7 +14,9 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Core\Settings;
+use App\Services\GeminiService;
 use App\Services\GoogleService;
+use App\Services\HtmlSanitizer;
 use App\Services\MailService;
 use App\Services\PmsService;
 use App\Services\RazorpayService;
@@ -87,7 +89,7 @@ final class SettingController extends Controller
             'facebook_url' => mb_substr(trim((string) $request->input('facebook_url', '')), 0, 255) ?: null,
             'instagram_url' => mb_substr(trim((string) $request->input('instagram_url', '')), 0, 255) ?: null,
             'twitter_url' => mb_substr(trim((string) $request->input('twitter_url', '')), 0, 255) ?: null,
-            'map_embed' => (string) $request->input('map_embed', '') ?: null,
+            'map_embed' => HtmlSanitizer::clean((string) $request->input('map_embed', ''), true) ?: null,
             'latitude' => $request->input('latitude') !== '' ? (float) $request->input('latitude') : null,
             'longitude' => $request->input('longitude') !== '' ? (float) $request->input('longitude') : null,
             'updated_at' => gmdate('Y-m-d H:i:s'),
@@ -95,6 +97,11 @@ final class SettingController extends Controller
         if ($data['name'] === '') {
             Session::flash('error', 'The hotel name is required.');
             return Response::redirect('/admin/settings');
+        }
+        foreach (['website', 'facebook_url', 'instagram_url', 'twitter_url'] as $urlKey) {
+            if ($data[$urlKey] !== null && preg_match('#^https?://#i', (string) $data[$urlKey]) !== 1) {
+                $data[$urlKey] = null;
+            }
         }
 
         $hotel = App::hotel();
@@ -431,7 +438,7 @@ final class SettingController extends Controller
             $existing = DB::fetch('SELECT id FROM pages WHERE slug = ?', [$slug]);
             $payload = [
                 'title' => $label,
-                'content' => $content,
+                'content' => HtmlSanitizer::clean($content),
                 'is_published' => $content !== '' ? 1 : 0,
                 'updated_at' => gmdate('Y-m-d H:i:s'),
             ];
@@ -510,5 +517,113 @@ final class SettingController extends Controller
         Logger::activity('settings.pms.revoke', 'pms_connection', $id > 0 ? $id : null);
         Session::flash('success', 'The API connection has been revoked. The website keeps its bookings and stops syncing with that hotel.');
         return Response::redirect('/admin/settings');
+    }
+
+    public function website(Request $request): Response
+    {
+        Settings::setMany([
+            'show_room_numbers' => $request->boolean('show_room_numbers') ? '1' : '0',
+            'show_reviews_home' => $request->boolean('show_reviews_home') ? '1' : '0',
+        ]);
+        Logger::activity('settings.website', 'settings', null, ['show_room_numbers' => $request->boolean('show_room_numbers')]);
+        Session::flash('success', 'Website display settings saved.');
+        return Response::redirect('/admin/settings#website');
+    }
+
+    public function documents(Request $request): Response
+    {
+        $current = (string) Settings::get('signature_image', '');
+        $file = $request->file('signature_image');
+        if ($file) {
+            $upload = UploadService::image($file, 'branding', 2097152);
+            if (!$upload['ok']) {
+                Session::flash('error', 'Signature: ' . (string) ($upload['error'] ?? 'Upload failed.'));
+                return Response::redirect('/admin/settings#documents');
+            }
+            if ($current !== '') {
+                UploadService::delete($current);
+            }
+            Settings::set('signature_image', (string) $upload['path']);
+        } elseif ($request->boolean('remove_signature')) {
+            if ($current !== '') {
+                UploadService::delete($current);
+            }
+            Settings::set('signature_image', '');
+        }
+
+        Settings::setMany([
+            'signature_name' => mb_substr(trim((string) $request->input('signature_name', '')), 0, 160),
+            'signature_title' => mb_substr(trim((string) $request->input('signature_title', '')), 0, 160),
+        ]);
+        Logger::activity('settings.documents', 'settings');
+        Session::flash('success', 'Document signature settings saved.');
+        return Response::redirect('/admin/settings#documents');
+    }
+
+    public function ai(Request $request): Response
+    {
+        $key = trim((string) $request->input('gemini_api_key', ''));
+        if ($key !== '' && strlen($key) < 12) {
+            Session::flash('error', 'The Gemini API key looks too short.');
+            return Response::redirect('/admin/settings#ai');
+        }
+        if ($key !== '') {
+            Settings::set('gemini_api_key', Crypto::encrypt($key));
+        } elseif ($request->boolean('clear_gemini_key')) {
+            Settings::set('gemini_api_key', '');
+        }
+
+        $model = trim((string) $request->input('gemini_model', GeminiService::DEFAULT_MODEL));
+        if ($model === '' || preg_match('/^[A-Za-z0-9._-]{2,80}$/', $model) !== 1) {
+            $model = GeminiService::DEFAULT_MODEL;
+        }
+        $limit = max(1, min(200, (int) $request->input('gemini_rate_limit', 20)));
+        $enabled = $request->boolean('gemini_enabled');
+        Settings::setMany([
+            'gemini_enabled' => $enabled ? '1' : '0',
+            'gemini_model' => $model,
+            'gemini_rate_limit' => (string) $limit,
+        ]);
+        if ($enabled && !GeminiService::apiKeyIsStored()) {
+            Session::flash('error', 'AI assistant is switched on, but no Gemini API key is saved yet. Paste the key and save again.');
+        } else {
+            Session::flash('success', 'Gemini AI settings saved.');
+        }
+        Logger::activity('settings.ai', 'settings', null, ['enabled' => $enabled, 'model' => $model, 'limit' => $limit]);
+        return Response::redirect('/admin/settings#ai');
+    }
+
+    public function testAi(Request $request): Response
+    {
+        if (!GeminiService::enabled()) {
+            Session::flash('error', 'Save a Gemini API key and switch AI assistant on before testing.');
+            return Response::redirect('/admin/settings#ai');
+        }
+        $result = GeminiService::ask('Reply with the single word OK.');
+        if ($result['ok']) {
+            Session::flash('success', 'Gemini AI replied: ' . mb_substr(trim((string) $result['text']), 0, 160));
+        } else {
+            Session::flash('error', 'Gemini AI test failed: ' . (string) ($result['error'] ?? 'Unknown error'));
+        }
+        return Response::redirect('/admin/settings#ai');
+    }
+
+    public function generateAi(Request $request): Response
+    {
+        if (!GeminiService::enabled()) {
+            return $this->json(['success' => false, 'error' => 'Enable Gemini AI and save the API key first.'], 400);
+        }
+        $prompt = trim((string) $request->input('prompt', ''));
+        if ($prompt === '' || mb_strlen($prompt) > 1200) {
+            return $this->json(['success' => false, 'error' => 'Write a short topic first.'], 422);
+        }
+        $hotelName = (string) (App::hotel()['name'] ?? 'the hotel');
+        $instruction = 'Write short, clear promotional copy for a hotel offer at ' . $hotelName . '. '
+            . 'Return plain text only, 2 to 4 sentences, no markdown and no emoji. Topic: ' . $prompt;
+        $result = GeminiService::ask($instruction);
+        if (!$result['ok']) {
+            return $this->json(['success' => false, 'error' => (string) ($result['error'] ?? 'Gemini could not write this right now.')], 502);
+        }
+        return $this->json(['success' => true, 'text' => mb_substr(trim((string) $result['text']), 0, 1500)]);
     }
 }

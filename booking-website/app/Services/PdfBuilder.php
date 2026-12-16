@@ -328,7 +328,7 @@ final class PdfBuilder
             $pageId = $pageIds[$index];
             $streamId = $pageId + 1;
             $xobj = '';
-            if ($index === 0 && $imageIds) {
+            if ($imageIds) {
                 $parts = [];
                 foreach ($this->images as $i => $image) {
                     $parts[] = '/' . $image['name'] . ' ' . $imageIds[$i] . ' 0 R';

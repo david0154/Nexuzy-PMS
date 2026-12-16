@@ -329,12 +329,13 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   // A checkout bill shows the advance already received and the amount still
   // payable, so the desk never enters the advance by hand.
   if (invoice.advance_paid !== undefined && Number(invoice.advance_paid) > 0) {
-    if (paid !== undefined && Number(paid) > Number(invoice.advance_paid)) {
-      totalLine('Total Paid', paid);
-      totalLine('Less: Advance Received', invoice.advance_paid);
-    } else {
-      totalLine('Advance Received', invoice.advance_paid);
-    }
+    // paid_amount already includes the advance, so never subtract the advance
+    // again from it. Show the advance and the payment collected at checkout
+    // as separate, non-overlapping amounts.
+    const advancePaid = Number(invoice.advance_paid);
+    totalLine('Advance Received', advancePaid);
+    const paidAtCheckout = Number(paid || 0) - advancePaid;
+    if (paidAtCheckout > 0.004) totalLine('Paid at Checkout', paidAtCheckout);
     totalLine('Remaining Due', balance, true);
   } else {
     if (paid !== undefined) totalLine('Amount Paid', paid);

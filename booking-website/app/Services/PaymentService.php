@@ -174,6 +174,7 @@ final class PaymentService
             return ['ok' => false, 'error' => 'Payment could not be verified.'];
         }
 
+        $payment['razorpay_payment_id'] = $paymentId;
         $details = RazorpayService::verifyPaymentForBooking($payment, $booking);
         if (!$details['ok']) {
             // A network problem is not a failed payment: keep the row open so

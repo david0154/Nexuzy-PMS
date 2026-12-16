@@ -45,10 +45,10 @@ return static function (Router $router): void {
     $router->post('/admin/reservations/{id}/cancel', [ReservationController::class, 'cancel'], ['csrf', 'staff']);
     $router->post('/admin/reservations/{id}/note', [ReservationController::class, 'note'], ['csrf', 'staff']);
     $router->post('/admin/reservations/{id}/email', [ReservationController::class, 'email'], ['csrf', 'staff']);
-    $router->post('/admin/reservations/{id}/payment', [PaymentController::class, 'recordManual'], ['csrf', 'staff']);
+    $router->post('/admin/reservations/{id}/payment', [PaymentController::class, 'recordManual'], ['csrf', 'manager']);
     $router->post('/admin/reservations/{id}/refund', [PaymentController::class, 'refund'], ['csrf', 'admin']);
     $router->get('/admin/reservations/{id}/document/{type}', [ReservationController::class, 'document'], ['staff']);
-    $router->get('/admin/reservations/{id}/sync', [ReservationController::class, 'resync'], ['staff']);
+    $router->post('/admin/reservations/{id}/sync', [ReservationController::class, 'resync'], ['csrf', 'staff']);
 
     // Customers and staff
     $router->get('/admin/customers', [CustomerController::class, 'index'], ['staff']);
@@ -68,12 +68,12 @@ return static function (Router $router): void {
     $router->post('/admin/rooms/{id}/sync', [RoomController::class, 'requestSync'], ['csrf', 'staff']);
     $router->get('/admin/availability', [RoomController::class, 'availability'], ['staff']);
     $router->post('/admin/availability/sync', [RoomController::class, 'syncNow'], ['csrf', 'staff']);
-    $router->get('/admin/rates', [RateController::class, 'rates'], ['staff']);
-    $router->post('/admin/rates', [RateController::class, 'storeRate'], ['csrf', 'staff']);
-    $router->post('/admin/rates/{id}/delete', [RateController::class, 'deleteRate'], ['csrf', 'staff']);
-    $router->get('/admin/coupons', [RateController::class, 'coupons'], ['staff']);
-    $router->post('/admin/coupons', [RateController::class, 'storeCoupon'], ['csrf', 'staff']);
-    $router->post('/admin/coupons/{id}/delete', [RateController::class, 'deleteCoupon'], ['csrf', 'staff']);
+    $router->get('/admin/rates', [RateController::class, 'rates'], ['manager']);
+    $router->post('/admin/rates', [RateController::class, 'storeRate'], ['csrf', 'manager']);
+    $router->post('/admin/rates/{id}/delete', [RateController::class, 'deleteRate'], ['csrf', 'manager']);
+    $router->get('/admin/coupons', [RateController::class, 'coupons'], ['manager']);
+    $router->post('/admin/coupons', [RateController::class, 'storeCoupon'], ['csrf', 'manager']);
+    $router->post('/admin/coupons/{id}/delete', [RateController::class, 'deleteCoupon'], ['csrf', 'manager']);
 
     // Payments and refunds
     $router->get('/admin/payments', [PaymentController::class, 'index'], ['staff']);
@@ -117,13 +117,22 @@ return static function (Router $router): void {
     $router->post('/admin/settings/pms/revoke', [SettingController::class, 'revokePms'], ['csrf', 'admin']);
     $router->post('/admin/settings/branding', [SettingController::class, 'branding'], ['csrf', 'admin']);
     $router->post('/admin/settings/policies', [SettingController::class, 'policies'], ['csrf', 'admin']);
+    $router->post('/admin/settings/website', [SettingController::class, 'website'], ['csrf', 'admin']);
+    $router->post('/admin/settings/documents', [SettingController::class, 'documents'], ['csrf', 'admin']);
+    $router->post('/admin/settings/ai', [SettingController::class, 'ai'], ['csrf', 'admin']);
+    $router->post('/admin/settings/ai/test', [SettingController::class, 'testAi'], ['csrf', 'admin']);
+    $router->post('/admin/ai/generate', [SettingController::class, 'generateAi'], ['csrf', 'manager']);
 
     // Content
-    $router->get('/admin/pages', [ContentController::class, 'pages'], ['staff']);
-    $router->get('/admin/pages/{id}', [ContentController::class, 'editPage'], ['staff']);
-    $router->post('/admin/pages/{id}', [ContentController::class, 'updatePage'], ['csrf', 'staff']);
-    $router->post('/admin/pages', [ContentController::class, 'createPage'], ['csrf', 'staff']);
+    $router->get('/admin/pages', [ContentController::class, 'pages'], ['admin']);
+    $router->get('/admin/pages/{id}', [ContentController::class, 'editPage'], ['admin']);
+    $router->post('/admin/pages/{id}', [ContentController::class, 'updatePage'], ['csrf', 'admin']);
+    $router->post('/admin/pages', [ContentController::class, 'createPage'], ['csrf', 'admin']);
     $router->post('/admin/pages/{id}/delete', [ContentController::class, 'deletePage'], ['csrf', 'admin']);
+    $router->get('/admin/reviews', [ContentController::class, 'reviews'], ['staff']);
+    $router->post('/admin/reviews/{id}/approve', [ContentController::class, 'approveReview'], ['csrf', 'staff']);
+    $router->post('/admin/reviews/{id}/reject', [ContentController::class, 'rejectReview'], ['csrf', 'staff']);
+    $router->post('/admin/reviews/{id}/delete', [ContentController::class, 'deleteReview'], ['csrf', 'admin']);
     $router->get('/admin/faq', [ContentController::class, 'faqs'], ['staff']);
     $router->post('/admin/faq', [ContentController::class, 'storeFaq'], ['csrf', 'staff']);
     $router->post('/admin/faq/{id}', [ContentController::class, 'updateFaq'], ['csrf', 'staff']);

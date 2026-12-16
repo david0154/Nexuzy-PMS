@@ -39,7 +39,10 @@ final class AuthController extends Controller
         $next = (string) $request->input('next', '');
 
         $key = 'login:' . $request->ip() . ':' . $email;
-        if (RateLimit::tooManyAttempts($key, 6, 600)) {
+        $emailKey = 'login-email:' . ($email !== '' ? $email : 'unknown');
+        $ipLimited = RateLimit::tooManyAttempts($key, 6, 600);
+        $emailLimited = RateLimit::tooManyAttempts($emailKey, 12, 600);
+        if ($ipLimited || $emailLimited) {
             Logger::security('login_rate_limited', $email, $request->ip());
             Session::flash('error', 'Too many sign-in attempts. Please wait a few minutes and try again.');
             return Response::redirect('/login');
@@ -63,10 +66,10 @@ final class AuthController extends Controller
 
         Auth::login($user, $request->boolean('remember'));
         RateLimit::clear($key);
+        RateLimit::clear($emailKey);
         Logger::security('login_success', $email, $request->ip(), $user['role']);
 
-        $target = $next !== '' && strpos($next, '/') === 0 && strpos($next, '//') !== 0 ? $next : '/my-bookings';
-        return Response::redirect($target);
+        return Response::redirect($this->safeNext($next, '/my-bookings'));
     }
 
     public function registerForm(Request $request): Response
@@ -210,7 +213,7 @@ final class AuthController extends Controller
             $reset['email'],
         ]);
         DB::run('UPDATE password_resets SET used_at = UTC_TIMESTAMP() WHERE id = ?', [$reset['id']]);
-        DB::run('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email = ?)', [$reset['email']]);
+        Auth::invalidateSessionsByEmail((string) $reset['email']);
         Logger::security('password_reset_completed', $reset['email'], $request->ip());
         Session::flash('success', 'Your password has been changed. Please sign in.');
         return Response::redirect('/login');
@@ -249,7 +252,7 @@ final class AuthController extends Controller
         }
         $state = bin2hex(random_bytes(24));
         Session::put('google_state', $state);
-        Session::put('google_next', (string) $request->query('next', '/my-bookings'));
+        Session::put('google_next', $this->safeNext((string) $request->query('next', '/my-bookings'), '/my-bookings'));
         return Response::redirect(GoogleService::authorizationUrl($state));
     }
 
@@ -293,7 +296,25 @@ final class AuthController extends Controller
         Session::flash('success', 'Signed in with Google.');
         $next = (string) Session::get('google_next', '/my-bookings');
         Session::forget('google_next');
-        return Response::redirect(strpos($next, '/') === 0 ? $next : '/my-bookings');
+        return Response::redirect($this->safeNext($next, '/my-bookings'));
+    }
+
+    /**
+     * Only local paths are allowed after sign-in. A path with a second slash,
+     * a backslash, control characters or a scheme is rejected.
+     */
+    private function safeNext(string $target, string $fallback): string
+    {
+        $target = trim($target);
+        if ($target === '' || $target[0] !== '/') {
+            return $fallback;
+        }
+        if (str_starts_with($target, '//') || strpos($target, '\\\\') !== false
+            || preg_match('/[\x00-\x1F\x7F]/', $target) === 1
+            || preg_match('#^/[a-zA-Z][a-zA-Z0-9+.-]*:#', $target) === 1) {
+            return $fallback;
+        }
+        return $target;
     }
 
     private function verificationUrl(array $user): string

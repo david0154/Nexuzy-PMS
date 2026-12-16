@@ -742,3 +742,59 @@ html[data-ui-theme="glass"]:not([data-theme="dark"]) .notice-bar {
 }
 html[data-ui-theme="glass"]:not([data-theme="dark"]) .site-footer { background: rgba(255, 255, 255, .06); color: rgba(255, 255, 255, .8); }
 
+/* --- v1.2.7: unconfirmed booking, offers, reviews and support widget --- */
+.btn--success { background: #128c7e; color: #fff; border-color: #128c7e; }
+.btn--success:hover { background: #0e6f64; color: #fff; }
+.unconfirmed-panel {
+    background: #fff8e6;
+    border: 2px solid #e0a800;
+    border-radius: var(--radius, 16px);
+    padding: 1.4rem 1.5rem;
+    box-shadow: var(--shadow-sm, 0 8px 24px rgba(0,0,0,.08));
+}
+.unconfirmed-panel h2 { margin: .1rem 0 .5rem; color: #7a4b00; }
+.unconfirmed-panel__actions { display: flex; flex-wrap: wrap; gap: .6rem; margin: 1rem 0; }
+.unconfirmed-panel__contact { list-style: none; padding: 0; margin: .8rem 0 0; display: grid; gap: .35rem; }
+.unconfirmed-panel__contact li { display: flex; gap: .6rem; flex-wrap: wrap; }
+.unconfirmed-panel__contact li span:first-child { min-width: 84px; font-weight: 600; }
+.offer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; }
+.offer-card {
+    background: var(--surface, #fff);
+    border: 1px solid var(--line, #e5e7eb);
+    border-radius: var(--radius-sm, 14px);
+    padding: 1.2rem;
+    box-shadow: var(--shadow-sm, 0 8px 24px rgba(0,0,0,.06));
+}
+.offer-card h3 { margin: .35rem 0 .5rem; }
+.offer-code { margin: .8rem 0 0; padding-top: .7rem; border-top: 1px dashed var(--line, #d1d5db); }
+.offer-mini-list { display: grid; gap: .35rem; }
+.offer-mini { display: flex; gap: .5rem; flex-wrap: wrap; align-items: baseline; font-size: .85rem; padding: .45rem .6rem; border: 1px dashed var(--line, #d1d5db); border-radius: 8px; }
+.support-widget { position: fixed; right: 18px; bottom: 18px; z-index: 9000; display: flex; flex-direction: column-reverse; align-items: flex-end; font-family: var(--font-body, system-ui, sans-serif); }
+.support-widget__toggle {
+    border: 0; border-radius: 999px; padding: .75rem 1.1rem; cursor: pointer;
+    background: var(--teal-deep, #0f3d3e); color: #fff; font-weight: 600;
+    box-shadow: 0 10px 30px rgba(0,0,0,.25);
+}
+.support-panel {
+    width: min(360px, calc(100vw - 24px)); max-height: min(560px, calc(100vh - 100px));
+    display: flex; flex-direction: column; margin-bottom: .7rem;
+    background: var(--surface, #fff); color: var(--ink, #111827);
+    border: 1px solid var(--line, #e5e7eb); border-radius: 16px; overflow: hidden;
+    box-shadow: 0 22px 60px rgba(0,0,0,.28);
+}
+.support-panel[hidden] { display: none; }
+.support-panel__head { display: flex; justify-content: space-between; align-items: center; padding: .8rem 1rem; background: var(--teal-deep, #0f3d3e); color: #fff; }
+.support-panel__close { background: transparent; border: 0; color: #fff; font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.support-panel__messages { padding: .8rem; display: flex; flex-direction: column; gap: .5rem; overflow-y: auto; min-height: 120px; }
+.support-msg { padding: .55rem .7rem; border-radius: 12px; font-size: .88rem; line-height: 1.4; max-width: 90%; white-space: pre-wrap; }
+.support-msg--bot { background: var(--surface-2, #f3f4f6); align-self: flex-start; }
+.support-msg--user { background: var(--teal-deep, #0f3d3e); color: #fff; align-self: flex-end; }
+.support-msg--thinking { opacity: .65; font-style: italic; }
+.support-panel__form { display: flex; gap: .4rem; padding: .6rem; border-top: 1px solid var(--line, #e5e7eb); }
+.support-panel__form input { flex: 1; min-width: 0; padding: .55rem .65rem; border: 1px solid var(--line, #d1d5db); border-radius: 8px; background: var(--surface, #fff); color: var(--ink, #111827); }
+.support-panel__note { margin: 0; padding: 0 .8rem .5rem; font-size: .72rem; color: var(--muted, #6b7280); }
+.support-panel__contact { display: flex; flex-wrap: wrap; gap: .5rem; padding: .7rem .8rem; border-top: 1px solid var(--line, #e5e7eb); font-size: .8rem; }
+.support-panel__contact a { text-decoration: underline; }
+html[data-theme="dark"] .unconfirmed-panel { background: #3a2f14; color: #fef3c7; border-color: #d9a406; }
+html[data-theme="dark"] .unconfirmed-panel h2 { color: #fde68a; }
+

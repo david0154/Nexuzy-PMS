@@ -90,13 +90,26 @@ $methodCopy = [
                 <label for="coupon_code">Coupon code <span class="muted">(optional)</span></label>
                 <input type="text" id="coupon_code" name="coupon_code" value="<?= e($old['coupon_code'] ?? '') ?>" placeholder="Enter a code">
                 <span class="hint">Applied to the room charges before tax when the code is valid.</span>
+                <?php if (!empty($publicOffers)): ?>
+                    <div class="offer-mini-list">
+                        <p class="hint" style="margin:.5rem 0 .3rem">Current website offers:</p>
+                        <?php foreach ($publicOffers as $offer): ?>
+                            <div class="offer-mini">
+                                <strong class="mono"><?= e($offer['code']) ?></strong>
+                                <span>
+                                    <?= e(($offer['title'] ?? '') !== '' ? $offer['title'] : ($offer['description'] ?? 'Special offer')) ?>
+                                    — <?= $offer['discount_type'] === 'percent' ? e(rtrim(rtrim(number_format((float) $offer['discount_value'], 2), '0'), '.')) . '% off' : e(money((float) $offer['discount_value'])) . ' off' ?>
+                                </span>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
             </div>
         </div>
 
         <?php if ($availabilityMode === 'cached'): ?>
             <div class="alert alert--info" style="margin-top:1.4rem">
-                The hotel system is offline right now, so availability is based on its last sync<?= !empty($availability['last_synced']) ? ' (' . e(dt_local((string) $availability['last_synced'])) . ')' : '' ?>.
-                You can still book and pay in full or pay an advance — the hotel system confirms your room when it reconnects, and if it cannot honour these dates your payment is refunded in full.
+                You can reserve this room now and pay at the hotel. Send a reservation request and the hotel team will contact you to confirm your room.
             </div>
         <?php endif; ?>
 

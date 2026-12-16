@@ -21,12 +21,13 @@ final class AccountController extends Controller
             return Response::redirect('/login');
         }
 
+        $verified = !empty($user['email_verified_at']);
         $bookings = DB::fetchAll(
             'SELECT b.*, rt.name AS room_type_name, rt.cover_image
              FROM bookings b JOIN room_types rt ON rt.id = b.room_type_id
-             WHERE b.customer_id = ? OR b.guest_email = ?
+             WHERE b.customer_id = ?' . ($verified ? ' OR b.guest_email = ?' : '') . '
              ORDER BY b.created_at DESC LIMIT 100',
-            [(int) $user['id'], strtolower((string) $user['email'])]
+            $verified ? [(int) $user['id'], strtolower((string) $user['email'])] : [(int) $user['id']]
         );
 
         // Attach a signed guest token so the customer can open documents without
@@ -122,7 +123,7 @@ final class AccountController extends Controller
             Auth::hashPassword((string) $request->input('password')),
             (int) $user['id'],
         ]);
-        DB::run('DELETE FROM sessions WHERE user_id = ?', [(int) $user['id']]);
+        Auth::invalidateSessions((int) $user['id'], true);
         Session::flash('success', 'Your password has been changed.');
         return Response::redirect('/my-bookings/profile');
     }

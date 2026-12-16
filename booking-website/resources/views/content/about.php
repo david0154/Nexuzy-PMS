@@ -15,7 +15,7 @@
 <section class="section">
     <div class="container split">
         <div class="prose">
-            <?= !empty($page['content']) ? $page['content'] : ('<p>' . nl2br(e((string) ($hotel['description'] ?? ''))) . '</p>') ?>
+            <?= !empty($page['content']) ? safe_html($page['content']) : ('<p>' . nl2br(e((string) ($hotel['description'] ?? ''))) . '</p>') ?>
         </div>
         <div>
             <img src="<?= e(media_url('img/lobby.jpg')) ?>" alt="The hotel" style="border-radius:var(--radius);box-shadow:var(--shadow-md);width:100%">

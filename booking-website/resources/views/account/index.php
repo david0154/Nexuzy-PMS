@@ -57,7 +57,7 @@
                             // these back after it accepts the booking. They stay hidden
                             // until the PMS has actually confirmed the reservation.
                             $pmsReference = trim((string) ($booking['pms_booking_reference'] ?? ''));
-                            $pmsRoom = trim((string) ($booking['pms_assigned_room'] ?? ''));
+                            $pmsRoom = show_room_numbers() ? trim((string) ($booking['pms_assigned_room'] ?? '')) : '';
                             ?>
                             <?php if ($pmsReference || $pmsRoom): ?>
                                 <p class="muted" style="margin:.2rem 0 0;font-size:.82rem">

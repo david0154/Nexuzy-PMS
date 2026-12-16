@@ -145,8 +145,9 @@ abstract class Controller
             return true;
         }
         $user = Auth::user();
+        $verifiedEmail = $user && !empty($user['email_verified_at']);
         if ($user && ((int) ($booking['customer_id'] ?? 0) === (int) $user['id']
-            || strcasecmp((string) $booking['guest_email'], (string) $user['email']) === 0)) {
+            || ($verifiedEmail && strcasecmp((string) $booking['guest_email'], (string) $user['email']) === 0))) {
             return true;
         }
         if ($token !== null && $token !== '' && $this->verifyBookingToken($token, $booking)) {

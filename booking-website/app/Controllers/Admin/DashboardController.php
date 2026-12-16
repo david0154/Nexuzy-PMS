@@ -37,8 +37,11 @@ final class DashboardController extends Controller
         $email = strtolower(trim((string) $request->input('email', '')));
         $password = (string) $request->input('password', '');
         $key = 'admin-login:' . $request->ip() . ':' . $email;
+        $emailKey = 'admin-login-email:' . ($email !== '' ? $email : 'unknown');
+        $ipLimited = RateLimit::tooManyAttempts($key, 6, 900);
+        $emailLimited = RateLimit::tooManyAttempts($emailKey, 10, 900);
 
-        if (RateLimit::tooManyAttempts($key, 6, 900)) {
+        if ($ipLimited || $emailLimited) {
             Logger::security('admin_login_rate_limited', $email, $request->ip());
             Session::flash('error', 'Too many attempts. Please wait 15 minutes.');
             return Response::redirect('/admin/login');
@@ -51,8 +54,7 @@ final class DashboardController extends Controller
             return Response::redirect('/admin/login');
         }
 
-        $next = (string) $request->input('next', '');
-        $next = $next !== '' && strpos($next, '/admin') === 0 ? $next : '/admin';
+        $next = $this->safeAdminNext((string) $request->input('next', ''));
 
         if (TwoFactorService::isEnabled($user)) {
             // The password is correct, but no session is started until the
@@ -67,6 +69,7 @@ final class DashboardController extends Controller
 
         Auth::login($user, false);
         RateLimit::clear($key);
+        RateLimit::clear($emailKey);
         Logger::security('admin_login_success', $email, $request->ip(), $user['role']);
         Session::flash('success', 'Welcome back, ' . $user['name'] . '.');
 
@@ -123,11 +126,23 @@ final class DashboardController extends Controller
         TwoFactorService::clearPendingSignIn();
         RateLimit::clear($key);
         RateLimit::clear('admin-login:' . $request->ip() . ':' . strtolower((string) $user['email']));
+        RateLimit::clear('admin-login-email:' . strtolower((string) $user['email']));
         Auth::login($user, false);
         Logger::security('admin_login_success', (string) $user['email'], $request->ip(), $user['role'] . '+2fa');
         Session::flash('success', 'Welcome back, ' . $user['name'] . '.');
 
-        return Response::redirect($next !== '' && strpos($next, '/admin') === 0 ? $next : '/admin');
+        return Response::redirect($this->safeAdminNext($next));
+    }
+
+    private function safeAdminNext(string $target): string
+    {
+        $target = trim($target);
+        if ($target === '/admin' || str_starts_with($target, '/admin/')) {
+            if (strpos($target, '\\\\') === false && preg_match('/[\x00-\x1F\x7F]/', $target) !== 1) {
+                return $target;
+            }
+        }
+        return '/admin';
     }
 
     public function logout(Request $request): Response

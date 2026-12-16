@@ -4,6 +4,82 @@ All notable changes to Nexuzy Booking are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.7] — 2026-12-16
+
+### Security
+
+- **Unverified email no longer reveals bookings.** Guest booking lists and the
+  shared booking-access check match an email address only when the account has
+  verified that email (`email_verified_at` is set).
+- **Stored XSS in website pages closed.** Page create, edit and delete routes are
+  administrator-only, and all page, hotel content and map embed HTML is cleaned
+  with a strict allow-list sanitizer (`HtmlSanitizer`) on save and on output.
+- **Google sign-in account linking hardened.** If Google signs in with an email
+  that belongs to an unverified password account, the old password is removed,
+  sessions and remember tokens are ended, and the email is marked verified
+  before the Google account is linked.
+- **Session version check.** Every user has a `session_version`; password
+  change, password reset, staff password change, role change or deactivation
+  invalidates all older sessions and remember-me cookies.
+- **Open redirects closed** on customer login, Google callback and admin login.
+  Only local paths are accepted; `//`, backslashes, control characters and
+  schemes are rejected.
+- **Per-email sign-in rate limits** added to customer and admin login in
+  addition to the per-IP limits, so guessing from many IPs is throttled too.
+- **Payment verification fixed.** The Razorpay payment ID is set on the payment
+  row before verification, and only payments with status `captured` are
+  accepted. Authorized-but-uncaptured payments no longer pass.
+- **File protection rule fixed** in `public/.htaccess` (single backslashes in
+  the `FilesMatch` pattern).
+- **PMS re-send is POST with CSRF.** `/admin/reservations/{id}/sync` is no
+  longer a GET state-changing request.
+- **Role limits.** Manual cash entry, rates and coupons require manager or
+  administrator. Staff navigation hides links they cannot use.
+
+### Added
+
+- **Room number on/off switch** under Settings → Website display. Room numbers
+  are hidden on the website, guest account and PDF documents by default and can
+  be turned on by an administrator.
+- **Authorised signature on PDF documents** under Settings → Documents &
+  signature: upload signature image (JPG/PNG/WebP, up to 2 MB), signatory name
+  and title. Applied to booking requests, advance bills, invoices, vouchers and
+  receipts. PDF image embedding now works on later pages too.
+- **Clear unconfirmed booking panel.** After "Reserve now, pay at the hotel",
+  the booking page says clearly that the room is **NOT confirmed** and shows
+  hotel phone, email and WhatsApp. The WhatsApp button opens WhatsApp to the
+  hotel number with booking number, guest name, dates, room and room count
+  pre-filled so the guest only presses send.
+- **Coupon auto-code and public promotions.** Coupon codes auto-generate when
+  left blank or with the New code button (e.g. `STAY-XXXXXX`). Coupons have a
+  promotion title, public details and a Show on website switch; active public
+  offers appear on the homepage and checkout.
+- **Gemini AI support and offer writer.** Settings → Gemini AI stores the API
+  key encrypted, switches AI on/off, sets model (`gemini-4-carbon` default) and
+  per-visitor hourly limit, and tests the connection. Uses the Gemini
+  Interactions API (`POST /v1beta/interactions`, `x-goog-api-key`). Guest
+  support widget and coupon AI writer are documented in `docs/GEMINI_AI.md`.
+- **Guest reviews and feedback.** Public `/reviews` page with review form,
+  moderation in Admin → Guest reviews, approved reviews on homepage, and a
+  feedback form on the Contact page that lands in Admin → Guest messages.
+  Human contact options (call, email, WhatsApp) stay visible even when AI is off.
+- **Website display settings** grouped with existing tabs, plus a new
+  home-page review visibility switch.
+
+### Removed
+
+- Public technical outage banner ("You can still book right now…") and offline
+  notices on the homepage, room page and checkout. Guests see plain booking
+  options without internal system messages.
+
+### Notes
+
+- Database migration `0008_security_website_features.sql` is required and runs
+  automatically on upgrade. It adds `users.session_version`, coupon promotion
+  columns and the `guest_reviews` table.
+- Compatible with Nexuzy PMS 1.3.6. No PMS code change was needed for this
+  release.
+
 ## [1.2.6] — 2026-12-14
 
 ### Fixed — room counts match the PMS

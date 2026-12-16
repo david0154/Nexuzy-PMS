@@ -15,16 +15,22 @@ for an unpatched vulnerability. We aim to acknowledge within three working days.
 * Passwords hashed with **Argon2id** where available, otherwise bcrypt (cost 12). Minimum 8 characters.
 * Session cookies are `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, with strict mode enabled and periodic ID
   regeneration. Sessions are stored server-side and can be revoked per user.
-* Staff sign-in is rate limited (6 attempts / 15 minutes per IP + email) and every attempt is written to
-  `security_logs`.
-* Google sign-in creates **customer** accounts only. It can never grant staff or administrator access.
+* Every user has a `session_version` checked on each request. Password change, password reset, staff role
+  change and deactivation invalidate older sessions and remember-me tokens.
+* Customer and staff sign-in are rate limited per IP and per email; every staff attempt is written to
+  `security_logs`. Login return paths accept only local paths (no `//`, backslashes or control characters).
+* Google sign-in creates **customer** accounts only. If Google verifies an email that belongs to an unverified
+  password account, the old password and all sessions are removed before linking.
+* Booking lists match a signed-in user's email only when that email is verified (`email_verified_at`).
 * One active administrator must always remain; the panel refuses to remove the last one.
 
 ### Request handling
 
 * All SQL uses prepared statements through PDO; identifiers are validated before interpolation.
 * CSRF tokens protect every state-changing route (`csrf` middleware).
-* All output is escaped with `e()`; rich text (policy pages) is authored by administrators only.
+* All output is escaped with `e()`. Rich text (CMS pages, policies, map embed) is sanitised with a strict
+  allow-list (`HtmlSanitizer`) on save and on render; page routes are administrator-only.
+* Manual payment entry, rates and coupons require manager or administrator. PMS re-sync is POST with CSRF.
 * Security headers: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`.
 * Uploads are validated by MIME type and extension, size-limited, renamed randomly and stored outside executable
   paths; PHP execution is disabled inside `public/uploads`.
@@ -41,6 +47,8 @@ for an unpatched vulnerability. We aim to acknowledge within three working days.
 * A browser "success" response never confirms a booking. Confirmation requires a verified payment **and** PMS
   availability confirmation; otherwise the booking moves to `RECONCILIATION_REQUIRED`.
 * Card data never reaches this application.
+* Only Razorpay payments with status `captured` are accepted for booking verification; the server-side payment
+  ID is set on the row before verification.
 * Direct payments recorded by staff are stored with `gateway = manual` and are never presented as Razorpay.
 
 ### PMS integration
@@ -53,8 +61,8 @@ for an unpatched vulnerability. We aim to acknowledge within three working days.
 
 ### Data protection
 
-* Secrets (Razorpay, SMTP, Google, PMS) are encrypted with AES-256-GCM using the application key and are never
-  rendered into HTML or JavaScript.
+* Secrets (Razorpay, SMTP, Google, Gemini, PMS) are encrypted with AES-256-GCM using the application key and are
+  never rendered into HTML or JavaScript.
 * Booking PDFs are served through authenticated routes or signed, expiring tokens — never guessable URLs.
 * Backups are encrypted and SHA-256 verified; they live in a private folder and are downloadable only by an
   administrator.

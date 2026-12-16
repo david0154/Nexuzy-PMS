@@ -36,6 +36,15 @@ final class Auth
         $row = DB::fetch('SELECT * FROM users WHERE id = ? AND is_active = 1', [(int) $id]);
         if (!$row) {
             Session::forget('user_id');
+            Session::forget('session_version');
+            self::$user = null;
+            return null;
+        }
+        $sessionVersion = (int) Session::get('session_version', 0);
+        if ($sessionVersion !== (int) ($row['session_version'] ?? 1)) {
+            Session::forget('user_id');
+            Session::forget('session_version');
+            self::clearRememberCookie();
             self::$user = null;
             return null;
         }
@@ -100,6 +109,7 @@ final class Auth
     {
         Session::regenerate();
         Session::put('user_id', (int) $user['id']);
+        Session::put('session_version', (int) ($user['session_version'] ?? 1));
         Session::put('auth_time', time());
         self::$user = $user;
         self::$resolved = true;
@@ -179,6 +189,7 @@ final class Auth
             return null;
         }
         Session::put('user_id', (int) $user['id']);
+        Session::put('session_version', (int) ($user['session_version'] ?? 1));
         return $user;
     }
 
@@ -191,6 +202,30 @@ final class Auth
                 'httponly' => true,
                 'samesite' => 'Lax',
             ]);
+        }
+    }
+
+    /**
+     * Ends every session and remember-me token for a user. Bumping the session
+     * version invalidates all existing logins even when a session row survives.
+     */
+    public static function invalidateSessions(int $userId, bool $keepCurrent = false): void
+    {
+        DB::run('UPDATE users SET session_version = session_version + 1, updated_at = UTC_TIMESTAMP() WHERE id = ?', [$userId]);
+        DB::run('DELETE FROM sessions WHERE user_id = ?', [$userId]);
+        if ($keepCurrent && self::id() === $userId) {
+            $version = (int) DB::value('SELECT session_version FROM users WHERE id = ?', [$userId]);
+            Session::put('session_version', $version > 0 ? $version : 1);
+        } elseif (self::id() === $userId) {
+            self::clearRememberCookie();
+        }
+    }
+
+    public static function invalidateSessionsByEmail(string $email): void
+    {
+        $id = DB::value('SELECT id FROM users WHERE email = ?', [strtolower(trim($email))]);
+        if ($id) {
+            self::invalidateSessions((int) $id);
         }
     }
 
@@ -221,6 +256,17 @@ final class Auth
                 'email_verified_at' => gmdate('Y-m-d H:i:s'),
             ]);
             $user = DB::fetch('SELECT * FROM users WHERE id = ?', [$id]);
+        } elseif (empty($user['email_verified_at'])) {
+            // An unverified password account must not keep a password or an
+            // active session when Google proves ownership of the same email.
+            DB::run(
+                'UPDATE users SET password_hash = NULL, email_verified_at = UTC_TIMESTAMP(),
+                 session_version = session_version + 1, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+                [(int) $user['id']]
+            );
+            DB::run('DELETE FROM sessions WHERE user_id = ?', [(int) $user['id']]);
+            self::clearRememberCookie();
+            $user = DB::fetch('SELECT * FROM users WHERE id = ?', [(int) $user['id']]);
         }
 
         $exists = DB::value(

@@ -32,6 +32,7 @@ must match `package.json`.
   cancel can record the advance refund with method and transaction reference
   as a credit note. Admin and General Manager can edit group details and room
   guest / rate through the Edit Group button.
+- **Checkout bill payment summary.** The bill no longer shows "Total Paid" followed by "Less: Advance Received". It shows the advance received, the payment collected at checkout, and the remaining due without double subtraction.
 - **Regular checkout discount.** Checkout bill has a discount amount or
   percent field with reason. The discount is not a bill item. One plain
   **Discount** line prints after Room Rent and before tax on the bill and

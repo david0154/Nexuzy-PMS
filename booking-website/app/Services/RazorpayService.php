@@ -243,7 +243,7 @@ final class RazorpayService
         if ($currency !== strtoupper((string) $paymentRow['currency'])) {
             return ['ok' => false, 'error' => 'Payment currency does not match the order.'];
         }
-        if (($payment['status'] ?? '') !== 'captured' && ($payment['status'] ?? '') !== 'authorized') {
+        if (($payment['status'] ?? '') !== 'captured') {
             return ['ok' => false, 'error' => 'Payment has not been captured.'];
         }
         if (($payment['order_id'] ?? '') !== (string) $paymentRow['razorpay_order_id']) {

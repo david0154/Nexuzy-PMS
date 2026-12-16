@@ -212,6 +212,23 @@ function setting(string $key, $default = null)
     return App\Core\Settings::get($key, $default);
 }
 
+/**
+ * Sanitised HTML for CMS pages and hotel content. Never echo raw CMS HTML.
+ */
+function safe_html($value, bool $allowMapIframe = false): string
+{
+    return App\Services\HtmlSanitizer::clean((string) ($value ?? ''), $allowMapIframe);
+}
+
+/**
+ * Room numbers are hidden on the public website by default. Administrators
+ * can turn them on under Settings -> Website and documents.
+ */
+function show_room_numbers(): bool
+{
+    return App\Core\Settings::bool('show_room_numbers', false);
+}
+
 function status_label(string $status): string
 {
     return App\Support\BookingStatus::label($status);

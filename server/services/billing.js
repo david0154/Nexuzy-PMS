@@ -884,6 +884,13 @@ async function createFolioInvoice(conn, {
   const sgst = round2(totalTax - cgst);
   const paidAmount = round2(Number(payments.total) - Number(refunds.total));
   const balanceDue = round2(grandTotal - paidAmount);
+  const advanceRow = await conn.get(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+     WHERE folio_id = ? AND payment_type = 'advance_deposit'
+       AND COALESCE(status, 'posted') = 'posted'`,
+    [folioId]
+  ).catch(() => ({ total: 0 }));
+  const advancePaid = round2(advanceRow ? advanceRow.total : 0);
 
   const invId = uuidv4();
   const invNo = await nextDocumentNumber(conn, propertyId, 'tax_invoice');
@@ -960,6 +967,7 @@ async function createFolioInvoice(conn, {
     total_tax: totalTax,
     grand_total: grandTotal,
     paid_amount: paidAmount,
+    advance_paid: advancePaid,
     balance_due: balanceDue,
     tax_breakdown: breakdown
   };

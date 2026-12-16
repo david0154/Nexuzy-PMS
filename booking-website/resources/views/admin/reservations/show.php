@@ -282,7 +282,10 @@ $whatsapp = preg_replace('/[^0-9]/', '', (string) $booking['guest_phone']);
                 <?php elseif ($confirmed): ?>
                     <p class="badge badge--success" style="margin-bottom:.8rem">Booking confirmed<?= $booking['confirmed_at'] ? ' on ' . e(dt_local((string) $booking['confirmed_at'], 'd M Y')) : '' ?></p>
                     <?php if (!empty($pms['connected'])): ?>
-                        <a class="btn btn--ghost btn--full" href="<?= e(url('admin/reservations/' . $booking['id'] . '/sync')) ?>" style="margin-bottom:.6rem">Re-send to Nexuzy PMS</a>
+                        <form method="post" action="<?= e(url('admin/reservations/' . $booking['id'] . '/sync')) ?>" style="margin-bottom:.6rem">
+                            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                            <button class="btn btn--ghost btn--full" type="submit">Re-send to Nexuzy PMS</button>
+                        </form>
                     <?php endif; ?>
                 <?php endif; ?>
 

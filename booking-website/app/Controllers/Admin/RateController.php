@@ -112,6 +112,9 @@ final class RateController extends Controller
     public function storeCoupon(Request $request): Response
     {
         $code = strtoupper(trim((string) $request->input('code', '')));
+        if ($code === '') {
+            $code = self::generateCouponCode();
+        }
         if (!preg_match('/^[A-Z0-9\-]{3,40}$/', $code)) {
             Session::flash('error', 'Use 3–40 letters, numbers or dashes for the coupon code.');
             return Response::redirect('/admin/coupons');
@@ -129,7 +132,10 @@ final class RateController extends Controller
         $max = trim((string) $request->input('max_discount', ''));
         DB::insert('coupons', [
             'code' => $code,
+            'title' => mb_substr(trim((string) $request->input('title', '')), 0, 160) ?: null,
             'description' => mb_substr(trim((string) $request->input('description', '')), 0, 190),
+            'offer_details' => trim((string) $request->input('offer_details', '')) ?: null,
+            'show_on_website' => $request->boolean('show_on_website') ? 1 : 0,
             'discount_type' => $type,
             'discount_value' => $value,
             'max_discount' => $max !== '' ? max(0, (float) $max) : null,
@@ -142,6 +148,22 @@ final class RateController extends Controller
         Logger::activity('coupon.created', 'coupon', null, ['code' => $code]);
         Session::flash('success', 'Coupon created.');
         return Response::redirect('/admin/coupons');
+    }
+
+    private static function generateCouponCode(): string
+    {
+        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        for ($attempt = 0; $attempt < 20; $attempt++) {
+            $suffix = '';
+            for ($i = 0; $i < 6; $i++) {
+                $suffix .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+            }
+            $code = 'STAY-' . $suffix;
+            if (!DB::value('SELECT id FROM coupons WHERE code = ?', [$code])) {
+                return $code;
+            }
+        }
+        return 'STAY-' . strtoupper(bin2hex(random_bytes(4)));
     }
 
     public function deleteCoupon(Request $request, string $id): Response

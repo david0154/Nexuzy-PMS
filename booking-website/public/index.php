@@ -120,6 +120,22 @@ $middleware = [
         }
         return null;
     },
+    'manager' => static function (Request $request): ?Response {
+        if (!Auth::isStaff()) {
+            return Response::redirect('/admin/login?next=' . urlencode($request->path()));
+        }
+        if (!Auth::canManage()) {
+            return new Response(
+                '<!doctype html><html><head><meta charset="utf-8"><title>403</title></head><body style="font-family:system-ui;padding:48px">'
+                . '<h1 style="font-size:22px">Manager or administrator access required</h1>'
+                . '<p>Your role does not have permission for this action.</p>'
+                . '<p><a href="/admin" style="color:#0f766e">Back to dashboard</a></p></body></html>',
+                403,
+                ['Content-Type' => 'text/html; charset=UTF-8']
+            );
+        }
+        return null;
+    },
     'admin' => static function (Request $request): ?Response {
         if (!Auth::isStaff()) {
             return Response::redirect('/admin/login');

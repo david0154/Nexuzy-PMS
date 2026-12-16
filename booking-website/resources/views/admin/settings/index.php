@@ -29,6 +29,9 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
     <a href="#api">API &amp; integrations</a>
     <a href="#pms">Nexuzy PMS</a>
     <a href="#seo">SEO</a>
+    <a href="#website">Website display</a>
+    <a href="#documents">Documents &amp; signature</a>
+    <a href="#ai">Gemini AI</a>
     <a href="#policies">Policies</a>
 </div>
 
@@ -725,6 +728,120 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
             <p class="hint" style="margin-top:.7rem">Sitemap: <span class="inline-code"><?= e(url('sitemap.xml')) ?></span> · Robots: <span class="inline-code"><?= e(url('robots.txt')) ?></span></p>
         </div>
         <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save SEO settings</button></div>
+    </form>
+</div>
+
+<!-- --------------------------------------------------------- website -->
+<div class="a-card" id="website">
+    <div class="a-card__head"><h2>Website display</h2><span class="badge badge--outline">Public website visibility</span></div>
+    <form method="post" action="<?= e(url('admin/settings/website')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <label class="checkbox" style="margin-bottom:.8rem">
+                <input type="checkbox" name="show_room_numbers" value="1" <?= \App\Core\Settings::bool('show_room_numbers', false) ? 'checked' : '' ?>>
+                <span>
+                    Show assigned room numbers<br>
+                    <span class="hint">Off by default. When on, the room number assigned by the hotel appears on the booking page, guest account and booking documents.</span>
+                </span>
+            </label>
+            <label class="checkbox">
+                <input type="checkbox" name="show_reviews_home" value="1" <?= \App\Core\Settings::bool('show_reviews_home', true) ? 'checked' : '' ?>>
+                <span>
+                    Show approved guest reviews on the homepage<br>
+                    <span class="hint">Guests can always read and write reviews on the <a href="<?= e(url('reviews')) ?>" target="_blank" rel="noopener">public reviews page</a>. New reviews are hidden until approved under Guest reviews.</span>
+                </span>
+            </label>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save website display</button></div>
+    </form>
+</div>
+
+<!-- ------------------------------------------------------- documents -->
+<?php $signatureImage = trim((string) $val('signature_image', '')); ?>
+<div class="a-card" id="documents">
+    <div class="a-card__head"><h2>Documents &amp; authorised signature</h2><span class="badge badge--outline">PDF bills, invoices, vouchers and receipts</span></div>
+    <form method="post" action="<?= e(url('admin/settings/documents')) ?>" enctype="multipart/form-data">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <p class="hint" style="margin-bottom:1rem">The signature appears at the bottom-right of booking documents, including advance bills and invoices. Use a transparent PNG or JPG with a plain background, up to 2 MB.</p>
+            <div class="form-grid">
+                <div class="field">
+                    <label for="signature_image">Signature image</label>
+                    <input type="file" id="signature_image" name="signature_image" accept="image/jpeg,image/png,image/webp">
+                    <span class="hint">Leave empty to keep the current signature.</span>
+                </div>
+                <div class="field">
+                    <label>Current signature</label>
+                    <?php if ($signatureImage !== ''): ?>
+                        <img src="<?= e(media_url($signatureImage)) ?>" alt="Current authorised signature" style="max-width:220px;max-height:90px;object-fit:contain;border:1px solid var(--line,#e5e7eb);border-radius:8px;padding:.4rem;background:#fff">
+                        <label class="checkbox" style="margin-top:.6rem"><input type="checkbox" name="remove_signature" value="1"> <span>Remove the signature image</span></label>
+                    <?php else: ?>
+                        <p class="muted">No signature uploaded yet.</p>
+                    <?php endif; ?>
+                </div>
+                <div class="field">
+                    <label for="signature_name">Signatory name</label>
+                    <input type="text" id="signature_name" name="signature_name" value="<?= e((string) $val('signature_name')) ?>" maxlength="160" placeholder="e.g. Ramesh Kumar">
+                </div>
+                <div class="field">
+                    <label for="signature_title">Signatory title</label>
+                    <input type="text" id="signature_title" name="signature_title" value="<?= e((string) $val('signature_title')) ?>" maxlength="160" placeholder="e.g. General Manager / Authorised Signatory">
+                </div>
+            </div>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save signature settings</button></div>
+    </form>
+</div>
+
+<!-- ---------------------------------------------------------------- ai -->
+<?php
+$aiEnabled = \App\Core\Settings::bool('gemini_enabled', false);
+$aiKeyStored = \App\Services\GeminiService::apiKeyIsStored();
+?>
+<div class="a-card" id="ai">
+    <div class="a-card__head">
+        <h2>Gemini AI support</h2>
+        <span class="badge badge--<?= $aiEnabled && $aiKeyStored ? 'success' : 'muted' ?>">Gemini AI <?= $aiEnabled && $aiKeyStored ? 'ON' : 'OFF' ?></span>
+    </div>
+    <form method="post" action="<?= e(url('admin/settings/ai')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <p class="hint" style="margin-bottom:1rem">
+                Add your Google Gemini API key here. The website uses the Gemini Interactions API
+                (<span class="inline-code">POST https://generativelanguage.googleapis.com/v1beta/interactions</span>)
+                for the guest support widget and the coupon offer writing helper.
+                The key is stored encrypted and is never shown again.
+            </p>
+            <label class="checkbox" style="margin-bottom:1rem">
+                <input type="checkbox" name="gemini_enabled" value="1" <?= $aiEnabled ? 'checked' : '' ?>>
+                <span>Enable AI support on the website<br><span class="hint">When off, the support panel shows hotel contact options only.</span></span>
+            </label>
+            <div class="form-grid">
+                <div class="field field--full">
+                    <label for="gemini_api_key">Gemini API key</label>
+                    <input type="password" id="gemini_api_key" name="gemini_api_key" value="" autocomplete="new-password" placeholder="<?= $aiKeyStored ? 'A key is saved — leave blank to keep it' : 'Paste your Gemini API key' ?>">
+                    <span class="hint">Create a key in Google AI Studio. <?= $aiKeyStored ? 'A key is currently saved.' : 'No key saved yet.' ?></span>
+                    <?php if ($aiKeyStored): ?>
+                        <label class="checkbox" style="margin-top:.5rem"><input type="checkbox" name="clear_gemini_key" value="1"> <span>Remove the saved API key</span></label>
+                    <?php endif; ?>
+                </div>
+                <div class="field">
+                    <label for="gemini_model">Model</label>
+                    <input type="text" id="gemini_model" name="gemini_model" value="<?= e((string) $val('gemini_model', \App\Services\GeminiService::DEFAULT_MODEL)) ?>" maxlength="80" pattern="[A-Za-z0-9._\-]+">
+                    <span class="hint">Default: <span class="inline-code">gemini-4-carbon</span></span>
+                </div>
+                <div class="field">
+                    <label for="gemini_rate_limit">AI request limit per visitor per hour</label>
+                    <input type="number" id="gemini_rate_limit" name="gemini_rate_limit" min="1" max="200" value="<?= e((string) max(1, min(200, (int) $val('gemini_rate_limit', 20)))) ?>">
+                    <span class="hint">Each visitor IP can send this many AI questions in one hour.</span>
+                </div>
+            </div>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save Gemini AI settings</button></div>
+    </form>
+    <form method="post" action="<?= e(url('admin/settings/ai/test')) ?>" class="a-card__foot" style="border-top:1px solid var(--line,#e5e7eb)">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <button class="btn btn--outline" type="submit">Test Gemini connection</button>
     </form>
 </div>
 

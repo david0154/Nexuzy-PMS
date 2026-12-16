@@ -30,7 +30,7 @@
         <?php endif; ?>
 
         <?php if (!empty($page['content'])): ?>
-            <div class="prose" style="margin-top:3rem;max-width:80ch"><?= $page['content'] ?></div>
+            <div class="prose" style="margin-top:3rem;max-width:80ch"><?= safe_html($page['content'] ?? '') ?></div>
         <?php endif; ?>
     </div>
 </section>

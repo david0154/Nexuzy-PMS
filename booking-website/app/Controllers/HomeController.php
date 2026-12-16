@@ -44,6 +44,35 @@ final class HomeController extends Controller
         $gallery = DB::fetchAll('SELECT * FROM galleries WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 6');
         $amenities = DB::fetchAll('SELECT * FROM amenities WHERE is_active = 1 ORDER BY sort_order ASC, id ASC');
         $testimonials = DB::fetchAll('SELECT * FROM testimonials WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 6');
+        if (Settings::bool('show_reviews_home', true)) {
+            try {
+                $guestReviews = DB::fetchAll("SELECT * FROM guest_reviews WHERE status = 'approved' ORDER BY id DESC LIMIT 6");
+                $reviewCards = [];
+                foreach ($guestReviews as $review) {
+                    $reviewCards[] = [
+                        'guest_name' => (string) $review['guest_name'],
+                        'guest_location' => (string) ($review['guest_location'] ?? ''),
+                        'rating' => (int) $review['rating'],
+                        'body' => (string) $review['message'],
+                    ];
+                }
+                $testimonials = array_slice(array_merge($reviewCards, $testimonials), 0, 6);
+            } catch (\Throwable $e) {
+                // Older database before the review migration: keep built-in testimonials.
+            }
+        }
+        $today = gmdate('Y-m-d');
+        $offers = [];
+        try {
+            $offers = DB::fetchAll(
+                'SELECT * FROM coupons WHERE is_active = 1 AND show_on_website = 1
+                 AND (valid_from IS NULL OR valid_from <= ?) AND (valid_to IS NULL OR valid_to >= ?)
+                 ORDER BY id DESC LIMIT 6',
+                [$today, $today]
+            );
+        } catch (\Throwable $e) {
+            $offers = [];
+        }
         $faqs = DB::fetchAll('SELECT * FROM faqs WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 5');
         $restaurantPage = DB::fetch('SELECT * FROM pages WHERE slug = ? AND is_published = 1', ['restaurant']);
 
@@ -57,6 +86,7 @@ final class HomeController extends Controller
             'gallery' => $gallery,
             'amenities' => $amenities,
             'testimonials' => $testimonials,
+            'offers' => $offers,
             'faqs' => $faqs,
             'restaurant' => $restaurantPage,
             'pmsOnline' => AvailabilityService::pmsOnline(),

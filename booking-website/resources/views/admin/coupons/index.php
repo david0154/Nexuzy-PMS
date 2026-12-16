@@ -78,12 +78,35 @@
                     <div class="form-grid form-grid--full">
                         <div class="field">
                             <label for="code">Coupon code</label>
-                            <input type="text" id="code" name="code" required maxlength="40" pattern="[A-Za-z0-9\-]{3,40}" placeholder="WELCOME10" style="text-transform:uppercase">
-                            <span class="hint">Letters, numbers and dashes. Guests enter it at checkout.</span>
+                            <div style="display:flex;gap:.4rem">
+                                <input type="text" id="code" name="code" maxlength="40" pattern="[A-Za-z0-9\-]{3,40}" placeholder="Auto-generated" style="text-transform:uppercase;flex:1">
+                                <button class="btn btn--ghost btn--sm" type="button" id="generate-code">New code</button>
+                            </div>
+                            <span class="hint">Leave blank to generate a random code, or type your own. Guests enter it at checkout.</span>
                         </div>
                         <div class="field">
-                            <label for="description">Description (internal)</label>
+                            <label for="title">Promotion title <span class="muted">(shown on website)</span></label>
+                            <input type="text" id="title" name="title" maxlength="160" placeholder="Monsoon escape — 15% off">
+                        </div>
+                        <div class="field">
+                            <label for="description">Short description</label>
                             <input type="text" id="description" name="description" maxlength="190" placeholder="Festive direct-booking offer">
+                        </div>
+                        <div class="field field--full">
+                            <label for="offer_details">Promotion details <span class="muted">(shown on website)</span></label>
+                            <textarea id="offer_details" name="offer_details" rows="3" maxlength="1200" placeholder="Book direct and save on your stay. Valid for stays booked through the website."></textarea>
+                            <label class="checkbox" style="margin-top:.5rem">
+                                <input type="checkbox" name="show_on_website" value="1">
+                                <span>Show this offer publicly on the homepage and checkout</span>
+                            </label>
+                        </div>
+                        <div class="field field--full" style="border:1px dashed var(--line,#d1d5db);border-radius:8px;padding:.8rem">
+                            <label for="ai_offer_prompt">Gemini AI promotion writer <span class="muted">(optional)</span></label>
+                            <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+                                <input type="text" id="ai_offer_prompt" maxlength="500" placeholder="e.g. Weekend stay offer for couples, 15% off" style="flex:1;min-width:180px">
+                                <button class="btn btn--ghost btn--sm" type="button" id="ai-generate-offer">Write details with AI</button>
+                            </div>
+                            <span class="hint" id="ai-offer-status">Uses the Gemini API key saved in Settings → Gemini AI. Writes into the promotion details field.</span>
                         </div>
                         <div class="field">
                             <label for="discount_type">Discount type</label>
@@ -119,6 +142,57 @@
                     </div>
                     <div class="form-actions"><button class="btn btn--primary btn--full" type="submit">Create coupon</button></div>
                 </form>
+                <script>
+                (function () {
+                    var form = document.querySelector('form[action$="/admin/coupons"]');
+                    if (!form) { return; }
+                    var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+                    var code = form.querySelector('#code');
+                    var gen = form.querySelector('#generate-code');
+                    function randomCode() {
+                        var out = 'STAY-';
+                        for (var i = 0; i < 6; i++) { out += alphabet.charAt(Math.floor(Math.random() * alphabet.length)); }
+                        return out;
+                    }
+                    if (code && !code.value) { code.value = randomCode(); }
+                    if (gen && code) {
+                        gen.addEventListener('click', function () { code.value = randomCode(); });
+                    }
+                    var aiBtn = form.querySelector('#ai-generate-offer');
+                    var aiPrompt = form.querySelector('#ai_offer_prompt');
+                    var aiDetails = form.querySelector('#offer_details');
+                    var aiStatus = form.querySelector('#ai-offer-status');
+                    var token = form.querySelector('input[name="_token"]');
+                    if (aiBtn && aiPrompt && aiDetails) {
+                        aiBtn.addEventListener('click', function () {
+                            var prompt = aiPrompt.value.trim();
+                            if (!prompt) { if (aiStatus) { aiStatus.textContent = 'Write a short topic first.'; } aiPrompt.focus(); return; }
+                            aiBtn.disabled = true;
+                            if (aiStatus) { aiStatus.textContent = 'Writing with Gemini AI…'; }
+                            fetch('<?= e(url('admin/ai/generate')) ?>', {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': token ? token.value : '' },
+                                body: JSON.stringify({ prompt: prompt })
+                            })
+                            .then(function (r) { return r.json(); })
+                            .then(function (data) {
+                                aiBtn.disabled = false;
+                                if (data && data.success && data.text) {
+                                    aiDetails.value = data.text;
+                                    if (aiStatus) { aiStatus.textContent = 'Details written. Review and edit before saving.'; }
+                                } else {
+                                    if (aiStatus) { aiStatus.textContent = (data && data.error) ? data.error : 'AI could not write this right now.'; }
+                                }
+                            })
+                            .catch(function () {
+                                aiBtn.disabled = false;
+                                if (aiStatus) { aiStatus.textContent = 'AI request failed. Check the Gemini settings.'; }
+                            });
+                        });
+                    }
+                }());
+                </script>
             </div>
         </div>
     </div>

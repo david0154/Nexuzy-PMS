@@ -24,9 +24,6 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
     </div>
     <div class="container hero__search" id="rooms">
         <?php $variant = 'hero'; require NXB_ROOT . '/resources/views/partials/search-form.php'; ?>
-        <?php if (!$pmsOnline): ?>
-            <p class="search-form__note">The hotel system is offline, so availability is based on its last sync. You can still book and pay online — the hotel confirms your room when the connection returns.</p>
-        <?php endif; ?>
     </div>
 </section>
 
@@ -115,6 +112,38 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
 </section>
 <?php endif; ?>
 
+<?php if (!empty($offers)): ?>
+<section class="section section--offers" id="offers">
+    <div class="container">
+        <div class="section-head">
+            <div>
+                <p class="eyebrow">Direct booking offers</p>
+                <h2>Current promotions</h2>
+            </div>
+            <a class="link-arrow" href="<?= e(url('rooms')) ?>">Book direct</a>
+        </div>
+        <div class="offer-grid">
+            <?php foreach ($offers as $offer): ?>
+                <article class="offer-card">
+                    <p class="eyebrow" style="margin:0">
+                        <?= $offer['discount_type'] === 'percent' ? e(rtrim(rtrim(number_format((float) $offer['discount_value'], 2), '0'), '.')) . '% off' : e(money((float) $offer['discount_value'])) . ' off' ?>
+                    </p>
+                    <h3><?= e(($offer['title'] ?? '') !== '' ? $offer['title'] : ($offer['description'] ?? 'Special offer')) ?></h3>
+                    <?php if (!empty($offer['offer_details'])): ?>
+                        <p><?= nl2br(e((string) $offer['offer_details'])) ?></p>
+                    <?php elseif (!empty($offer['description'])): ?>
+                        <p><?= e((string) $offer['description']) ?></p>
+                    <?php endif; ?>
+                    <?php if ((float) $offer['min_amount'] > 0): ?><p class="hint">Minimum booking <?= e(money((float) $offer['min_amount'])) ?></p><?php endif; ?>
+                    <?php if ($offer['valid_to']): ?><p class="hint">Valid till <?= e(date('d M Y', strtotime((string) $offer['valid_to']))) ?></p><?php endif; ?>
+                    <p class="offer-code">Use code <strong class="mono"><?= e($offer['code']) ?></strong> at checkout</p>
+                </article>
+            <?php endforeach; ?>
+        </div>
+    </div>
+</section>
+<?php endif; ?>
+
 <?php if ($gallery && (string) setting('show_gallery', '1') === '1'): ?>
 <section class="section section--gallery">
     <div class="container">
@@ -157,6 +186,7 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
                 </figure>
             <?php endforeach; ?>
         </div>
+        <p style="text-align:center;margin-top:1.5rem"><a class="link-arrow" href="<?= e(url('reviews')) ?>">Read all reviews or write a review</a></p>
     </div>
 </section>
 <?php endif; ?>
@@ -177,7 +207,7 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
         </div>
         <div class="map-frame">
             <?php if (!empty($hotel['map_embed'])): ?>
-                <?= $hotel['map_embed'] /* sanitised by the hotel administrator in settings */ ?>
+                <?= safe_html($hotel['map_embed'], true) ?>
             <?php else: ?>
                 <div class="map-placeholder">
                     <p><?= e($address ?: 'Map location') ?></p>
