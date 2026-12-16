@@ -56,7 +56,8 @@ async function run() {
     await request('PATCH', '/api/v1/settings/property', {
       require_advance_for_confirmation: true,
       advance_percentage: 30,
-      advance_due_days: 3
+      advance_due_days: 3,
+      booking_edit_enabled: true
     });
     console.log('✔ Setup: property advance-confirmation policy enabled');
 

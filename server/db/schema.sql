@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS properties (
     phone_country_code TEXT DEFAULT '91',
     default_ac_preference TEXT DEFAULT 'ac', -- policy for a mixed category with no choice
     room_assignment_mode TEXT DEFAULT 'manual', -- 'auto' or 'manual'
+    booking_edit_enabled INTEGER DEFAULT 0, -- admin/GM can edit dates, room, rate and guest name
     auto_assign_on_booking INTEGER DEFAULT 0,
     auto_assign_on_checkin INTEGER DEFAULT 1,
     require_inspected_for_checkin INTEGER DEFAULT 1,

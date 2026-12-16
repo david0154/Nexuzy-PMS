@@ -739,6 +739,182 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
 });
 
 // ---------------------------------------------------------------
+// Instant walk-in booking edit (Admin / General Manager only)
+// Works only after check-in and only when the edit option is on.
+// ---------------------------------------------------------------
+const BOOKING_EDIT_ROLES = ['admin', 'general_manager'];
+
+async function instantEditAllowed(req, res) {
+  const property = await db.get('SELECT booking_edit_enabled FROM properties WHERE id = ?', [req.user.property_id]);
+  if (!Number(property && property.booking_edit_enabled)) {
+    res.status(403).json({ success: false, error: 'Booking edit option is disabled in Settings.' });
+    return false;
+  }
+  return true;
+}
+
+router.get('/:id/edit-info', authenticateToken, requireRoles(...BOOKING_EDIT_ROLES), async (req, res) => {
+  try {
+    if (!(await instantEditAllowed(req, res))) return;
+    const stay = await db.get(
+      `SELECT s.*, r.room_number, r.room_type_id, rt.name AS room_type_name, rt.tax_rate,
+              g.first_name AS guest_first_name, g.last_name AS guest_last_name,
+              g.phone AS guest_phone, g.email AS guest_email,
+              f.id AS folio_id, f.folio_number
+       FROM stays s
+       JOIN rooms r ON r.id = s.room_id
+       JOIN room_types rt ON rt.id = r.room_type_id
+       JOIN guests g ON g.id = s.primary_guest_id
+       LEFT JOIN folios f ON f.stay_id = s.id
+       WHERE s.id = ? AND s.property_id = ?
+       ORDER BY f.created_at DESC LIMIT 1`,
+      [req.params.id, req.user.property_id]
+    );
+    if (!stay) return res.status(404).json({ success: false, error: 'Stay not found for this property' });
+    if (stay.status !== 'occupied') return res.status(400).json({ success: false, error: 'Only an occupied stay can be edited here' });
+    if (stay.reservation_id || stay.group_room_reservation_id) {
+      return res.status(400).json({ success: false, error: 'This is a reservation stay. Edit the reservation before check-in, or use room move / extend after check-in.' });
+    }
+    const rooms = await db.all(
+      `SELECT r.id, r.room_number, r.room_type_id, rt.name AS room_type_name,
+              r.operational_status, r.housekeeping_status,
+              (SELECT s2.id FROM stays s2 WHERE s2.room_id = r.id AND s2.status = 'occupied' LIMIT 1) AS occupied_stay_id
+       FROM rooms r JOIN room_types rt ON rt.id = r.room_type_id
+       WHERE r.property_id = ? ORDER BY r.room_number ASC`,
+      [req.user.property_id]
+    );
+    res.json({ success: true, stay, rooms });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.patch('/:id/edit', authenticateToken, requireRoles(...BOOKING_EDIT_ROLES), async (req, res) => {
+  try {
+    if (!(await instantEditAllowed(req, res))) return;
+    const stay = await db.get(
+      `SELECT s.*, r.room_number, r.room_type_id, g.first_name AS guest_first_name,
+              g.last_name AS guest_last_name, g.phone AS guest_phone, g.email AS guest_email
+       FROM stays s JOIN rooms r ON r.id = s.room_id JOIN guests g ON g.id = s.primary_guest_id
+       WHERE s.id = ? AND s.property_id = ?`,
+      [req.params.id, req.user.property_id]
+    );
+    if (!stay) return res.status(404).json({ success: false, error: 'Stay not found for this property' });
+    if (stay.status !== 'occupied') return res.status(400).json({ success: false, error: 'Only an occupied stay can be edited' });
+    if (stay.reservation_id || stay.group_room_reservation_id) {
+      return res.status(400).json({ success: false, error: 'This is a reservation stay. Edit the reservation before check-in, or use room move / extend after check-in.' });
+    }
+
+    const checkInDate = String(req.body.check_in_date || String(stay.check_in_time).slice(0, 10)).slice(0, 10);
+    const checkOutDate = String(req.body.check_out_date || req.body.expected_check_out || stay.expected_check_out).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInDate) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOutDate) || checkOutDate <= checkInDate) {
+      return res.status(400).json({ success: false, error: 'Check-out date must be after check-in date' });
+    }
+    const nightlyRate = req.body.nightly_rate !== undefined ? Number(req.body.nightly_rate) : Number(stay.nightly_rate);
+    if (!(nightlyRate > 0) || nightlyRate > 1000000) {
+      return res.status(400).json({ success: false, error: 'Room rate must be greater than zero and 10,00,000 or less' });
+    }
+    const roomId = req.body.room_id || stay.room_id;
+    const guestData = req.body.guest_data || {};
+    if (guestData.first_name !== undefined && !String(guestData.first_name || '').trim()) {
+      return res.status(400).json({ success: false, error: 'Guest first name is required' });
+    }
+    if (guestData.phone !== undefined && !String(guestData.phone || '').trim()) {
+      return res.status(400).json({ success: false, error: 'Guest phone is required' });
+    }
+
+    const result = await db.transaction(async (conn) => {
+      const property = await conn.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+      const guestUpdates = [];
+      const guestParams = [];
+      const addGuest = (column, value) => { guestUpdates.push(`${column} = ?`); guestParams.push(value); };
+      if (guestData.first_name !== undefined) addGuest('first_name', String(guestData.first_name || '').trim());
+      if (guestData.last_name !== undefined) addGuest('last_name', String(guestData.last_name || '').trim() || null);
+      if (guestData.phone !== undefined) addGuest('phone', String(guestData.phone || '').trim());
+      if (guestData.email !== undefined) addGuest('email', String(guestData.email || '').trim() || null);
+      if (guestUpdates.length) {
+        await conn.run(
+          `UPDATE guests SET ${guestUpdates.join(', ')} WHERE id = ? AND property_id = ?`,
+          [...guestParams, stay.primary_guest_id, req.user.property_id]
+        );
+      }
+
+      const originalTime = String(stay.check_in_time || '').slice(10, 19) || ' 00:00:00';
+      await conn.run(
+        `UPDATE stays SET check_in_time = ?, expected_check_out = ?, nightly_rate = ? WHERE id = ? AND property_id = ?`,
+        [`${checkInDate}${originalTime}`, checkOutDate, nightlyRate, stay.id, req.user.property_id]
+      );
+
+      if (roomId !== stay.room_id) {
+        await transferStayRoom(conn, {
+          propertyId: req.user.property_id,
+          stayId: stay.id,
+          newRoomId: roomId,
+          userId: req.user.id,
+          reason: 'Edited instant walk-in booking',
+          property
+        });
+      }
+
+      const folio = await conn.get('SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1', [stay.id]);
+      if (folio) {
+        const finalRoom = await conn.get(
+          `SELECT rt.tax_rate FROM rooms r JOIN room_types rt ON rt.id = r.room_type_id WHERE r.id = ?`,
+          [roomId]
+        );
+        const taxRate = Number(finalRoom && finalRoom.tax_rate) || 12;
+        const nights = Math.max(1, Math.round((new Date(`${checkOutDate}T00:00:00Z`) - new Date(`${checkInDate}T00:00:00Z`)) / 86400000));
+        await conn.run("DELETE FROM folio_entries WHERE folio_id = ? AND department = 'room_rent'", [folio.id]);
+        await conn.run("DELETE FROM folio_entries WHERE folio_id = ? AND department = 'local_tax' AND reference_id = ?", [folio.id, stay.id]);
+        for (let index = 0; index < nights; index += 1) {
+          const day = new Date(`${checkInDate}T00:00:00Z`);
+          day.setUTCDate(day.getUTCDate() + index);
+          const nightDate = day.toISOString().slice(0, 10);
+          const taxAmount = round2(nightlyRate * (taxRate / 100));
+          await conn.run(
+            `INSERT INTO folio_entries
+             (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
+             VALUES (?, ?, ?, 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
+            [uuidv4(), folio.id, nightDate, `Room rent - Night ${index + 1}`, nightlyRate, taxRate, taxAmount, round2(nightlyRate + taxAmount), req.user.id]
+          );
+        }
+        const freshStay = await conn.get('SELECT * FROM stays WHERE id = ?', [stay.id]);
+        await postLocalTaxForStay(conn, property, freshStay, { userId: req.user.id, nights });
+        await recalcFolio(conn, folio.id);
+      }
+      return conn.get(
+        `SELECT s.*, r.room_number, g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name,
+                g.phone AS guest_phone, g.email AS guest_email
+         FROM stays s JOIN rooms r ON r.id = s.room_id JOIN guests g ON g.id = s.primary_guest_id
+         WHERE s.id = ?`,
+        [stay.id]
+      );
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'EDIT_INSTANT_BOOKING',
+      entityType: 'stay',
+      entityId: stay.id,
+      beforeValue: {
+        check_in_time: stay.check_in_time, expected_check_out: stay.expected_check_out,
+        room_id: stay.room_id, nightly_rate: stay.nightly_rate,
+        guest_first_name: stay.guest_first_name, guest_last_name: stay.guest_last_name
+      },
+      afterValue: {
+        check_in_time: result.check_in_time, expected_check_out: result.expected_check_out,
+        room_id: result.room_id, nightly_rate: result.nightly_rate, guest_name: result.guest_name
+      },
+      req
+    });
+    res.json({ success: true, message: 'Instant booking updated', stay: result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
 // Checkout bill preview, confirmation, invoice and final checkout
 // ---------------------------------------------------------------
 const CHECKOUT_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];

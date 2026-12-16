@@ -397,6 +397,7 @@ async function main() {
     // ---------------------------------------------------------
     // OTA modification keeps history and revalidates the reference
     // ---------------------------------------------------------
+    await db.run('UPDATE properties SET booking_edit_enabled = 1');
     const modified = await request('PATCH', `/api/v1/reservations/${otaReservation.id}`, {
       check_in_date: '2027-02-02',
       check_out_date: '2027-02-05',

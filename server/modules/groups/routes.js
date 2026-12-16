@@ -318,6 +318,10 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
     if (group.status === 'cancelled') {
       return res.status(400).json({ success: false, error: 'A cancelled group booking cannot be edited' });
     }
+    const editProperty = await db.get('SELECT booking_edit_enabled FROM properties WHERE id = ?', [req.user.property_id]);
+    if (!Number(editProperty && editProperty.booking_edit_enabled)) {
+      return res.status(400).json({ success: false, error: 'Booking edit option is disabled in Settings.' });
+    }
 
     const source = body.booking_source !== undefined
       ? (String(body.booking_source || 'direct').trim() || 'direct')
@@ -392,8 +396,11 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
           const options = pricing.categoryAcOptions(slotType);
           let acType = pricing.normalizeAcType(item.ac_type !== undefined ? item.ac_type : gr.ac_type) || 'ac';
           if (options.length && !options.includes(acType)) acType = options[0];
-          const checkInSlot = item.planned_check_in || gr.planned_check_in;
-          const checkOutSlot = item.planned_check_out || gr.planned_check_out;
+          // Editing the group dates moves every reserved room slot to the new
+          // dates too, so the rooms do not stay held on the wrong days.
+          const groupDatesChanged = startDate !== group.planned_start_date || endDate !== group.planned_end_date;
+          const checkInSlot = item.planned_check_in || (groupDatesChanged ? startDate : gr.planned_check_in);
+          const checkOutSlot = item.planned_check_out || (groupDatesChanged ? endDate : gr.planned_check_out);
           if (!checkInSlot || !checkOutSlot || checkOutSlot <= checkInSlot) {
             throw new Error('Every room slot needs a valid check-in and check-out date.');
           }

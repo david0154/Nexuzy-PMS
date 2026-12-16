@@ -1497,8 +1497,29 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
 // ---------------------------------------------------------------
 router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
-    const reservation = await db.get('SELECT * FROM reservations WHERE id = ?', [req.params.id]);
+    const reservation = await db.get('SELECT * FROM reservations WHERE id = ? AND property_id = ?', [req.params.id, req.user.property_id]);
     if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+
+    // Date, room, rate and guest name changes are a manager booking edit.
+    // They work only when the hotel turns the edit option on in Settings.
+    const coreEditKeys = ['check_in_date', 'check_out_date', 'room_type_id', 'assigned_room_id',
+      'rate_per_night', 'guest_data', 'guest_name', 'guest_phone', 'guest_email'];
+    const isCoreEdit = coreEditKeys.some(key => req.body[key] !== undefined);
+    if (isCoreEdit) {
+      if (!APPROVER_ROLES.includes(req.user.role)) {
+        return res.status(403).json({ success: false, error: 'Only Admin or General Manager can edit booking dates, room, rate or guest name.' });
+      }
+      const editProperty = await db.get('SELECT booking_edit_enabled FROM properties WHERE id = ?', [req.user.property_id]);
+      if (!Number(editProperty && editProperty.booking_edit_enabled)) {
+        return res.status(403).json({ success: false, error: 'Booking edit option is disabled in Settings.' });
+      }
+      if (req.body.guest_data && req.body.guest_data.first_name !== undefined && !String(req.body.guest_data.first_name || '').trim()) {
+        return res.status(400).json({ success: false, error: 'Guest first name is required' });
+      }
+      if (req.body.guest_data && req.body.guest_data.phone !== undefined && !String(req.body.guest_data.phone || '').trim()) {
+        return res.status(400).json({ success: false, error: 'Guest phone is required' });
+      }
+    }
     if (['checked_out', 'cancelled', 'no_show'].includes(reservation.status)) {
       return res.status(400).json({ success: false, error: `Cannot edit a booking in ${reservation.status} status` });
     }
@@ -1674,6 +1695,26 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
             userId: req.user.id,
             reason: 'Assigned while editing the booking'
           });
+        }
+      }
+
+      const guestData = req.body.guest_data;
+      if (guestData && reservation.guest_id) {
+        const guestUpdates = [];
+        const guestParams = [];
+        const addGuestField = (column, value) => {
+          guestUpdates.push(`${column} = ?`);
+          guestParams.push(value);
+        };
+        if (guestData.first_name !== undefined) addGuestField('first_name', String(guestData.first_name || '').trim());
+        if (guestData.last_name !== undefined) addGuestField('last_name', String(guestData.last_name || '').trim() || null);
+        if (guestData.phone !== undefined) addGuestField('phone', String(guestData.phone || '').trim());
+        if (guestData.email !== undefined) addGuestField('email', String(guestData.email || '').trim() || null);
+        if (guestUpdates.length) {
+          await conn.run(
+            `UPDATE guests SET ${guestUpdates.join(', ')} WHERE id = ? AND property_id = ?`,
+            [...guestParams, reservation.guest_id, req.user.property_id]
+          );
         }
       }
 

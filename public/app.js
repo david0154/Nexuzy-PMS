@@ -1313,9 +1313,15 @@ function renderRoomRack(rooms) {
   });
 }
 
+// Booking edits are for Admin and General Manager only, and only when the
+// hotel turns the edit option on in Settings.
+function canEditBookings() {
+  return Boolean(currentUser && ['admin', 'general_manager'].includes(currentUser.role)
+    && Number(currentUser.booking_edit_enabled) === 1);
+}
+
 // =========================================================
-// 2. FRONT DESK & STAYS
-// =========================================================
+// 2. FRONT DESK & STAYS\n// =========================================================
 async function loadFrontDeskData() {
   try {
     const [inHouseRes, arrivalsRes] = await Promise.all([api('/stays/in-house'), api('/stays/arrivals')]);
@@ -1349,6 +1355,9 @@ function renderInHouseTable(stays) {
       <td class="px-4 py-3 text-right font-mono font-bold ${s.balance > 0 ? 'text-amber-400' : 'text-emerald-400'}">
         ₹${(s.balance || 0).toLocaleString()}
       </td>        <td class="px-4 py-3 text-center space-x-1 whitespace-nowrap">
+        ${canEditBookings() && !s.reservation_id && !s.group_room_reservation_id
+          ? `<button onclick="openEditBooking('stay', '${s.id}')" class="px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white rounded text-[11px] font-semibold border border-indigo-500/30">Edit</button>`
+          : ''}
         <button onclick="viewFolio('${s.folio_id}')" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[11px] font-semibold border border-slate-700">Folio</button>
         <button onclick="extendStay('${s.id}')" class="px-2 py-1 bg-amber-600/20 hover:bg-amber-600 text-amber-300 hover:text-white rounded text-[11px] font-semibold border border-amber-500/30">Extend</button>
         <button onclick="openCheckoutPreview('${s.id}')" class="px-2 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded text-[11px] font-semibold border border-rose-500/30">Checkout Bill</button>
@@ -1579,7 +1588,8 @@ function filterGroupsList() {
 function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [], groupRefunds = []) {
   // Every booked room carries the same share of the group advance.
   const advanceShare = rooms.length ? Math.round((Number(group.deposit_amount || 0) / rooms.length) * 100) / 100 : 0;
-  const canEditGroup = currentUser && ['admin', 'general_manager'].includes(currentUser.role) && group.status !== 'cancelled';
+  const canEditGroup = canEditBookings() && group.status !== 'cancelled'
+    && rooms.some(room => room.status === 'reserved');
   const paymentsTotal = groupPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
   const refundsTotal = groupRefunds.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
   const acRooms = rooms.filter(room => String(room.ac_type || 'ac') !== 'non_ac').length;
@@ -2159,6 +2169,9 @@ async function loadReservationsData() {
           ${r.final_invoice_number ? `<div class="text-[10px] text-emerald-300 mt-1 font-mono">${r.final_invoice_number}</div>` : ''}
         </td>
         <td class="px-4 py-3 text-center space-x-1 whitespace-nowrap">
+          ${canEditBookings() && !['checked_in', 'checked_out', 'cancelled', 'no_show'].includes(r.status)
+            ? `<button onclick="openEditBooking('reservation', '${r.id}')" class="px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white rounded text-[11px] font-semibold border border-indigo-500/30">Edit</button>`
+            : ''}
           <button onclick="openReservationManage('${r.id}')" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[11px] font-semibold border border-slate-700">Manage</button>
           <button onclick="downloadReservationBill('${r.id}')" title="${r.final_invoice_number ? `Final checkout invoice ${r.final_invoice_number}` : (r.stay_status === 'checked_out' ? 'Complete checkout bill for this stay' : 'Advance booking bill')}" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded text-[11px] font-semibold border border-slate-700">${r.final_invoice_number || r.stay_status === 'checked_out' ? 'Final Bill' : 'Bill'}</button>
           <button onclick="whatsappReservationBill('${r.id}')" class="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white rounded text-[11px] font-semibold border border-emerald-500/30">WhatsApp</button>
@@ -4532,6 +4545,8 @@ async function loadSettingsData() {
     if (advanceRoom) advanceRoom.checked = Number(p.advance_bill_show_room ?? 1) !== 0;
     const groupRoom = document.getElementById('edit-group-bill-show-room');
     if (groupRoom) groupRoom.checked = Number(p.group_advance_bill_show_room ?? 1) !== 0;
+    const bookingEdit = document.getElementById('edit-booking-edit-enabled');
+    if (bookingEdit) bookingEdit.checked = Number(p.booking_edit_enabled ?? 0) !== 0;
 
     if (typeof populateTaxSettings === 'function') populateTaxSettings(p);
 
@@ -4586,7 +4601,9 @@ async function handleSaveHotelProfile(e) {
     advance_bill_show_room: document.getElementById('edit-advance-bill-show-room')
       ? document.getElementById('edit-advance-bill-show-room').checked : undefined,
     group_advance_bill_show_room: document.getElementById('edit-group-bill-show-room')
-      ? document.getElementById('edit-group-bill-show-room').checked : undefined
+      ? document.getElementById('edit-group-bill-show-room').checked : undefined,
+    booking_edit_enabled: document.getElementById('edit-booking-edit-enabled')
+      ? document.getElementById('edit-booking-edit-enabled').checked : undefined
   };
 
   try {
@@ -4596,6 +4613,9 @@ async function handleSaveHotelProfile(e) {
     });
     alert(res.message);
     currentProperty = res.property;
+    if (currentUser && res.property) {
+      currentUser.booking_edit_enabled = Number(res.property.booking_edit_enabled || 0);
+    }
     updatePropertyUI();
   } catch (err) {
     alert(err.message);
@@ -5643,6 +5663,172 @@ async function handleReservationSubmit(e) {
     loadReservationsData();
     loadDashboardData();
     offerAdvanceInvoice(res.reservationId, details);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// ---------------------------------------------------------
+// Edit reservation (before check-in) and instant walk-in booking (after check-in)
+// ---------------------------------------------------------
+let bookingEditState = null;
+
+async function openEditBooking(kind, id) {
+  if (!canEditBookings()) return alert('Booking edit option is disabled in Settings.');
+  try {
+    const setValue = (fieldId, value) => {
+      const el = document.getElementById(fieldId);
+      if (el) el.value = value === null || value === undefined ? '' : value;
+    };
+    if (kind === 'reservation') {
+      const [detail, typesRes] = await Promise.all([api(`/reservations/${id}`), api('/rooms/types')]);
+      const r = detail.reservation || {};
+      bookingEditState = {
+        kind: 'reservation', id, reservation: r,
+        roomTypes: typesRes.roomTypes || [], rooms: [],
+        currentRoomId: r.assigned_room_id || '', currentRoomNumber: r.room_number || ''
+      };
+      document.getElementById('edit-booking-title').textContent = `Edit Reservation ${r.booking_reference || ''}`.trim();
+      document.getElementById('edit-booking-type-wrap').classList.remove('hidden');
+      const typeSelect = document.getElementById('edit-booking-room-type');
+      typeSelect.innerHTML = (typesRes.roomTypes || []).map(rt => `<option value="${rt.id}">${escapeHtml(rt.name)}</option>`).join('');
+      typeSelect.value = r.room_type_id || '';
+      setValue('edit-booking-first', r.guest_first_name || String(r.guest_name || '').split(' ')[0] || '');
+      setValue('edit-booking-last', r.guest_last_name || String(r.guest_name || '').split(' ').slice(1).join(' ') || '');
+      setValue('edit-booking-phone', r.guest_phone || '');
+      setValue('edit-booking-email', r.guest_email || '');
+      setValue('edit-booking-checkin', String(r.check_in_date || '').slice(0, 10));
+      setValue('edit-booking-checkout', String(r.check_out_date || '').slice(0, 10));
+      setValue('edit-booking-rate', Number(r.rate_per_night) || '');
+      document.getElementById('edit-booking-note').textContent = 'Reservation edit works before check-in. A price change asks for confirmation.';
+      await refreshBookingEditRooms();
+    } else {
+      const info = await api(`/stays/${id}/edit-info`);
+      const s = info.stay || {};
+      bookingEditState = {
+        kind: 'stay', id, stay: s, rooms: info.rooms || [],
+        roomTypes: [], currentRoomId: s.room_id || '', currentRoomNumber: s.room_number || ''
+      };
+      document.getElementById('edit-booking-title').textContent = `Edit Instant Booking · Room ${s.room_number || ''}`;
+      document.getElementById('edit-booking-type-wrap').classList.add('hidden');
+      setValue('edit-booking-first', s.guest_first_name || '');
+      setValue('edit-booking-last', s.guest_last_name || '');
+      setValue('edit-booking-phone', s.guest_phone || '');
+      setValue('edit-booking-email', s.guest_email || '');
+      setValue('edit-booking-checkin', String(s.check_in_time || '').slice(0, 10));
+      setValue('edit-booking-checkout', String(s.expected_check_out || '').slice(0, 10));
+      setValue('edit-booking-rate', Number(s.nightly_rate) || '');
+      document.getElementById('edit-booking-note').textContent = 'Instant booking edit works after check-in. Room rent for all nights will be recalculated.';
+      refreshBookingEditRooms();
+    }
+    document.getElementById('edit-booking-kind').value = kind;
+    document.getElementById('edit-booking-id').value = id;
+    openModal('modal-booking-edit');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function refreshBookingEditRooms() {
+  if (!bookingEditState) return;
+  const select = document.getElementById('edit-booking-room');
+  const note = document.getElementById('edit-booking-room-note');
+  if (!select) return;
+  const previous = select.value;
+  if (bookingEditState.kind === 'stay') {
+    const s = bookingEditState.stay;
+    const rooms = (bookingEditState.rooms || []).filter(room =>
+      room.id === s.room_id || (room.operational_status !== 'occupied'
+        && !['out_of_order', 'out_of_service', 'blocked'].includes(room.operational_status))
+    );
+    select.innerHTML = rooms.map(room => `<option value="${room.id}">Room ${escapeHtml(room.room_number)}${room.room_type_name ? ` · ${escapeHtml(room.room_type_name)}` : ''}${room.id === s.room_id ? ' (current room)' : ''}</option>`).join('');
+    select.value = previous && rooms.some(room => room.id === previous) ? previous : s.room_id;
+    if (note) note.textContent = 'Choose the current room or a free room.';
+    return;
+  }
+  const r = bookingEditState.reservation;
+  const checkIn = (document.getElementById('edit-booking-checkin') || {}).value;
+  const checkOut = (document.getElementById('edit-booking-checkout') || {}).value;
+  const typeId = (document.getElementById('edit-booking-room-type') || {}).value;
+  if (!checkIn || !checkOut || !typeId) {
+    select.innerHTML = '<option value="">Select dates and category</option>';
+    return;
+  }
+  try {
+    const ac = r.ac_preference && r.ac_preference !== 'any' ? `&ac_type=${encodeURIComponent(r.ac_preference)}` : '';
+    const avail = await api(`/rooms/availability?check_in=${encodeURIComponent(checkIn)}&check_out=${encodeURIComponent(checkOut)}&room_type_id=${encodeURIComponent(typeId)}${ac}`);
+    const rooms = avail.rooms || [];
+    const options = ['<option value="">Assign later</option>'];
+    if (bookingEditState.currentRoomId && typeId === r.room_type_id && !rooms.some(room => room.id === bookingEditState.currentRoomId)) {
+      options.push(`<option value="${bookingEditState.currentRoomId}">Room ${escapeHtml(bookingEditState.currentRoomNumber || '')} (current room)</option>`);
+    }
+    for (const room of rooms) {
+      const acLabel = String(room.ac_label || room.ac_type || 'ac');
+      options.push(`<option value="${room.id}">Room ${escapeHtml(room.room_number)}${room.room_type_name ? ` · ${escapeHtml(room.room_type_name)}` : ''} · ${escapeHtml(acLabel)}</option>`);
+    }
+    select.innerHTML = options.join('');
+    const preferred = previous || bookingEditState.currentRoomId;
+    if (preferred && [...select.options].some(option => option.value === preferred)) select.value = preferred;
+    if (note) note.textContent = `${rooms.length} free room(s) for these dates.`;
+  } catch (err) {
+    select.innerHTML = '<option value="">Room list unavailable</option>';
+    if (note) note.textContent = err.message;
+  }
+}
+
+async function handleBookingEditSubmit(event) {
+  event.preventDefault();
+  const state = bookingEditState;
+  if (!state) return;
+  const payload = {
+    guest_data: {
+      first_name: document.getElementById('edit-booking-first').value.trim(),
+      last_name: document.getElementById('edit-booking-last').value.trim(),
+      phone: document.getElementById('edit-booking-phone').value.trim(),
+      email: document.getElementById('edit-booking-email').value.trim()
+    },
+    check_in_date: document.getElementById('edit-booking-checkin').value,
+    check_out_date: document.getElementById('edit-booking-checkout').value,
+    rate_per_night: Number(document.getElementById('edit-booking-rate').value || 0)
+  };
+  const roomId = document.getElementById('edit-booking-room').value || null;
+  if (state.kind === 'reservation') {
+    payload.room_type_id = document.getElementById('edit-booking-room-type').value;
+    payload.assigned_room_id = roomId;
+  } else {
+    payload.room_id = roomId || state.currentRoomId;
+    payload.nightly_rate = payload.rate_per_night;
+  }
+  if (!(payload.rate_per_night > 0)) return alert('Enter a valid nightly rate.');
+  try {
+    if (state.kind === 'reservation') {
+      let res;
+      try {
+        res = await api(`/reservations/${state.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      } catch (err) {
+        if (err.data && err.data.requires_confirmation && err.data.change_summary) {
+          const summary = err.data.change_summary;
+          const message = `Old total: ₹${Number(summary.old_total).toLocaleString()}\nNew total: ₹${Number(summary.new_total).toLocaleString()}\nDifference: ₹${Number(summary.difference).toLocaleString()}\n\nConfirm this change?`;
+          if (!confirm(message)) return;
+          payload.confirm_change = true;
+          res = await api(`/reservations/${state.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+        } else {
+          throw err;
+        }
+      }
+      alert(res.message || 'Reservation updated');
+      closeModal('modal-booking-edit');
+      bookingEditState = null;
+      loadReservationsData();
+      loadDashboardData();
+    } else {
+      const res = await api(`/stays/${state.id}/edit`, { method: 'PATCH', body: JSON.stringify(payload) });
+      alert(res.message || 'Instant booking updated');
+      closeModal('modal-booking-edit');
+      bookingEditState = null;
+      loadFrontDeskData();
+      loadDashboardData();
+    }
   } catch (err) {
     alert(err.message);
   }

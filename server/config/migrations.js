@@ -46,6 +46,8 @@ const COLUMNS = {
     ['reception_contact', 'TEXT'],
     ['emergency_contact', 'TEXT'],
     ['room_assignment_mode', "TEXT DEFAULT 'manual'"],
+    // Admin and General Manager booking edit switch, off by default.
+    ['booking_edit_enabled', 'INTEGER DEFAULT 0'],
     ['default_ac_preference', "TEXT DEFAULT 'ac'"],
     ['auto_assign_on_booking', 'INTEGER DEFAULT 0'],
     ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],

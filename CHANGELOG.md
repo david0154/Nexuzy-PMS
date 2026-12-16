@@ -8,9 +8,15 @@ must match `package.json`.
 
 ### Group booking, revenue limit, checkout discount and vendor fixes
 
-- **Occupied rooms hidden from today's reservation room list.** The room
-  availability list now removes a room that is occupied right now for a stay
-  starting today, so reception cannot pick an occupied room by mistake.
+- **Occupied rooms in the reservation room list.** A room occupied right now
+  is hidden for a booking starting today, unless the current guest is checking
+  out today. Same-day turnover is still allowed.
+- **Booking edit option.** New Settings switch for Admin and General Manager.
+  When on, they can edit a reservation before check-in and a group booking
+  before check-in: dates, room assignment, room category, guest name / phone
+  and manual nightly rate. An instant walk-in booking can be edited after
+  check-in with dates, room, guest name and manual rate; room rent is
+  recalculated. The Edit button is hidden when the switch is off.
 
 - **Group booking window.** The window is smaller with clear column labels.
   Direct is selected by default. Group list shows today's arrivals and in-house

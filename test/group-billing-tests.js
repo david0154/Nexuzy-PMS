@@ -306,6 +306,7 @@ async function main() {
     pass('Group cancel with refund records a UPI credit note and payment record');
 
     // 10. Admin/general manager can edit group details and rooming list.
+    await db.run('UPDATE properties SET booking_edit_enabled = 1');
     const editGroup = await request('POST', '/api/v1/groups', {
       booking_source: 'direct',
       planned_start_date: day(84),
@@ -330,6 +331,77 @@ async function main() {
     assert.strictEqual(editedDetail.body.rooms[0].guest_name, 'Edited Guest');
     assert.strictEqual(Number(editedDetail.body.rooms[0].nightly_rate), 2300);
     pass('Admin / GM can edit group details and room guest / rate');
+
+    // 11. Reservation edit: setting gate, dates, room, name and manual rate.
+    const resAvail = await request('GET', `/api/v1/rooms/availability?check_in=${day(90)}&check_out=${day(92)}`);
+    const resRoom = (resAvail.body.rooms || []).find(room => room.operational_status !== 'occupied');
+    assert.ok(resRoom, 'A free room for the reservation edit test');
+    const createdRes = await request('POST', '/api/v1/reservations', {
+      guest_data: { first_name: 'Old', last_name: 'Guest', phone: '9000000001' },
+      check_in_date: day(90), check_out_date: day(92),
+      room_type_id: resRoom.room_type_id, assigned_room_id: resRoom.id,
+      rate_per_night: 2000, booking_source: 'direct'
+    });
+    assert.strictEqual(createdRes.status, 200, JSON.stringify(createdRes.body));
+    const resId = createdRes.body.reservationId;
+    await db.run('UPDATE properties SET booking_edit_enabled = 0');
+    const blockedResEdit = await request('PATCH', `/api/v1/reservations/${resId}`, { check_out_date: day(94), confirm_change: true });
+    assert.strictEqual(blockedResEdit.status, 403, 'Reservation edit must be blocked when the setting is off');
+    await db.run('UPDATE properties SET booking_edit_enabled = 1');
+    const resAvail2 = await request('GET', `/api/v1/rooms/availability?check_in=${day(90)}&check_out=${day(94)}&room_type_id=${resRoom.room_type_id}`);
+    const newRoom = (resAvail2.body.rooms || []).find(room => room.id !== resRoom.id);
+    const resEdit = await request('PATCH', `/api/v1/reservations/${resId}`, {
+      check_in_date: day(90), check_out_date: day(94),
+      room_type_id: resRoom.room_type_id, assigned_room_id: newRoom ? newRoom.id : resRoom.id,
+      rate_per_night: 2600,
+      guest_data: { first_name: 'New', last_name: 'Name', phone: '9000000002' },
+      confirm_change: true
+    });
+    assert.strictEqual(resEdit.status, 200, JSON.stringify(resEdit.body));
+    const resDetail = await request('GET', `/api/v1/reservations/${resId}`);
+    assert.strictEqual(resDetail.body.reservation.check_out_date, day(94));
+    assert.strictEqual(Number(resDetail.body.reservation.rate_per_night), 2600);
+    assert.strictEqual(resDetail.body.reservation.guest_name.trim(), 'New Name');
+    assert.strictEqual(resDetail.body.reservation.guest_phone, '9000000002');
+    if (newRoom) assert.strictEqual(resDetail.body.reservation.assigned_room_id, newRoom.id);
+    pass('Admin / GM reservation edit works with setting, dates, room, name and manual rate');
+
+    // 12. Instant walk-in edit after check-in: dates, room, name and rate.
+    const walkAvail = await request('GET', `/api/v1/rooms/availability?check_in=${day(0)}&check_out=${day(1)}`);
+    const walkRoom = (walkAvail.body.rooms || []).find(room => room.operational_status !== 'occupied');
+    assert.ok(walkRoom, 'A free room for the instant booking edit test');
+    const walkIn = await request('POST', '/api/v1/stays/walk-in', {
+      first_name: 'Walk', last_name: 'Guest', phone: '9000000003',
+      room_id: walkRoom.id, nights: 1, rate_per_night: 2000
+    });
+    assert.strictEqual(walkIn.status, 200, JSON.stringify(walkIn.body));
+    const stayId = walkIn.body.stayId;
+    const info = await request('GET', `/api/v1/stays/${stayId}/edit-info`);
+    assert.strictEqual(info.status, 200, JSON.stringify(info.body));
+    const moveRoom = (info.body.rooms || []).find(room => room.id !== walkRoom.id
+      && room.operational_status !== 'occupied'
+      && !['out_of_order', 'out_of_service', 'blocked'].includes(room.operational_status));
+    const stayEdit = await request('PATCH', `/api/v1/stays/${stayId}/edit`, {
+      check_in_date: day(0), check_out_date: day(3),
+      room_id: moveRoom ? moveRoom.id : walkRoom.id,
+      nightly_rate: 2500,
+      guest_data: { first_name: 'Edited', last_name: 'Walkin', phone: '9000000004' }
+    });
+    assert.strictEqual(stayEdit.status, 200, JSON.stringify(stayEdit.body));
+    const editedStay = await db.get(
+      `SELECT s.*, g.first_name, g.last_name, g.phone, f.id AS folio_id
+       FROM stays s JOIN guests g ON g.id = s.primary_guest_id
+       LEFT JOIN folios f ON f.stay_id = s.id WHERE s.id = ?`, [stayId]
+    );
+    assert.strictEqual(editedStay.expected_check_out, day(3));
+    assert.strictEqual(Number(editedStay.nightly_rate), 2500);
+    assert.strictEqual(editedStay.first_name, 'Edited');
+    assert.strictEqual(editedStay.phone, '9000000004');
+    if (moveRoom) assert.strictEqual(editedStay.room_id, moveRoom.id);
+    const rentRows = await db.all("SELECT * FROM folio_entries WHERE folio_id = ? AND department = 'room_rent'", [editedStay.folio_id]);
+    assert.strictEqual(rentRows.length, 3, 'Three nights are posted after the instant booking edit');
+    assert.ok(rentRows.every(row => Number(row.unit_price) === 2500), 'All room nights use the edited manual rate');
+    pass('Admin / GM instant booking edit after check-in works with dates, room, name and manual rate');
 
     console.log(`\n  ALL ${passCount} GROUP BILLING TESTS PASSED\n`);
   } finally {

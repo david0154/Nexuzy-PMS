@@ -169,6 +169,7 @@ async function getBookingContext(conn, reservationId) {
   const reservation = await conn.get(
     `SELECT res.*,
             g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name,
+            g.first_name AS guest_first_name, g.last_name AS guest_last_name,
             g.phone AS guest_phone, g.email AS guest_email, g.address AS guest_address,
             g.city AS guest_city, g.state AS guest_state, g.country AS guest_country,
             g.gstin AS guest_gstin, g.company_name AS guest_company,

@@ -616,10 +616,19 @@ router.get('/availability', authenticateToken, async (req, res) => {
       JOIN room_types rt ON r.room_type_id = rt.id
       WHERE r.property_id = ?
         AND r.operational_status NOT IN ('out_of_order', 'out_of_service', 'blocked')
-        -- A room that is occupied right now must not be offered for a stay
-        -- that starts today. It can still be booked for a later date after
-        -- the current guest is due to leave.
-        AND NOT (date(?) <= date('now') AND r.operational_status = 'occupied')
+        -- An occupied room can be booked for today only when the current
+        -- guest is checking out today (or is already due out). If the guest
+        -- leaves on a later day, the room stays blocked for that arrival.
+        AND NOT (
+          r.operational_status = 'occupied'
+          AND date(?) <= date('now')
+          AND EXISTS (
+            SELECT 1 FROM stays s0
+            WHERE s0.room_id = r.id
+              AND s0.status IN ('occupied', 'extended')
+              AND date(s0.expected_check_out) > date(?)
+          )
+        )
         AND r.id NOT IN (
           -- Stays overlapping
           SELECT s.room_id FROM stays s
@@ -657,7 +666,7 @@ router.get('/availability', authenticateToken, async (req, res) => {
 
     const params = [
       req.user.property_id,
-      check_in,
+      check_in, check_in,
       check_out, check_in,
       check_out, check_in,
       check_out, check_in,
