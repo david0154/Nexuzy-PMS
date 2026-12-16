@@ -972,8 +972,62 @@ async function loadDashboardData() {
 
     renderRoomRack(roomsRes.rooms);
     if (typeof loadWeatherWidget === 'function') loadWeatherWidget();
+    if (typeof loadDashboardDemandPricing === 'function') loadDashboardDemandPricing();
   } catch (err) {
     console.error('Error loading dashboard:', err);
+  }
+}
+
+// Demand pricing summary on the dashboard. The Revenue Management screen owns
+// the settings; this panel only shows today's levels and selling rates.
+async function loadDashboardDemandPricing() {
+  const host = document.getElementById('dashboard-demand-body');
+  if (!host) return;
+  const today = new Date().toLocaleDateString('en-CA');
+  try {
+    const data = await api(`/revenue/analytics?from=${today}&to=${today}`, { timeoutMs: 10000 });
+    const settings = data.settings || {};
+    const enabled = Number(settings.is_enabled) === 1;
+    const days = data.trend || [];
+    const day = days[0] || {};
+    const level = String(day.demand_level || 'normal');
+    const levelTone = level === 'high' ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+      : (level === 'low' ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+        : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300');
+    const categories = data.categories || [];
+    const rows = categories.map(c => {
+      const high = Number(c.high_days) > 0;
+      const low = Number(c.low_days) > 0 && !high;
+      const tone = high ? 'text-rose-300' : (low ? 'text-amber-300' : 'text-emerald-300');
+      return `<tr class="border-t border-slate-800">
+        <td class="p-2 text-slate-100">${escapeHtml(c.room_type_name)}</td>
+        <td class="p-2 text-slate-300">${escapeHtml(c.ac_label || c.ac_type)}</td>
+        <td class="p-2 font-bold ${tone}">${high ? 'High demand' : (low ? 'Low demand' : 'Normal')}</td>
+        <td class="p-2 text-slate-400">${Number(c.occupancy_percent || 0)}%</td>
+        <td class="p-2 text-slate-400">₹${Number(c.base_rate || 0).toLocaleString()}</td>
+        <td class="p-2 font-bold text-slate-100">₹${Number(c.average_selling_rate || 0).toLocaleString()}</td>
+      </tr>`;
+    }).join('');
+    host.innerHTML = `
+      <div class="flex flex-wrap items-center gap-3 mb-3 text-xs">
+        <span class="px-2.5 py-1 rounded-lg border font-bold ${enabled ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'}">
+          ${enabled ? 'Dynamic pricing ON' : 'Dynamic pricing OFF'}
+        </span>
+        <span class="px-2.5 py-1 rounded-lg border font-bold ${levelTone}">Today: ${escapeHtml(level)} demand · ${Number(day.occupancy_percent || 0)}% occupancy</span>
+        <span class="text-slate-400">Average selling rate today: <b class="text-slate-100">₹${Number(day.average_selling_rate || 0).toLocaleString()}</b></span>
+        ${Number(data.kpi && data.kpi.pending_recommendations) ? `<span class="text-amber-300">${Number(data.kpi.pending_recommendations)} low-demand offer(s) pending</span>` : ''}
+      </div>
+      ${enabled ? '' : '<div class="text-[11px] text-amber-300 mb-2">Demand pricing is off. Turn it on in Revenue Management → Dynamic Pricing Settings.</div>'}
+      <div class="overflow-x-auto rounded-xl border border-slate-700">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-800/60 text-slate-400"><tr>
+            <th class="p-2">Category</th><th class="p-2">Type</th><th class="p-2">Demand</th><th class="p-2">Occupancy</th><th class="p-2">Base rate</th><th class="p-2">Selling rate</th>
+          </tr></thead>
+          <tbody>${rows || '<tr><td class="p-2 text-slate-400" colspan="6">No room categories found.</td></tr>'}</tbody>
+        </table>
+      </div>`;
+  } catch (err) {
+    host.innerHTML = `<div class="text-rose-300">Could not load demand pricing: ${escapeHtml(err.message || 'try again')}</div>`;
   }
 }
 
@@ -1066,7 +1120,9 @@ async function loadWeatherWidget() {
       ? '' : ` · ${Math.round(Number(data.current.pressure_msl))} hPa`;
     text.textContent = `${data.place || 'Hotel'} · ${temperature}°C · ${data.current.description}${pressure}`;
   } catch (err) {
-    widget.classList.add('hidden');
+    // Keep the card visible with a clear message instead of an endless spinner.
+    icon.textContent = '☁';
+    text.textContent = `Weather not available: ${err.message || 'could not reach the weather service'}`;
   }
 }
 
@@ -1233,11 +1289,11 @@ function renderRoomRack(rooms) {
     card.className = `p-3 rounded-xl border ${colorClass} flex flex-col justify-between transition hover:scale-[1.02] cursor-pointer shadow-sm`;
     card.innerHTML = `
       <div class="flex items-center justify-between">
-        <span class="text-base font-black text-white">#${r.room_number}</span>
-        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-900/60 uppercase">${r.room_type_code}</span>
+        <span class="text-base font-black text-white">#${escapeHtml(r.room_number)}</span>
+        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-900/60 uppercase">${escapeHtml(r.room_type_code)}</span>
       </div>
       <div class="mt-2 text-[11px] truncate font-medium">
-        ${r.current_guest_name ? `${r.current_guest_name}` : statusText}
+        ${r.current_guest_name ? escapeHtml(r.current_guest_name) : statusText}
       </div>
       <div class="mt-1 flex items-center justify-between text-[10px] text-slate-400">
         <span>${r.floor || 'Floor 1'}</span>
@@ -1284,10 +1340,10 @@ function renderInHouseTable(stays) {
     const tr = document.createElement('tr');
     tr.className = 'hover:bg-slate-800/40 transition';
     tr.innerHTML = `
-      <td class="px-4 py-3 font-black text-white">Room ${s.room_number}</td>
-      <td class="px-4 py-3 font-mono text-[11px] text-indigo-400">${s.stay_number}</td>
-      <td class="px-4 py-3 font-medium text-white">${s.guest_name}</td>
-      <td class="px-4 py-3 text-slate-400 font-mono">${s.guest_phone || '—'}</td>
+      <td class="px-4 py-3 font-black text-white">Room ${escapeHtml(s.room_number)}</td>
+      <td class="px-4 py-3 font-mono text-[11px] text-indigo-400">${escapeHtml(s.stay_number)}</td>
+      <td class="px-4 py-3 font-medium text-white">${escapeHtml(s.guest_name)}</td>
+      <td class="px-4 py-3 text-slate-400 font-mono">${escapeHtml(s.guest_phone || '—')}</td>
       <td class="px-4 py-3 text-slate-400">${s.check_in_time.slice(0, 16)}</td>
       <td class="px-4 py-3 text-slate-400">${s.expected_check_out}</td>
       <td class="px-4 py-3 text-right font-mono font-bold ${s.balance > 0 ? 'text-amber-400' : 'text-emerald-400'}">
@@ -1321,12 +1377,12 @@ function renderArrivalsTable(indArrivals = [], grpArrivals = []) {
     tr.className = 'hover:bg-slate-800/40 transition';
     tr.innerHTML = `
       <td class="px-4 py-3 font-mono text-[11px] text-indigo-400">
-        ${a.is_group ? a.group_booking_number : a.booking_reference}
+        ${escapeHtml(a.is_group ? a.group_booking_number : a.booking_reference)}
         ${a.is_group ? '<span class="ml-1 text-[9px] px-1 bg-indigo-500/20 text-indigo-300 rounded">Group</span>' : ''}
       </td>
-      <td class="px-4 py-3 font-medium text-white">${a.guest_name}</td>
-      <td class="px-4 py-3 text-slate-400">${a.room_type_name}</td>
-      <td class="px-4 py-3 font-bold text-white">${(a.room_numbers || a.room_number) ? `#${a.room_numbers || a.room_number}` : '<span class="text-amber-400">Unassigned</span>'}</td>
+      <td class="px-4 py-3 font-medium text-white">${escapeHtml(a.guest_name)}</td>
+      <td class="px-4 py-3 text-slate-400">${escapeHtml(a.room_type_name)}</td>
+      <td class="px-4 py-3 font-bold text-white">${(a.room_numbers || a.room_number) ? `#${escapeHtml(a.room_numbers || a.room_number)}` : '<span class="text-amber-400">Unassigned</span>'}</td>
       <td class="px-4 py-3 font-mono text-emerald-400">₹${a.is_group ? 'Master' : (a.deposit_paid || 0)}</td>
       <td class="px-4 py-3 text-center">
         ${a.is_group 
@@ -1449,25 +1505,52 @@ async function loadGroupsData() {
       return;
     }
 
+    const today = groupTodayIso();
     const groupsData = [];
     for (const g of data.groups) {
       try {
-        const fullGroup = await api(`/groups/${g.id}`);
-        groupsData.push(fullGroup);
-        const card = renderGroupCard(fullGroup.group, fullGroup.rooms, fullGroup.masterFolio, container);
-        const group = fullGroup.group;
-        const searchParts = [
-          group.group_name, group.group_booking_number, group.status, group.contact_name,
-          group.contact_phone, group.contact_email, group.planned_start_date, group.planned_end_date,
-          ...(fullGroup.rooms || []).flatMap(room => [room.room_number, room.guest_name, room.status, room.ac_type])
-        ];
-        card.dataset.groupSearch = searchParts.filter(Boolean).join(' ').toLowerCase();
-        groupListCards.push(card);
+        groupsData.push(await api(`/groups/${g.id}`));
       } catch (err) {
         console.error('Error loading group', g.id, err);
       }
     }
-    renderGroupTodaySummary(groupsData, groupTodayIso());
+
+    // Today's arrivals and check-ins come first, upcoming bookings follow by
+    // date, completed ones come after them, and cancelled bookings stay last.
+    const arrivalRank = (entry) => {
+      const group = entry.group || {};
+      if (group.status === 'cancelled') return 3;
+      if (group.status === 'completed') return 2;
+      const start = String(group.planned_start_date || '').slice(0, 10);
+      const end = String(group.planned_end_date || '').slice(0, 10);
+      const roomArrivingToday = (entry.rooms || []).some(room =>
+        room.status === 'reserved' && String(room.planned_check_in || '').slice(0, 10) <= today
+        && String(room.planned_check_out || '').slice(0, 10) > today
+      );
+      const groupInHouseToday = start <= today && end >= today && !['cancelled', 'completed'].includes(group.status);
+      return (roomArrivingToday || groupInHouseToday || start === today) ? 0 : 1;
+    };
+    groupsData.sort((a, b) => {
+      const rankDiff = arrivalRank(a) - arrivalRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const aDate = String((a.group || {}).planned_start_date || '');
+      const bDate = String((b.group || {}).planned_start_date || '');
+      if (aDate !== bDate) return aDate.localeCompare(bDate);
+      return String((a.group || {}).group_booking_number || '').localeCompare(String((b.group || {}).group_booking_number || ''));
+    });
+
+    for (const fullGroup of groupsData) {
+      const card = renderGroupCard(fullGroup.group, fullGroup.rooms, fullGroup.masterFolio, container, fullGroup.payments || [], fullGroup.refunds || []);
+      const group = fullGroup.group;
+      const searchParts = [
+        group.group_name, group.group_booking_number, group.status, group.contact_name,
+        group.contact_phone, group.contact_email, group.planned_start_date, group.planned_end_date,
+        ...(fullGroup.rooms || []).flatMap(room => [room.room_number, room.guest_name, room.status, room.ac_type])
+      ];
+      card.dataset.groupSearch = searchParts.filter(Boolean).join(' ').toLowerCase();
+      groupListCards.push(card);
+    }
+    renderGroupTodaySummary(groupsData, today);
     filterGroupsList();
   } catch (err) {
     console.error('Error loading groups:', err);
@@ -1493,9 +1576,12 @@ function filterGroupsList() {
   updateGroupSearchCount(shown, groupListCards.length);
 }
 
-function renderGroupCard(group, rooms, masterFolio, container) {
+function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [], groupRefunds = []) {
   // Every booked room carries the same share of the group advance.
   const advanceShare = rooms.length ? Math.round((Number(group.deposit_amount || 0) / rooms.length) * 100) / 100 : 0;
+  const canEditGroup = currentUser && ['admin', 'general_manager'].includes(currentUser.role) && group.status !== 'cancelled';
+  const paymentsTotal = groupPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const refundsTotal = groupRefunds.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
   const acRooms = rooms.filter(room => String(room.ac_type || 'ac') !== 'non_ac').length;
   const nonAcRooms = rooms.length - acRooms;
   // A whole group can be cancelled only while every room is still reserved.
@@ -1525,12 +1611,12 @@ function renderGroupCard(group, rooms, masterFolio, container) {
     <div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
       <div>
         <div class="flex items-center space-x-3">
-          <h3 class="text-lg font-black text-white">${group.group_name}</h3>
-          <span class="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-indigo-400 border border-slate-700">${group.group_booking_number}</span>
+          <h3 class="text-lg font-black text-white">${escapeHtml(group.group_name)}</h3>
+          <span class="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-indigo-400 border border-slate-700">${escapeHtml(group.group_booking_number)}</span>
           <span class="px-2 py-0.5 text-xs font-bold rounded uppercase tracking-wider border ${statusBadge}">${group.status.replace(/_/g, ' ')}</span>
         </div>
         <p class="text-xs text-slate-400 mt-1">
-          Organizer: <span class="text-white">${group.contact_name || group.group_name}</span>${group.contact_phone ? ` (${group.contact_phone})` : ''} | 
+          Organizer: <span class="text-white">${escapeHtml(group.contact_name || group.group_name)}</span>${group.contact_phone ? ` (${escapeHtml(group.contact_phone)})` : ''} | 
           Planning Dates: <span class="text-white">${group.planned_start_date}</span> to <span class="text-white">${group.planned_end_date}</span>
         </p>
         <div class="flex flex-wrap items-center gap-2 mt-2 text-[10px] font-bold uppercase tracking-wide">
@@ -1546,6 +1632,9 @@ function renderGroupCard(group, rooms, masterFolio, container) {
           <div class="text-sm font-mono font-bold ${masterFolio && masterFolio.balance > 0 ? 'text-amber-400' : 'text-emerald-400'}">
             Deposit: ₹${(group.deposit_amount || 0).toLocaleString()} | Balance: ₹${masterFolio ? (masterFolio.balance || 0).toLocaleString() : 0}
           </div>
+          <div class="text-[10px] text-slate-400 font-mono">
+            Paid: ₹${paymentsTotal.toLocaleString()}${refundsTotal > 0 ? ` | Refunded: ₹${refundsTotal.toLocaleString()}` : ''}
+          </div>
         </div>
         <div class="flex flex-wrap items-center gap-2 justify-end">
           <button onclick="viewFolio('${group.master_folio_id}')" class="btn-secondary text-xs">
@@ -1554,8 +1643,11 @@ function renderGroupCard(group, rooms, masterFolio, container) {
           ${group.status !== 'cancelled'
             ? `<button onclick="offerGroupAdvanceInvoice('${group.id}')" class="btn-secondary text-xs">Advance Bill</button>`
             : ''}
+          ${canEditGroup
+            ? `<button onclick="openEditGroupModal('${group.id}')" class="btn-secondary text-xs">Edit Group</button>`
+            : ''}
           ${canCancelGroup
-            ? `<button onclick="cancelGroupBooking('${group.id}')" class="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 rounded-lg text-xs font-bold transition">Cancel Group</button>`
+            ? `<button onclick="openGroupCancelDialog('${group.id}', ${Number(group.deposit_amount) || 0}, '${escapeHtml(group.group_booking_number || '')}')" class="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 rounded-lg text-xs font-bold transition">Cancel Group</button>`
             : ''}
           ${cancelBlockedNote
             ? `<span class="px-2 py-1 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold" title="A room of this group is already checked in. Cancel those rooms one by one.">${cancelBlockedNote}</span>`
@@ -1604,13 +1696,13 @@ function renderGroupCard(group, rooms, masterFolio, container) {
                 <td class="px-3 py-2.5 text-center">
                   <input type="checkbox" name="grp-room-check-${group.id}" value="${r.id}" class="rounded bg-slate-700 border-slate-600">
                 </td>
-                <td class="px-3 py-2.5 font-bold text-white">#${r.room_number || 'Unassigned'}</td>
+                <td class="px-3 py-2.5 font-bold text-white">#${escapeHtml(r.room_number || 'Unassigned')}</td>
                 <td class="px-3 py-2.5">
                   <span class="px-2 py-0.5 text-[10px] font-bold rounded uppercase ${String(r.ac_type || 'ac') === 'non_ac' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'}">
                     ${groupAcLabel(r.ac_type)}
                   </span>
                 </td>
-                <td class="px-3 py-2.5 text-white font-medium">${r.guest_name || 'Group Guest'}</td>
+                <td class="px-3 py-2.5 text-white font-medium">${escapeHtml(r.guest_name || 'Group Guest')}</td>
                 <td class="px-3 py-2.5 text-slate-400">${r.planned_check_in} to ${r.planned_check_out}</td>
                 <td class="px-3 py-2.5 font-mono text-[11px] text-slate-400">${r.actual_check_in ? r.actual_check_in.slice(0, 16) : '—'}</td>
                 <td class="px-3 py-2.5 font-mono text-[11px] text-slate-400">${r.actual_check_out ? r.actual_check_out.slice(0, 16) : '—'}</td>
@@ -1632,7 +1724,7 @@ function renderGroupCard(group, rooms, masterFolio, container) {
                     ? `<button onclick="openGroupRoomOrder('${r.assigned_room_id}')" class="text-[10px] font-bold text-amber-300">Food</button>`
                     : ''}
                   ${r.status === 'checked_in'
-                    ? `<button onclick="checkoutGroupRoom('${group.id}','${r.id}',${Number(r.balance) || 0},'${r.room_number || ''}')" class="text-[10px] font-bold text-sky-300">Checkout</button>`
+                    ? `<button onclick="openGroupRoomCheckout('${group.id}','${r.id}')" class="text-[10px] font-bold text-sky-300">Checkout Bill</button>`
                     : ''}
                 </td>
               </tr>
@@ -1725,25 +1817,152 @@ function openGroupRoomOrder(roomId) {
   }, 700);
 }
 
-/** One room of a group pays its own bill or sends the rest to the master folio. */
-async function checkoutGroupRoom(groupId, roomReservationId, balance, roomNumber) {
-  const due = Number(balance) || 0;
-  let transfer = false;
-  if (due > 0.004) {
-    transfer = confirm(`Room ${roomNumber} has ₹${due.toLocaleString()} due.\n\nOK: transfer this balance to the group master folio.\nCancel: the room pays its own bill first (record the payment in the room folio, then check out again).`);
-    if (!transfer) {
-      alert('Open the room folio and record the payment first. Then press Checkout again.');
-      return;
-    }
-  }
+let groupRoomCheckoutState = null;
+
+function closeGroupRoomCheckout() {
+  const overlay = document.getElementById('group-room-checkout-overlay');
+  if (overlay) overlay.remove();
+  groupRoomCheckoutState = null;
+}
+
+/** Full bill for one checked-in group room, with discount, payment and transfer. */
+async function openGroupRoomCheckout(groupId, roomReservationId) {
   try {
-    const res = await api(`/groups/${groupId}/check-out-selected`, {
+    const data = await api(`/groups/${groupId}/rooms/${roomReservationId}/checkout-preview`);
+    groupRoomCheckoutState = { groupId, roomReservationId };
+    renderGroupRoomCheckout(data);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function renderGroupRoomCheckout(data) {
+  const preview = data.preview;
+  const t = preview.totals;
+  const room = data.group_room || {};
+  const old = document.getElementById('group-room-checkout-overlay');
+  if (old) old.remove();
+  const fmt = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const entries = (preview.entries || []).map(e => `
+    <div class="flex justify-between gap-2 py-0.5">
+      <span class="text-slate-300">${escapeHtml(e.description)}${e.pending ? ' <span class="text-amber-400">(not posted yet)</span>' : ''}</span>
+      <span class="font-mono text-white">${fmt(e.total_amount)}</span>
+    </div>`).join('') || '<div class="text-slate-500">No charges posted.</div>';
+  const payments = (preview.payments || []).map(p => `
+    <div class="flex justify-between gap-2 py-0.5">
+      <span class="text-slate-300">${escapeHtml(p.receipt_number)} · ${escapeHtml(String(p.payment_method || '').replace(/_/g, ' ').toUpperCase())}</span>
+      <span class="font-mono text-emerald-300">${fmt(p.amount)}</span>
+    </div>`).join('');
+  const refunds = (preview.refunds || []).map(r => `
+    <div class="flex justify-between gap-2 py-0.5">
+      <span class="text-slate-300">${escapeHtml(r.receipt_number)} · Refund (${escapeHtml(String(r.refund_method || '').toUpperCase())})</span>
+      <span class="font-mono text-rose-300">${fmt(r.amount)}</span>
+    </div>`).join('');
+  const overlay = document.createElement('div');
+  overlay.id = 'group-room-checkout-overlay';
+  overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+  overlay.innerHTML = `
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+      <div class="flex justify-between items-start gap-3 pb-2 border-b border-slate-800">
+        <div>
+          <h3 class="text-base font-black text-white">Room ${escapeHtml(room.room_number || '')} Checkout Bill</h3>
+          <p class="text-[11px] text-slate-400">${escapeHtml(room.guest_name || preview.stay.guest.name || 'Group guest')} · ${escapeHtml(data.group ? data.group.group_name : '')} · ${preview.stay.billable_nights || preview.stay.nights} night(s)</p>
+        </div>
+        <div class="text-right">
+          <div class="text-[10px] uppercase font-bold text-slate-500">${t.balance_due > 0.004 ? 'Balance due' : (t.refund_due > 0.004 ? 'Refund due' : 'Settled')}</div>
+          <div class="text-xl font-mono font-black ${t.balance_due > 0.004 ? 'text-rose-400' : (t.refund_due > 0.004 ? 'text-amber-400' : 'text-emerald-400')}">${fmt(t.balance_due > 0.004 ? t.balance_due : t.refund_due)}</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+          <div class="text-[10px] font-bold uppercase text-slate-400 mb-1">Bill lines</div>
+          ${entries}
+          <div class="mt-2 pt-2 border-t border-slate-700 flex justify-between font-bold text-white"><span>Total charges</span><span class="font-mono">${fmt(t.gross_charges)}</span></div>
+        </div>
+        <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+          <div>
+            <div class="text-[10px] font-bold uppercase text-emerald-300 mb-1">Payments received</div>
+            ${payments || '<div class="text-slate-500">No payment recorded yet.</div>'}
+            ${refunds ? `<div class="mt-1 pt-1 border-t border-slate-700">${refunds}</div>` : ''}
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px]">
+            <div><span class="text-slate-500">Room</span><div class="font-mono text-white">${fmt(t.room_charges)}</div></div>
+            <div><span class="text-slate-500">Food / other</span><div class="font-mono text-white">${fmt(t.restaurant_charges + t.other_charges)}</div></div>
+            <div><span class="text-slate-500">Tax</span><div class="font-mono text-white">${fmt(t.total_tax)}</div></div>
+            <div><span class="text-slate-500">Discounts</span><div class="font-mono text-white">${fmt(t.discounts_adjustments)}</div></div>
+            <div><span class="text-slate-500">Paid + advance</span><div class="font-mono text-emerald-400">${fmt(t.total_payments)}</div></div>
+            <div><span class="text-slate-500">Refunds</span><div class="font-mono text-rose-300">${fmt(t.total_refunds)}</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <div class="text-[10px] font-bold uppercase text-indigo-300">Discount on room rent (optional)</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div><label class="input-label">Amount (₹)</label><input type="number" id="grp-chk-discount-amount" min="0" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
+          <div><label class="input-label">or Percent (%)</label><input type="number" id="grp-chk-discount-percent" min="0" max="100" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
+          <div class="sm:col-span-2"><label class="input-label">Discount reason</label><input type="text" id="grp-chk-discount-reason" maxlength="200" placeholder="e.g. Manager approval" class="input-field text-xs py-1.5"></div>
+        </div>
+      </div>
+
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <div class="text-[10px] font-bold uppercase text-emerald-300">Collect payment at checkout</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div>
+            <label class="input-label">Payment method</label>
+            <select id="grp-chk-method" class="input-field text-xs py-1.5">
+              <option value="cash">Cash</option>
+              <option value="upi">UPI</option>
+              <option value="card">Card</option>
+              <option value="bank_transfer">Bank transfer</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2"><label class="input-label">Payment / UPI / card reference (optional)</label><input type="text" id="grp-chk-ref" maxlength="120" class="input-field text-xs py-1.5"></div>
+        </div>
+        <label class="flex items-start gap-2 text-[11px] text-slate-300">
+          <input type="checkbox" id="grp-chk-transfer" class="mt-0.5 rounded bg-slate-700 border-slate-600">
+          <span>Transfer the balance to the group master folio instead of collecting now. (A refund due is recorded with the method above.)</span>
+        </label>
+      </div>
+
+      <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
+        <button type="button" onclick="closeGroupRoomCheckout()" class="btn-secondary text-xs">Close</button>
+        <button type="button" onclick="submitGroupRoomCheckout(false)" class="btn-primary text-xs">Collect &amp; Checkout</button>
+        <button type="button" onclick="submitGroupRoomCheckout(true)" class="btn-secondary text-xs">Transfer to Master &amp; Checkout</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+async function submitGroupRoomCheckout(transferRequested) {
+  if (!groupRoomCheckoutState) return;
+  const amount = Number((document.getElementById('grp-chk-discount-amount') || {}).value) || 0;
+  const percent = Number((document.getElementById('grp-chk-discount-percent') || {}).value) || 0;
+  const reason = ((document.getElementById('grp-chk-discount-reason') || {}).value || '').trim();
+  const method = (document.getElementById('grp-chk-method') || {}).value || 'cash';
+  const ref = ((document.getElementById('grp-chk-ref') || {}).value || '').trim();
+  const checkboxTransfer = Boolean((document.getElementById('grp-chk-transfer') || {}).checked);
+  const transfer = Boolean(transferRequested) || checkboxTransfer;
+  if (!confirm(`Check out this group room${amount > 0 || percent > 0 ? ' with discount' : ''}? ${transfer ? 'The balance goes to the group master folio.' : `Collect by ${String(method).toUpperCase()}.`}`)) return;
+  try {
+    const res = await api(`/groups/${groupRoomCheckoutState.groupId}/rooms/${groupRoomCheckoutState.roomReservationId}/checkout`, {
       method: 'POST',
-      body: JSON.stringify({ room_reservation_ids: [roomReservationId], transfer_balance_to_master: transfer })
+      body: JSON.stringify({
+        discount_amount: amount,
+        discount_percent: percent,
+        discount_reason: reason,
+        payment_method: method,
+        transaction_ref: ref || null,
+        transfer_balance_to_master: transfer
+      })
     });
     alert(res.message);
+    closeGroupRoomCheckout();
+    if (res.invoice && typeof showInvoiceDocument === 'function') showInvoiceDocument(res.invoice);
     loadGroupsData();
     loadDashboardData();
+    if (typeof loadFrontDeskData === 'function') loadFrontDeskData();
   } catch (err) {
     alert(err.message);
   }
@@ -1798,16 +2017,80 @@ function offerGroupAdvanceInvoice(groupId, details) {
   document.body.appendChild(overlay);
 }
 
-// Cancel a whole group block. Rooms already in house must be handled first.
+// Cancel a whole group block and record the advance refund in one flow.
 async function cancelGroupBooking(groupId) {
-  const reason = prompt('Cancel this group booking?\n\nType a reason (optional):');
-  if (reason === null) return;
+  try {
+    const data = await api(`/groups/${groupId}`);
+    openGroupCancelDialog(groupId, Number(data.group.deposit_amount) || 0, data.group.group_booking_number || '');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function openGroupCancelDialog(groupId, deposit, bookingNumber) {
+  const old = document.getElementById('group-cancel-overlay');
+  if (old) old.remove();
+  const amount = Number(deposit) || 0;
+  const overlay = document.createElement('div');
+  overlay.id = 'group-cancel-overlay';
+  overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+  overlay.innerHTML = `
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-3 text-xs">
+      <h3 class="text-base font-black text-white">Cancel Group ${escapeHtml(bookingNumber || '')}</h3>
+      <p class="text-[11px] text-slate-400">Every reserved room of this group will be cancelled. A group with a checked-in room cannot be cancelled as a whole.</p>
+      <div><label class="input-label">Cancellation reason (optional)</label><input type="text" id="grp-cancel-reason" maxlength="500" class="input-field text-xs" placeholder="e.g. Event postponed"></div>
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <label class="flex items-center gap-2 text-[11px] text-slate-300">
+          <input type="checkbox" id="grp-cancel-refund" ${amount > 0 ? 'checked' : ''} class="rounded bg-slate-700 border-slate-600">
+          <span>Record refund of the group advance</span>
+        </label>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="input-label">Refund amount (₹)</label><input type="number" id="grp-cancel-amount" min="0" step="0.01" value="${amount}" class="input-field text-xs py-1.5"></div>
+          <div>
+            <label class="input-label">Refund method</label>
+            <select id="grp-cancel-method" class="input-field text-xs py-1.5">
+              <option value="cash">Cash</option>
+              <option value="upi">UPI</option>
+              <option value="card">Card</option>
+              <option value="bank_transfer">Bank transfer</option>
+              <option value="cheque">Cheque</option>
+            </select>
+          </div>
+        </div>
+        <div><label class="input-label">Refund reference (optional)</label><input type="text" id="grp-cancel-ref" maxlength="120" class="input-field text-xs py-1.5" placeholder="UPI / cheque / bank reference"></div>
+        <p class="text-[10px] text-slate-500">Advance received: ₹${amount.toFixed(2)}. The refund gets a credit-note receipt in the payment ledger.</p>
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+        <button type="button" onclick="document.getElementById('group-cancel-overlay').remove()" class="btn-secondary text-xs">Keep Group</button>
+        <button type="button" onclick="submitGroupCancel('${groupId}')" class="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold">Cancel Group</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+async function submitGroupCancel(groupId) {
+  const reason = ((document.getElementById('grp-cancel-reason') || {}).value || '').trim();
+  const recordRefund = Boolean((document.getElementById('grp-cancel-refund') || {}).checked);
+  const refundAmount = Number((document.getElementById('grp-cancel-amount') || {}).value) || 0;
+  const refundMethod = (document.getElementById('grp-cancel-method') || {}).value || 'cash';
+  const transactionRef = ((document.getElementById('grp-cancel-ref') || {}).value || '').trim();
+  if (!confirm(recordRefund && refundAmount > 0
+    ? `Cancel this group and record a refund of ₹${refundAmount.toFixed(2)} by ${refundMethod.toUpperCase()}?`
+    : 'Cancel this group booking without recording a refund now?')) return;
   try {
     const res = await api(`/groups/${groupId}/cancel`, {
       method: 'POST',
-      body: JSON.stringify({ reason })
+      body: JSON.stringify({
+        reason,
+        record_refund: recordRefund,
+        refund_amount: refundAmount,
+        refund_method: refundMethod,
+        transaction_ref: transactionRef || null
+      })
     });
     alert(res.message);
+    const overlay = document.getElementById('group-cancel-overlay');
+    if (overlay) overlay.remove();
     loadGroupsData();
     loadDashboardData();
   } catch (err) {
@@ -1850,15 +2133,19 @@ async function loadReservationsData() {
         (new Date(`${String(r.check_out_date).slice(0, 10)}T00:00:00Z`) -
          new Date(`${String(r.check_in_date).slice(0, 10)}T00:00:00Z`)) / 86400000
       ) || 1);
+      let listSnap = {};
+      try { listSnap = JSON.parse(r.tax_snapshot || '{}') || {}; } catch (err) { listSnap = {}; }
+      const listLoyalty = Number(listSnap.loyalty_discount || 0);
       tr.innerHTML = `
-        <td class="px-4 py-3 font-mono text-indigo-400 font-bold">${r.booking_reference}${r.booking_source === 'website' ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30" title="Created by the hotel booking website">ONLINE WEBSITE BOOKING</span></div>` : ''}</td>
-        <td class="px-4 py-3 font-medium text-white">${r.guest_name}<div class="text-[10px] text-slate-400">${r.guest_phone}</div></td>
-        <td class="px-4 py-3 text-slate-300">${r.room_type_name} ${Number(r.room_count || 1) > 1 ? `<span class="text-sky-300">× ${Number(r.room_count)} rooms</span>${(r.room_numbers || r.room_number) ? `<span class="text-[10px] text-slate-400"> (#${r.room_numbers || r.room_number})</span>` : ''}` : ((r.room_numbers || r.room_number) ? `(#${r.room_numbers || r.room_number})` : '')}<div class="text-[10px] text-slate-500">${r.website_reference ? `Website ref: ${r.website_reference}` : ''}</div></td>
+        <td class="px-4 py-3 font-mono text-indigo-400 font-bold">${escapeHtml(r.booking_reference)}${r.booking_source === 'website' ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30" title="Created by the hotel booking website">ONLINE WEBSITE BOOKING</span></div>` : ''}</td>
+        <td class="px-4 py-3 font-medium text-white">${escapeHtml(r.guest_name)}<div class="text-[10px] text-slate-400">${escapeHtml(r.guest_phone)}</div></td>
+        <td class="px-4 py-3 text-slate-300">${escapeHtml(r.room_type_name)} ${Number(r.room_count || 1) > 1 ? `<span class="text-sky-300">× ${Number(r.room_count)} rooms</span>${(r.room_numbers || r.room_number) ? `<span class="text-[10px] text-slate-400"> (#${escapeHtml(r.room_numbers || r.room_number)})</span>` : ''}` : ((r.room_numbers || r.room_number) ? `(#${escapeHtml(r.room_numbers || r.room_number)})` : '')}<div class="text-[10px] text-slate-500">${r.website_reference ? `Website ref: ${escapeHtml(r.website_reference)}` : ''}</div></td>
         <td class="px-4 py-3 text-slate-400">${r.check_in_date} to ${r.check_out_date}
           <div class="text-[10px] text-slate-500">${nights} night(s)</div>
         </td>
         <td class="px-4 py-3 font-mono">₹${Number(r.rate_per_night).toLocaleString()}
           <div class="text-[10px] text-slate-500">Total ₹${Number(r.total_amount || 0).toLocaleString()}</div>
+          ${listLoyalty > 0 ? `<div class="text-[10px] text-emerald-300">Loyalty −₹${listLoyalty.toLocaleString()}</div>` : ''}
         </td>
         <td class="px-4 py-3 font-mono text-emerald-400">₹${paidShown.toLocaleString()}
           <div class="text-[10px] text-slate-400">${hasFinalInvoice ? 'Paid (invoice)' : 'Advance paid'}</div>
@@ -2793,6 +3080,15 @@ function dismissKitchenAlert() {
   if (banner) banner.classList.add('hidden');
 }
 
+function escapeHtml(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function kitchenText(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
@@ -3165,17 +3461,17 @@ function renderFolioDetails(folio, entries, payments, refunds = [], invoice = nu
       <div>
         <div class="flex items-center space-x-3">
           <h3 class="text-lg font-black text-white">
-            ${folio.folio_type === 'group_master' ? `Group Master Folio: ${folio.group_name}` : `Room Folio: Room ${folio.room_number || 'Direct'}`}
+            ${folio.folio_type === 'group_master' ? `Group Master Folio: ${escapeHtml(folio.group_name)}` : `Room Folio: Room ${escapeHtml(folio.room_number || 'Direct')}`}
           </h3>
-          <span class="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-indigo-400 border border-slate-700">${folio.folio_number}</span>
+          <span class="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-indigo-400 border border-slate-700">${escapeHtml(folio.folio_number)}</span>
           <span class="px-2 py-0.5 text-xs font-bold rounded uppercase ${statusClass}">${folio.status}</span>
         </div>
         <p class="text-xs text-slate-400 mt-1">
-          Guest: <span class="text-white">${folio.guest_name || folio.group_name || 'Valued Guest'}</span> | 
-          ${folio.guest_phone ? `Phone: <span class="text-white">${folio.guest_phone}</span> | ` : ''}
-          ${folio.guest_gstin ? `GSTIN: <span class="text-white font-mono">${folio.guest_gstin}</span> | ` : ''}
-          Stay: <span class="text-white font-mono">${folio.stay_number || 'Master'}</span>
-          ${folio.booking_reference ? ` | Booking: <span class="text-white font-mono">${folio.booking_reference}</span>` : ''}
+          Guest: <span class="text-white">${escapeHtml(folio.guest_name || folio.group_name || 'Valued Guest')}</span> | 
+          ${folio.guest_phone ? `Phone: <span class="text-white">${escapeHtml(folio.guest_phone)}</span> | ` : ''}
+          ${folio.guest_gstin ? `GSTIN: <span class="text-white font-mono">${escapeHtml(folio.guest_gstin)}</span> | ` : ''}
+          Stay: <span class="text-white font-mono">${escapeHtml(folio.stay_number || 'Master')}</span>
+          ${folio.booking_reference ? ` | Booking: <span class="text-white font-mono">${escapeHtml(folio.booking_reference)}</span>` : ''}
         </p>
         <p class="text-xs text-slate-500 mt-1">
           ${folio.check_in_time ? `Check-in: <span class="text-slate-300">${String(folio.check_in_time).slice(0, 16)}</span> | ` : ''}
@@ -3749,8 +4045,8 @@ async function loadNightAuditData() {
             <tbody class="divide-y divide-slate-800">
               ${(data.eligible_stays || []).length ? data.eligible_stays.map(st => `
                 <tr>
-                  <td class="px-2 py-1.5 font-mono text-white">${st.room_number}</td>
-                  <td class="px-2 py-1.5">${st.guest_name || '—'}</td>
+                  <td class="px-2 py-1.5 font-mono text-white">${escapeHtml(st.room_number)}</td>
+                  <td class="px-2 py-1.5">${escapeHtml(st.guest_name || '—')}</td>
                   <td class="px-2 py-1.5 text-right font-mono">${st.posted_nights}</td>
                   <td class="px-2 py-1.5 text-right font-mono">${st.booked_nights}</td>
                   <td class="px-2 py-1.5 ${st.will_charge ? 'text-emerald-300' : 'text-slate-500'}">${st.will_charge ? 'Charge 1 night' : st.reason}</td>
@@ -4009,13 +4305,13 @@ async function loadRestaurantBookings() {
           <div class="flex flex-wrap items-start justify-between gap-2">
             <div>
               <div class="flex items-center gap-2">
-                <span class="text-white font-bold">${b.guest_name}</span>
-                <span class="font-mono text-[10px] text-indigo-300">${b.booking_number}</span>
+                <span class="text-white font-bold">${escapeHtml(b.guest_name)}</span>
+                <span class="font-mono text-[10px] text-indigo-300">${escapeHtml(b.booking_number)}</span>
                 <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${statusColor}">${String(b.status).replace(/_/g, ' ')}</span>
               </div>
               <div class="text-[11px] text-slate-400 mt-1">
-                ${b.guest_phone} · ${b.booking_date} at ${String(b.booking_time).slice(0, 5)} · ${b.guest_count} guest(s)
-                ${b.table_number ? ` · Table ${b.table_number}` : ''}
+                ${escapeHtml(b.guest_phone)} · ${escapeHtml(b.booking_date)} at ${escapeHtml(String(b.booking_time).slice(0, 5))} · ${escapeHtml(b.guest_count)} guest(s)
+                ${b.table_number ? ` · Table ${escapeHtml(b.table_number)}` : ''}
               </div>
             </div>
             <div class="text-right">
@@ -4239,14 +4535,26 @@ async function loadSettingsData() {
 
     if (typeof populateTaxSettings === 'function') populateTaxSettings(p);
 
-    if (typeof loadNetworkSettings === 'function') await loadNetworkSettings();
-    if (typeof loadSystemHealth === 'function') await loadSystemHealth();
-    if (typeof loadStaffUsers === 'function') await loadStaffUsers();
-    if (typeof loadAboutApp === 'function') await loadAboutApp();
-    if (typeof loadWebsiteIntegration === 'function') await loadWebsiteIntegration();
-    if (typeof loadLoyaltySettings === 'function') await loadLoyaltySettings();
+    // Load every settings card on its own. One slow or failed card must never
+    // block the health, staff, About, website or loyalty panels.
+    const jobs = [
+      ['network', typeof loadNetworkSettings === 'function' ? loadNetworkSettings : null],
+      ['health', typeof loadSystemHealth === 'function' ? loadSystemHealth : null],
+      ['staff', typeof loadStaffUsers === 'function' ? loadStaffUsers : null],
+      ['about', typeof loadAboutApp === 'function' ? loadAboutApp : null],
+      ['website', typeof loadWebsiteIntegration === 'function' ? loadWebsiteIntegration : null],
+      ['loyalty', typeof loadLoyaltySettings === 'function' ? loadLoyaltySettings : null]
+    ];
+    await Promise.all(jobs.map(async ([name, fn]) => {
+      if (!fn) return;
+      try { await fn(); } catch (err) { console.warn(`Settings ${name} panel:`, err); }
+    }));
   } catch (err) {
     console.error('Error loading settings:', err);
+    ['system-health-container', 'about-app-container'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el && /Loading/.test(el.textContent || '')) el.innerHTML = '<div class="text-rose-400 text-xs">Could not load settings. ' + escapeHtml(err.message || 'Check the server.') + '</div>';
+    });
   }
 }
 
@@ -4861,6 +5169,92 @@ let walkInRooms = [];
 // Published AC and Non-AC rate of each category, so the walk-in rate field can
 // follow the AC choice and never show a stale price.
 let walkInTypeRates = {};
+// True while the rate field holds the server quote. Typing a rate switches
+// this off so a manual rate is never replaced by demand pricing.
+let walkinRateAuto = true;
+let resRateAuto = true;
+
+function demandRateNoteHtml(quote) {
+  if (!quote) return '';
+  const level = String(quote.demand_level || 'normal');
+  const tone = level === 'high' ? 'text-rose-300' : (level === 'low' ? 'text-amber-300' : 'text-slate-500');
+  const adj = Number(quote.demand_adjustment || 0);
+  const parts = [`Base ₹${Number(quote.base_nightly_rate || quote.rate_per_night || 0).toLocaleString()}`];
+  if (Math.abs(adj) > 0.004) parts.push(`${level} demand ${adj > 0 ? '+' : ''}₹${Math.abs(adj).toLocaleString()}`);
+  else parts.push(`${level} demand · no change`);
+  if (quote.ac_type) parts.push(String(quote.ac_type).replace('_', '-').toUpperCase());
+  return `<span class="${tone}">${escapeHtml(parts.join(' · '))}</span>`;
+}
+
+async function refreshReservationRate() {
+  const rateInput = document.getElementById('res-rate');
+  const note = document.getElementById('res-rate-note');
+  const typeSelect = document.getElementById('res-room-type');
+  if (!rateInput || !typeSelect || !typeSelect.value) return;
+  const checkIn = (document.getElementById('res-check-in') || {}).value;
+  const checkOut = (document.getElementById('res-check-out') || {}).value;
+  if (!checkIn || !checkOut) return;
+  const acWanted = (document.getElementById('res-ac') || {}).value || 'any';
+  resRateAuto = true;
+  try {
+    const data = await api('/reservations/quote', {
+      method: 'POST',
+      body: JSON.stringify({
+        room_type_id: typeSelect.value,
+        check_in_date: checkIn,
+        check_out_date: checkOut,
+        ac_preference: acWanted === 'any' ? null : acWanted,
+        rooms: Number((document.getElementById('res-room-count') || {}).value || 1),
+        adults: Number((document.getElementById('res-adults') || {}).value || 1),
+        children: Number((document.getElementById('res-children') || {}).value || 0)
+      })
+    });
+    if (!resRateAuto) return;
+    const quote = data.quote || {};
+    if (Number(quote.rate_per_night) > 0) rateInput.value = quote.rate_per_night;
+    if (note) note.innerHTML = demandRateNoteHtml(quote);
+    if (guestRecognition.res.guestId) refreshLoyaltyPreview('res');
+  } catch (err) {
+    if (note) note.textContent = 'Rate preview unavailable. The base rate is shown.';
+  }
+}
+
+async function refreshWalkInRate() {
+  const select = document.getElementById('walkin-room-select');
+  const rateInput = document.getElementById('walkin-rate');
+  const note = document.getElementById('walkin-rate-note');
+  if (!select || !rateInput) return;
+  const opt = select.selectedOptions[0];
+  const roomTypeId = (opt && opt.dataset.type) || (document.getElementById('walkin-room-type') || {}).value;
+  if (!roomTypeId) return;
+  const nights = Math.max(1, Number((document.getElementById('walkin-nights') || {}).value || 1));
+  const acWanted = (document.getElementById('walkin-ac') || {}).value || 'any';
+  const today = new Date();
+  const iso = d => d.toISOString().slice(0, 10);
+  const checkOutDate = new Date(today.getTime() + nights * 86400000);
+  walkinRateAuto = true;
+  try {
+    const data = await api('/reservations/quote', {
+      method: 'POST',
+      body: JSON.stringify({
+        room_type_id: roomTypeId,
+        check_in_date: iso(today),
+        check_out_date: iso(checkOutDate),
+        ac_preference: acWanted === 'any' ? null : acWanted,
+        rooms: 1,
+        adults: Number((document.getElementById('walkin-adults') || {}).value || 1),
+        children: Number((document.getElementById('walkin-children') || {}).value || 0)
+      })
+    });
+    if (!walkinRateAuto) return;
+    const quote = data.quote || {};
+    if (Number(quote.rate_per_night) > 0) rateInput.value = quote.rate_per_night;
+    if (note) note.innerHTML = demandRateNoteHtml(quote);
+    if (guestRecognition.walkin.guestId) refreshLoyaltyPreview('walkin');
+  } catch (err) {
+    if (note) note.textContent = 'Rate preview unavailable. The base rate is shown.';
+  }
+}
 
 function walkInAcLabel(room) {
   if (String(room.cooling_capability || '') === 'both') return 'AC / Non-AC';
@@ -4901,7 +5295,7 @@ function renderWalkInRoomOptions() {
     const rates = walkInTypeRates[room.room_type_id] || {};
     const acRate = rates.ac_rate || room.rate || room.base_rate;
     const nonAcRate = rates.non_ac_rate || room.rate || room.base_rate;
-    return `<option value="${room.id}" data-rate="${room.rate || room.base_rate}" data-ac-rate="${acRate}" data-non-ac-rate="${nonAcRate}">Room ${room.room_number} · ${room.room_type_name} · ${walkInAcLabel(room)} (₹${room.rate || room.base_rate}/night)</option>`;
+    return `<option value="${room.id}" data-type="${room.room_type_id || ''}" data-rate="${room.rate || room.base_rate}" data-ac-rate="${acRate}" data-non-ac-rate="${nonAcRate}">Room ${escapeHtml(room.room_number)} · ${escapeHtml(room.room_type_name)} · ${walkInAcLabel(room)} (₹${Number(room.rate || room.base_rate)}/night)</option>`;
   }).join('');
   if (note) note.textContent = `${list.length} free room(s) match this choice.`;
   onWalkInRoomChange();
@@ -4979,7 +5373,9 @@ function onWalkInRoomChange() {
   let rate = opt.dataset.rate;
   if (acWanted === 'non_ac' && opt.dataset.nonAcRate) rate = opt.dataset.nonAcRate;
   if (acWanted === 'ac' && opt.dataset.acRate) rate = opt.dataset.acRate;
-  document.getElementById('walkin-rate').value = rate || 2800;
+      document.getElementById('walkin-rate').value = rate || 2800;
+    walkinRateAuto = true;
+    refreshWalkInRate();
 }
 
 async function handleWalkInSubmit(e) {
@@ -5003,6 +5399,7 @@ async function handleWalkInSubmit(e) {
     children: Number(document.getElementById('walkin-children').value || 0),
     nights: document.getElementById('walkin-nights').value,
     rate_per_night: document.getElementById('walkin-rate').value,
+    rate_is_auto: walkinRateAuto,
     deposit_paid: document.getElementById('walkin-deposit').value,
     ...(typeof getGuestLoyaltyPayload === 'function' ? getGuestLoyaltyPayload('walkin') : {})
   };
@@ -5094,6 +5491,7 @@ function onBookingSourceChange() {
   const platform = document.getElementById('res-ota-platform-wrap');
   if (platform) platform.classList.toggle('hidden', source !== 'other_ota');
   if (isOta) onOtaPaymentStatusChange();
+  if (guestRecognition.res.guestId) refreshLoyaltyPreview('res');
 }
 
 // One choice about who already has the money replaces the whole financial block.
@@ -5139,6 +5537,8 @@ async function onResRoomTypeChange() {
       ? opt.dataset.nonAcRate
       : (acWanted === 'ac' ? opt.dataset.acRate : opt.dataset.rate);
     document.getElementById('res-rate').value = rate || opt.dataset.rate || 2800;
+    resRateAuto = true;
+    refreshReservationRate();
   }
 
   const checkIn = document.getElementById('res-check-in').value;
@@ -5197,6 +5597,7 @@ async function handleReservationSubmit(e) {
     amenities_preference: document.getElementById('res-amenities').value.trim() || null,
     accessibility_required: document.getElementById('res-accessible').checked,
     rate_per_night: document.getElementById('res-rate').value,
+    rate_is_auto: resRateAuto,
     deposit_amount: document.getElementById('res-deposit').value,
     deposit_method: document.getElementById('res-deposit-method').value || 'cash',
     ...(typeof getGuestLoyaltyPayload === 'function' ? getGuestLoyaltyPayload('res') : {})
@@ -5671,15 +6072,44 @@ function onGroupSourceChange() {
   if (hint) hint.classList.toggle('hidden', !direct);
 }
 
+let editingGroupId = null;
+let groupAllRooms = [];
+
+function closeGroupModal() {
+  editingGroupId = null;
+  groupAllRooms = [];
+  const deposit = document.getElementById('grp-deposit');
+  if (deposit) deposit.disabled = false;
+  const depositMethod = document.getElementById('grp-deposit-method');
+  if (depositMethod) depositMethod.disabled = false;
+  closeModal('modal-group');
+}
+
 async function openNewGroupModal() {
+  editingGroupId = null;
+  groupAllRooms = [];
   const today = new Date().toISOString().slice(0, 10);
   const nextWeek = new Date(Date.now() + 86400000 * 4).toISOString().slice(0, 10);
+  const title = document.getElementById('grp-modal-title');
+  if (title) title.textContent = 'Create Group Booking';
+  const submitLabel = document.getElementById('grp-submit-label');
+  if (submitLabel) submitLabel.textContent = 'Create Group Booking';
   document.getElementById('grp-start-date').value = today;
   document.getElementById('grp-end-date').value = nextWeek;
   ['grp-name', 'grp-contact-name', 'grp-contact-phone', 'grp-address', 'grp-city', 'grp-state'].forEach(id => {
     const field = document.getElementById(id);
     if (field) field.value = '';
   });
+  const sourceField = document.getElementById('grp-source');
+  if (sourceField) sourceField.value = 'direct';
+  const depositField = document.getElementById('grp-deposit');
+  if (depositField) { depositField.value = 0; depositField.disabled = false; }
+  const depositMethod = document.getElementById('grp-deposit-method');
+  if (depositMethod) { depositMethod.value = 'cash'; depositMethod.disabled = false; }
+  const grpAdults = document.getElementById('grp-adults');
+  if (grpAdults) grpAdults.value = 1;
+  const grpChildren = document.getElementById('grp-children');
+  if (grpChildren) grpChildren.value = 0;
   const countryField = document.getElementById('grp-country');
   if (countryField) countryField.value = 'India';
   onGroupSourceChange();
@@ -5688,10 +6118,62 @@ async function openNewGroupModal() {
   container.innerHTML = '';
   await loadGroupFreeRooms();
   await addGroupRoomRow();
-  await addGroupRoomRow();
-  await addGroupRoomRow();
 
   openModal('modal-group');
+}
+
+// Admin / general manager can edit an existing group booking and its rooms.
+async function openEditGroupModal(groupId) {
+  try {
+    const [data, roomsData] = await Promise.all([api(`/groups/${groupId}`), api('/rooms')]);
+    const group = data.group;
+    editingGroupId = groupId;
+    groupAllRooms = roomsData.rooms || [];
+    const title = document.getElementById('grp-modal-title');
+    if (title) title.textContent = 'Edit Group Booking';
+    const submitLabel = document.getElementById('grp-submit-label');
+    if (submitLabel) submitLabel.textContent = 'Save Group Changes';
+    document.getElementById('grp-name').value = group.group_name || '';
+    const sourceField = document.getElementById('grp-source');
+    if (sourceField) sourceField.value = group.booking_source || 'direct';
+    document.getElementById('grp-contact-name').value = group.contact_name || '';
+    document.getElementById('grp-contact-phone').value = group.contact_phone || '';
+    document.getElementById('grp-address').value = group.address || '';
+    document.getElementById('grp-city').value = group.city || '';
+    document.getElementById('grp-state').value = group.state || '';
+    const countryField = document.getElementById('grp-country');
+    if (countryField) countryField.value = group.country || 'India';
+    const grpAdults = document.getElementById('grp-adults');
+    if (grpAdults) grpAdults.value = Number(group.adult_count) || 1;
+    const grpChildren = document.getElementById('grp-children');
+    if (grpChildren) grpChildren.value = Number(group.child_count) || 0;
+    document.getElementById('grp-start-date').value = String(group.planned_start_date || '').slice(0, 10);
+    document.getElementById('grp-end-date').value = String(group.planned_end_date || '').slice(0, 10);
+    const depositField = document.getElementById('grp-deposit');
+    if (depositField) { depositField.value = Number(group.deposit_amount) || 0; depositField.disabled = true; }
+    const depositMethod = document.getElementById('grp-deposit-method');
+    if (depositMethod) depositMethod.disabled = true;
+    onGroupSourceChange();
+
+    const container = document.getElementById('grp-room-slots-container');
+    container.innerHTML = '';
+    const editable = (data.rooms || []).filter(room => !['cancelled', 'checked_out'].includes(room.status));
+    for (const room of editable) {
+      await addGroupRoomRow({
+        id: room.id,
+        status: room.status,
+        room_type_id: room.room_type_id,
+        ac_type: room.ac_type || 'ac',
+        assigned_room_id: room.assigned_room_id || '',
+        guest_name: room.guest_name || '',
+        nightly_rate: room.nightly_rate
+      });
+    }
+    if (!editable.length) await addGroupRoomRow();
+    openModal('modal-group');
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 // Rooms a group slot may use. The list holds only rooms that are free for the
@@ -5732,7 +6214,8 @@ function groupRoomOptions(roomTypeId, currentRow, acType) {
     if (select.value) used.add(select.value);
   });
   const wantedAc = String(acType || '').toLowerCase();
-  const rooms = groupFreeRooms.filter(room => {
+  const roomPool = editingGroupId ? groupAllRooms : groupFreeRooms;
+  const rooms = roomPool.filter(room => {
     if (roomTypeId && room.room_type_id !== roomTypeId) return false;
     if (used.has(room.id)) return false;
     if (!wantedAc) return true;
@@ -5819,39 +6302,53 @@ async function refreshGroupRoomOptions() {
   });
 }
 
-async function addGroupRoomRow() {
+async function addGroupRoomRow(prefill = {}) {
   const container = document.getElementById('grp-room-slots-container');
   const roomTypes = (await api('/rooms/types')).roomTypes;
   const { checkIn, checkOut } = groupDates();
-  if (checkIn && checkOut && groupRoomsForDates !== `${checkIn}|${checkOut}`) {
+  if (!editingGroupId && checkIn && checkOut && groupRoomsForDates !== `${checkIn}|${checkOut}`) {
     await loadGroupFreeRooms();
   }
 
   const rowId = `grp-slot-${Date.now()}-${Math.random().toString().slice(2, 6)}`;
   const div = document.createElement('div');
   div.id = rowId;
-  div.className = 'grid grid-cols-1 sm:grid-cols-5 gap-2 items-center p-2 bg-slate-800 rounded-lg text-xs';
-  const firstType = roomTypes[0] || {};
-  const firstRate = Number(firstType.base_rate) || 3500;
-  const firstMode = firstType.ac_sale_mode || 'ac';
+  div.dataset.slotId = prefill.id || '';
+  div.dataset.status = prefill.status || 'new';
+  div.className = 'grid grid-cols-2 md:grid-cols-12 gap-1.5 md:gap-2 items-center p-1.5 md:p-2 bg-slate-800 rounded-lg text-xs';
+  const chosenType = roomTypes.find(rt => rt.id === prefill.room_type_id) || roomTypes[0] || {};
+  const firstRate = Number(prefill.nightly_rate || chosenType.base_rate) || 3500;
+  const firstMode = chosenType.ac_sale_mode || 'ac';
+  const chosenAc = prefill.ac_type || (firstMode === 'non_ac' ? 'non_ac' : 'ac');
+  const locked = prefill.status === 'checked_in';
+  const lock = locked ? 'disabled title="Checked-in room: change room from the room change / transfer option"' : '';
   div.innerHTML = `
-    <select name="slot-type" onchange="onGroupSlotTypeChange(this)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white" title="Room category">
-      ${roomTypes.map(rt => `<option value="${rt.id}" data-rate="${rt.base_rate}" data-ac-mode="${rt.ac_sale_mode || 'ac'}" data-ac-rate="${rt.ac_base_rate !== null && rt.ac_base_rate !== undefined ? rt.ac_base_rate : rt.base_rate}" data-non-ac-rate="${rt.non_ac_base_rate !== null && rt.non_ac_base_rate !== undefined ? rt.non_ac_base_rate : rt.base_rate}">${rt.name}</option>`).join('')}
+    ${prefill.id ? `<input type="hidden" name="slot-id" value="${escapeHtml(prefill.id)}">` : ''}
+    <select name="slot-type" onchange="onGroupSlotTypeChange(this)" class="col-span-2 md:col-span-3 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white" title="Room category" ${lock}>
+      ${roomTypes.map(rt => `<option value="${rt.id}" ${rt.id === chosenType.id ? 'selected' : ''} data-rate="${rt.base_rate}" data-ac-mode="${rt.ac_sale_mode || 'ac'}" data-ac-rate="${rt.ac_base_rate !== null && rt.ac_base_rate !== undefined ? rt.ac_base_rate : rt.base_rate}" data-non-ac-rate="${rt.non_ac_base_rate !== null && rt.non_ac_base_rate !== undefined ? rt.non_ac_base_rate : rt.base_rate}">${escapeHtml(rt.name)}</option>`).join('')}
     </select>
-    <select name="slot-ac" onchange="onGroupSlotAcChange(this)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white" title="Cooling type priced for this slot">
-      ${groupAcOptionsHtml(firstMode, firstMode === 'non_ac' ? 'non_ac' : 'ac')}
+    <select name="slot-ac" onchange="onGroupSlotAcChange(this)" class="md:col-span-2 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white" title="Cooling type priced for this slot" ${locked ? 'disabled' : ''}>
+      ${groupAcOptionsHtml(firstMode, chosenAc)}
     </select>
-    <select name="slot-room" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white" title="Free room for these dates">
-      ${groupRoomOptions(firstType.id || '', div, firstMode === 'non_ac' ? 'non_ac' : 'ac')}
+    <select name="slot-room" class="md:col-span-2 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white" title="Room for these dates" ${lock}>
+      ${groupRoomOptions(chosenType.id || '', div, chosenAc)}
     </select>
-    <input type="text" name="slot-guest" placeholder="Guest name (optional)" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white">
-    <input type="text" name="slot-guest-phone" placeholder="Guest phone" class="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white w-32">
-    <div class="flex items-center space-x-1">
-      <input type="number" name="slot-rate" value="${firstRate}" title="Nightly rate" class="w-full px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-white font-mono">
-      <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1" title="Remove slot">&times;</button>
+    <input type="text" name="slot-guest" value="${escapeHtml(prefill.guest_name || '')}" placeholder="Guest name" class="col-span-2 md:col-span-2 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white">
+    <input type="text" name="slot-guest-phone" placeholder="Guest phone" class="md:col-span-2 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white">
+    <div class="col-span-2 md:col-span-1 flex items-center space-x-1">
+      <input type="number" name="slot-rate" value="${firstRate}" title="Nightly rate" class="w-full px-1.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-white font-mono">
+      <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1" title="Remove room">&times;</button>
     </div>
   `;
   container.appendChild(div);
+  const roomSelect = div.querySelector('[name="slot-room"]');
+  if (roomSelect && prefill.assigned_room_id) {
+    if (![...roomSelect.options].some(option => option.value === prefill.assigned_room_id)) {
+      const label = prefill.room_number ? `Room #${prefill.room_number}` : 'Current room';
+      roomSelect.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(prefill.assigned_room_id)}">${escapeHtml(label)}</option>`);
+    }
+    roomSelect.value = prefill.assigned_room_id;
+  }
 }
 
 async function handleGroupSubmit(e) {
@@ -5864,14 +6361,17 @@ async function handleGroupSubmit(e) {
 
   const rooms = [];
   slotRows.forEach(row => {
-    rooms.push({
+    const slotId = (row.querySelector('[name="slot-id"]') || {}).value || '';
+    const item = {
       room_type_id: row.querySelector('[name="slot-type"]').value,
       ac_type: row.querySelector('[name="slot-ac"]').value || 'ac',
       assigned_room_id: row.querySelector('[name="slot-room"]').value || null,
       guest_name: row.querySelector('[name="slot-guest"]').value || '',
       guest_phone: (row.querySelector('[name="slot-guest-phone"]') || {}).value || '',
       nightly_rate: Number(row.querySelector('[name="slot-rate"]').value) || 3500
-    });
+    };
+    if (slotId) item.id = slotId;
+    rooms.push(item);
   });
 
   const payload = {
@@ -5883,16 +6383,28 @@ async function handleGroupSubmit(e) {
     city: document.getElementById('grp-city').value,
     state: document.getElementById('grp-state').value,
     country: document.getElementById('grp-country').value,
+    adult_count: Number(document.getElementById('grp-adults').value || 1),
+    child_count: Number(document.getElementById('grp-children').value || 0),
     planned_start_date: document.getElementById('grp-start-date').value,
     planned_end_date: document.getElementById('grp-end-date').value,
-    deposit_amount: document.getElementById('grp-deposit').value,
-    deposit_method: document.getElementById('grp-deposit-method').value || 'cash',
     rooms
   };
 
   try {
+    if (editingGroupId) {
+      const res = await api(`/groups/${editingGroupId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      alert(res.message || 'Group booking updated');
+      groupAllRooms = [];
+      const savedId = editingGroupId;
+      closeGroupModal();
+      loadGroupsData();
+      loadDashboardData();
+      return;
+    }
+    payload.deposit_amount = document.getElementById('grp-deposit').value;
+    payload.deposit_method = document.getElementById('grp-deposit-method').value || 'cash';
     const res = await api('/groups', { method: 'POST', body: JSON.stringify(payload) });
-    closeModal('modal-group');
+    closeGroupModal();
     loadGroupsData();
     loadDashboardData();
     offerGroupAdvanceInvoice(
@@ -6361,18 +6873,41 @@ async function revokeWebsiteIntegration() {
 // Repeat guest recognition & loyalty pricing UI
 // =========================================================
 const guestRecognition = {
-  res: { guestId: null, profile: null, candidates: [], timer: null },
-  walkin: { guestId: null, profile: null, candidates: [], timer: null }
+  res: { guestId: null, profile: null, candidates: [], timer: null, dismissedKey: '' },
+  walkin: { guestId: null, profile: null, candidates: [], timer: null, dismissedKey: '' }
 };
+let loyaltySystemTiers = [];
 
 function loyEsc(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function guestRecognitionKey(kind) {
+  const f = guestRecognitionInput(kind);
+  return `${String(f.first_name || '').trim().toLowerCase()}|${String(f.last_name || '').trim().toLowerCase()}|${String(f.phone || '').replace(/[^0-9]/g, '')}|${String(f.email || '').trim().toLowerCase()}`;
 }
 
 function resetGuestRecognition(kind) {
   const state = guestRecognition[kind];
   if (!state) return;
   clearTimeout(state.timer);
+  state.guestId = null;
+  state.profile = null;
+  state.candidates = [];
+  state.dismissedKey = '';
+  const panel = document.getElementById(`${kind}-loyalty-panel`);
+  if (panel) {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+  }
+}
+
+// Staff chose "not this guest" or "new guest". Hide the match until the name,
+// phone or email changes, so the next keystroke does not link the old profile.
+function dismissGuestRecognition(kind) {
+  const state = guestRecognition[kind];
+  if (!state) return;
+  state.dismissedKey = guestRecognitionKey(kind);
   state.guestId = null;
   state.profile = null;
   state.candidates = [];
@@ -6416,6 +6951,7 @@ async function resolveGuestIdentity(kind) {
     resetGuestRecognition(kind);
     return;
   }
+  if (state.dismissedKey && state.dismissedKey === guestRecognitionKey(kind)) return;
   try {
     const result = await api('/reservations/guests/resolve', {
       method: 'POST',
@@ -6465,15 +7001,23 @@ function renderGuestPanel(kind, payload) {
       return `<li>${loyEsc(when)} · ${loyEsc(room)}</li>`;
     }).join('');
     const applyChecked = repeat && settings.enabled ? 'checked' : '';
+    const tierList = Array.isArray(profile.tiers) && profile.tiers.length ? profile.tiers : [];
+    const maxPercent = Number(settings.max_discount_percent) || 100;
+    const overridePercents = Array.from(new Set(tierList
+      .filter(t => t.discount_type !== 'fixed' && Number(t.discount_value) > 0)
+      .map(t => Number(t.discount_value))
+      .concat([3, 5, 7, 10])))
+      .filter(n => Number.isFinite(n) && n > 0 && n <= maxPercent)
+      .sort((a, b) => a - b);
     const overrideBox = settings.allow_manual_override
-      ? `<label class="flex items-center gap-2">Manual override % <input type="number" id="${kind}-loyalty-override" min="0" max="${Number(settings.max_discount_percent) || 100}" step="0.01" class="input-field !w-24 !min-h-0 !py-1" placeholder="0"></label>`
+      ? `<label class="flex items-center gap-2">Manual override <select id="${kind}-loyalty-override" class="input-field !w-36 !min-h-0 !py-1" onchange="refreshLoyaltyPreview('${kind}')"><option value="">System tier (no override)</option>${overridePercents.map(p => `<option value="${p}">${p}% discount</option>`).join('')}</select></label>`
       : '';
     panel.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div><b class="text-slate-100">${loyEsc(profile.guest && profile.guest.name)}</b>
           <span class="ml-2 px-2 py-0.5 rounded-full border ${repeat ? 'border-emerald-500 text-emerald-300' : 'border-slate-600 text-slate-300'}">${repeat ? 'Repeat guest' : 'New guest'}</span>
         </div>
-        ${state.candidates.length ? '' : `<button type="button" class="text-[11px] underline text-slate-400" onclick="resetGuestRecognition('${kind}')">Not this guest — start new profile</button>`}
+        ${state.candidates.length ? '' : `<button type="button" class="text-[11px] underline text-slate-400" onclick="dismissGuestRecognition('${kind}')">Not this guest — start new profile</button>`}
       </div>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-2 text-slate-300">
         <div><span class="text-slate-400">Completed stays</span><br><b class="text-slate-100">${Number(profile.completed_stays) || 0}</b></div>
@@ -6483,11 +7027,13 @@ function renderGuestPanel(kind, payload) {
       </div>
       ${history ? `<ul class="list-disc pl-4 mb-2 space-y-0.5 text-slate-300">${history}</ul>` : ''}
       <div class="flex flex-wrap items-center gap-3 text-slate-300">
-        ${repeat ? `<label class="flex items-center gap-2"><input type="checkbox" id="${kind}-apply-loyalty" class="accent-indigo-500" ${applyChecked} ${settings.enabled ? '' : 'disabled'}> Apply loyalty discount</label>` : ''}
+        ${repeat ? `<label class="flex items-center gap-2"><input type="checkbox" id="${kind}-apply-loyalty" class="accent-indigo-500" ${applyChecked} ${settings.enabled ? '' : 'disabled'} onchange="refreshLoyaltyPreview('${kind}')"> Apply loyalty discount</label>` : ''}
         ${overrideBox}
         <span class="text-[11px] text-slate-400">${settings.enabled ? 'Discount applies to room rent only, not GST or add-ons.' : 'Loyalty pricing is off in Settings → Loyalty.'}</span>
-      </div>`;
+      </div>
+      <div id="${kind}-loyalty-preview" class="mt-2 text-[11px] text-slate-300"></div>`;
     panel.classList.remove('hidden');
+    refreshLoyaltyPreview(kind);
     return;
   }
   const candidates = payload.candidates || [];
@@ -6499,10 +7045,10 @@ function renderGuestPanel(kind, payload) {
   const rows = candidates.slice(0, 5).map(c => `
     <div class="flex items-center justify-between gap-2 py-1 border-b border-slate-700 last:border-0">
       <div><b class="text-slate-100">${loyEsc(c.name)}</b> · ${loyEsc(c.phone || '')} ${c.email ? '· ' + loyEsc(c.email) : ''}
-        <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded border border-slate-600 text-slate-300">${loyEsc(c.match_type)} · confirm</span></div>
+        <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded border ${Number(c.completed_stays) > 0 ? 'border-emerald-500 text-emerald-300' : 'border-slate-600 text-slate-300'}">${Number(c.completed_stays) > 0 ? `${Number(c.completed_stays)} completed stay(s)${c.last_checkout ? ` · last ${loyEsc(String(c.last_checkout).slice(0, 10))}` : ''}` : 'No completed stay yet'}</span></div>
       <button type="button" class="btn-secondary !py-1 !px-2 text-[11px]" onclick="selectGuestForBooking('${kind}', '${loyEsc(c.guest_id)}', false)">Use this guest</button>
     </div>`).join('');
-  panel.innerHTML = `<p class="text-slate-300 mb-1">Possible repeat guest. Check the name and use the right profile. The system does not link a shared phone or email automatically.</p>${rows}<div class="mt-2"><button type="button" class="text-[11px] underline text-slate-400" onclick="resetGuestRecognition('${kind}')">None of these — create new guest</button></div>`;
+  panel.innerHTML = `<p class="text-slate-300 mb-1">${candidates.some(c => Number(c.completed_stays) > 0) ? 'Repeat guest found by phone/email or name. Check the name and use the right profile.' : 'Possible existing guest. Check the name and use the right profile.'} The system does not merge different people who share a phone or email.</p>${rows}<div class="mt-2"><button type="button" class="text-[11px] underline text-slate-400" onclick="dismissGuestRecognition('${kind}')">None of these — create new guest</button></div>`;
   panel.classList.remove('hidden');
 }
 
@@ -6518,6 +7064,83 @@ function getGuestLoyaltyPayload(kind) {
     payload.loyalty_override_reason = 'Manual override by staff';
   }
   return payload;
+}
+
+// Shows the real selling rate after the system loyalty discount (or the chosen
+// override), so the desk sees the final booking total before saving.
+async function refreshLoyaltyPreview(kind) {
+  const state = guestRecognition[kind];
+  const box = document.getElementById(`${kind}-loyalty-preview`);
+  if (!state || !state.guestId || !box) return;
+  if (state.profile && !(state.profile.settings && state.profile.settings.enabled)) {
+    box.textContent = '';
+    return;
+  }
+  const payload = { guest_id: state.guestId };
+  if (kind === 'walkin') {
+    const select = document.getElementById('walkin-room-select');
+    const opt = select && select.selectedOptions[0];
+    payload.room_type_id = (opt && opt.dataset.type) || (document.getElementById('walkin-room-type') || {}).value || '';
+    const nights = Math.max(1, Number((document.getElementById('walkin-nights') || {}).value || 1));
+    const now = new Date();
+    const toIso = d => d.toISOString().slice(0, 10);
+    payload.check_in_date = toIso(now);
+    payload.check_out_date = toIso(new Date(now.getTime() + nights * 86400000));
+    payload.rooms = 1;
+    payload.adults = Number((document.getElementById('walkin-adults') || {}).value || 1);
+    payload.children = Number((document.getElementById('walkin-children') || {}).value || 0);
+    payload.ac_preference = (document.getElementById('walkin-ac') || {}).value || null;
+    payload.channel = 'walk_in';
+  } else {
+    const typeSelect = document.getElementById('res-room-type');
+    payload.room_type_id = (typeSelect || {}).value || '';
+    payload.check_in_date = (document.getElementById('res-check-in') || {}).value || '';
+    payload.check_out_date = (document.getElementById('res-check-out') || {}).value || '';
+    payload.rooms = Number((document.getElementById('res-room-count') || {}).value || 1);
+    payload.adults = Number((document.getElementById('res-adults') || {}).value || 1);
+    payload.children = Number((document.getElementById('res-children') || {}).value || 0);
+    const ac = (document.getElementById('res-ac') || {}).value || 'any';
+    payload.ac_preference = ac === 'any' ? null : ac;
+    payload.channel = (document.getElementById('res-booking-source') || {}).value || 'direct';
+  }
+  if (!payload.room_type_id || !payload.check_in_date || !payload.check_out_date) {
+    box.textContent = '';
+    return;
+  }
+  const apply = document.getElementById(`${kind}-apply-loyalty`);
+  payload.apply_loyalty = apply ? apply.checked : false;
+  const override = document.getElementById(`${kind}-loyalty-override`);
+  if (override && override.value !== '' && Number(override.value) > 0) {
+    payload.loyalty_override_percent = Number(override.value);
+  }
+  try {
+    const data = await api('/reservations/loyalty/quote', { method: 'POST', body: JSON.stringify(payload) });
+    const b = data.breakdown || {};
+    const q = b.quote || {};
+    const tier = b.loyalty && b.loyalty.loyalty_tier ? b.loyalty.loyalty_tier : null;
+    const discount = Number(b.loyalty_discount) || 0;
+    const money = n => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+    let discountText = 'No loyalty discount';
+    if (discount > 0) {
+      const pct = b.loyalty && b.loyalty.applied_percent ? ` (${Number(b.loyalty.applied_percent)}%)` : '';
+      discountText = `Loyalty discount${tier ? ` · ${loyEsc(tier)}` : ''}${loyEsc(pct)}: −${money(discount)}`;
+    } else if (b.loyalty && b.loyalty.reason === 'no_tier') {
+      discountText = 'No loyalty tier';
+    } else if (apply && !apply.checked) {
+      discountText = 'Loyalty discount not applied';
+    } else if (b.loyalty && b.loyalty.reason && b.loyalty.reason !== 'eligible') {
+      discountText = `Loyalty discount not applied (${loyEsc(String(b.loyalty.reason).replace(/_/g, ' '))})`;
+    }
+    const parts = [
+      `Room rent ${money(q.room_total)}`,
+      discountText,
+      `GST ${money(b.gst)}`,
+      `<b class="text-slate-100">Total ${money(b.total)}</b>`
+    ];
+    box.innerHTML = parts.join(' · ');
+  } catch (err) {
+    box.textContent = '';
+  }
 }
 
 async function loadLoyaltySettings() {
@@ -6536,61 +7159,56 @@ async function loadLoyaltySettings() {
     setVal('loy-min-room-price', s.min_room_price || 0);
     setVal('loy-offer-start', s.offer_start || '');
     setVal('loy-offer-end', s.offer_end || '');
-    setVal('loy-channels', (s.channels || []).join(', '));
+    const channels = (s.channels || []).map(c => String(c).toLowerCase());
+    document.querySelectorAll('.loy-channel').forEach(cb => { cb.checked = channels.includes(cb.value); });
     const days = (s.weekdays || []).map(Number);
     document.querySelectorAll('.loy-weekday').forEach(cb => { cb.checked = days.includes(Number(cb.value)); });
-    const tbody = document.getElementById('loy-tiers-body');
-    if (tbody) {
-      tbody.innerHTML = '';
-      (data.tiers || data.defaults || []).forEach(t => addLoyaltyTierRow(t));
-    }
+    loyaltySystemTiers = (Array.isArray(data.defaults) && data.defaults.length ? data.defaults : (data.tiers || [])).map(t => ({
+      name: t.name, metric: t.metric || 'stays', min_value: Number(t.min_value) || 0,
+      max_value: t.max_value === null || t.max_value === undefined || t.max_value === '' ? null : Number(t.max_value),
+      discount_type: t.discount_type || 'percent', discount_value: Number(t.discount_value) || 0
+    }));
+    renderSystemTierRows();
   } catch (err) {
     console.warn('Loyalty settings load failed:', err.message);
   }
 }
 
-function addLoyaltyTierRow(tier) {
+function renderSystemTierRows() {
   const tbody = document.getElementById('loy-tiers-body');
   if (!tbody) return;
-  const t = tier || { name: '', metric: 'stays', min_value: 0, max_value: null, discount_type: 'percent', discount_value: 0, is_active: true };
-  const tr = document.createElement('tr');
-  tr.className = 'border-t border-slate-700';
-  tr.innerHTML = `
-    <td class="p-1"><input type="text" class="loy-tier-name input-field !min-h-0 !py-1" value="${loyEsc(t.name || '')}" placeholder="Tier name"></td>
-    <td class="p-1"><select class="loy-tier-metric input-field !min-h-0 !py-1">
-      <option value="stays" ${t.metric === 'stays' ? 'selected' : ''}>Stays</option>
-      <option value="nights" ${t.metric === 'nights' ? 'selected' : ''}>Nights</option>
-      <option value="revenue" ${t.metric === 'revenue' ? 'selected' : ''}>Revenue</option></select></td>
-    <td class="p-1"><input type="number" class="loy-tier-min input-field !min-h-0 !py-1 !w-20" min="0" step="0.01" value="${t.min_value != null ? t.min_value : 0}"></td>
-    <td class="p-1"><input type="number" class="loy-tier-max input-field !min-h-0 !py-1 !w-20" min="0" step="0.01" value="${t.max_value != null ? t.max_value : ''}" placeholder="No limit"></td>
-    <td class="p-1"><select class="loy-tier-type input-field !min-h-0 !py-1">
-      <option value="percent" ${t.discount_type !== 'fixed' ? 'selected' : ''}>Percent</option>
-      <option value="fixed" ${t.discount_type === 'fixed' ? 'selected' : ''}>Fixed ₹</option></select></td>
-    <td class="p-1"><input type="number" class="loy-tier-value input-field !min-h-0 !py-1 !w-20" min="0" step="0.01" value="${t.discount_value != null ? t.discount_value : 0}"></td>
-    <td class="p-1 text-center"><input type="checkbox" class="loy-tier-active accent-indigo-500" ${t.is_active !== false ? 'checked' : ''}></td>
-    <td class="p-1"><button type="button" class="text-rose-400 font-bold px-1" onclick="this.closest('tr').remove()" title="Remove tier">&times;</button></td>`;
-  tbody.appendChild(tr);
+  tbody.innerHTML = '';
+  const tiers = loyaltySystemTiers.length ? loyaltySystemTiers : [
+    { name: 'First stay', min_value: 0, max_value: 0, discount_type: 'percent', discount_value: 0 },
+    { name: '2 stays', min_value: 2, max_value: 2, discount_type: 'percent', discount_value: 3 },
+    { name: '3-5 stays', min_value: 3, max_value: 5, discount_type: 'percent', discount_value: 5 },
+    { name: '6-10 stays', min_value: 6, max_value: 10, discount_type: 'percent', discount_value: 7 },
+    { name: 'More than 10 stays', min_value: 11, max_value: null, discount_type: 'percent', discount_value: 10 }
+  ];
+  tiers.forEach(t => {
+    const tr = document.createElement('tr');
+    tr.className = 'border-t border-slate-700';
+    const range = t.max_value === null || t.max_value === undefined
+      ? `${Number(t.min_value) || 0}+ stays`
+      : (Number(t.min_value) === 0 && Number(t.max_value) === 0
+        ? 'First stay'
+        : (Number(t.min_value) === Number(t.max_value) ? `${Number(t.min_value)} stays` : `${Number(t.min_value)}–${Number(t.max_value)} stays`));
+    const discount = t.discount_type === 'fixed' ? `₹${Number(t.discount_value) || 0}` : `${Number(t.discount_value) || 0}%`;
+    tr.innerHTML = `<td class="p-2 font-semibold text-slate-100">${loyEsc(t.name || range)}</td><td class="p-2 text-slate-300">${loyEsc(range)}</td><td class="p-2 text-slate-300">${loyEsc(discount)}</td>`;
+    tbody.appendChild(tr);
+  });
 }
 
 async function handleSaveLoyaltySettings(e) {
   e.preventDefault();
   const note = document.getElementById('loy-save-note');
-  const tiers = [];
-  document.querySelectorAll('#loy-tiers-body tr').forEach(tr => {
-    const name = (tr.querySelector('.loy-tier-name').value || '').trim();
-    if (!name) return;
-    const maxRaw = tr.querySelector('.loy-tier-max').value;
-    tiers.push({
-      name,
-      metric: tr.querySelector('.loy-tier-metric').value,
-      min_value: Number(tr.querySelector('.loy-tier-min').value || 0),
-      max_value: maxRaw === '' ? null : Number(maxRaw),
-      discount_type: tr.querySelector('.loy-tier-type').value,
-      discount_value: Number(tr.querySelector('.loy-tier-value').value || 0),
-      is_active: tr.querySelector('.loy-tier-active').checked,
-      sort_order: tiers.length + 1
-    });
-  });
+  // The slabs are fixed system values: save the system list, never typed rows.
+  const tiers = (loyaltySystemTiers.length ? loyaltySystemTiers : []).map((t, index) => ({
+    name: t.name, metric: t.metric || 'stays', min_value: Number(t.min_value) || 0,
+    max_value: t.max_value === null || t.max_value === undefined ? null : Number(t.max_value),
+    discount_type: t.discount_type || 'percent', discount_value: Number(t.discount_value) || 0,
+    is_active: true, sort_order: index + 1
+  }));
   const settingsPayload = {
     enabled: document.getElementById('loy-enabled').checked,
     auto_recognition: document.getElementById('loy-auto-recognize').checked,
@@ -6602,7 +7220,7 @@ async function handleSaveLoyaltySettings(e) {
     min_room_price: Number(document.getElementById('loy-min-room-price').value || 0),
     offer_start: document.getElementById('loy-offer-start').value || null,
     offer_end: document.getElementById('loy-offer-end').value || null,
-    channels: document.getElementById('loy-channels').value.split(',').map(c => c.trim()).filter(Boolean),
+    channels: Array.from(document.querySelectorAll('.loy-channel')).filter(cb => cb.checked).map(cb => cb.value),
     weekdays: Array.from(document.querySelectorAll('.loy-weekday')).filter(cb => cb.checked).map(cb => Number(cb.value))
   };
   try {

@@ -257,8 +257,12 @@
       firstLoad = false;
       render();
     } catch (err) {
-      // The backend may still be starting; the next poll retries silently.
+      // Replace the initial loading text so a failed request never looks stuck.
       footer();
+      if (firstLoad) {
+        const list = document.getElementById('notification-list');
+        if (list) list.innerHTML = `<div class="nxc-bell-empty">Could not load notifications. ${esc(err.message || 'Check the server and try Refresh.')}</div>`;
+      }
     }
   }
 
@@ -365,9 +369,14 @@
 
   // The app hides the header on the login/setup screens; polling simply fails
   // quietly until a session exists, then the next tick fills the bell.
-  document.addEventListener('DOMContentLoaded', () => {
+  function bootNotifications() {
     if (localStorage.getItem('nexuzy_token')) startNotificationPolling();
-  });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootNotifications);
+  } else {
+    bootNotifications();
+  }
 
   // Coming back to the window refreshes the list (and the bell) immediately.
   document.addEventListener('visibilitychange', () => {

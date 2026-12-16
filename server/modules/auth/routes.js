@@ -149,10 +149,10 @@ router.get('/sessions', authenticateToken, async (req, res) => {
               s.is_active, s.revoked_at, u.full_name
        FROM lan_sessions s
        LEFT JOIN users u ON s.user_id = u.id
-       WHERE (? = 1 OR s.user_id = ?)
+       WHERE s.property_id = ? AND (? = 1 OR s.user_id = ?)
        ORDER BY s.is_active DESC, s.last_seen_at DESC
        LIMIT 100`,
-      [isAdmin ? 1 : 0, req.user.id]
+      [req.user.property_id, isAdmin ? 1 : 0, req.user.id]
     );
     res.json({ success: true, sessions });
   } catch (err) {
@@ -163,15 +163,18 @@ router.get('/sessions', authenticateToken, async (req, res) => {
 // POST /api/v1/auth/sessions/:id/revoke
 router.post('/sessions/:id/revoke', authenticateToken, async (req, res) => {
   try {
-    const session = await db.get('SELECT * FROM lan_sessions WHERE id = ?', [req.params.id]);
+    const session = await db.get('SELECT * FROM lan_sessions WHERE id = ? AND property_id = ?', [req.params.id, req.user.property_id]);
     if (!session) return res.status(404).json({ success: false, error: 'Session not found' });
     const isAdmin = ['admin', 'general_manager'].includes(req.user.role);
     if (!isAdmin && session.user_id !== req.user.id) {
       return res.status(403).json({ success: false, error: 'You can only revoke your own sessions' });
     }
+    if (session.property_id !== req.user.property_id) {
+      return res.status(403).json({ success: false, error: 'Session belongs to another property' });
+    }
     await db.run(
-      'UPDATE lan_sessions SET is_active = 0, revoked_at = CURRENT_TIMESTAMP, revoked_by = ? WHERE id = ?',
-      [req.user.id, session.id]
+      'UPDATE lan_sessions SET is_active = 0, revoked_at = CURRENT_TIMESTAMP, revoked_by = ? WHERE id = ? AND property_id = ?',
+      [req.user.id, session.id, req.user.property_id]
     );
     await logAudit({
       propertyId: req.user.property_id,

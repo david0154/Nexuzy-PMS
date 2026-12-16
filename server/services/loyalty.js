@@ -252,7 +252,32 @@ async function searchGuestIdentity(propertyId, input = {}, conn = db) {
       score: matchType === 'strong' ? 100 : matchType === 'possible' ? 70 : matchType === 'name_only' ? 50 : 20
     });
   }
-  matches.sort((a, b) => b.score - a.score);
+  // Show completed-stay history on each candidate and put repeat guests first
+  // when two profiles match the same name or phone. Staff can then pick the
+  // real returning guest instead of a duplicate empty profile.
+  if (matches.length) {
+    const ids = matches.map(m => m.guest_id);
+    const marks = ids.map(() => '?').join(',');
+    const stayStats = await conn.all(
+      `SELECT primary_guest_id AS guest_id, COUNT(*) AS completed_stays,
+              MAX(COALESCE(actual_check_out_time, expected_check_out)) AS last_checkout
+         FROM stays
+        WHERE property_id = ? AND status = 'checked_out' AND actual_check_out_time IS NOT NULL
+          AND primary_guest_id IN (${marks})
+        GROUP BY primary_guest_id`,
+      [propertyId, ...ids]
+    ).catch(() => []);
+    const statsById = new Map(stayStats.map(row => [row.guest_id, row]));
+    for (const match of matches) {
+      const stats = statsById.get(match.guest_id);
+      match.completed_stays = stats ? Number(stats.completed_stays) || 0 : 0;
+      match.last_checkout = stats ? stats.last_checkout || null : null;
+      match.repeat_guest = match.completed_stays > 0;
+    }
+  }
+  matches.sort((a, b) => (b.score - a.score)
+    || ((b.completed_stays || 0) - (a.completed_stays || 0))
+    || String(b.last_checkout || '').localeCompare(String(a.last_checkout || '')));
   const strong = matches.filter(m => m.match_type === 'strong');
   const autoLink = strong.length === 1;
   const requiresConfirmation = matches.length > 0 && (!autoLink || matches.length > 1);
@@ -348,13 +373,23 @@ async function getGuestLoyaltyProfile(propertyId, guestId, conn = db) {
   const settings = await getSettings(propertyId, conn);
   const tiers = await listTiers(propertyId, conn);
   const metrics = { stays: completedStays, nights: totalNights, revenue: lifetimeRevenue };
-  const eligibleTiers = tiers.filter(tier => {
-    if (!tier.is_active) return false;
-    const value = metrics[tier.metric] || 0;
-    return value >= tier.min_value && (tier.max_value === null || value <= tier.max_value);
-  });
-  eligibleTiers.sort((a, b) => (b.min_value - a.min_value) || (b.discount_value - a.discount_value) || (b.sort_order - a.sort_order));
-  const tier = completedStays > 0 ? (eligibleTiers[0] || null) : null;
+  // System slabs are fixed: 0 stays 0%, 2 stays 3%, 3-5 stays 5%, 6-10 stays
+  // 7%, more than 10 stays 10%. If the saved tier rows are empty or do not
+  // match the guest, fall back to the system slabs so a repeat guest never
+  // shows "No loyalty tier".
+  const pickTier = (list) => {
+    const eligible = list.filter(tier => {
+      if (tier.is_active === false) return false;
+      const value = metrics[tier.metric] || 0;
+      return value >= Number(tier.min_value || 0) && (tier.max_value === null || tier.max_value === undefined || value <= Number(tier.max_value));
+    });
+    eligible.sort((a, b) => (b.min_value - a.min_value) || (b.discount_value - a.discount_value) || ((b.sort_order || 0) - (a.sort_order || 0)));
+    return eligible[0] || null;
+  };
+  let tier = completedStays > 0 ? pickTier(tiers) : null;
+  if (completedStays > 0 && !tier) {
+    tier = pickTier(DEFAULT_TIERS.map(row => ({ ...row, discount_type: row.discount_type || 'percent' })));
+  }
 
   return {
     status: completedStays > 0 ? 'REPEAT_GUEST' : 'NEW_GUEST',
@@ -376,6 +411,9 @@ async function getGuestLoyaltyProfile(propertyId, guestId, conn = db) {
     loyalty_enabled: settings.enabled,
     loyalty_tier: tier ? { id: tier.id, name: tier.name, metric: tier.metric, min_value: tier.min_value, max_value: tier.max_value, discount_type: tier.discount_type, discount_value: tier.discount_value } : null,
     eligible_discount: tier ? { type: tier.discount_type, value: tier.discount_value } : { type: 'percent', value: 0 },
+    tiers: (tiers.length ? tiers : DEFAULT_TIERS)
+      .filter(t => t.is_active !== false)
+      .map(t => ({ name: t.name, metric: t.metric, discount_type: t.discount_type, discount_value: Number(t.discount_value) || 0 })),
     settings
   };
 }

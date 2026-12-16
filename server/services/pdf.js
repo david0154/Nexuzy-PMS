@@ -225,6 +225,7 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   if (invoice.table_number) meta.push(['Table', invoice.table_number]);
   if (invoice.room_number) meta.push(['Room', invoice.room_number]);
   if (invoice.room_category) meta.push(['Room type', invoice.room_category]);
+  if (invoice.guest_count) meta.push(['Guests', invoice.guest_count]);
   if (invoice.place_of_supply) meta.push(['Place of supply', invoice.place_of_supply]);
   if (invoice.payment_method) meta.push(['Payment', String(invoice.payment_method).replace(/_/g, ' ')]);
   drawMetaBlock(doc, meta, PAGE_MARGIN + 300, y, 215);
@@ -291,6 +292,14 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
       .text(money(value), totalsX + totalsWidth / 2, y, { width: totalsWidth / 2, align: 'right' });
     y += bold ? 16 : 12;
   };
+  const roomRent = Number(invoice.room_rent || 0);
+  const loyaltyDiscount = Number(invoice.loyalty_discount || 0);
+  const otherDiscount = Number(invoice.other_discount || 0);
+  if (roomRent > 0 && (loyaltyDiscount > 0 || otherDiscount > 0)) {
+    totalLine('Room Rent', roomRent);
+    if (loyaltyDiscount > 0.004) totalLine('Less: Loyalty Discount', -loyaltyDiscount);
+    if (otherDiscount > 0.004) totalLine('Less: Discount', -otherDiscount);
+  }
   totalLine('Taxable Value', invoice.taxable_value !== undefined ? invoice.taxable_value : subtotal);
   // CGST/SGST for an intra-state supply, IGST for an inter-state one. A bill
   // with only one of them prints only the taxes that apply.

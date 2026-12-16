@@ -155,8 +155,8 @@ async function main() {
     let settings = await setSettings(propA, {
       is_enabled: 1,
       high_demand_enabled: 1,
-      high_demand_threshold: 60,
-      normal_demand_threshold: 40,
+      high_demand_threshold: 40,
+      normal_demand_threshold: 30,
       high_adjustment_type: 'fixed',
       high_adjustment_value: 300,
       max_increase_percent: 30,
@@ -181,7 +181,21 @@ async function main() {
     assert.strictEqual(acQuote.demand_adjustment, 300);
     pass('High demand adds a fixed ₹300 once, from the base rate (₹2,500 → ₹2,800)');
 
-    // 3. Non-AC has its own inventory and stays at its own normal rate.
+    // 2b. The high-demand limit is for total hotel bookings, not one category.
+    // 5 of 6 AC rooms (83%) are full, but total hotel occupancy is 5/12 = 41.7%.
+    await setSettings(propA, { high_demand_threshold: 60, normal_demand_threshold: 40 });
+    const belowTotal = await demandPricing.pricePreview(propA, {
+      roomTypeId: mixedType, acType: 'ac', checkIn: isoDay(1), checkOut: isoDay(2)
+    });
+    assert.notStrictEqual(belowTotal.demand_level, 'high', 'One category above the limit must not raise prices while total occupancy is below it');
+    assert.strictEqual(belowTotal.final_nightly_rate, 2500);
+    pass('High-demand increase waits for the total hotel booking limit, not one category');
+
+    // Restore the total occupancy limit that the 12-room test hotel crosses.
+    await setSettings(propA, { high_demand_threshold: 40, normal_demand_threshold: 30 });
+
+    // 3. When total hotel bookings cross the set limit, every category gets the
+    // increase, including Non-AC rooms whose own category is still empty.
     const nacQuote = await pricing.quote(
       await db.get('SELECT * FROM room_types WHERE id = ?', [mixedType]),
       {
@@ -189,12 +203,10 @@ async function main() {
         demand: await demandPricing.quoteContext(propA, await db.get('SELECT * FROM room_types WHERE id = ?', [mixedType]), 'non_ac', isoDay(1), isoDay(2))
       }
     );
-    // Empty Non-AC rooms are low demand. Automatic low pricing is off, so the
-    // rate must stay at the Non-AC base rate.
-    assert.strictEqual(nacQuote.demand_level, 'low');
-    assert.strictEqual(nacQuote.demand_adjustment, 0);
-    assert.strictEqual(nacQuote.final_nightly_rate, 1800);
-    pass('AC demand never changes the Non-AC rate');
+    assert.strictEqual(nacQuote.demand_level, 'high');
+    assert.strictEqual(nacQuote.demand_adjustment, 300);
+    assert.strictEqual(nacQuote.final_nightly_rate, 2100);
+    pass('Total booking limit crossed: price increase applies to every room category');
 
     // 4. Percentage increase, capped by the maximum increase.
     await setSettings(propA, { high_adjustment_type: 'percent', high_adjustment_value: 15, max_increase_percent: 30 });
@@ -307,7 +319,7 @@ async function main() {
     await bookRooms(propA, mixedType, acRooms.slice(0, 5), guest.id, isoDay(0), isoDay(3), 'ac');
     await setSettings(propA, {
       is_enabled: 1, automatic_low_discount: 0, low_demand_threshold: 10,
-      high_demand_threshold: 60, high_adjustment_type: 'percent', high_adjustment_value: 10,
+      high_demand_threshold: 40, high_adjustment_type: 'percent', high_adjustment_value: 10,
       max_increase_percent: 30
     });
     await db.run(

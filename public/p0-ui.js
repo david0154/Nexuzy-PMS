@@ -42,6 +42,11 @@ function renderReservationManage(data) {
   const refunds = data.refunds || [];
   const canEdit = !['checked_out', 'cancelled', 'no_show', 'checked_in'].includes(r.status);
   const inv = data.final_invoice;
+  let taxSnap = {};
+  try { taxSnap = JSON.parse(r.tax_snapshot || '{}') || {}; } catch (err) { taxSnap = {}; }
+  const snapLoyalty = Number(taxSnap.loyalty_discount || 0);
+  const snapOther = Number(taxSnap.promotion_discount || 0) || Math.max(0, Number(taxSnap.discount || 0) - snapLoyalty);
+  const snapTier = taxSnap.loyalty && taxSnap.loyalty.loyalty_tier ? taxSnap.loyalty.loyalty_tier : null;
   const settledBalance = inv ? Number(inv.balance_due || 0) : null;
   const paymentBadge = inv
     ? (settledBalance <= 0.004 ? 'paid in full' : 'partially paid')
@@ -86,6 +91,16 @@ function renderReservationManage(data) {
       <div class="p-3 bg-slate-800/60 rounded-xl border border-slate-700"><div class="text-slate-500">Nights × rate</div><div class="text-white font-mono mt-1">${data.nights} × ${money(r.rate_per_night)}</div></div>
       <div class="p-3 bg-slate-800/60 rounded-xl border border-slate-700"><div class="text-slate-500">Advance required</div><div class="text-white font-mono mt-1">${money(r.advance_required)}${r.advance_due_date ? `<div class="text-[10px] text-amber-400">due ${r.advance_due_date}</div>` : ''}</div></div>
     </div>
+
+    ${(snapLoyalty > 0 || snapOther > 0 || Number(taxSnap.additional_charges || 0) > 0) ? `
+    <div class="mb-4 p-3 bg-slate-800/40 border border-slate-700 rounded-xl text-xs text-slate-300 flex flex-wrap gap-x-5 gap-y-1">
+      <span>Room rent: <b class="text-slate-100 font-mono">${money(taxSnap.room_total || (Number(r.rate_per_night) * Number(data.nights || 1) * Number(r.room_count || 1)))}</b></span>
+      ${snapLoyalty > 0 ? `<span>Loyalty discount${snapTier ? ` (${escapeRef(snapTier)})` : ''}: <b class="text-emerald-300 font-mono">−${money(snapLoyalty)}</b></span>` : ''}
+      ${snapOther > 0 ? `<span>Discount: <b class="text-emerald-300 font-mono">−${money(snapOther)}</b></span>` : ''}
+      <span>GST: <b class="text-slate-100 font-mono">${money(taxSnap.gst_amount || 0)}</b></span>
+      ${Number(taxSnap.additional_charges || 0) > 0 ? `<span>Additional charges: <b class="text-slate-100 font-mono">${money(taxSnap.additional_charges)}</b></span>` : ''}
+      <span>Booking total: <b class="text-slate-100 font-mono">${money(t.total_amount)}</b></span>
+    </div>` : ''}
 
     ${r.special_requests ? `<div class="mb-4 p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-200"><strong>Special request:</strong> ${r.special_requests}</div>` : ''}
 
@@ -456,6 +471,17 @@ function renderCheckoutPreview(preview) {
 
     ${t.rounding_preview && t.rounding_preview.enabled && t.rounding_preview.adjustment ? `<div class="mt-2 text-[11px] text-indigo-300">Rounding enabled: payable ${money(t.rounding_preview.rounded_payable)} (adjustment ${money(t.rounding_preview.adjustment)})</div>` : ''}
 
+    <div class="mt-3 p-3 bg-slate-800/50 border border-slate-700 rounded-lg">
+      <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Discount on room rent (optional)</div>
+      <p class="text-[10px] text-slate-500 mt-0.5">The discount prints as its own line on the checkout bill and final tax invoice. It applies to room rent only.</p>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 items-end">
+        <div><label class="input-label">Amount (₹)</label><input type="number" id="checkout-discount-amount" min="0" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
+        <div><label class="input-label">or Percent (%)</label><input type="number" id="checkout-discount-percent" min="0" max="100" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
+        <div><label class="input-label">Reason</label><input type="text" id="checkout-discount-reason" maxlength="200" placeholder="e.g. Manager approval" class="input-field text-xs py-1.5"></div>
+        <div><button type="button" onclick="applyCheckoutDiscount()" class="btn-secondary text-xs w-full">Apply Discount</button></div>
+      </div>
+    </div>
+
     ${t.balance_due > 0.004 ? `<div class="mt-4 p-4 bg-indigo-500/10 border border-indigo-500/30 rounded-xl">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -495,6 +521,34 @@ function renderCheckoutPreview(preview) {
       <button onclick="completeCheckout()" class="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold">Complete Checkout</button>
     </div>
   `;
+}
+
+async function applyCheckoutDiscount() {
+  if (!checkoutPreviewState) return;
+  const amount = Number((document.getElementById('checkout-discount-amount') || {}).value) || 0;
+  const percent = Number((document.getElementById('checkout-discount-percent') || {}).value) || 0;
+  const reason = ((document.getElementById('checkout-discount-reason') || {}).value || '').trim();
+  if (!(amount > 0) && !(percent > 0)) return alert('Enter a discount amount or percentage.');
+  try {
+    const res = await api(`/stays/${checkoutPreviewState.stayId}/discount`, {
+      method: 'POST',
+      body: JSON.stringify({
+        amount,
+        percent,
+        reason,
+        checkout_date: checkoutPreviewState.checkoutDate || null
+      })
+    });
+    alert(res.message);
+    if (res.preview) {
+      checkoutPreviewState.preview = res.preview;
+      renderCheckoutPreview(res.preview);
+    } else {
+      await openCheckoutPreview(checkoutPreviewState.stayId);
+    }
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 async function confirmCheckoutBill() {
@@ -607,7 +661,7 @@ async function completeCheckout() {
 // ---------- Settings: LAN, health, version ----------
 async function loadNetworkSettings() {
   try {
-    const status = await api('/network/status');
+    const status = await api('/network/status', { timeoutMs: 8000 });
     lanStatusCache = status;
     document.getElementById('lan-enabled').checked = Boolean(status.enabled);
     document.getElementById('lan-port').value = status.staff_port || status.port;
@@ -689,10 +743,16 @@ async function loadNetworkSettings() {
       }
     }
     await loadLanSessions();
-    await Promise.all([loadLanDevices(), loadLanDnsStatus(), loadDnsPanel(), loadLanFirewall()]);
+    await Promise.allSettled([loadLanDevices(), loadLanDnsStatus(), loadDnsPanel(), loadLanFirewall()]);
     if (typeof runLanDiagnostics === 'function') runLanDiagnostics();
   } catch (err) {
     console.error('Network settings:', err);
+    const httpsStatus = document.getElementById('lan-https-status');
+    if (httpsStatus && /Checking/.test(httpsStatus.textContent || '')) {
+      httpsStatus.textContent = `Could not check the site link or HTTPS: ${err.message || 'network status failed'}`;
+    }
+    const badge = document.getElementById('lan-mode-badge');
+    if (badge && !lanStatusCache) badge.textContent = 'Status unavailable';
   }
 }
 
@@ -830,7 +890,7 @@ async function showAllNetworkQr() {
   if (!grid) return;
   grid.innerHTML = '<div class="text-[11px] text-slate-500">Building QR codes…</div>';
   try {
-    const status = await api('/network/status');
+    const status = await api('/network/status', { timeoutMs: 8000 });
     const addresses = status.addresses || [];
     if (!addresses.length) {
       grid.innerHTML = '<div class="text-[11px] text-amber-300">No private Wi-Fi/Ethernet address was detected. Connect this computer to the hotel network first.</div>';
@@ -1576,8 +1636,9 @@ async function revokeLanSession(sessionId) {
 
 async function loadSystemHealth() {
   const container = document.getElementById('system-health-container');
+  if (!container) return;
   try {
-    const [health, version] = await Promise.all([api('/system/health'), api('/system/version')]);
+    const [health, version] = await Promise.all([api('/system/health', { timeoutMs: 8000 }), api('/system/version', { timeoutMs: 8000 })]);
     document.getElementById('app-version-badge').textContent = `v${version.version}`;
     const checks = health.checks || {};
     const card = (label, value, status) => {
@@ -1626,7 +1687,7 @@ async function loadAboutApp() {
   const target = document.getElementById('about-app-container');
   if (!target) return;
   try {
-    const data = await api('/system/about');
+    const data = await api('/system/about', { timeoutMs: 8000 });
     window.__nexuzyAbout = data;
     // The separate About section shows the running version at once.
     const versionBadge = document.getElementById('about-version-badge');

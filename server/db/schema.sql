@@ -263,6 +263,8 @@ CREATE TABLE IF NOT EXISTS group_reservations (
     planned_start_date TEXT NOT NULL,
     planned_end_date TEXT NOT NULL,
     total_rooms INTEGER DEFAULT 1,
+    adult_count INTEGER DEFAULT 1,
+    child_count INTEGER DEFAULT 0,
     status TEXT DEFAULT 'confirmed', -- 'confirmed', 'partially_checked_in', 'fully_checked_in', 'partially_checked_out', 'completed', 'cancelled'
     notes TEXT,
     master_folio_id TEXT,

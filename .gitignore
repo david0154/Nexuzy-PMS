@@ -3,6 +3,9 @@ node_modules/
 **/node_modules/
 vendor/
 **/vendor/
+# The bundled browser Tailwind file is part of the app and must be tracked.
+!public/vendor/
+!public/vendor/**
 bower_components/
 .venv/
 venv/

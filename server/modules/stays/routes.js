@@ -545,7 +545,8 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
     if (typedRate > 1000000) {
       return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
     }
-    rate_per_night = typedRate > 0 ? typedRate : walkInQuote.rate_per_night;
+    const useAutoRate = req.body.rate_is_auto === true || !(typedRate > 0);
+    rate_per_night = useAutoRate ? walkInQuote.rate_per_night : typedRate;
     if (!(Number(rate_per_night) > 0)) {
       return res.status(400).json({ success: false, error: 'A valid room rate is required' });
     }
@@ -749,6 +750,84 @@ router.get('/:id/checkout-preview', authenticateToken, requireRoles(...CHECKOUT_
     });
     if (!preview) return res.status(404).json({ success: false, error: 'Stay not found for this property' });
     res.json({ success: true, preview });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/v1/stays/:id/discount — checkout discount on room rent.
+// The discount is a negative folio entry, so the final bill and tax invoice
+// print it as its own line. It never changes GST already charged on extras.
+router.post('/:id/discount', authenticateToken, requireRoles(...CHECKOUT_ROLES), async (req, res) => {
+  try {
+    const stay = await db.get(
+      `SELECT s.*, f.id AS folio_id, f.status AS folio_status, r.room_number
+       FROM stays s
+       JOIN rooms r ON s.room_id = r.id
+       JOIN folios f ON f.stay_id = s.id
+       WHERE s.id = ? AND s.property_id = ?
+       ORDER BY f.created_at DESC LIMIT 1`,
+      [req.params.id, req.user.property_id]
+    );
+    if (!stay) return res.status(404).json({ success: false, error: 'Stay not found for this property' });
+    if (stay.status === 'checked_out') return res.status(400).json({ success: false, error: 'This stay is already checked out' });
+    if (stay.folio_status === 'closed') return res.status(400).json({ success: false, error: 'The guest folio is already closed' });
+
+    const reason = String(req.body.reason || '').trim().slice(0, 200);
+    const percent = Math.max(0, Math.min(100, Number(req.body.percent) || 0));
+    const inputAmount = Math.max(0, Number(req.body.amount) || 0);
+    if (!(percent > 0) && !(inputAmount > 0)) {
+      return res.status(400).json({ success: false, error: 'Enter a discount amount or percentage' });
+    }
+
+    const result = await db.transaction(async (conn) => {
+      await postStayRoomNights(conn, { stay, userId: req.user.id, checkoutDate: req.body.checkout_date || null });
+      const entries = await conn.all('SELECT * FROM folio_entries WHERE folio_id = ?', [stay.folio_id]);
+      const roomNet = round2(entries
+        .filter(e => e.department === 'room_rent')
+        .reduce((sum, e) => sum + Number(e.quantity) * Number(e.unit_price), 0));
+      const used = round2(entries
+        .filter(e => e.department === 'discount' && e.reference_type === 'checkout_discount')
+        .reduce((sum, e) => sum + Math.abs(Number(e.total_amount) || 0), 0));
+      let wanted = inputAmount > 0 ? inputAmount : round2(roomNet * (percent / 100));
+      wanted = round2(Math.min(Math.max(0, wanted), Math.max(0, roomNet - used)));
+      if (!(wanted > 0.004)) {
+        throw new Error('The discount cannot be more than the room rent still open on this bill');
+      }
+      await conn.run(
+        `INSERT INTO folio_entries
+         (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount,
+          total_amount, reference_type, created_by)
+         VALUES (?, ?, date('now'), 'discount', ?, 1, ?, 0, 0, ?, 'checkout_discount', ?)`,
+        [
+          uuidv4(), stay.folio_id,
+          `Checkout discount${percent > 0 && !(inputAmount > 0) ? ` (${percent}%)` : ''}${reason ? `: ${reason}` : ''}`,
+          -wanted, -wanted, req.user.id
+        ]
+      );
+      await recalcFolio(conn, stay.folio_id);
+      return { amount: wanted };
+    });
+
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'CHECKOUT_DISCOUNT',
+      entityType: 'stay',
+      entityId: req.params.id,
+      details: { room_number: stay.room_number, discount: result.amount, percent, reason },
+      req
+    });
+
+    const preview = await buildCheckoutPreview(db, req.params.id, req.user.property_id, {
+      checkout_date: req.body.checkout_date || null
+    });
+    res.json({
+      success: true,
+      message: `Discount ₹${result.amount.toFixed(2)} applied to Room ${stay.room_number}`,
+      discount_amount: result.amount,
+      preview
+    });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }

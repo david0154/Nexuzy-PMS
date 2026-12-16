@@ -250,6 +250,58 @@ async function main() {
     assert.strictEqual(quoteRes.body.breakdown.gst, expectedGst, 'GST is calculated after loyalty discount on room rent only');
     pass('Server quote applies loyalty discount and keeps GST on room rent');
 
+    // 11b. Broken or custom tier rows never leave a repeat guest with no tier:
+    // the fixed system slabs still apply (2 stays = 3%).
+    await request('PUT', '/api/v1/settings/loyalty/tiers', { tiers: [
+      { name: 'Broken custom', metric: 'revenue', min_value: 99999999, max_value: null, discount_type: 'percent', discount_value: 1, is_active: true }
+    ] });
+    const fallbackProfile = await loyalty.getGuestLoyaltyProfile(propertyId, repeatId);
+    assert.strictEqual(fallbackProfile.loyalty_tier.discount_value, 3, 'System slab fallback gives 3% for 2 stays');
+    await request('PUT', '/api/v1/settings/loyalty/tiers', { tiers: loyalty.DEFAULT_TIERS });
+    const noLoyaltyQuote = await request('POST', '/api/v1/reservations/loyalty/quote', {
+      guest_id: repeatId, room_type_id: roomType.id, check_in_date: isoDay(2), check_out_date: isoDay(4),
+      rooms: 1, adults: 1, children: 0, channel: 'direct', apply_loyalty: false
+    });
+    assert.strictEqual(noLoyaltyQuote.status, 200, JSON.stringify(noLoyaltyQuote.body));
+    assert.strictEqual(noLoyaltyQuote.body.breakdown.loyalty_discount, 0, 'Unchecked loyalty gives no discount');
+    pass('Repeat guest falls back to system slabs and respects the apply checkbox');
+
+    // 11c. A booking saved with loyalty stores the discount on room rent and
+    // charges GST on the discounted room rent.
+    const createRes = await request('POST', '/api/v1/reservations', {
+      guest_id: repeatId, room_type_id: roomType.id, check_in_date: isoDay(40), check_out_date: isoDay(42),
+      room_count: 1, adult_count: 1, child_count: 0, rate_per_night: 0, rate_is_auto: true,
+      apply_loyalty: true, booking_source: 'direct', auto_assign: false
+    });
+    assert.strictEqual(createRes.status, 200, JSON.stringify(createRes.body));
+    const savedRes = await db.get('SELECT * FROM reservations WHERE id = ?', [createRes.body.reservationId]);
+    const savedSnap = JSON.parse(savedRes.tax_snapshot || '{}');
+    assert.ok(savedSnap.loyalty_discount > 0, 'Loyalty discount is stored on the booking');
+    const expectedRoom = pricing.round2(savedSnap.room_total - savedSnap.loyalty_discount);
+    const expectedTax = pricing.round2(expectedRoom * (Number(roomType.tax_rate || 0) / 100));
+    assert.strictEqual(Number(savedRes.total_amount), pricing.round2(expectedRoom + expectedTax), 'Booking total uses GST on discounted room rent');
+    pass('Saved booking applies loyalty discount and GST on discounted room rent');
+
+    // 11d. Advance booking bill shows the loyalty discount line and discounted GST.
+    const { buildBookingBillInvoice } = require('../server/modules/reservations/routes');
+    const billInvoice = buildBookingBillInvoice({
+      nights: 2,
+      payments: [],
+      totals: { total_amount: 2172.8 },
+      reservation: {
+        ...savedRes,
+        room_type_name: 'Deluxe', guest_name: 'Ravi Repeat', guest_phone: '9876511111',
+        property_name: 'Test Hotel', room_count: 1, room_details: [], room_tax_rate: 12,
+        rate_per_night: 1000, tax_snapshot: JSON.stringify({ room_total: 2000, loyalty_discount: 60, discount: 60, gst_amount: 232.8, additional_charges: 0, loyalty: { loyalty_tier: '2 stays', applied_percent: 3 } })
+      }
+    });
+    assert.ok(billInvoice.items.some(i => /Loyalty discount/.test(i.description) && i.total_amount === -60), 'Advance bill has a loyalty discount line');
+    assert.strictEqual(billInvoice.room_rent, 2000);
+    assert.strictEqual(billInvoice.loyalty_discount, 60);
+    assert.strictEqual(billInvoice.taxable_value, 1940);
+    assert.strictEqual(billInvoice.total_tax, 232.8);
+    pass('Advance booking bill prints the loyalty discount and discounted room rent');
+
     // 12. New guest quote has no loyalty discount.
     const newQuote = await request('POST', '/api/v1/reservations/loyalty/quote', {
       guest_id: newId, room_type_id: roomType.id, check_in_date: isoDay(2), check_out_date: isoDay(4),
@@ -292,7 +344,31 @@ async function main() {
     assert.ok(js.includes('getGuestLoyaltyPayload'));
     assert.ok(js.includes('handleSaveLoyaltySettings'));
     assert.ok(js.includes('loadLoyaltyReport'));
-    pass('Loyalty UI is wired in settings, reservation, walk-in and dashboard');
+    assert.ok(html.includes('id="dashboard-demand-panel"'));
+    assert.ok(js.includes('refreshReservationRate'));
+    assert.ok(js.includes('function escapeHtml'));
+    assert.ok(html.includes('id="loy-tier-scheme"'), 'Tier scheme is a system select, not typed rows');
+    assert.ok(html.includes('class="loy-channel'), 'Channels are checkboxes, not comma text');
+    assert.ok(!html.includes('id="loy-channels"'), 'Channels text input is gone');
+    assert.ok(js.includes('refreshLoyaltyPreview'), 'Booking form shows the loyalty price preview');
+    pass('Loyalty UI, demand dashboard and HTML escape helper are wired');
+
+    // 16. Server rate quote includes the demand fields used by the booking forms.
+    const rateQuote = await request('POST', '/api/v1/reservations/quote', {
+      room_type_id: roomType.id, check_in_date: isoDay(2), check_out_date: isoDay(4),
+      rooms: 1, adults: 1, children: 0, ac_preference: 'ac'
+    });
+    assert.strictEqual(rateQuote.status, 200, JSON.stringify(rateQuote.body));
+    assert.ok(Number(rateQuote.body.quote.rate_per_night) > 0);
+    assert.ok(rateQuote.body.quote.demand_level, 'Quote returns the demand level');
+    assert.ok(rateQuote.body.quote.base_nightly_rate > 0);
+    pass('Reservation rate quote includes demand pricing fields');
+
+    // 17. Session endpoints are scoped by property.
+    const authSource = fs.readFileSync(path.join(__dirname, '..', 'server', 'modules', 'auth', 'routes.js'), 'utf8');
+    assert.ok(/WHERE s\.property_id = \? AND/.test(authSource), 'Session list filters by property');
+    assert.ok(/FROM lan_sessions WHERE id = \? AND property_id = \?/.test(authSource), 'Session revoke filters by property');
+    pass('Auth session list and revoke are property-scoped');
 
     console.log(`\n  ALL ${passCount} LOYALTY TESTS PASSED\n`);
   } finally {

@@ -347,13 +347,22 @@ async function resolveLocal(question) {
   return { zone, answers, authorities, rcode: Packet.RCODE.NOERROR, typeName };
 }
 
+// DNS timeouts are clamped to a small fixed range so a bad stored setting
+// cannot create a very long-lived timer for every lookup.
+function safeTimeoutMs(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms)) return 3000;
+  return Math.min(10000, Math.max(100, Math.round(ms)));
+}
+
 function udpQuery(buffer, host, port, timeoutMs) {
+  const waitMs = safeTimeoutMs(timeoutMs);
   return new Promise((resolve, reject) => {
     const socket = dgram.createSocket(net.isIPv6(host) ? 'udp6' : 'udp4');
     const timer = setTimeout(() => {
       try { socket.close(); } catch (err) { /* already closed */ }
       reject(new Error(`Timed out talking to ${host}:${port}`));
-    }, timeoutMs);
+    }, waitMs);
     const finish = (err, result) => {
       clearTimeout(timer);
       try { socket.close(); } catch (closeErr) { /* already closed */ }
@@ -371,6 +380,7 @@ function udpQuery(buffer, host, port, timeoutMs) {
 }
 
 function tcpQuery(buffer, host, port, timeoutMs, secure = false) {
+  const waitMs = safeTimeoutMs(timeoutMs);
   return new Promise((resolve, reject) => {
     const socket = secure
       ? tls.connect({ host, port, servername: net.isIP(host) ? undefined : host })
@@ -381,7 +391,7 @@ function tcpQuery(buffer, host, port, timeoutMs, secure = false) {
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error(`Timed out talking to ${host}:${port}`));
-    }, timeoutMs);
+    }, waitMs);
     const finish = (err, result) => {
       clearTimeout(timer);
       socket.destroy();

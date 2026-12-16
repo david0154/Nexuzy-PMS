@@ -334,17 +334,53 @@ function occupancyFor(window, roomTypeId, acType, date) {
   };
 }
 
+// Occupancy for the whole hotel on one date: every sellable room counts once,
+// and every booking (any category) counts once. The high-demand limit is set
+// for the hotel, not for one category, so when total bookings cross the limit
+// every category gets the increase.
+function propertyOccupancyFor(window, roomTypes, date) {
+  const keys = new Set();
+  for (const roomType of roomTypes || []) {
+    for (const type of pricing.categoryAcOptions(roomType)) {
+      const occ = occupancyFor(window, roomType.id, type, date);
+      for (const key of occ.booked_keys || []) keys.add(key);
+    }
+  }
+  const total = window.rooms.filter(room => room.sellable).length;
+  const booked = Math.min(total, keys.size);
+  return {
+    total_sellable_rooms: total,
+    booked_rooms: booked,
+    available_rooms: Math.max(0, total - booked),
+    occupancy_percent: total ? round2((booked / total) * 100) : 0
+  };
+}
+
 // ---------------------------------------------------------------
 // Demand level and adjustment
 // ---------------------------------------------------------------
+
+// High demand follows the total hotel occupancy limit and applies to every
+// room category. Low-demand offers still follow the occupancy of the category
+// they belong to, so an empty category can be discounted on its own.
+function decideDemandLevel(categoryOcc, propertyOcc, settings, previous) {
+  const high = Number(settings.high_demand_threshold);
+  const normal = Number(settings.normal_demand_threshold);
+  const low = Number(settings.low_demand_threshold);
+  const totalOcc = propertyOcc ? propertyOcc.occupancy_percent : categoryOcc.occupancy_percent;
+  if (settings.high_demand_enabled && totalOcc >= high) return 'high';
+  // Hysteresis: a high-demand day stays high until total occupancy drops under
+  // the normal threshold, so the price does not switch back and forth.
+  if (settings.high_demand_enabled && previous === 'high' && totalOcc > normal) return 'high';
+  if (settings.low_demand_enabled && categoryOcc.occupancy_percent <= low) return 'low';
+  return 'normal';
+}
 
 function decideLevel(occ, settings, previous) {
   const high = Number(settings.high_demand_threshold);
   const normal = Number(settings.normal_demand_threshold);
   const low = Number(settings.low_demand_threshold);
   if (settings.high_demand_enabled && occ >= high) return 'high';
-  // Hysteresis: a high-demand day stays high until occupancy drops under the
-  // normal threshold, so the price does not switch back and forth.
   if (settings.high_demand_enabled && previous === 'high' && occ > normal) return 'high';
   if (settings.low_demand_enabled && occ <= low) return 'low';
   return 'normal';
@@ -440,6 +476,7 @@ async function quoteContext(propertyId, roomType, acType, checkIn, checkOut, con
   if (!dates.length) return null;
   const type = pricing.normalizeAcType(acType) || 'ac';
   const window = await loadWindow(conn, propertyId, dates[0], addDays(dates[dates.length - 1], 1));
+  const roomTypes = await conn.all('SELECT * FROM room_types WHERE property_id = ?', [propertyId]);
   const previous = await previousLevels(conn, propertyId, roomType.id, type, dates);
   const approved = settings.automatic_low_discount
     ? await approvedRecommendations(conn, propertyId, roomType.id, type, dates)
@@ -448,7 +485,8 @@ async function quoteContext(propertyId, roomType, acType, checkIn, checkOut, con
   const byDate = {};
   for (const date of dates) {
     const occ = occupancyFor(window, roomType.id, type, date);
-    const level = decideLevel(occ.occupancy_percent, settings, previous.get(date));
+    const propertyOcc = propertyOccupancyFor(window, roomTypes, date);
+    const level = decideDemandLevel(occ, propertyOcc, settings, previous.get(date));
     let adjustmentType = 'fixed';
     let adjustmentValue = 0;
     const approvedRow = level === 'low' ? approved.get(date) : null;
@@ -470,6 +508,10 @@ async function quoteContext(propertyId, roomType, acType, checkIn, checkOut, con
       occupancy_percent: occ.occupancy_percent,
       total_sellable_rooms: occ.total_sellable_rooms,
       booked_rooms: occ.booked_rooms,
+      property_occupancy_percent: propertyOcc.occupancy_percent,
+      property_total_sellable_rooms: propertyOcc.total_sellable_rooms,
+      property_booked_rooms: propertyOcc.booked_rooms,
+      threshold_basis: 'property_total',
       adjustment_type: adjustmentType,
       adjustment_value: adjustmentValue,
       max_increase_percent: settings.max_increase_percent
@@ -496,6 +538,7 @@ async function evaluateProperty(propertyId, { days = 30, conn = db } = {}) {
   const dates = [];
   for (let i = 0; i < Math.max(1, Math.min(90, Number(days) || 30)); i += 1) dates.push(addDays(from, i));
   const window = await loadWindow(conn, propertyId, dates[0], addDays(dates[dates.length - 1], 1));
+  const propertyOccByDate = new Map(dates.map(date => [date, propertyOccupancyFor(window, roomTypes, date)]));
   let snapshots = 0;
   let created = 0;
   for (const roomType of roomTypes) {
@@ -506,7 +549,7 @@ async function evaluateProperty(propertyId, { days = 30, conn = db } = {}) {
       for (const date of dates) {
         const occ = occupancyFor(window, roomType.id, type, date);
         if (!occ.total_sellable_rooms) continue;
-        const level = decideLevel(occ.occupancy_percent, settings, previous.get(date));
+        const level = decideDemandLevel(occ, propertyOccByDate.get(date), settings, previous.get(date));
         const baseRate = pricing.baseRateFor(roomType, type);
         const adjustment = level === 'high'
           ? highAdjustment(baseRate, settings)
@@ -637,6 +680,7 @@ async function analytics(propertyId, { from = null, to = null, roomTypeId = null
   ));
   const roomTypes = await db.all('SELECT * FROM room_types WHERE property_id = ? ORDER BY name', [propertyId]);
   const window = await loadWindow(db, propertyId, start, addDays(end, 1));
+  const propertyOccByDate = new Map(dates.map(date => [date, propertyOccupancyFor(window, roomTypes, date)]));
   const snapshots = await db.all(
     `SELECT * FROM demand_pricing_snapshots
      WHERE property_id = ? AND stay_date BETWEEN ? AND ?
@@ -664,8 +708,8 @@ async function analytics(propertyId, { from = null, to = null, roomTypeId = null
         const occ = occupancyFor(window, roomType.id, type, date);
         if (occ.booked_keys) for (const key of occ.booked_keys) dateBookedKeys.add(key);
         if (!occ.total_sellable_rooms) continue;
-        const level = decideLevel(
-          occ.occupancy_percent, settings,
+        const level = decideDemandLevel(
+          occ, propertyOccByDate.get(date), settings,
           (snapshots.find(s => s.room_type_id === roomType.id && s.ac_type === type
             && dateOnly(s.stay_date) === date) || {}).demand_level
         );

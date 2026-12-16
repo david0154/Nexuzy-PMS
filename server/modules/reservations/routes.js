@@ -17,7 +17,7 @@ const websiteSync = require('../../services/website-sync');
 const { sendDocumentEmail } = require('../../services/mailer');
 const { sendInvoicePdf, generateInvoicePdf, resolveLogoPath } = require('../../services/pdf');
 const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/whatsapp');
-const { assignReservationRoom } = require('../../services/allocation');
+const { assignReservationRoom, closeActiveAllocation, insertAllocation } = require('../../services/allocation');
 const { estimateLocalTax } = require('../../services/tax');
 const pricing = require('../../services/pricing');
 const demandPricing = require('../../services/demand-pricing');
@@ -279,10 +279,33 @@ function buildBookingBillInvoice(ctx) {
   // costs 2 x rate, so the room total must multiply by the room count.
   const roomTotal = round2(Number(r.rate_per_night) * nights * roomCount);
   const taxRate = Number(r.room_tax_rate || 0);
-  const tax = round2(roomTotal * (taxRate / 100));
-  // Additional charges and discount are part of the booking total but never
-  // change GST. They print as one extra line so the bill adds up exactly.
-  const adjustments = round2(Number(ctx.totals.total_amount) - roomTotal - tax);
+  let snapshot = {};
+  try { snapshot = JSON.parse(r.tax_snapshot || '{}') || {}; } catch (err) { snapshot = {}; }
+  const hasDiscountSnapshot = snapshot.loyalty_discount !== undefined || snapshot.discount !== undefined || snapshot.promotion_discount !== undefined;
+  const loyaltyInfo = (snapshot.loyalty && typeof snapshot.loyalty === 'object') ? snapshot.loyalty : {};
+  let loyaltyDiscount = 0;
+  let otherDiscount = 0;
+  let additionalCharges = 0;
+  let taxableRoom = roomTotal;
+  let tax = round2(roomTotal * (taxRate / 100));
+  if (hasDiscountSnapshot) {
+    // Newer bookings store the full breakdown. The loyalty discount reduces
+    // room rent only; GST is charged on the discounted room rent.
+    loyaltyDiscount = Math.min(roomTotal, Math.max(0, round2(Number(snapshot.loyalty_discount || loyaltyInfo.discount_amount || 0))));
+    const totalDiscount = Math.max(0, round2(Number(snapshot.discount || 0)));
+    otherDiscount = Math.min(Math.max(0, roomTotal - loyaltyDiscount), Math.max(0, round2(totalDiscount - loyaltyDiscount)));
+    additionalCharges = Math.max(0, round2(Number(snapshot.additional_charges || 0)));
+    taxableRoom = round2(Math.max(0, roomTotal - loyaltyDiscount - otherDiscount));
+    tax = snapshot.gst_amount !== undefined
+      ? Math.max(0, round2(Number(snapshot.gst_amount) || 0))
+      : round2(taxableRoom * (taxRate / 100));
+  } else {
+    // Older bookings did not store the breakdown: keep their saved total exact.
+    const adjustments = round2(Number(ctx.totals.total_amount) - roomTotal - tax);
+    if (adjustments < 0) otherDiscount = Math.min(roomTotal, Math.abs(adjustments));
+    else additionalCharges = adjustments;
+    taxableRoom = round2(Math.max(0, roomTotal - otherDiscount));
+  }
   const stayDates = `${bookingBillDate(r.check_in_date)} to ${bookingBillDate(r.check_out_date)}`;
 
   // One line per booked room, so a 2- or 3-room booking shows every room and
@@ -328,15 +351,34 @@ function buildBookingBillInvoice(ctx) {
     }];
   }
 
-  if (Math.abs(adjustments) > 0.004) {
+  const discountRow = (label, amount) => ({
+    description: label,
+    hsn_sac: '',
+    quantity: 1,
+    unit_price: -amount,
+    tax_rate: 0,
+    tax_amount: 0,
+    total_amount: -amount
+  });
+  const tierName = loyaltyInfo.loyalty_tier || null;
+  const tierPercent = loyaltyInfo.applied_percent !== undefined && Number(loyaltyInfo.applied_percent) > 0
+    ? `, ${Number(loyaltyInfo.applied_percent)}%`
+    : (loyaltyInfo.discount_value !== undefined && Number(loyaltyInfo.discount_value) > 0 && loyaltyInfo.discount_type !== 'fixed'
+      ? `, ${Number(loyaltyInfo.discount_value)}%`
+      : '');
+  if (loyaltyDiscount > 0.004) {
+    items.push(discountRow(`Loyalty discount${tierName ? ` (${tierName}${tierPercent})` : ''}`, loyaltyDiscount));
+  }
+  if (otherDiscount > 0.004) items.push(discountRow('Discount', otherDiscount));
+  if (additionalCharges > 0.004) {
     items.push({
-      description: adjustments > 0 ? 'Additional charges' : 'Discount',
+      description: 'Additional charges',
       hsn_sac: '',
       quantity: 1,
-      unit_price: adjustments,
+      unit_price: additionalCharges,
       tax_rate: 0,
       tax_amount: 0,
-      total_amount: adjustments
+      total_amount: additionalCharges
     });
   }
 
@@ -376,10 +418,16 @@ function buildBookingBillInvoice(ctx) {
     // checkout tax invoice always prints it.
     room_number: Number(r.advance_bill_show_room === 0) ? null : (r.room_numbers || r.room_number),
     room_category: [r.room_type_name, ctx.reservation.ac_label].filter(Boolean).join(' · '),
+    guest_count: `${Math.max(1, Number(r.adult_count) || 1)} adult(s)` + (Number(r.child_count) > 0 ? `, ${Number(r.child_count)} child(ren)` : '') + (roomCount > 1 ? ` · ${roomCount} room(s)` : ''),
     payment_method: ctx.payments.length ? ctx.payments[0].payment_method : null,
     items,
-    subtotal: roomTotal,
-    taxable_value: roomTotal,
+    room_rent: roomTotal,
+    loyalty_discount: loyaltyDiscount,
+    loyalty_tier: tierName,
+    other_discount: otherDiscount,
+    additional_charges: additionalCharges,
+    subtotal: taxableRoom,
+    taxable_value: taxableRoom,
     total_tax: tax,
     cgst: round2(tax / 2),
     sgst: round2(tax - round2(tax / 2)),
@@ -495,6 +543,54 @@ router.get('/guests/:id/loyalty', authenticateToken, requireRoles(...BOOKING_ROL
   }
 });
 
+// POST /quote — server-side rate preview. Uses rate rules and the hotel's
+// demand-pricing policy so reservation and walk-in forms show the real selling
+// rate before the booking is saved.
+router.post('/quote', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const roomType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [body.room_type_id, req.user.property_id]);
+    if (!roomType) return res.status(404).json({ success: false, error: 'Room type not found' });
+    const checkIn = pricing.dateOnly(body.check_in_date || body.check_in);
+    const checkOut = pricing.dateOnly(body.check_out_date || body.check_out);
+    if (!pricing.validDate(checkIn) || !pricing.validDate(checkOut) || pricing.nightsBetween(checkIn, checkOut) <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid check-in and check-out dates are required' });
+    }
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    const requestedAc = pricing.normalizeAcType(body.ac_preference || body.ac_type);
+    const effectiveAc = pricing.resolveAcType(roomType, requestedAc, property && property.default_ac_preference);
+    const rooms = Math.max(1, Math.min(50, Number(body.rooms || body.room_count) || 1));
+    const adults = Math.max(1, Number(body.adults || body.adult_count) || 1);
+    const children = Math.max(0, Number(body.children || body.child_count) || 0);
+    const rateRules = await pricing.loadRateRules(db, req.user.property_id, roomType.id);
+    const demand = await demandPricing.quoteContext(req.user.property_id, roomType, effectiveAc, checkIn, checkOut);
+    const quote = pricing.quote(roomType, { acType: effectiveAc, checkIn, checkOut, rooms, adults, children, rules: rateRules, demand });
+    res.json({
+      success: true,
+      quote: {
+        rate_per_night: quote.rate_per_night,
+        average_nightly_rate: quote.average_nightly_rate,
+        final_nightly_rate: quote.final_nightly_rate,
+        base_nightly_rate: quote.base_nightly_rate,
+        pre_demand_rate: quote.pre_demand_rate,
+        demand_level: quote.demand_level,
+        demand_adjustment: quote.demand_adjustment,
+        occupancy_percent: quote.occupancy_percent,
+        nightly_rates: quote.nightly_rates,
+        dates: quote.dates,
+        ac_type: quote.ac_type,
+        room_total: quote.room_total,
+        gst_rate: quote.gst_rate,
+        total: quote.total,
+        stop_sell: quote.stop_sell,
+        stop_sell_dates: quote.stop_sell_dates
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
 // POST /loyalty/quote — server-side price preview with loyalty discount.
 router.post('/loyalty/quote', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
@@ -526,20 +622,42 @@ router.post('/loyalty/quote', authenticateToken, requireRoles(...BOOKING_ROLES),
       if (!profile) return res.status(404).json({ success: false, error: 'Guest not found for this hotel' });
     }
     const settings = await loyalty.getSettings(req.user.property_id);
-    const loyaltyResult = profile ? loyalty.calculateDiscount(profile, settings, {
-      roomTotal: quote.room_total, nights, rooms, roomTypeId: roomType.id,
-      channel: body.channel || body.booking_source || 'direct', checkIn
-    }) : { eligible: false, reason: 'guest_not_found', discount_amount: 0, loyalty_tier: null };
     const channel = body.channel || body.booking_source || 'direct';
+    let loyaltyResult = { eligible: false, reason: profile ? 'loyalty_off' : 'guest_not_found', discount_amount: 0, loyalty_tier: null };
+    if (profile && body.apply_loyalty !== false && settings.enabled) {
+      loyaltyResult = loyalty.calculateDiscount(profile, settings, {
+        roomTotal: quote.room_total, nights, rooms, roomTypeId: roomType.id, channel, checkIn
+      });
+    }
+    let loyaltyAmount = loyaltyResult.discount_amount || 0;
+    let overrideUsed = false;
+    if (profile && body.loyalty_override_percent !== undefined && body.loyalty_override_percent !== null && body.loyalty_override_percent !== '') {
+      if (!settings.allow_manual_override || !['admin', 'general_manager'].includes(req.user.role)) {
+        return res.status(403).json({ success: false, error: 'Manual loyalty discount override is not allowed for this user.' });
+      }
+      const percent = Number(body.loyalty_override_percent);
+      if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+        return res.status(400).json({ success: false, error: 'Override discount percent must be between 0 and 100.' });
+      }
+      const override = loyalty.combineDiscounts({
+        roomTotal: quote.room_total, nights, rooms, loyaltyAmount: quote.room_total * (percent / 100), otherAmount: 0, settings
+      });
+      loyaltyAmount = override.loyalty_discount;
+      loyaltyResult = { ...loyaltyResult, eligible: loyaltyAmount > 0, discount_amount: loyaltyAmount, applied_percent: percent, reason: 'manual_override', loyalty_tier: loyaltyResult.loyalty_tier || 'Manual override' };
+      overrideUsed = true;
+    }
+    const taxableRoom = pricing.round2(Math.max(0, quote.room_total - loyaltyAmount));
+    const gst = pricing.round2(taxableRoom * (quote.gst_rate / 100));
     const breakdown = {
       guest_id: guestId || null, room_type_id: roomType.id, channel, check_in: checkIn, check_out: checkOut,
       nights, rooms, base_room_rate: quote.base_nightly_rate, base_room_amount: quote.room_total,
       seasonal_adjustment: 0, demand_adjustment: pricing.round2(quote.demand_adjustment * nights * rooms),
-      extra_guest_charges: quote.extra_adult_total, loyalty: loyaltyResult,
-      loyalty_discount: loyaltyResult.discount_amount || 0,
-      taxable_amount: pricing.round2(Math.max(0, quote.room_total + quote.extra_adult_total - (loyaltyResult.discount_amount || 0))),
-      gst: pricing.round2(Math.max(0, quote.room_total - (loyaltyResult.discount_amount || 0)) * (quote.gst_rate / 100)),
-      total: pricing.round2(quote.total - (loyaltyResult.discount_amount || 0)),
+      extra_guest_charges: quote.extra_adult_total, loyalty: { ...loyaltyResult, override: overrideUsed },
+      loyalty_discount: loyaltyAmount,
+      final_room_amount: taxableRoom,
+      taxable_amount: pricing.round2(taxableRoom + quote.extra_adult_total),
+      gst,
+      total: pricing.round2(taxableRoom + quote.extra_adult_total + gst),
       quote
     };
     await loyalty.recordQuote(req.user.property_id, breakdown, req.user.id);
@@ -903,7 +1021,10 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
     if (clientRate > 1000000) {
       return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
     }
-    const rate = clientRate > 0 ? clientRate : serverQuote.rate_per_night;
+    // The form marks a rate filled by the server quote as automatic, so demand
+    // pricing and rate rules apply. A rate typed by the desk is kept.
+    const useAutoRate = req.body.rate_is_auto === true || !(clientRate > 0);
+    const rate = useAutoRate ? serverQuote.rate_per_night : clientRate;
     const stayPricing = await priceStay(db, room_type_id, rate, check_in_date, check_out_date);
     if (!(Number(rate) > 0)) {
       return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
@@ -914,8 +1035,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
     const additionalCharges = Math.max(0, Number(additional_charges) || 0);
     const discountValue = Math.max(0, Number(discount) || 0);
     const roomTotal = round2(Number(rate) * bookingNights * roomCount);
-    const gstAmount = round2(roomTotal * (Number(stayPricing.roomType.tax_rate || 0) / 100));
-    const grossBeforeAdjust = round2(roomTotal + gstAmount + additionalCharges);
+    const gstBeforeDiscount = round2(roomTotal * (Number(stayPricing.roomType.tax_rate || 0) / 100));
+    const grossBeforeAdjust = round2(roomTotal + gstBeforeDiscount + additionalCharges);
     if (discountValue > grossBeforeAdjust + 0.004) {
       return res.status(400).json({ success: false, error: 'Discount cannot be larger than the booking amount' });
     }
@@ -961,9 +1082,12 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
     }
     const effectiveDiscount = combinedDiscount.combined_discount;
     const appliedLoyaltyDiscount = combinedDiscount.loyalty_discount || 0;
-    // Authoritative booking total. Loyalty/manual discount is separate and GST
-    // is still calculated on room rent, never on the discount.
-    const bookingTotal = round2(Math.max(0, grossBeforeAdjust - effectiveDiscount));
+    const appliedPromotionDiscount = Math.max(0, round2(effectiveDiscount - appliedLoyaltyDiscount));
+    // Authoritative booking total. The discount reduces room rent only, never
+    // add-ons, and GST is charged on the discounted room rent.
+    const taxableRoom = round2(Math.max(0, roomTotal - effectiveDiscount));
+    const gstAmount = round2(taxableRoom * (Number(stayPricing.roomType.tax_rate || 0) / 100));
+    const bookingTotal = round2(taxableRoom + gstAmount + additionalCharges);
 
     // OTA details are validated rather than dropped, so a malformed reference
     // or amount is reported back to the receptionist.
@@ -995,6 +1119,7 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       gst_amount: gstAmount,
       additional_charges: additionalCharges,
       discount: effectiveDiscount,
+      promotion_discount: appliedPromotionDiscount,
       loyalty_discount: appliedLoyaltyDiscount,
       loyalty: {
         eligible: Boolean(loyaltyResult.eligible), loyalty_tier: loyaltyResult.loyalty_tier || null,
@@ -1263,8 +1388,9 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
           base_room_amount: roomTotal, demand_adjustment: pricing.round2((serverQuote.demand_adjustment || 0) * bookingNights * roomCount),
           extra_guest_charges: serverQuote.extra_adult_total || 0, manual_discount: discountValue,
           loyalty: loyaltyResult, loyalty_discount: appliedLoyaltyDiscount,
-          final_room_amount: pricing.round2(roomTotal - appliedLoyaltyDiscount),
-          taxable_amount: pricing.round2(roomTotal - appliedLoyaltyDiscount + (serverQuote.extra_adult_total || 0)),
+          promotion_discount: appliedPromotionDiscount,
+          final_room_amount: round2(roomTotal - effectiveDiscount),
+          taxable_amount: round2(taxableRoom + (serverQuote.extra_adult_total || 0)),
           gst_amount: gstAmount, total_amount: bookingTotal, booking_id: result.resId
         };
         await loyalty.recordQuote(req.user.property_id, quoteBreakdown, req.user.id);
@@ -1526,6 +1652,30 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
           reservation.id
         ]
       );
+
+      // Keep the room allocation history in step when the desk moves a booking
+      // to a different room. Without this, the old room stayed marked as held.
+      if (roomId !== (reservation.assigned_room_id || null)) {
+        await closeActiveAllocation(conn, {
+          propertyId: req.user.property_id,
+          reservationId: reservation.id,
+          userId: req.user.id,
+          status: 'released',
+          reason: 'Reassigned while editing the booking'
+        });
+        if (roomId) {
+          await insertAllocation(conn, {
+            propertyId: req.user.property_id,
+            reservationId: reservation.id,
+            roomId,
+            guestId: reservation.guest_id,
+            previousRoomId: reservation.assigned_room_id || null,
+            status: 'assigned',
+            userId: req.user.id,
+            reason: 'Assigned while editing the booking'
+          });
+        }
+      }
 
       if (otaFields) {
         await conn.run(
@@ -2070,6 +2220,12 @@ router.post('/:id/documents/:docId/send', authenticateToken, requireRoles(...BOO
         pdfInvoice.balance_due = bookingContext.totals.balance_due;
         pdfInvoice.payment_method = payload.payment_method || null;
         pdfInvoice.items = [{ description: `Advance received by ${payload.payment_method || 'payment'}${payload.transaction_ref ? ` (reference ${payload.transaction_ref})` : ''}`, quantity: 1, unit_price: Number(payload.amount || doc.total_amount), tax_rate: 0, tax_amount: 0, total_amount: Number(payload.amount || doc.total_amount) }];
+        // A receipt prints only the amount received, not the stay breakdown.
+        delete pdfInvoice.room_rent;
+        delete pdfInvoice.loyalty_discount;
+        delete pdfInvoice.loyalty_tier;
+        delete pdfInvoice.other_discount;
+        delete pdfInvoice.additional_charges;
       }
       const pdf = await generateInvoicePdf({ ...pdfInvoice, document_label: doc.document_type === 'booking_confirmation' ? 'BOOKING CONFIRMATION' : (payload.document_label || 'BOOKING DOCUMENT') });
       const emailProperty = pdfPayload.property || pdfInvoice.property;

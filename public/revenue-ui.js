@@ -334,14 +334,14 @@ function revenueSettingsForm(settings) {
         <div class="font-bold text-white text-sm">High demand pricing</div>
         ${flag('high_demand_enabled', 'Increase prices when demand is high')}
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          ${num('high_demand_threshold', 'High-demand occupancy %')}
+          ${num('high_demand_threshold', 'High-demand total hotel occupancy %')}
           ${select('high_adjustment_type', 'Increase type', [['percent', 'Percentage (%)'], ['fixed', 'Fixed amount (₹)']])}
           ${num('high_adjustment_value', 'Increase value', '0.01', '0', '1000000')}
           ${num('max_increase_percent', 'Maximum increase %')}
           ${num('normal_demand_threshold', 'Normal-demand threshold % (restore)')}
           ${num('max_daily_change_percent', 'Maximum daily change %')}
         </div>
-        <p class="text-[10px] text-slate-500">The increase is always calculated from the original base rate after seasonal and weekend rules. It never compounds.</p>
+        <p class="text-[10px] text-slate-500">When today's total hotel booking occupancy crosses this limit, the increase applies to every room category, not one category. Low-demand offers still work per category. The increase is always calculated from the original base rate after seasonal and weekend rules and never compounds.</p>
       </div>
 
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">

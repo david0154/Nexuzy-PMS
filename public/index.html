@@ -10,9 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.3.6">
-  <link rel="stylesheet" href="ncui.css?v=1.3.6">
-  <link rel="stylesheet" href="themes.css?v=1.3.6">
+  <link rel="stylesheet" href="styles.css?v=1.3.6-r6">
+  <link rel="stylesheet" href="ncui.css?v=1.3.6-r6">
+  <link rel="stylesheet" href="themes.css?v=1.3.6-r6">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -452,6 +452,18 @@
             </div>
           </div>
           <div id="loyalty-report-panel" class="text-xs text-slate-400">Load the report to see repeat guest numbers and discounts.</div>
+        </div>
+
+        <!-- Demand Pricing on the Dashboard -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 mb-6" id="dashboard-demand-panel">
+          <div class="flex flex-wrap items-end justify-between gap-3 mb-3">
+            <div>
+              <h3 class="font-bold text-white text-base">Demand Pricing Today</h3>
+              <p class="text-xs text-slate-400">Demand level and selling rate by room category. New bookings use this rate when demand pricing is on.</p>
+            </div>
+            <button type="button" onclick="switchTab('revenue')" class="btn-secondary text-xs">Open Revenue Management</button>
+          </div>
+          <div id="dashboard-demand-body" class="text-xs text-slate-400">Loading demand pricing…</div>
         </div>
       </section>
 
@@ -2497,7 +2509,16 @@
               <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <div><label class="input-label">Offer starts</label><input type="date" id="loy-offer-start" class="input-field"></div>
                 <div><label class="input-label">Offer ends</label><input type="date" id="loy-offer-end" class="input-field"></div>
-                <div class="md:col-span-2"><label class="input-label">Channels (comma separated, blank = all)</label><input type="text" id="loy-channels" class="input-field" placeholder="direct, website, walk_in, phone"></div>
+                <div class="md:col-span-2">
+                  <label class="input-label">Channels (no tick = all channels)</label>
+                  <div class="flex flex-wrap gap-3 text-xs text-slate-300 mt-1">
+                    <label class="flex items-center gap-1"><input type="checkbox" class="loy-channel accent-indigo-500" value="direct"> Direct</label>
+                    <label class="flex items-center gap-1"><input type="checkbox" class="loy-channel accent-indigo-500" value="website"> Website</label>
+                    <label class="flex items-center gap-1"><input type="checkbox" class="loy-channel accent-indigo-500" value="walk_in"> Walk-in</label>
+                    <label class="flex items-center gap-1"><input type="checkbox" class="loy-channel accent-indigo-500" value="phone"> Phone</label>
+                    <label class="flex items-center gap-1"><input type="checkbox" class="loy-channel accent-indigo-500" value="group"> Group</label>
+                  </div>
+                </div>
               </div>
               <div>
                 <label class="input-label">Allowed check-in weekdays (no tick = all days)</label>
@@ -2512,17 +2533,17 @@
                 </div>
               </div>
               <div>
-                <div class="flex items-center justify-between mb-2">
-                  <label class="input-label mb-0">Loyalty tiers</label>
-                  <button type="button" onclick="addLoyaltyTierRow()" class="btn-secondary text-xs">Add tier</button>
-                </div>
-                <div class="overflow-x-auto rounded-xl border border-slate-700">
+                <label class="input-label">Loyalty discount scheme</label>
+                <select id="loy-tier-scheme" class="input-field max-w-md">
+                  <option value="system">System slabs — 0 stays 0%, 2 stays 3%, 3–5 stays 5%, 6–10 stays 7%, more than 10 stays 10%</option>
+                </select>
+                <div class="overflow-x-auto rounded-xl border border-slate-700 mt-2">
                   <table class="w-full text-left text-xs">
-                    <thead class="bg-slate-800/60 text-slate-400"><tr><th class="p-2">Tier name</th><th class="p-2">Metric</th><th class="p-2">Min</th><th class="p-2">Max</th><th class="p-2">Type</th><th class="p-2">Value</th><th class="p-2">Active</th><th class="p-2"></th></tr></thead>
+                    <thead class="bg-slate-800/60 text-slate-400"><tr><th class="p-2">Tier</th><th class="p-2">Completed stays</th><th class="p-2">Discount on room rent</th></tr></thead>
                     <tbody id="loy-tiers-body"></tbody>
                   </table>
                 </div>
-                <p class="text-[10px] text-slate-500 mt-1">Stays, nights or revenue (₹). Leave Max blank for no upper limit. A tier is picked only from completed, checked-out stays. Cancelled and no-show bookings do not count.</p>
+                <p class="text-[10px] text-slate-500 mt-1">Fixed system slabs. A tier is picked only from completed, checked-out stays. Cancelled and no-show bookings do not count.</p>
               </div>
               <button type="submit" class="btn-primary text-xs">Save loyalty settings</button>
               <span id="loy-save-note" class="text-xs text-slate-400 ml-2"></span>
@@ -2706,7 +2727,7 @@
           </div>
           <div>
             <label class="input-label">AC / Non-AC</label>
-            <select id="walkin-ac" onchange="renderWalkInRoomOptions()" class="input-field">
+            <select id="walkin-ac" onchange="onWalkInRoomChange()" class="input-field">
               <option value="any">Any</option>
               <option value="ac">AC</option>
               <option value="non_ac">Non-AC</option>
@@ -2721,17 +2742,18 @@
           <label class="flex items-center gap-2 mt-2 text-[11px] text-slate-300"><input type="checkbox" id="walkin-auto-assign" class="accent-indigo-500"> Let the system assign the best available room</label>
         </div>
         <div class="grid grid-cols-2 gap-3">
-          <div><label class="input-label">Adults</label><input type="number" id="walkin-adults" value="1" min="1" class="input-field"></div>
-          <div><label class="input-label">Children</label><input type="number" id="walkin-children" value="0" min="0" class="input-field"></div>
+          <div><label class="input-label">Adults</label><input type="number" id="walkin-adults" value="1" min="1" class="input-field" onchange="refreshLoyaltyPreview('walkin')"></div>
+          <div><label class="input-label">Children</label><input type="number" id="walkin-children" value="0" min="0" class="input-field" onchange="refreshLoyaltyPreview('walkin')"></div>
         </div>
         <div class="grid grid-cols-3 gap-3">
           <div>
             <label class="input-label">Nights</label>
-            <input type="number" id="walkin-nights" value="1" min="1" class="input-field">
+            <input type="number" id="walkin-nights" value="1" min="1" class="input-field" onchange="refreshWalkInRate()">
           </div>
           <div>
             <label class="input-label">Nightly Rate (₹) *</label>
-            <input type="number" id="walkin-rate" required class="input-field">
+            <input type="number" id="walkin-rate" required class="input-field" oninput="walkinRateAuto = false">
+            <div id="walkin-rate-note" class="text-[10px] text-slate-500 mt-1"></div>
           </div>
           <div>
             <label class="input-label">Initial Deposit (₹)</label>
@@ -2767,7 +2789,7 @@
               <option value="other_ota">Other OTA</option>
             </select>
           </div>
-          <div><label class="input-label">Number of Rooms *</label><input type="number" id="res-room-count" value="1" min="1" max="50" class="input-field"></div>
+          <div><label class="input-label">Number of Rooms *</label><input type="number" id="res-room-count" value="1" min="1" max="50" class="input-field" onchange="refreshLoyaltyPreview('res')"></div>
         </div>
 
         <div id="res-ota-panel" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
@@ -2808,8 +2830,8 @@
         </div>
 
         <div class="grid grid-cols-2 gap-3">
-          <div><label class="input-label">Adults</label><input type="number" id="res-adults" value="1" min="1" class="input-field"></div>
-          <div><label class="input-label">Children</label><input type="number" id="res-children" value="0" min="0" class="input-field"></div>
+          <div><label class="input-label">Adults</label><input type="number" id="res-adults" value="1" min="1" class="input-field" onchange="refreshLoyaltyPreview('res')"></div>
+          <div><label class="input-label">Children</label><input type="number" id="res-children" value="0" min="0" class="input-field" onchange="refreshLoyaltyPreview('res')"></div>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -2862,7 +2884,8 @@
         <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
           <div>
             <label class="input-label">Rate / Night (₹) *</label>
-            <input type="number" id="res-rate" required class="input-field">
+            <input type="number" id="res-rate" required class="input-field" oninput="resRateAuto = false">
+            <div id="res-rate-note" class="text-[10px] text-slate-500 mt-1"></div>
           </div>
           <div>
             <label class="input-label">Additional Charges (₹)</label>
@@ -3089,79 +3112,66 @@
     </div>
   </div>
 
-  <!-- MODAL: CREATE GROUP BOOKING -->
+  <!-- MODAL: CREATE / EDIT GROUP BOOKING -->
   <div id="modal-group" class="modal-backdrop hidden">
-    <div class="modal-box max-w-xl">
-      <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-800">
+    <div class="modal-box max-w-3xl max-h-[92vh] overflow-y-auto p-4 sm:p-5">
+      <div class="flex justify-between items-center mb-3 pb-2 border-b border-slate-800">
         <div>
-          <h3 class="font-bold text-white text-base">Create Master Group Reservation</h3>
-          <p class="text-xs text-slate-400">AC or Non-AC per room, with its own nightly rate and free-room list</p>
+          <h3 id="grp-modal-title" class="font-bold text-white text-base">Create Group Booking</h3>
+          <p class="text-[11px] text-slate-400">Set dates, source and rooms. Each room can keep its own AC / Non-AC type and rate.</p>
         </div>
-        <button onclick="closeModal('modal-group')" class="text-slate-500 hover:text-white">&times;</button>
+        <button type="button" onclick="closeGroupModal()" class="text-slate-500 hover:text-white text-xl leading-none">&times;</button>
       </div>
-      <form id="form-group" onsubmit="handleGroupSubmit(event)" class="space-y-3">
-        <div class="grid grid-cols-2 gap-3">
+      <form id="form-group" onsubmit="handleGroupSubmit(event)" class="space-y-2.5 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <div>
-            <label class="input-label" id="grp-name-label">Group / Event Name *</label>
-            <input type="text" id="grp-name" required class="input-field" placeholder="e.g. Acme Corp Offsite">
-            <p id="grp-name-hint" class="text-[10px] text-slate-500 mt-1 hidden">Not needed for a direct group.</p>
+            <label class="input-label" id="grp-name-label">Group / Event Name</label>
+            <input type="text" id="grp-name" class="input-field py-1.5 text-xs" placeholder="Not needed for a direct group">
+            <p id="grp-name-hint" class="text-[10px] text-slate-500 mt-0.5 hidden">Not needed for a direct group.</p>
           </div>
           <div>
             <label class="input-label">Booking Source</label>
-            <select id="grp-source" onchange="onGroupSourceChange()" class="input-field">
+            <select id="grp-source" onchange="onGroupSourceChange()" class="input-field py-1.5 text-xs">
+              <option value="direct" selected>Direct</option>
               <option value="corporate">Corporate</option>
-              <option value="direct">Direct</option>
               <option value="wedding">Wedding / Family</option>
               <option value="agent">Travel Agent</option>
             </select>
           </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="input-label">Main Contact Person</label>
-            <input type="text" id="grp-contact-name" class="input-field" placeholder="Optional">
-          </div>
           <div>
             <label class="input-label">Contact Phone</label>
-            <input type="text" id="grp-contact-phone" class="input-field" placeholder="Optional">
+            <input type="text" id="grp-contact-phone" class="input-field py-1.5 text-xs" placeholder="Optional">
           </div>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <div>
+            <label class="input-label">Main Contact Person</label>
+            <input type="text" id="grp-contact-name" class="input-field py-1.5 text-xs" placeholder="Optional">
+          </div>
+          <div class="sm:col-span-2">
             <label class="input-label">Address</label>
-            <input type="text" id="grp-address" class="input-field" placeholder="Street, area">
-          </div>
-          <div class="grid grid-cols-3 gap-2">
-            <div>
-              <label class="input-label">City</label>
-              <input type="text" id="grp-city" class="input-field" placeholder="City">
-            </div>
-            <div>
-              <label class="input-label">State</label>
-              <input type="text" id="grp-state" class="input-field" placeholder="State">
-            </div>
-            <div>
-              <label class="input-label">Country</label>
-              <input type="text" id="grp-country" list="country-options" class="input-field" placeholder="India" value="India">
-            </div>
+            <input type="text" id="grp-address" class="input-field py-1.5 text-xs" placeholder="Street, area (optional)">
           </div>
         </div>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div>
-            <label class="input-label">Planning Start *</label>
-            <input type="date" id="grp-start-date" onchange="refreshGroupRoomOptions()" required class="input-field">
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div><label class="input-label">City</label><input type="text" id="grp-city" class="input-field py-1.5 text-xs" placeholder="City"></div>
+          <div><label class="input-label">State</label><input type="text" id="grp-state" class="input-field py-1.5 text-xs" placeholder="State"></div>
+          <div><label class="input-label">Country</label><input type="text" id="grp-country" list="country-options" class="input-field py-1.5 text-xs" placeholder="India" value="India"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="input-label">Adults *</label><input type="number" id="grp-adults" min="1" value="1" required class="input-field py-1.5 text-xs"></div>
+            <div><label class="input-label">Children</label><input type="number" id="grp-children" min="0" value="0" class="input-field py-1.5 text-xs"></div>
           </div>
-          <div>
-            <label class="input-label">Planning End *</label>
-            <input type="date" id="grp-end-date" onchange="refreshGroupRoomOptions()" required class="input-field">
-          </div>
-          <div>
-            <label class="input-label">Group Advance (₹)</label>
-            <input type="number" id="grp-deposit" value="0" class="input-field">
-          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div><label class="input-label">Check-in *</label><input type="date" id="grp-start-date" onchange="refreshGroupRoomOptions()" required class="input-field py-1.5 text-xs"></div>
+          <div><label class="input-label">Check-out *</label><input type="date" id="grp-end-date" onchange="refreshGroupRoomOptions()" required class="input-field py-1.5 text-xs"></div>
+          <div><label class="input-label">Advance (₹)</label><input type="number" id="grp-deposit" value="0" min="0" class="input-field py-1.5 text-xs"></div>
           <div>
             <label class="input-label">Advance Paid By</label>
-            <select id="grp-deposit-method" class="input-field">
+            <select id="grp-deposit-method" class="input-field py-1.5 text-xs">
               <option value="cash">Cash</option>
               <option value="upi">UPI</option>
               <option value="card">Card</option>
@@ -3173,18 +3183,26 @@
         </div>
 
         <div class="pt-2 border-t border-slate-800">
-          <div class="flex justify-between items-center mb-2">
-            <span class="text-xs font-bold text-slate-300">Room Allocations in Group</span>
+          <div class="flex flex-wrap justify-between items-center gap-2 mb-1.5">
+            <span class="text-xs font-bold text-slate-300">Room Allocations</span>
             <span class="text-[10px] text-slate-500">Guest names are optional. You can add them later.</span>
-            <button type="button" onclick="addGroupRoomRow()" class="text-xs text-indigo-400 hover:underline">+ Add Room Slot</button>
+            <button type="button" onclick="addGroupRoomRow()" class="text-xs text-indigo-400 hover:underline">+ Add Room</button>
           </div>
-          <div id="grp-room-slots-container" class="space-y-2 max-h-48 overflow-y-auto">
+          <div class="hidden md:grid md:grid-cols-12 gap-2 px-2 text-[10px] uppercase tracking-wide text-slate-500">
+            <div class="col-span-3">Room type</div>
+            <div class="col-span-2">Cooling</div>
+            <div class="col-span-2">Room</div>
+            <div class="col-span-2">Guest</div>
+            <div class="col-span-2">Phone</div>
+            <div class="col-span-1">Rate</div>
+          </div>
+          <div id="grp-room-slots-container" class="space-y-1.5 max-h-56 overflow-y-auto pr-1">
           </div>
         </div>
 
-        <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
-          <button type="button" onclick="closeModal('modal-group')" class="btn-secondary">Cancel</button>
-          <button type="submit" class="btn-primary">Create Group Reservation</button>
+        <div class="pt-2 border-t border-slate-800 flex justify-end gap-2">
+          <button type="button" onclick="closeGroupModal()" class="btn-secondary text-xs py-1.5">Cancel</button>
+          <button type="submit" id="grp-submit-label" class="btn-primary text-xs py-1.5">Create Group Booking</button>
         </div>
       </form>
     </div>
@@ -3692,10 +3710,10 @@
     <option value="New Zealand"></option>
   </datalist>
 
-  <script src="app.js?v=1.3.6-r1"></script>
-  <script src="notifications.js?v=1.3.1.5"></script>
+  <script src="app.js?v=1.3.6-r6"></script>
+  <script src="notifications.js?v=1.3.6-r6"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
-  <script src="p0-ui.js?v=1.3.6-r1"></script>
+  <script src="p0-ui.js?v=1.3.6-r6"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
@@ -3870,10 +3888,10 @@
 
   <script src="admin-ui.js?v=1.3.3.4"></script>
   <script src="roomqr-ui.js?v=1.3.3"></script>
-  <script src="inventory-ui.js?v=1.3.6-r1"></script>
-  <script src="allocation-ui.js?v=1.3.1.5"></script>
-  <script src="accounting-ui.js?v=1.3.6-r1"></script>
-  <script src="revenue-ui.js?v=1.3.4-r2"></script>
+  <script src="inventory-ui.js?v=1.3.6-r6"></script>
+  <script src="allocation-ui.js?v=1.3.6-r6"></script>
+  <script src="accounting-ui.js?v=1.3.6-r6"></script>
+  <script src="revenue-ui.js?v=1.3.6-r6"></script>
   <script>
   (function () {
     var termsCache = null;

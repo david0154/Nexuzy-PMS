@@ -170,6 +170,57 @@ body {
   border-color: #6366f1;
 }
 
+/* Logo and setup controls stay usable even when a utility stylesheet fails. */
+#setup-logo-preview,
+#settings-logo-preview {
+  width: 64px !important;
+  height: 64px !important;
+  max-width: 64px;
+  max-height: 64px;
+  object-fit: contain;
+}
+#modal-setup-wizard img,
+#login-modal img {
+  max-width: 180px;
+  max-height: 72px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+#header-logo {
+  max-height: 40px;
+  max-width: 180px;
+  width: auto;
+  object-fit: contain;
+}
+#form-setup-wizard input[type="file"],
+#hotel-logo-input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+#form-setup-wizard input[type="file"]::file-selector-button,
+#hotel-logo-input::file-selector-button {
+  margin-right: 10px;
+  padding: 7px 12px;
+  border: 1px solid #475569;
+  border-radius: 10px;
+  background: #334155;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#modal-setup-wizard {
+  overflow-x: hidden;
+}
+#form-setup-wizard {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 /* Navigation "More" dropdown: fixed so the horizontally scrolling tab bar cannot clip it.
    It must be fully opaque: a transparent panel over page content is unreadable. */
 .nav-more-menu {

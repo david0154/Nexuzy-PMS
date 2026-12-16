@@ -37,7 +37,7 @@ function describe(code) {
 
 async function fetchJson(url) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
+  const timer = setTimeout(() => controller.abort(), 3000);
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) throw new Error(`Weather service returned ${response.status}`);
@@ -77,7 +77,9 @@ async function geocodeAddress(property) {
   const country = String(property.country || '').trim().toLowerCase();
   const state = String(property.state || '').trim().toLowerCase();
   let lastError = null;
-  for (const candidate of candidates) {
+  // Try a few candidates only. A long list of failed lookups made the
+  // dashboard weather card wait too long on a slow or offline connection.
+  for (const candidate of candidates.slice(0, 4)) {
     const url = `${GEOCODE_API_BASE()}/v1/search?name=${encodeURIComponent(candidate.text)}&count=5&language=en&format=json`;
     try {
       const data = await fetchJson(url);

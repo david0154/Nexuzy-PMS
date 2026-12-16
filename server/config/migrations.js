@@ -88,7 +88,9 @@ const COLUMNS = {
     ['address', 'TEXT'],
     ['city', 'TEXT'],
     ['state', 'TEXT'],
-    ['country', 'TEXT']
+    ['country', 'TEXT'],
+    ['adult_count', 'INTEGER DEFAULT 1'],
+    ['child_count', 'INTEGER DEFAULT 0']
   ],
   stays: [
     ['checked_in_by', 'TEXT'],

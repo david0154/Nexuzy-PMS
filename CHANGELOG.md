@@ -6,6 +6,89 @@ must match `package.json`.
 
 ## [1.3.6] — 2026-12-16
 
+### Group booking, revenue limit, checkout discount and vendor fixes
+
+- **Occupied rooms hidden from today's reservation room list.** The room
+  availability list now removes a room that is occupied right now for a stay
+  starting today, so reception cannot pick an occupied room by mistake.
+
+- **Group booking window.** The window is smaller with clear column labels.
+  Direct is selected by default. Group list shows today's arrivals and in-house
+  rooms first, then upcoming bookings by date, completed bookings, and
+  cancelled bookings last.
+- **Revenue management total limit.** High-demand price increase now uses
+  total hotel occupancy for the date. When today's total booking occupancy
+  crosses the set limit, the increase applies to every room category, not one
+  category. Low-demand offers stay per category.
+- **Group checkout, cancel refund and edit.** Each group room now has a
+  checkout preview and checkout with room bill, discount, Cash / UPI / Card /
+  Bank payment, master-folio transfer, refund and final tax invoice. Group
+  cancel can record the advance refund with method and transaction reference
+  as a credit note. Admin and General Manager can edit group details and room
+  guest / rate through the Edit Group button.
+- **Regular checkout discount.** Checkout bill has a discount amount or
+  percent field with reason. The discount prints as its own line on the bill
+  and final tax invoice, and accounting posts it as a revenue reduction.
+- **Room change releases the old room.** Changing an assigned or group room
+  now closes the old allocation and updates the group room assignment, so the
+  previous room is available again.
+- **Vendor asset in git and build.** `public/vendor/tailwind.js` is no longer
+  ignored by git and is now a required release file, so every build, installer,
+  MSIX package and GitHub push includes it. Static asset cache version is
+  bumped to reload checkout buttons on older devices.
+
+### Loyalty discount fixing, system tiers and advance bill clarity
+
+- **Loyalty discount now reaches the booking total.** If saved tier rows do
+  not match a repeat guest, the fixed system slabs are used (2 stays = 3%,
+  3–5 stays = 5%, 6–10 stays = 7%, more than 10 stays = 10%). The reservation
+  form now shows room rent, loyalty discount, GST and the final total before
+  saving. The saved booking and booking page show the discount breakdown.
+- **Select from system options.** Loyalty settings use system slab options and
+  channel checkboxes instead of typed rows or comma-separated text. The manual
+  override on a booking is a select list of system discount percentages.
+- **Advance bill clarity.** The advance bill prints the room rent, a separate
+  loyalty discount line with tier, GST on the discounted room rent, additional
+  charges and the final total. GST is now calculated on room rent after the
+  discount, matching the quote.
+
+### DNS timer guard, guest count on bills and repeat guest matching
+
+- **DNS timeout guard.** DNS UDP/TCP lookup timers are now clamped to 0.1–10
+  seconds, so a bad stored timeout cannot keep many long timers open. Fixes the
+  CodeQL resource exhaustion alerts at `server/modules/dns/server.js`.
+- **Number of guests on advance bills.** Reservation advance bills and group
+  advance bills now print adults, children and rooms. Group bookings now ask
+  for the number of adults and children when the group is created. The booking
+  website already shows adults and children on its pages, emails and documents.
+- **Repeat guest lookup.** Staff lookup candidates now show completed stays and
+  last checkout. Profiles with real stay history are listed first, so a
+  duplicate empty profile is not picked by mistake. “Not this guest” stays
+  dismissed until the name, phone or email is changed.
+
+### Demand pricing wiring, security and dashboard fixes
+
+- **Demand pricing now reaches the room rate.** Reservation and walk-in
+  forms load the server rate quote, including demand adjustment and rate
+  rules. A rate typed by staff is still kept. The dashboard now shows today’s
+  demand level, occupancy and selling rate for every room category.
+- **HTML escaping in the staff app.** Guest, reservation, folio, group, room
+  rack, night audit and restaurant booking text is escaped before it is added
+  to a table or card. A guest name or phone from the public website can no
+  longer run script in a staff browser.
+- **Session list and revoke are property-scoped.** Admin and General Manager
+  now see and revoke only device sessions of their own property.
+- **Stuck loading cards fixed.** Notifications show an error message when the
+  request fails instead of staying on “Loading notifications”. Settings cards
+  load in parallel with timeouts, so one slow card no longer blocks health,
+  staff, About, website or loyalty. Network status shows an error when it
+  cannot be checked. Weather shows a clear message and uses a shorter wait.
+- **Setup and logo layout.** Logo previews and headers have CSS size limits,
+  and the setup file picker has its own styling, so they stay correct even
+  when a utility stylesheet fails to load.
+
+### Repeat guest recognition and smart loyalty pricing
+
 ### Repeat guest recognition and smart loyalty pricing
 
 - **Loyalty settings.** New Settings → Loyalty card: enable switch, auto

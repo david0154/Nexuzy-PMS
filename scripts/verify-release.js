@@ -19,7 +19,7 @@ if (tag && tag !== `v${pkg.version}`) {
   problems.push(`Tag ${tag} does not match package.json version v${pkg.version}`);
 }
 
-const required = ['server/index.js', 'server/app.js', 'public/index.html', 'install.bat', 'start.bat', 'README.md'];
+const required = ['server/index.js', 'server/app.js', 'public/index.html', 'public/vendor/tailwind.js', 'install.bat', 'start.bat', 'README.md'];
 for (const file of required) {
   if (!fs.existsSync(path.join(root, file))) problems.push(`Missing release file: ${file}`);
 }
@@ -35,6 +35,13 @@ if (fs.existsSync(packageDir)) {
   for (const requiredDoc of ['CHANGELOG.md', 'docs/GAP_ANALYSIS.md', 'docs/LAN_SETUP.md']) {
     if (!fs.existsSync(path.join(packageDir, requiredDoc))) {
       problems.push(`Release package is missing ${requiredDoc}`);
+    }
+  }
+  // The bundled browser stylesheet and the checkout UI scripts must be in the
+  // clean release package, not only in the working tree.
+  for (const packed of ['public/vendor/tailwind.js', 'public/app.js', 'public/p0-ui.js']) {
+    if (!fs.existsSync(path.join(packageDir, packed))) {
+      problems.push(`Release package is missing ${packed}`);
     }
   }
 

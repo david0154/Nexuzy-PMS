@@ -638,6 +638,11 @@ async function postGuestInvoice(conn, { propertyId, invoice, entries = [], userI
     if (share > 0) {
       lines.push({ code, credit: share, description: `${code === CODE.ROOM_REVENUE ? 'Room' : 'Department'} revenue ${invoice.invoice_number}` });
       allocated = money(allocated + share);
+    } else if (share < 0) {
+      // A checkout discount reduces revenue with a debit, so the journal line
+      // never becomes negative.
+      lines.push({ code, debit: Math.abs(share), description: `Discount / reversal ${invoice.invoice_number}` });
+      allocated = money(allocated + share);
     }
   }
   const remainder = money(revenueTotal - allocated);

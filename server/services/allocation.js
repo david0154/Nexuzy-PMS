@@ -398,7 +398,7 @@ async function recommendRooms(conn, propertyId, options = {}) {
   };
 }
 
-async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excludeReservationId = null, excludeStayId = null }) {
+async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excludeReservationId = null, excludeStayId = null, excludeGroupRoomId = null }) {
   const conflicts = [];
   const stay = await conn.get(
     `SELECT s.id, s.stay_number, date(s.check_in_time) AS from_date, date(s.expected_check_out) AS to_date
@@ -439,9 +439,10 @@ async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excl
      FROM group_room_reservations gr JOIN group_reservations g ON gr.group_id = g.id
      WHERE g.property_id = ? AND gr.assigned_room_id = ?
        AND gr.status IN (${ACTIVE_GROUP_STATUSES.map(() => '?').join(',')})
+       AND (? IS NULL OR gr.id != ?)
        AND ${overlapsSql('gr', 'planned_check_in', 'planned_check_out')}
      LIMIT 1`,
-    [propertyId, roomId, ...ACTIVE_GROUP_STATUSES, checkOut, checkIn]
+    [propertyId, roomId, ...ACTIVE_GROUP_STATUSES, excludeGroupRoomId, excludeGroupRoomId, checkOut, checkIn]
   );
   if (group) conflicts.push(`held by a group booking from ${group.planned_check_in} to ${group.planned_check_out}`);
   return conflicts;
@@ -810,6 +811,14 @@ async function transferStayRoom(conn, {
     await conn.run(
       'UPDATE reservations SET assigned_room_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND property_id = ?',
       [newRoomId, stay.reservation_id, propertyId]
+    );
+  }
+  // A group room slot must follow the guest to the new room, otherwise the
+  // old room stays held by the group and still shows as occupied.
+  if (stay.group_room_reservation_id) {
+    await conn.run(
+      'UPDATE group_room_reservations SET assigned_room_id = ? WHERE id = ?',
+      [newRoomId, stay.group_room_reservation_id]
     );
   }
   // Revoke the session opened from the old room. The guest scans the new

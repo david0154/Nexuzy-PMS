@@ -8,6 +8,7 @@ process.env.DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 
 const assert = require('assert');
 const http = require('http');
 const app = require('../server/app');
+const db = require('../server/config/database');
 const runSeed = require('../server/db/seed');
 
 let server;
@@ -229,6 +230,106 @@ async function main() {
     });
     assert.strictEqual(unnamed.status, 400, JSON.stringify(unnamed.body));
     pass('A corporate group still needs a group or event name');
+
+    // 8. Group room checkout bill: remaining nights, discount, UPI payment,
+    // final invoice and payment record.
+    const todayAvail = await request('GET', `/api/v1/rooms/availability?check_in=${day(0)}&check_out=${day(1)}`);
+    assert.strictEqual(todayAvail.status, 200, JSON.stringify(todayAvail.body));
+    const checkoutRoom = (todayAvail.body.rooms || []).find(room => room.operational_status !== 'occupied');
+    assert.ok(checkoutRoom, 'A free room is available for the group room checkout test');
+    const checkoutType = (await request('GET', '/api/v1/rooms/types')).body.roomTypes.find(t => t.id === checkoutRoom.room_type_id);
+    assert.ok(checkoutType, 'Room category exists for checkout room');
+    const checkoutGroup = await request('POST', '/api/v1/groups', {
+      booking_source: 'direct',
+      planned_start_date: day(0),
+      planned_end_date: day(1),
+      deposit_amount: 1000,
+      deposit_method: 'cash',
+      rooms: [{
+        room_type_id: checkoutType.id,
+        assigned_room_id: checkoutRoom.id,
+        ac_type: checkoutRoom.cooling_capability === 'non_ac' ? 'non_ac' : 'ac',
+        guest_name: 'Group Checkout Guest',
+        nightly_rate: 2000
+      }]
+    });
+    assert.strictEqual(checkoutGroup.status, 200, JSON.stringify(checkoutGroup.body));
+    const checkoutGroupId = checkoutGroup.body.groupId;
+    const checkoutGroupRows = (await request('GET', `/api/v1/groups/${checkoutGroupId}`)).body.rooms;
+    const checkInRoom = await request('POST', `/api/v1/groups/${checkoutGroupId}/check-in-selected`, {
+      room_reservation_ids: [checkoutGroupRows[0].id]
+    });
+    assert.strictEqual(checkInRoom.status, 200, JSON.stringify(checkInRoom.body));
+    const preview = await request('GET', `/api/v1/groups/${checkoutGroupId}/rooms/${checkoutGroupRows[0].id}/checkout-preview`);
+    assert.strictEqual(preview.status, 200, JSON.stringify(preview.body));
+    assert.ok(preview.body.preview.totals.gross_charges > 0, 'Checkout preview includes the room charge');
+    const roomCheckout = await request('POST', `/api/v1/groups/${checkoutGroupId}/rooms/${checkoutGroupRows[0].id}/checkout`, {
+      payment_method: 'upi',
+      transaction_ref: 'UPI-GRP-001',
+      discount_amount: 100,
+      discount_reason: 'Desk goodwill'
+    });
+    assert.strictEqual(roomCheckout.status, 200, JSON.stringify(roomCheckout.body));
+    assert.strictEqual(roomCheckout.body.discount_amount, 100);
+    assert.ok(roomCheckout.body.payment && roomCheckout.body.payment.receipt_number, 'Checkout records a payment receipt');
+    assert.ok(roomCheckout.body.invoice && roomCheckout.body.invoice.invoice_number, 'Checkout issues the final tax invoice');
+    const afterRoomCheckout = await request('GET', `/api/v1/groups/${checkoutGroupId}`);
+    assert.strictEqual(afterRoomCheckout.body.rooms[0].status, 'checked_out');
+    assert.ok(afterRoomCheckout.body.payments.some(p => p.payment_method === 'upi' && Number(p.amount) > 0), 'UPI payment is saved in the group payment record');
+    const freedRoom = await db.get('SELECT operational_status FROM rooms WHERE id = ?', [checkoutRoom.id]);
+    assert.strictEqual(freedRoom.operational_status, 'available', 'Room is released after group checkout');
+    pass('Group room checkout shows the bill, applies discount, records UPI payment and issues invoice');
+
+    // 9. Cancel group with advance refund records a credit note in the ledger.
+    const refundGroup = await request('POST', '/api/v1/groups', {
+      booking_source: 'direct',
+      planned_start_date: day(80),
+      planned_end_date: day(82),
+      deposit_amount: 2500,
+      deposit_method: 'cash',
+      rooms: [{ room_type_id: type.id, nightly_rate: 2000 }]
+    });
+    assert.strictEqual(refundGroup.status, 200, JSON.stringify(refundGroup.body));
+    const refundCancel = await request('POST', `/api/v1/groups/${refundGroup.body.groupId}/cancel`, {
+      reason: 'Plan cancelled',
+      record_refund: true,
+      refund_amount: 2500,
+      refund_method: 'upi',
+      transaction_ref: 'REFUND-UPI-001'
+    });
+    assert.strictEqual(refundCancel.status, 200, JSON.stringify(refundCancel.body));
+    assert.ok(refundCancel.body.refund && refundCancel.body.refund.receipt_number, 'Cancel records a refund receipt');
+    assert.strictEqual(refundCancel.body.refund.amount, 2500);
+    const refundDetail = await request('GET', `/api/v1/groups/${refundGroup.body.groupId}`);
+    assert.strictEqual(refundDetail.body.refunds.length, 1, 'Refund is saved against the group');
+    assert.strictEqual(refundDetail.body.refunds[0].refund_method, 'upi');
+    pass('Group cancel with refund records a UPI credit note and payment record');
+
+    // 10. Admin/general manager can edit group details and rooming list.
+    const editGroup = await request('POST', '/api/v1/groups', {
+      booking_source: 'direct',
+      planned_start_date: day(84),
+      planned_end_date: day(86),
+      rooms: [{ room_type_id: type.id, guest_name: 'First Guest', nightly_rate: 2000 }]
+    });
+    assert.strictEqual(editGroup.status, 200, JSON.stringify(editGroup.body));
+    const editDetail = await request('GET', `/api/v1/groups/${editGroup.body.groupId}`);
+    const editPatch = await request('PATCH', `/api/v1/groups/${editGroup.body.groupId}`, {
+      booking_source: 'direct',
+      contact_phone: '9876501234',
+      adult_count: 3,
+      child_count: 1,
+      planned_start_date: day(84),
+      planned_end_date: day(86),
+      rooms: [{ id: editDetail.body.rooms[0].id, guest_name: 'Edited Guest', nightly_rate: 2300 }]
+    });
+    assert.strictEqual(editPatch.status, 200, JSON.stringify(editPatch.body));
+    const editedDetail = await request('GET', `/api/v1/groups/${editGroup.body.groupId}`);
+    assert.strictEqual(editedDetail.body.group.contact_phone, '9876501234');
+    assert.strictEqual(Number(editedDetail.body.group.adult_count), 3);
+    assert.strictEqual(editedDetail.body.rooms[0].guest_name, 'Edited Guest');
+    assert.strictEqual(Number(editedDetail.body.rooms[0].nightly_rate), 2300);
+    pass('Admin / GM can edit group details and room guest / rate');
 
     console.log(`\n  ALL ${passCount} GROUP BILLING TESTS PASSED\n`);
   } finally {
