@@ -977,7 +977,7 @@ router.post('/:id/discount', authenticateToken, requireRoles(...CHECKOUT_ROLES),
          VALUES (?, ?, date('now'), 'discount', ?, 1, ?, 0, 0, ?, 'checkout_discount', ?)`,
         [
           uuidv4(), stay.folio_id,
-          `Checkout discount${percent > 0 && !(inputAmount > 0) ? ` (${percent}%)` : ''}${reason ? `: ${reason}` : ''}`,
+          'Discount',
           -wanted, -wanted, req.user.id
         ]
       );

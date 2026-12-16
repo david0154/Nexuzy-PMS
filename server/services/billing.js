@@ -252,6 +252,24 @@ async function recordPayment(conn, {
   };
 }
 
+// A real bill discount (loyalty, checkout or manual). Folio transfers also use
+// the discount department, but they stay itemised as transfer lines.
+function isSaleDiscountEntry(entry) {
+  return Boolean(entry) && entry.department === 'discount' && !Number(entry.is_transferred);
+}
+
+function saleDiscountTotal(entries) {
+  return round2((entries || [])
+    .filter(isSaleDiscountEntry)
+    .reduce((sum, entry) => sum + Math.abs(Number(entry.total_amount) || 0), 0));
+}
+
+function netRoomRent(entries) {
+  return round2((entries || [])
+    .filter(entry => entry.department === 'room_rent')
+    .reduce((sum, entry) => sum + Number(entry.quantity) * Number(entry.unit_price), 0));
+}
+
 function taxBreakdown(entries) {
   const map = new Map();
   for (const entry of entries) {
@@ -510,6 +528,7 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
       other_charges: round2(settledOther.reduce((s, e) => s + Number(e.total_amount || 0), 0)),
       gross_charges: totals.gross,
       net_charges: totals.net,
+      discount_total: saleDiscountTotal(entries),
       discounts_adjustments: totals.adjustments,
       total_tax: totals.tax,
       total_payments: paid,
@@ -553,7 +572,8 @@ function checkoutBillPayload(preview) {
   const cgst = round2(tax / 2);
   const sgst = round2(tax - cgst);
   const localTax = round2(totals.local_tax);
-  const items = (preview.entries || []).map((entry, index) => ({
+  const previewEntries = preview.entries || [];
+  const items = previewEntries.filter(entry => !isSaleDiscountEntry(entry)).map((entry, index) => ({
     id: entry.id || `checkout-line-${index + 1}`,
     date: entry.date || null,
     department: entry.department,
@@ -562,7 +582,8 @@ function checkoutBillPayload(preview) {
     unit_price: Number(entry.unit_price) || 0,
     tax_rate: Number(entry.tax_rate) || 0,
     tax_amount: round2(entry.tax_amount),
-    total_amount: round2(entry.total_amount)
+    total_amount: round2(entry.total_amount),
+    is_transferred: entry.is_transferred || 0
   }));
 
   return {
@@ -587,6 +608,8 @@ function checkoutBillPayload(preview) {
     folio_number: preview.folio ? preview.folio.folio_number : null,
     booking_reference: stay.booking_reference || null,
     items,
+    room_rent: netRoomRent(previewEntries),
+    discount: saleDiscountTotal(previewEntries),
     subtotal: round2(totals.net_charges),
     taxable_value: round2(Math.max(0, Number(totals.net_charges) - localTax)),
     cgst,
@@ -673,6 +696,8 @@ async function restaurantOrderDetails(conn, folioId) {
 async function displayInvoiceItems(conn, entries) {
   const result = [];
   for (const entry of entries) {
+    // Discounts print once in the bill summary, not as an item line.
+    if (isSaleDiscountEntry(entry)) continue;
     if (entry.reference_type === 'restaurant_order' && entry.reference_id) {
       const items = await conn.all(
         `SELECT item_name, quantity, unit_price, total_amount
@@ -743,6 +768,8 @@ async function getInvoiceResponse(conn, invoiceId) {
 
   return {
     ...invoice,
+    room_rent: netRoomRent(entries),
+    discount: saleDiscountTotal(entries),
     room_number: context ? context.room_number : null,
     date: invoice.invoice_date,
     document_type: invoice.document_type || 'tax_invoice',
@@ -846,7 +873,7 @@ async function createFolioInvoice(conn, {
   for (const entry of entries) {
     const lineTotal = Number(entry.quantity) * Number(entry.unit_price);
     subtotal += lineTotal;
-    if (Number(entry.tax_rate) > 0) taxableValue += lineTotal;
+    if (Number(entry.tax_rate) > 0 || isSaleDiscountEntry(entry)) taxableValue += lineTotal;
     totalTax += Number(entry.tax_amount || 0);
   }
   subtotal = round2(subtotal);
@@ -924,6 +951,8 @@ async function createFolioInvoice(conn, {
     } : { name: customerName },
     items: await displayInvoiceItems(conn, entries),
     restaurant_orders: await restaurantOrderDetails(conn, folioId),
+    room_rent: netRoomRent(entries),
+    discount: saleDiscountTotal(entries),
     subtotal,
     taxable_value: taxableValue,
     cgst,

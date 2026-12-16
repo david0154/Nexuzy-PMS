@@ -1853,7 +1853,9 @@ function renderGroupRoomCheckout(data) {
   const old = document.getElementById('group-room-checkout-overlay');
   if (old) old.remove();
   const fmt = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const entries = (preview.entries || []).map(e => `
+  const entries = (preview.entries || [])
+    .filter(e => !(e.department === 'discount' && !Number(e.is_transferred)))
+    .map(e => `
     <div class="flex justify-between gap-2 py-0.5">
       <span class="text-slate-300">${escapeHtml(e.description)}${e.pending ? ' <span class="text-amber-400">(not posted yet)</span>' : ''}</span>
       <span class="font-mono text-white">${fmt(e.total_amount)}</span>
@@ -1900,7 +1902,7 @@ function renderGroupRoomCheckout(data) {
             <div><span class="text-slate-500">Room</span><div class="font-mono text-white">${fmt(t.room_charges)}</div></div>
             <div><span class="text-slate-500">Food / other</span><div class="font-mono text-white">${fmt(t.restaurant_charges + t.other_charges)}</div></div>
             <div><span class="text-slate-500">Tax</span><div class="font-mono text-white">${fmt(t.total_tax)}</div></div>
-            <div><span class="text-slate-500">Discounts</span><div class="font-mono text-white">${fmt(t.discounts_adjustments)}</div></div>
+            <div><span class="text-slate-500">Discount</span><div class="font-mono text-white">${fmt(-Math.abs(Number(t.discount_total || 0)))}</div></div>
             <div><span class="text-slate-500">Paid + advance</span><div class="font-mono text-emerald-400">${fmt(t.total_payments)}</div></div>
             <div><span class="text-slate-500">Refunds</span><div class="font-mono text-rose-300">${fmt(t.total_refunds)}</div></div>
           </div>
@@ -2155,7 +2157,7 @@ async function loadReservationsData() {
         </td>
         <td class="px-4 py-3 font-mono">₹${Number(r.rate_per_night).toLocaleString()}
           <div class="text-[10px] text-slate-500">Total ₹${Number(r.total_amount || 0).toLocaleString()}</div>
-          ${listLoyalty > 0 ? `<div class="text-[10px] text-emerald-300">Loyalty −₹${listLoyalty.toLocaleString()}</div>` : ''}
+          ${listLoyalty > 0 ? `<div class="text-[10px] text-emerald-300">Discount −₹${listLoyalty.toLocaleString()}</div>` : ''}
         </td>
         <td class="px-4 py-3 font-mono text-emerald-400">₹${paidShown.toLocaleString()}
           <div class="text-[10px] text-slate-400">${hasFinalInvoice ? 'Paid (invoice)' : 'Advance paid'}</div>
@@ -6520,9 +6522,9 @@ async function addGroupRoomRow(prefill = {}) {
       ${groupRoomOptions(chosenType.id || '', div, chosenAc)}
     </select>
     <input type="text" name="slot-guest" value="${escapeHtml(prefill.guest_name || '')}" placeholder="Guest name" class="col-span-2 md:col-span-2 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white">
-    <input type="text" name="slot-guest-phone" placeholder="Guest phone" class="md:col-span-2 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white">
-    <div class="col-span-2 md:col-span-1 flex items-center space-x-1">
-      <input type="number" name="slot-rate" value="${firstRate}" title="Nightly rate" class="w-full px-1.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-white font-mono">
+    <input type="text" name="slot-guest-phone" placeholder="Guest phone" class="col-span-2 md:col-span-1 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white min-w-0">
+    <div class="col-span-2 md:col-span-2 flex items-center space-x-1 min-w-0">
+      <input type="number" name="slot-rate" value="${firstRate}" title="Nightly rate" class="w-full min-w-0 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white font-mono">
       <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1" title="Remove room">&times;</button>
     </div>
   `;
@@ -7303,19 +7305,17 @@ async function refreshLoyaltyPreview(kind) {
     const data = await api('/reservations/loyalty/quote', { method: 'POST', body: JSON.stringify(payload) });
     const b = data.breakdown || {};
     const q = b.quote || {};
-    const tier = b.loyalty && b.loyalty.loyalty_tier ? b.loyalty.loyalty_tier : null;
     const discount = Number(b.loyalty_discount) || 0;
     const money = n => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-    let discountText = 'No loyalty discount';
+    let discountText = 'No discount';
     if (discount > 0) {
-      const pct = b.loyalty && b.loyalty.applied_percent ? ` (${Number(b.loyalty.applied_percent)}%)` : '';
-      discountText = `Loyalty discount${tier ? ` · ${loyEsc(tier)}` : ''}${loyEsc(pct)}: −${money(discount)}`;
+      discountText = `Discount: −${money(discount)}`;
     } else if (b.loyalty && b.loyalty.reason === 'no_tier') {
-      discountText = 'No loyalty tier';
+      discountText = 'No discount tier';
     } else if (apply && !apply.checked) {
-      discountText = 'Loyalty discount not applied';
+      discountText = 'Discount not applied';
     } else if (b.loyalty && b.loyalty.reason && b.loyalty.reason !== 'eligible') {
-      discountText = `Loyalty discount not applied (${loyEsc(String(b.loyalty.reason).replace(/_/g, ' '))})`;
+      discountText = `Discount not applied (${loyEsc(String(b.loyalty.reason).replace(/_/g, ' '))})`;
     }
     const parts = [
       `Room rent ${money(q.room_total)}`,

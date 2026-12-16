@@ -46,7 +46,6 @@ function renderReservationManage(data) {
   try { taxSnap = JSON.parse(r.tax_snapshot || '{}') || {}; } catch (err) { taxSnap = {}; }
   const snapLoyalty = Number(taxSnap.loyalty_discount || 0);
   const snapOther = Number(taxSnap.promotion_discount || 0) || Math.max(0, Number(taxSnap.discount || 0) - snapLoyalty);
-  const snapTier = taxSnap.loyalty && taxSnap.loyalty.loyalty_tier ? taxSnap.loyalty.loyalty_tier : null;
   const settledBalance = inv ? Number(inv.balance_due || 0) : null;
   const paymentBadge = inv
     ? (settledBalance <= 0.004 ? 'paid in full' : 'partially paid')
@@ -95,8 +94,7 @@ function renderReservationManage(data) {
     ${(snapLoyalty > 0 || snapOther > 0 || Number(taxSnap.additional_charges || 0) > 0) ? `
     <div class="mb-4 p-3 bg-slate-800/40 border border-slate-700 rounded-xl text-xs text-slate-300 flex flex-wrap gap-x-5 gap-y-1">
       <span>Room rent: <b class="text-slate-100 font-mono">${money(taxSnap.room_total || (Number(r.rate_per_night) * Number(data.nights || 1) * Number(r.room_count || 1)))}</b></span>
-      ${snapLoyalty > 0 ? `<span>Loyalty discount${snapTier ? ` (${escapeRef(snapTier)})` : ''}: <b class="text-emerald-300 font-mono">−${money(snapLoyalty)}</b></span>` : ''}
-      ${snapOther > 0 ? `<span>Discount: <b class="text-emerald-300 font-mono">−${money(snapOther)}</b></span>` : ''}
+      ${(snapLoyalty + snapOther) > 0 ? `<span>Discount: <b class="text-emerald-300 font-mono">−${money(snapLoyalty + snapOther)}</b></span>` : ''}
       <span>GST: <b class="text-slate-100 font-mono">${money(taxSnap.gst_amount || 0)}</b></span>
       ${Number(taxSnap.additional_charges || 0) > 0 ? `<span>Additional charges: <b class="text-slate-100 font-mono">${money(taxSnap.additional_charges)}</b></span>` : ''}
       <span>Booking total: <b class="text-slate-100 font-mono">${money(t.total_amount)}</b></span>
@@ -382,7 +380,7 @@ function clearCheckoutDate() {
 function renderCheckoutPreview(preview) {
   const t = preview.totals;
   const container = document.getElementById('checkout-preview-content');
-  const entries = preview.entries || [];
+  const entries = (preview.entries || []).filter(e => !(e.department === 'discount' && !Number(e.is_transferred)));
   const posted = preview.restaurant.posted_to_room || [];
   const separate = preview.restaurant.paid_separately || [];
 
@@ -456,12 +454,12 @@ function renderCheckoutPreview(preview) {
 
     <div class="mt-4 p-4 bg-slate-800/60 border border-slate-700 rounded-xl grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
       <div><div class="text-slate-500">Room charges</div><div class="font-mono text-white">${money(t.room_charges)}</div></div>
+      <div><div class="text-slate-500">Discount</div><div class="font-mono text-white">${money(-Math.abs(Number(t.discount_total || 0)))}</div></div>
       <div><div class="text-slate-500">Restaurant charges</div><div class="font-mono text-white">${money(t.restaurant_charges || 0)}</div></div>
       <div><div class="text-slate-500">Local tax (non-GST)</div><div class="font-mono text-white">${money(t.local_tax || 0)}</div></div>
       <div><div class="text-slate-500">Other charges</div><div class="font-mono text-white">${money(t.other_charges)}</div></div>
       <div><div class="text-slate-500">Room GST</div><div class="font-mono text-white">${money(t.room_tax || 0)}</div></div>
       <div><div class="text-slate-500">Restaurant GST</div><div class="font-mono text-white">${money(t.restaurant_tax || 0)}</div></div>
-      <div><div class="text-slate-500">Discounts / adjustments</div><div class="font-mono text-white">${money(t.discounts_adjustments)}</div></div>
       <div><div class="text-slate-500">Total tax</div><div class="font-mono text-white">${money(t.total_tax)}</div></div>
       <div><div class="text-slate-500">Gross charges</div><div class="font-mono font-bold text-white">${money(t.gross_charges)}</div></div>
       <div><div class="text-slate-500">Advance + payments</div><div class="font-mono text-emerald-400">${money(t.total_payments)}</div></div>
@@ -473,7 +471,7 @@ function renderCheckoutPreview(preview) {
 
     <div class="mt-3 p-3 bg-slate-800/50 border border-slate-700 rounded-lg">
       <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Discount on room rent (optional)</div>
-      <p class="text-[10px] text-slate-500 mt-0.5">The discount prints as its own line on the checkout bill and final tax invoice. It applies to room rent only.</p>
+      <p class="text-[10px] text-slate-500 mt-0.5">The discount prints as one Discount line after the room total and before tax on the checkout bill and final tax invoice. It applies to room rent only.</p>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 items-end">
         <div><label class="input-label">Amount (₹)</label><input type="number" id="checkout-discount-amount" min="0" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
         <div><label class="input-label">or Percent (%)</label><input type="number" id="checkout-discount-percent" min="0" max="100" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>

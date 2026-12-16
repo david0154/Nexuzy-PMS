@@ -232,7 +232,15 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
 
   y = Math.max(customerY + 6, y + 52);
   y = drawTableHeader(doc, y);
-  const rows = tableRows(invoice.items, Boolean(invoice.is_restaurant_bill));
+  // Discounts print as one summary line after the room total, never as item rows.
+  const isDiscountItem = (item) => {
+    if (!item) return false;
+    if (item.department === 'discount' && !Number(item.is_transferred)) return true;
+    const description = String(item.description || '').trim();
+    return /^(loyalty|checkout)\s+discount/i.test(description) || /^discount$/i.test(description);
+  };
+  const printableItems = (invoice.items || []).filter(item => !isDiscountItem(item));
+  const rows = tableRows(printableItems, Boolean(invoice.is_restaurant_bill));
 
   for (let index = 0; index < rows.length; index += 1) {
     if (y > doc.page.height - 64) {
@@ -293,12 +301,14 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     y += bold ? 16 : 12;
   };
   const roomRent = Number(invoice.room_rent || 0);
-  const loyaltyDiscount = Number(invoice.loyalty_discount || 0);
-  const otherDiscount = Number(invoice.other_discount || 0);
-  if (roomRent > 0 && (loyaltyDiscount > 0 || otherDiscount > 0)) {
+  const totalDiscount = Math.round((
+    Number(invoice.loyalty_discount || 0) +
+    Number(invoice.other_discount || 0) +
+    Number(invoice.discount || 0)
+  ) * 100) / 100;
+  if (roomRent > 0 && totalDiscount > 0.004) {
     totalLine('Room Rent', roomRent);
-    if (loyaltyDiscount > 0.004) totalLine('Less: Loyalty Discount', -loyaltyDiscount);
-    if (otherDiscount > 0.004) totalLine('Less: Discount', -otherDiscount);
+    totalLine('Discount', -totalDiscount);
   }
   totalLine('Taxable Value', invoice.taxable_value !== undefined ? invoice.taxable_value : subtotal);
   // CGST/SGST for an intra-state supply, IGST for an inter-state one. A bill

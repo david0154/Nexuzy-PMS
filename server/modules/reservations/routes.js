@@ -351,25 +351,9 @@ function buildBookingBillInvoice(ctx) {
     }];
   }
 
-  const discountRow = (label, amount) => ({
-    description: label,
-    hsn_sac: '',
-    quantity: 1,
-    unit_price: -amount,
-    tax_rate: 0,
-    tax_amount: 0,
-    total_amount: -amount
-  });
   const tierName = loyaltyInfo.loyalty_tier || null;
-  const tierPercent = loyaltyInfo.applied_percent !== undefined && Number(loyaltyInfo.applied_percent) > 0
-    ? `, ${Number(loyaltyInfo.applied_percent)}%`
-    : (loyaltyInfo.discount_value !== undefined && Number(loyaltyInfo.discount_value) > 0 && loyaltyInfo.discount_type !== 'fixed'
-      ? `, ${Number(loyaltyInfo.discount_value)}%`
-      : '');
-  if (loyaltyDiscount > 0.004) {
-    items.push(discountRow(`Loyalty discount${tierName ? ` (${tierName}${tierPercent})` : ''}`, loyaltyDiscount));
-  }
-  if (otherDiscount > 0.004) items.push(discountRow('Discount', otherDiscount));
+  // Discounts are not item lines. The bill prints one Discount summary line
+  // after Room Rent and before tax, using loyalty_discount + other_discount.
   if (additionalCharges > 0.004) {
     items.push({
       description: 'Additional charges',

@@ -18,8 +18,8 @@ must match `package.json`.
   check-in with dates, room, guest name and manual rate; room rent is
   recalculated. The Edit button is hidden when the switch is off.
 
-- **Group booking window.** The window is smaller with clear column labels.
-  Direct is selected by default. Group list shows today's arrivals and in-house
+- **Group booking window.** The window is wider with clear column labels and
+  a full Rate (₹) column so the nightly rate is visible. Direct is selected by default. Group list shows today's arrivals and in-house
   rooms first, then upcoming bookings by date, completed bookings, and
   cancelled bookings last.
 - **Revenue management total limit.** High-demand price increase now uses
@@ -33,8 +33,10 @@ must match `package.json`.
   as a credit note. Admin and General Manager can edit group details and room
   guest / rate through the Edit Group button.
 - **Regular checkout discount.** Checkout bill has a discount amount or
-  percent field with reason. The discount prints as its own line on the bill
-  and final tax invoice, and accounting posts it as a revenue reduction.
+  percent field with reason. The discount is not a bill item. One plain
+  **Discount** line prints after Room Rent and before tax on the bill and
+  final tax invoice, with no loyalty or checkout wording. Accounting posts it
+  as a revenue reduction.
 - **Room change releases the old room.** Changing an assigned or group room
   now closes the old allocation and updates the group room assignment, so the
   previous room is available again.

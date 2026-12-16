@@ -1107,7 +1107,7 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
              (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount,
               total_amount, reference_type, created_by)
              VALUES (?, ?, date('now'), 'discount', ?, 1, ?, 0, 0, ?, 'checkout_discount', ?)`,
-            [uuidv4(), folioId, `Checkout discount${discountReason ? `: ${discountReason}` : ''}`, -wanted, -wanted, req.user.id]
+            [uuidv4(), folioId, 'Discount', -wanted, -wanted, req.user.id]
           );
           discountAmount = wanted;
           await recalcFolio(conn, folioId);

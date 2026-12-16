@@ -295,12 +295,12 @@ async function main() {
         rate_per_night: 1000, tax_snapshot: JSON.stringify({ room_total: 2000, loyalty_discount: 60, discount: 60, gst_amount: 232.8, additional_charges: 0, loyalty: { loyalty_tier: '2 stays', applied_percent: 3 } })
       }
     });
-    assert.ok(billInvoice.items.some(i => /Loyalty discount/.test(i.description) && i.total_amount === -60), 'Advance bill has a loyalty discount line');
+    assert.ok(!billInvoice.items.some(i => /discount/i.test(i.description)), 'Advance bill has no discount item row');
     assert.strictEqual(billInvoice.room_rent, 2000);
     assert.strictEqual(billInvoice.loyalty_discount, 60);
     assert.strictEqual(billInvoice.taxable_value, 1940);
     assert.strictEqual(billInvoice.total_tax, 232.8);
-    pass('Advance booking bill prints the loyalty discount and discounted room rent');
+    pass('Advance booking bill keeps discount out of bill items and shows discounted room rent');
 
     // 12. New guest quote has no loyalty discount.
     const newQuote = await request('POST', '/api/v1/reservations/loyalty/quote', {
