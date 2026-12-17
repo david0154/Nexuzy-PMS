@@ -80,6 +80,20 @@ final class UpdateController extends Controller
         return Response::redirect('/admin/updates');
     }
 
+    /**
+     * A direct browser visit or refresh on the install URL must never show a
+     * bare 405 page. Send the administrator back to Software updates, where
+     * the downloaded package and the last result are visible.
+     */
+    public function installHelp(Request $request): Response
+    {
+        if ($denied = $this->requireAdmin()) {
+            return $denied;
+        }
+        Session::flash('error', 'Start the update from the Software updates page with the Install Update button. Nothing was changed by opening this link.');
+        return Response::redirect('/admin/updates');
+    }
+
     public function install(Request $request): Response
     {
         if ($denied = $this->requireAdmin()) {

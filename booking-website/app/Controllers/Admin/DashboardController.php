@@ -138,7 +138,7 @@ final class DashboardController extends Controller
     {
         $target = trim($target);
         if ($target === '/admin' || str_starts_with($target, '/admin/')) {
-            if (strpos($target, '\\\\') === false && preg_match('/[\x00-\x1F\x7F]/', $target) !== 1) {
+            if (strpos($target, '\\') === false && preg_match('/[\x00-\x1F\x7F]/', $target) !== 1) {
                 return $target;
             }
         }

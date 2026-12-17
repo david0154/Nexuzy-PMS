@@ -101,12 +101,12 @@
                             </label>
                         </div>
                         <div class="field field--full" style="border:1px dashed var(--line,#d1d5db);border-radius:8px;padding:.8rem">
-                            <label for="ai_offer_prompt">Gemini AI promotion writer <span class="muted">(optional)</span></label>
+                            <label for="ai_offer_prompt">AI promotion writer <span class="muted">(optional)</span></label>
                             <div style="display:flex;gap:.4rem;flex-wrap:wrap">
                                 <input type="text" id="ai_offer_prompt" maxlength="500" placeholder="e.g. Weekend stay offer for couples, 15% off" style="flex:1;min-width:180px">
                                 <button class="btn btn--ghost btn--sm" type="button" id="ai-generate-offer">Write details with AI</button>
                             </div>
-                            <span class="hint" id="ai-offer-status">Uses the Gemini API key saved in Settings → Gemini AI. Writes into the promotion details field.</span>
+                            <span class="hint" id="ai-offer-status">Uses the AI provider and key saved in Settings → AI support. Writes into the promotion details field.</span>
                         </div>
                         <div class="field">
                             <label for="discount_type">Discount type</label>
@@ -168,7 +168,7 @@
                             var prompt = aiPrompt.value.trim();
                             if (!prompt) { if (aiStatus) { aiStatus.textContent = 'Write a short topic first.'; } aiPrompt.focus(); return; }
                             aiBtn.disabled = true;
-                            if (aiStatus) { aiStatus.textContent = 'Writing with Gemini AI…'; }
+                            if (aiStatus) { aiStatus.textContent = 'Writing with AI…'; }
                             fetch('<?= e(url('admin/ai/generate')) ?>', {
                                 method: 'POST',
                                 credentials: 'same-origin',
@@ -187,7 +187,7 @@
                             })
                             .catch(function () {
                                 aiBtn.disabled = false;
-                                if (aiStatus) { aiStatus.textContent = 'AI request failed. Check the Gemini settings.'; }
+                                if (aiStatus) { aiStatus.textContent = 'AI request failed. Check the AI support settings.'; }
                             });
                         });
                     }

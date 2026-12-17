@@ -103,9 +103,9 @@ $formatWhen = static function (string $utc): string {
                     data-confirm="Download and verify the latest update package? Nothing is installed yet.">Download Update</button>
             </form>
 
-            <form method="post" action="<?= e(url('admin/updates/install')) ?>">
+            <form method="post" action="<?= e(url('admin/updates/install')) ?>" id="form-install-update">
                 <input type="hidden" name="_token" value="<?= e($csrf) ?>">
-                <button class="btn btn--primary" type="submit"
+                <button class="btn btn--primary" type="submit" id="btn-install-update"
                     <?= empty($status['can_install']) || $isLocked ? 'disabled' : '' ?>
                     data-confirm="Install the verified update now? A backup is taken automatically and the site enters maintenance mode briefly.">Install Update</button>
             </form>
@@ -133,10 +133,10 @@ $formatWhen = static function (string $utc): string {
                     · <?= e((string) count((array) ($job['files'] ?? []))) ?> files
                     · downloaded <?= e((string) ($job['created_at'] ?? '')) ?> UTC
                 </p>
-                <?php if (($job['stage'] ?? '') === 'downloaded'): ?>
+                <?php if (($job['stage'] ?? '') !== 'installed'): ?>
                     <form method="post" action="<?= e(url('admin/updates/discard')) ?>" style="margin-top:.5rem">
                         <input type="hidden" name="_token" value="<?= e($csrf) ?>">
-                        <button class="btn btn--ghost btn--sm" type="submit" data-confirm="Discard the staged package?">Discard package</button>
+                        <button class="btn btn--ghost btn--sm" type="submit" data-confirm="Discard the staged package? The installed files are not changed.">Discard package</button>
                     </form>
                 <?php endif; ?>
             </div>
@@ -188,6 +188,20 @@ $formatWhen = static function (string $utc): string {
             <li>cURL — <?= !empty($status['curl']) ? 'available' : 'missing (PHP stream fallback is used)' ?></li>
             <li>Free disk space — <?= $status['disk_free'] !== null ? e(number_format(((int) $status['disk_free']) / 1048576)) . ' MB' : 'unknown' ?></li>
         </ul>
+        <p class="hint">The install replaces files, runs only new migrations and verifies the site before finishing. Keep this page open until it returns to Software updates. If the host stops a long request, open Software updates again to see the reason and clear maintenance mode if needed.</p>
+        <script>
+        (function () {
+            var form = document.getElementById('form-install-update');
+            var button = document.getElementById('btn-install-update');
+            if (!form || !button) { return; }
+            form.addEventListener('submit', function () {
+                if (button.disabled) { return; }
+                button.textContent = 'Installing update… keep this page open';
+                button.disabled = true;
+                button.removeAttribute('data-confirm');
+            });
+        })();
+        </script>
     </div>
 </div>
 

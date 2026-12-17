@@ -87,8 +87,9 @@ router.post('/login', async (req, res) => {
     };
 
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '24h' });
-    const propertySettings = await db.get('SELECT booking_edit_enabled FROM properties WHERE id = ?', [user.property_id]);
+    const propertySettings = await db.get('SELECT booking_edit_enabled, generate_bill_enabled FROM properties WHERE id = ?', [user.property_id]);
     const bookingEditEnabled = Number(propertySettings && propertySettings.booking_edit_enabled) ? 1 : 0;
+    const generateBillEnabled = Number(propertySettings && propertySettings.generate_bill_enabled === 0) ? 0 : 1;
 
     await logAudit({
       propertyId: user.property_id,
@@ -111,7 +112,8 @@ router.post('/login', async (req, res) => {
         role: user.role,
         property_id: user.property_id,
         email: user.email,
-        booking_edit_enabled: bookingEditEnabled
+        booking_edit_enabled: bookingEditEnabled,
+        generate_bill_enabled: generateBillEnabled
       }
     });
   } catch (err) {
@@ -204,8 +206,9 @@ router.get('/me', authenticateToken, async (req, res) => {
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
     }
-    const propertySettings = await db.get('SELECT booking_edit_enabled FROM properties WHERE id = ?', [user.property_id]);
+    const propertySettings = await db.get('SELECT booking_edit_enabled, generate_bill_enabled FROM properties WHERE id = ?', [user.property_id]);
     user.booking_edit_enabled = Number(propertySettings && propertySettings.booking_edit_enabled) ? 1 : 0;
+    user.generate_bill_enabled = Number(propertySettings && propertySettings.generate_bill_enabled === 0) ? 0 : 1;
     res.json({ success: true, user });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

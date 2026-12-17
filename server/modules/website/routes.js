@@ -59,6 +59,7 @@ router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), asy
   const fallback = {
     enabled: false,
     connected: false,
+    integration_name: '',
     base_url: '',
     key_id: '',
     secret_hint: '',
@@ -139,6 +140,9 @@ router.patch('/', authenticateToken, requireRoles('admin'), async (req, res) => 
       } else {
         patch.base_url = null;
       }
+    }
+    if (body.integration_name !== undefined) {
+      patch.integration_name = String(body.integration_name || '').trim().slice(0, 100) || null;
     }
     if (body.is_enabled !== undefined) patch.is_enabled = body.is_enabled ? 1 : 0;
     if (body.availability_enabled !== undefined) patch.availability_enabled = body.availability_enabled ? 1 : 0;

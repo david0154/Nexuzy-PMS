@@ -30,12 +30,6 @@
             <span class="chip"><?= (int) $adults ?> adult<?= (int) $adults === 1 ? '' : 's' ?><?= (int) $children > 0 ? ', ' . (int) $children . ' child' : '' ?> · <?= (int) $roomCount ?> room<?= (int) $roomCount === 1 ? '' : 's' ?></span>
         </div>
 
-        <?php if (!$pmsOnline): ?>
-            <div class="alert alert--warning" style="margin-bottom:1.8rem">
-                Availability is based on the hotel's last sync while the system reconnects. You can still book — send a reservation request and our team will confirm it; nothing is charged online.
-            </div>
-        <?php endif; ?>
-
         <?php if (!$rooms): ?>
             <div class="empty-state">
                 <h2>No rooms match these dates</h2>

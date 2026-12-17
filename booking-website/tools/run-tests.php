@@ -94,7 +94,7 @@ test('Version::isNewer compares semantic versions', static function (): void {
 test('PMS cumulative payment sync uses one idempotent advance ledger entry', static function (): void {
     $method = new ReflectionMethod(App\Services\BookingService::class, 'confirmFromPms');
     $source = file_get_contents($method->getFileName());
-    ok(is_string($source) && strpos($source, "'advance-total'") !== false, 'PMS cumulative advance references are stable for idempotency');
+    ok(is_string($source) && strpos($source, ':advance-total') !== false, 'PMS cumulative advance references are stable for idempotency');
     ok(is_string($source) && strpos($source, 'reportedPaid - (float) $bookingBefore[\'paid_amount\']') !== false, 'only the missing cumulative balance is imported');
 });
 
@@ -103,6 +103,12 @@ test('Queued email worker can retry recent failures after delivery configuration
     $source = file_get_contents($method->getFileName());
     ok(is_string($source) && strpos($source, "status = 'failed'") !== false, 'recent failed emails are eligible for retry');
     ok(is_string($source) && strpos($source, 'INTERVAL 7 DAY') !== false, 'retry selection is bounded to recent failed mail');
+});
+
+test('Booking checkout controller imports loyalty pricing service', static function (): void {
+    $source = (string) file_get_contents(NXB_ROOT . '/app/Controllers/BookingController.php');
+    ok(str_contains($source, 'use App\\Services\\LoyaltyService;'), 'BookingController must import App\\Services\\LoyaltyService');
+    ok(class_exists(App\Services\LoyaltyService::class), 'loyalty service must autoload');
 });
 
 test('Version manifest is readable and names the product', static function (): void {
@@ -391,6 +397,58 @@ test('Razorpay receives the contact as digits only', static function (): void {
     same('9876543210', App\Services\PaymentService::razorpayContact('98765-43210'), 'dashes must be stripped');
     same('9876543210', App\Services\PaymentService::razorpayContact('(0) 98765 43210'), 'brackets and the trunk zero are stripped');
     same('', App\Services\PaymentService::razorpayContact('12345'), 'a number too short to be real is left out instead of sent');
+});
+
+test('AI service builds OpenAI-compatible endpoints for providers and custom URLs', static function (): void {
+    same(
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+        App\Services\AiService::endpointFor(App\Services\AiService::PROVIDERS['gemini']['base']),
+        'Gemini uses the OpenAI-compatible chat endpoint'
+    );
+    same(
+        'https://api.openai.com/v1/chat/completions',
+        App\Services\AiService::endpointFor(App\Services\AiService::PROVIDERS['openai']['base']),
+        'OpenAI endpoint'
+    );
+    same(
+        'https://api.groq.com/openai/v1/chat/completions',
+        App\Services\AiService::endpointFor(App\Services\AiService::PROVIDERS['groq']['base']),
+        'Groq endpoint'
+    );
+    same(
+        'https://example.com/v1',
+        App\Services\AiService::sanitizeBaseUrl(' https://example.com/v1/ '),
+        'HTTPS custom base URL is accepted'
+    );
+    same(
+        'https://example.com/v1/chat/completions',
+        App\Services\AiService::endpointFor('https://example.com/v1'),
+        'custom base URL endpoint'
+    );
+    same(
+        'http://localhost:11434/v1',
+        App\Services\AiService::sanitizeBaseUrl('http://localhost:11434/v1/'),
+        'local Ollama URL is accepted'
+    );
+    same('', App\Services\AiService::sanitizeBaseUrl('javascript:alert(1)'), 'unsafe custom URL is rejected');
+    same('', App\Services\AiService::sanitizeBaseUrl('http://evil.example.com/v1'), 'remote plain HTTP is rejected');
+    ok(!in_array('gemini-4-carbon', array_column(App\Services\AiService::PROVIDERS, 'model'), true), 'the old invalid model is gone');
+    same('gemini-2.5-flash', App\Services\AiService::defaultModelFor('gemini'), 'Gemini default model is valid');
+});
+
+test('On-site PHP support bot replies without an API key', static function (): void {
+    $hello = App\Services\SupportBotService::reply('Hello');
+    ok(stripos($hello, 'welcome') !== false, 'greeting gets a welcome reply');
+    $contact = App\Services\SupportBotService::reply('What is your phone number?');
+    ok(stripos($contact, 'contact') !== false || stripos($contact, 'phone') !== false, 'contact question gets contact guidance');
+    $unknown = App\Services\SupportBotService::reply('xyzzy nonsense question');
+    ok(stripos($unknown, 'contact') !== false || stripos($unknown, 'hotel team') !== false, 'unknown question points to the hotel team');
+    $source = (string) file_get_contents(NXB_ROOT . '/resources/views/layouts/public.php');
+    ok(strpos($source, '<?php if ($aiEnabled): ?>\n            <form') === false, 'support chat form is shown even when external AI is off');
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/AiController.php');
+    ok(str_contains($controller, 'SupportBotService::reply'), 'AI controller falls back to the local support bot');
+    ok(str_contains($source, 'supportChatEnabled'), 'support chat has an on/off switch in the public layout');
+    ok(str_contains($controller, 'AiService::chatEnabled()'), 'AI endpoint rejects requests when support chat is off');
 });
 
 echo "Nexuzy Booking test suite\n";

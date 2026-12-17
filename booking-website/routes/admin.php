@@ -88,6 +88,7 @@ return static function (Router $router): void {
     $router->post('/admin/updates/check', [UpdateController::class, 'check'], ['csrf', 'admin']);
     $router->post('/admin/updates/download', [UpdateController::class, 'download'], ['csrf', 'admin']);
     $router->post('/admin/updates/install', [UpdateController::class, 'install'], ['csrf', 'admin']);
+    $router->get('/admin/updates/install', [UpdateController::class, 'installHelp'], ['admin']);
     $router->post('/admin/updates/backup', [UpdateController::class, 'backup'], ['csrf', 'admin']);
     $router->post('/admin/updates/channel', [UpdateController::class, 'channel'], ['csrf', 'admin']);
     $router->post('/admin/updates/discard', [UpdateController::class, 'discard'], ['csrf', 'admin']);

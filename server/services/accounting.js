@@ -810,6 +810,129 @@ async function postSupplierPayment(conn, { propertyId, payment, reference = null
   });
 }
 
+// Cumulative billing state for one folio or bill scope. Used to post only the
+// difference when a guest asks for a later bill after more charges or payments.
+function invoiceState(entries = [], payments = [], refunds = []) {
+  const departmentBases = {};
+  let grandTotal = 0;
+  let totalTax = 0;
+  for (const entry of entries || []) {
+    const quantity = Number(entry.quantity) || 0;
+    const unit = Number(entry.unit_price) || 0;
+    const base = money(quantity * unit);
+    const department = String(entry.department || 'other');
+    if (department !== 'tax') {
+      departmentBases[department] = money((departmentBases[department] || 0) + base);
+    }
+    grandTotal = money(grandTotal + Number(entry.total_amount !== undefined ? entry.total_amount : base + (Number(entry.tax_amount) || 0)));
+    totalTax = money(totalTax + (Number(entry.tax_amount) || 0));
+  }
+  const advancePaid = money((payments || [])
+    .filter(p => String(p.payment_type || '') === 'advance_deposit')
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0));
+  return {
+    grand_total: grandTotal,
+    total_tax: totalTax,
+    department_bases: departmentBases,
+    advance_applied: money(Math.min(advancePaid, Math.max(grandTotal, 0)))
+  };
+}
+
+// Posts the difference between the previous billing state and the current one.
+// A first bill posts the full invoice. A later bill after more charges posts only
+// the new charges, so revenue, GST and receivable never double count.
+async function postGuestInvoiceDelta(conn, { propertyId, invoice, userId = null, previousState = null, currentState }) {
+  if (!invoice || !propertyId || !currentState) return null;
+  const prev = previousState || { grand_total: 0, total_tax: 0, department_bases: {}, advance_applied: 0 };
+  const prevBases = prev.department_bases || {};
+  const curBases = currentState.department_bases || {};
+  const deltaGrand = money((Number(currentState.grand_total) || 0) - (Number(prev.grand_total) || 0));
+  const deltaTax = money((Number(currentState.total_tax) || 0) - (Number(prev.total_tax) || 0));
+  const deltaApplied = money((Number(currentState.advance_applied) || 0) - (Number(prev.advance_applied) || 0));
+  const departments = new Set([...Object.keys(prevBases), ...Object.keys(curBases)]);
+  const deltas = {};
+  let hasDeptDelta = false;
+  for (const dept of departments) {
+    const value = money((curBases[dept] || 0) - (prevBases[dept] || 0));
+    if (Math.abs(value) > 0.004) {
+      deltas[dept] = value;
+      hasDeptDelta = true;
+    }
+  }
+  if (Math.abs(deltaGrand) <= 0.004 && Math.abs(deltaTax) <= 0.004 && Math.abs(deltaApplied) <= 0.004 && !hasDeptDelta) {
+    return null;
+  }
+
+  if (deltaGrand > 0) {
+    const synthetic = Object.entries(deltas).map(([department, base]) => ({
+      department, quantity: 1, unit_price: base, tax_rate: 0, tax_amount: 0, total_amount: base
+    }));
+    if (!synthetic.length) {
+      synthetic.push({ department: 'other', quantity: 1, unit_price: money(deltaGrand - deltaTax), tax_rate: 0, tax_amount: 0, total_amount: money(deltaGrand - deltaTax) });
+    }
+    const cgst = money(deltaTax / 2);
+    const sgst = money(deltaTax - cgst);
+    return postGuestInvoice(conn, {
+      propertyId,
+      invoice: {
+        id: invoice.id,
+        invoice_number: invoice.invoice_number,
+        invoice_date: invoice.invoice_date,
+        grand_total: deltaGrand,
+        total_tax: deltaTax,
+        cgst,
+        sgst,
+        igst: 0
+      },
+      entries: synthetic,
+      userId,
+      appliedAdvance: Math.max(0, deltaApplied)
+    });
+  }
+
+  const lines = [];
+  const reduction = money(Math.abs(deltaGrand));
+  lines.push({ code: CODE.RECEIVABLE, credit: reduction, description: `Bill revision ${invoice.invoice_number}` });
+  for (const [dept, base] of Object.entries(deltas)) {
+    const code = revenueCode(dept);
+    if (base > 0) lines.push({ code, credit: base, description: `Revenue correction ${invoice.invoice_number}` });
+    if (base < 0) lines.push({ code, debit: Math.abs(base), description: `Revenue correction ${invoice.invoice_number}` });
+  }
+  if (deltaTax < 0) {
+    const half = money(Math.abs(deltaTax) / 2);
+    lines.push({ code: CODE.OUTPUT_CGST, debit: half, description: `CGST reversal ${invoice.invoice_number}` });
+    lines.push({ code: CODE.OUTPUT_SGST, debit: money(Math.abs(deltaTax) - half), description: `SGST reversal ${invoice.invoice_number}` });
+  } else if (deltaTax > 0) {
+    const half = money(deltaTax / 2);
+    lines.push({ code: CODE.OUTPUT_CGST, credit: half, description: `CGST ${invoice.invoice_number}` });
+    lines.push({ code: CODE.OUTPUT_SGST, credit: money(deltaTax - half), description: `SGST ${invoice.invoice_number}` });
+  }
+  if (deltaApplied < 0) {
+    lines.push({ code: CODE.RECEIVABLE, debit: Math.abs(deltaApplied), description: `Advance adjustment ${invoice.invoice_number}` });
+    lines.push({ code: CODE.GUEST_ADVANCE, credit: Math.abs(deltaApplied), description: `Advance adjustment ${invoice.invoice_number}` });
+  } else if (deltaApplied > 0) {
+    lines.push({ code: CODE.GUEST_ADVANCE, debit: deltaApplied, description: `Advance adjusted ${invoice.invoice_number}` });
+    lines.push({ code: CODE.RECEIVABLE, credit: deltaApplied, description: `Advance adjusted ${invoice.invoice_number}` });
+  }
+  const debit = money(lines.reduce((sum, line) => sum + Number(line.debit || 0), 0));
+  const credit = money(lines.reduce((sum, line) => sum + Number(line.credit || 0), 0));
+  const imbalance = money(debit - credit);
+  if (imbalance > 0) lines.push({ code: CODE.OTHER_REVENUE, credit: imbalance, description: `Rounding ${invoice.invoice_number}` });
+  if (imbalance < 0) lines.push({ code: CODE.OTHER_REVENUE, debit: Math.abs(imbalance), description: `Rounding ${invoice.invoice_number}` });
+  return postJournal(conn, {
+    propertyId,
+    voucherType: 'journal',
+    date: invoice.invoice_date || today(),
+    reference: invoice.invoice_number,
+    narration: `Guest invoice revision ${invoice.invoice_number}`,
+    sourceModule: 'folios',
+    sourceType: 'invoice',
+    sourceId: invoice.id,
+    lines,
+    userId
+  });
+}
+
 module.exports = {
   CODE,
   VOUCHER_TYPES,
@@ -832,6 +955,8 @@ module.exports = {
   dayBook,
   cashFlow,
   postGuestInvoice,
+  postGuestInvoiceDelta,
+  invoiceState,
   postGuestPayment,
   postExpense,
   postSupplierReceipt,

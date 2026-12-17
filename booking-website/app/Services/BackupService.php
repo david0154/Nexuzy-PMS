@@ -130,6 +130,74 @@ final class BackupService
         }
     }
 
+    /**
+     * Streams a database snapshot straight to disk. Used before an update so a
+     * large active website does not have to hold the full dump in memory.
+     *
+     * @return array{ok: bool, bytes?: int, error?: string}
+     */
+    public static function dumpSqlToFile(string $path): array
+    {
+        $handle = @fopen($path, 'wb');
+        if ($handle === false) {
+            return ['ok' => false, 'error' => 'The database snapshot file could not be opened.'];
+        }
+        try {
+            $pdo = DB::pdo();
+            $tables = DB::fetchAll('SHOW TABLES');
+            $header = "-- Nexuzy Booking SQL dump\n-- Generated " . gmdate('c') . "\n\n";
+            $header .= "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\nSET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\n";
+            if (fwrite($handle, $header) === false) {
+                return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+            }
+            foreach ($tables as $row) {
+                $table = (string) array_values($row)[0];
+                if ($table === 'migrations') {
+                    continue;
+                }
+                $create = DB::fetch('SHOW CREATE TABLE `' . str_replace('`', '', $table) . '`');
+                if (!$create) {
+                    continue;
+                }
+                $chunk = "\n-- Table `$table`\nDROP TABLE IF EXISTS `$table`;\n" . $create['Create Table'] . ";\n";
+                if (fwrite($handle, $chunk) === false) {
+                    return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+                }
+                $offset = 0;
+                $batch = 200;
+                do {
+                    $rows = DB::fetchAll('SELECT * FROM `' . str_replace('`', '', $table) . '` LIMIT ' . $batch . ' OFFSET ' . $offset);
+                    $chunk = '';
+                    foreach ($rows as $data) {
+                        $columns = array_map(static fn ($c) => '`' . $c . '`', array_keys($data));
+                        $values = array_map(static function ($value) use ($pdo) {
+                            if ($value === null) {
+                                return 'NULL';
+                            }
+                            if (is_int($value) || is_float($value)) {
+                                return (string) $value;
+                            }
+                            return $pdo->quote((string) $value);
+                        }, array_values($data));
+                        $chunk .= "INSERT INTO `$table` (" . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n";
+                    }
+                    if ($chunk !== '' && fwrite($handle, $chunk) === false) {
+                        return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+                    }
+                    $offset += $batch;
+                } while (count($rows) === $batch);
+            }
+            if (fwrite($handle, "\nSET FOREIGN_KEY_CHECKS=1;\n") === false) {
+                return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+            }
+            return ['ok' => true, 'bytes' => (int) (filesize($path) ?: 0)];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        } finally {
+            fclose($handle);
+        }
+    }
+
     public static function dumpSql(): string
     {
         $pdo = DB::pdo();

@@ -67,7 +67,8 @@ function renderReservationManage(data) {
         </p>
         ${r.booking_source === 'website' || r.website_reference ? `
         <div class="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
-          <span class="px-2 py-1 rounded bg-sky-500/10 border border-sky-500/30 text-sky-300 font-mono" title="Identifier on the hotel website">Website: ${escapeRef(r.website_reference || r.website_booking_id || '—')}</span>
+          ${r.website_integration_name ? `<span class="px-2 py-1 rounded bg-sky-500/15 border border-sky-500/30 text-sky-200 font-bold">Website: ${escapeRef(r.website_integration_name)}</span>` : ''}
+          <span class="px-2 py-1 rounded bg-sky-500/10 border border-sky-500/30 text-sky-300 font-mono" title="Identifier on the hotel website">Ref: ${escapeRef(r.website_reference || r.website_booking_id || '—')}</span>
           <span class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono" title="Identifier inside Nexuzy PMS">PMS: ${escapeRef(r.booking_reference)}</span>
           ${(r.room_numbers || r.room_number)
             ? `<span class="px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">Room ${escapeRef(r.room_numbers || r.room_number)}</span>`
@@ -157,6 +158,7 @@ function renderReservationManage(data) {
     </div>` : ''}
 
     <div class="mt-4 flex flex-wrap gap-2">
+      ${!['checked_out', 'cancelled', 'no_show'].includes(r.status) && canGenerateBill() ? `<button onclick="generateBillWithoutCheckout('reservation','${r.id}')" class="px-3 py-2 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white rounded-lg text-xs font-bold border border-emerald-500/30">Generate Bill</button>` : ''}
       <button onclick="downloadReservationBill('${r.id}')" class="btn-secondary text-xs">Bill PDF</button>
       <button onclick="whatsappReservationBill('${r.id}')" class="btn-secondary text-xs">WhatsApp Bill</button>
       ${!['checked_out', 'cancelled', 'no_show', 'checked_in'].includes(r.status) ? `<button onclick="extendReservation('${r.id}')" class="btn-secondary text-xs">Extend Booking</button>` : ''}
@@ -339,6 +341,227 @@ async function sendBookingDocument(docId) {
     openReservationManage(managedReservationId);
   } catch (err) {
     alert(err.message);
+  }
+}
+
+// ---------- Generate Bill without checkout ----------
+async function generateBillWithoutCheckout(scope, id, options = {}) {
+  try {
+    if (typeof canGenerateBill === 'function' && !canGenerateBill()) {
+      alert('Generate Bill option is disabled in Settings.');
+      return;
+    }
+    const res = await api('/bills/generate', { method: 'POST', body: JSON.stringify({ scope, id }) });
+    renderGeneratedBill(res.bill);
+    if (res.duplicate && !options.silent) alert(res.message);
+    if (typeof loadReservationsData === 'function') loadReservationsData();
+    if (typeof loadFrontDeskData === 'function') loadFrontDeskData();
+    if (typeof loadGroupsData === 'function') loadGroupsData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function renderGeneratedBill(bill) {
+  if (!bill) return;
+  const e = escapeRef;
+  const moneyText = value => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const property = bill.property || {};
+  const customer = bill.customer || {};
+  const payments = bill.payments || [];
+  const items = bill.items || [];
+  const refunds = bill.refunds || [];
+  window.currentGeneratedBill = bill;
+  window.currentInvoicePdfPath = bill.id ? `/bills/${bill.id}/pdf` : null;
+  const pdfButton = document.getElementById('invoice-download-pdf');
+  if (pdfButton) pdfButton.classList.toggle('hidden', !window.currentInvoicePdfPath);
+  document.getElementById('invoice-modal-title').textContent = bill.document_label || 'Guest Bill';
+  const printable = document.getElementById('invoice-printable-content');
+  printable.innerHTML = `
+    <div class="flex flex-wrap justify-between items-start gap-3 pb-4 border-b border-slate-200">
+      <div class="flex items-start gap-3">
+        <img src="${e(property.logo_url || '/logo.png')}" alt="Hotel logo" class="h-14 w-auto object-contain">
+        <div>
+          <h2 class="text-xl font-black text-slate-900">${e(property.name || 'Hotel')}</h2>
+          <p class="text-xs text-slate-600">${e([property.address, property.city, property.state].filter(Boolean).join(', '))}</p>
+          <p class="text-xs text-slate-600">${e([property.phone, property.email].filter(Boolean).join(' · '))}</p>
+          <p class="text-xs font-mono font-bold text-slate-800">GSTIN: ${e(property.gstin || 'Unregistered / Exempt')}</p>
+        </div>
+      </div>
+      <div class="text-right">
+        <div class="inline-block px-3 py-1 bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-black uppercase tracking-wider rounded">${e(bill.document_label || 'Guest Bill')}</div>
+        <div class="mt-2 text-xs font-mono text-slate-700">Invoice #: <strong>${e(bill.invoice_number)}</strong></div>
+        <div class="text-xs font-mono text-slate-600">Date: ${e(bill.invoice_date || bill.date)}</div>
+        <div class="text-[10px] text-emerald-700 font-semibold mt-1">Guest remains checked in until checkout</div>
+      </div>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 py-3 border-b border-slate-200 text-xs">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Billed to</div>
+        <div class="text-sm font-bold text-slate-900 mt-0.5">${e(customer.name || 'Guest')}</div>
+        ${customer.company ? `<div class="text-slate-600">${e(customer.company)}</div>` : ''}
+        ${[customer.address, customer.city, customer.state].filter(Boolean).length ? `<div class="text-slate-600">${e([customer.address, customer.city, customer.state].filter(Boolean).join(', '))}</div>` : ''}
+        ${customer.phone ? `<div class="text-slate-600">Phone: ${e(customer.phone)}</div>` : ''}
+        ${customer.email ? `<div class="text-slate-600">Email: ${e(customer.email)}</div>` : ''}
+        ${customer.gstin ? `<div class="font-mono text-slate-700">GSTIN: ${e(customer.gstin)}</div>` : ''}
+      </div>
+      <div class="text-xs text-slate-600 sm:text-right">
+        ${bill.booking_reference ? `<div>Booking Ref: <strong class="font-mono text-slate-900">${e(bill.booking_reference)}</strong></div>` : ''}
+        ${bill.folio_number ? `<div>Folio: <span class="font-mono text-slate-900">${e(bill.folio_number)}</span></div>` : ''}
+        ${bill.room_number ? `<div>Room: <strong class="text-slate-900">${e(bill.room_number)}</strong></div>` : ''}
+        ${bill.room_category ? `<div>Room Type / Group: <span class="text-slate-900">${e(bill.room_category)}</span></div>` : ''}
+        ${bill.stay_dates ? `<div>Stay Dates: <strong class="text-slate-900">${e(bill.stay_dates)}</strong></div>` : ''}
+        ${bill.guest_count ? `<div>Guests: ${e(bill.guest_count)}</div>` : ''}
+        <div>Place of Supply: ${e(bill.place_of_supply || property.state || '—')}</div>
+      </div>
+    </div>
+    <table class="w-full text-left text-xs my-4 divide-y divide-slate-200">
+      <thead><tr class="text-[10px] text-slate-500 uppercase bg-slate-50"><th class="py-2 px-2">Description</th><th class="py-2 px-2">HSN/SAC</th><th class="py-2 px-2 text-right">Qty</th><th class="py-2 px-2 text-right">Rate</th><th class="py-2 px-2 text-right">GST %</th><th class="py-2 px-2 text-right">Tax</th><th class="py-2 px-2 text-right">Amount</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        ${items.length ? items.map(it => `<tr>
+          <td class="py-2 px-2 text-slate-900">${e(it.description)}<div class="text-[9px] text-slate-400 uppercase">${e(String(it.department || '').replace(/_/g, ' '))}</div></td>
+          <td class="py-2 px-2 font-mono text-slate-500">${e(it.hsn_sac)}</td>
+          <td class="py-2 px-2 text-right font-mono">${e(it.quantity)}</td>
+          <td class="py-2 px-2 text-right font-mono">${moneyText(it.unit_price)}</td>
+          <td class="py-2 px-2 text-right font-mono">${e(it.tax_rate)}%</td>
+          <td class="py-2 px-2 text-right font-mono">${moneyText(it.tax_amount)}</td>
+          <td class="py-2 px-2 text-right font-mono font-bold">${moneyText(it.total_amount)}</td>
+        </tr>`).join('') : '<tr><td colspan="7" class="py-4 text-center text-slate-500">No charges on this bill.</td></tr>'}
+      </tbody>
+    </table>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="text-xs p-3 bg-slate-50 rounded-lg border border-slate-200">
+        <div class="font-bold text-slate-700 uppercase text-[10px] tracking-wider mb-2">GST Breakdown</div>
+        ${(bill.tax_breakdown || []).length ? (bill.tax_breakdown || []).map(row => `<div class="flex justify-between text-[11px]"><span>${e(row.tax_rate)}% on ${moneyText(row.taxable_value)}</span><span class="font-mono">CGST ${moneyText(row.cgst)} · SGST ${moneyText(row.sgst)}</span></div>`).join('') : '<div class="text-[11px] text-slate-500">No taxable charges.</div>'}
+        <div class="mt-2 pt-2 border-t border-slate-200 font-bold text-slate-800 uppercase text-[10px] tracking-wider">Payment History</div>
+        ${payments.length ? payments.map(p => `<div class="flex justify-between text-[11px] py-0.5"><span>${e(p.receipt_number)} · ${e(String(p.payment_method || '').replace(/_/g, ' '))} · ${e(p.payment_type === 'advance_deposit' ? 'advance' : 'payment')}</span><span class="font-mono">${moneyText(p.amount)}</span></div>`).join('') : '<div class="text-[11px] text-slate-500">No payments recorded.</div>'}
+        ${refunds.length ? refunds.map(r => `<div class="flex justify-between text-[11px] text-rose-700"><span>Refund ${e(r.receipt_number || '')}</span><span class="font-mono">-${moneyText(r.amount)}</span></div>`).join('') : ''}
+      </div>
+      <div class="space-y-1.5 text-xs text-right">
+        ${Number(bill.room_rent || 0) > 0 ? `<div class="flex justify-between text-slate-600"><span>Room Rent</span><span class="font-mono">${moneyText(bill.room_rent)}</span></div>` : ''}
+        ${Number(bill.discount || 0) > 0 ? `<div class="flex justify-between text-slate-600"><span>Discount</span><span class="font-mono">-${moneyText(bill.discount)}</span></div>` : ''}
+        <div class="flex justify-between text-slate-600"><span>Taxable Value</span><span class="font-mono">${moneyText(bill.taxable_value)}</span></div>
+        <div class="flex justify-between text-slate-600"><span>CGST</span><span class="font-mono">${moneyText(bill.cgst)}</span></div>
+        <div class="flex justify-between text-slate-600"><span>SGST</span><span class="font-mono">${moneyText(bill.sgst)}</span></div>
+        <div class="flex justify-between text-slate-900 font-bold border-t border-slate-200 pt-2 text-sm"><span>Grand Total</span><span class="font-mono text-indigo-700">${moneyText(bill.grand_total)}</span></div>
+        ${Number(bill.advance_paid || 0) > 0 ? `<div class="flex justify-between text-slate-600"><span>Advance Received</span><span class="font-mono">${moneyText(bill.advance_paid)}</span></div>` : ''}
+        <div class="flex justify-between text-slate-600"><span>Total Paid</span><span class="font-mono text-emerald-700">${moneyText(bill.paid_amount)}</span></div>
+        <div class="flex justify-between text-slate-900 font-bold border-t border-slate-200 pt-1"><span>Outstanding</span><span class="font-mono ${Number(bill.balance_due || 0) > 0 ? 'text-amber-600' : 'text-slate-900'}">${moneyText(bill.balance_due)}</span></div>
+        ${Number(bill.refund_due || 0) > 0 ? `<div class="flex justify-between text-amber-600"><span>Refund Due</span><span class="font-mono">${moneyText(bill.refund_due)}</span></div>` : ''}
+      </div>
+    </div>
+    ${bill.disclaimer ? `<div class="mt-4 p-3 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-600">${e(bill.disclaimer)}</div>` : ''}
+    ${property.bill_note ? `<div class="mt-2 p-3 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-700"><div class="font-bold uppercase text-[10px] text-slate-500">Note</div><div class="mt-1 whitespace-pre-line">${e(property.bill_note)}</div></div>` : ''}
+    ${property.invoice_terms ? `<div class="mt-2 p-3 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-700"><div class="font-bold uppercase text-[10px] text-slate-500">Terms &amp; Conditions</div><div class="mt-1 whitespace-pre-line">${e(property.invoice_terms)}</div></div>` : ''}
+    <div class="pt-6 mt-4 border-t border-slate-200 flex justify-between items-end text-[11px] text-slate-500">
+      <div><p>Thank you for choosing ${e(property.name || 'our hotel')}.</p><p class="text-[10px]">Computer generated bill. Valid without physical signature.</p></div>
+      <div class="text-right"><div class="border-b border-slate-400 w-40 mb-1"></div><div>Authorised Signatory</div></div>
+    </div>
+  `;
+  const paymentPanel = document.getElementById('invoice-payment-panel');
+  if (paymentPanel) {
+    const due = Number(bill.balance_due || 0);
+    const canPay = due > 0.004 && (bill.primary_folio_id || bill.reservation_id);
+    if (due <= 0.004) {
+      paymentPanel.classList.remove('hidden');
+      paymentPanel.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-emerald-400 bg-emerald-50 px-4 py-3 text-emerald-900">
+          <div>
+            <div class="text-sm font-black">Bill clear — paid in full.</div>
+            <div class="text-xs font-semibold text-emerald-700">Paid ${moneyText(bill.paid_amount)} of ${moneyText(bill.grand_total)}. Outstanding ${moneyText(0)}.</div>
+          </div>
+          <span class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-black text-xs tracking-wider">PAID</span>
+        </div>`;
+    } else if (canPay) {
+      paymentPanel.classList.remove('hidden');
+      paymentPanel.innerHTML = `
+        <div class="rounded-xl border-2 border-amber-400 bg-gradient-to-r from-amber-50 to-indigo-50 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-500 text-2xl font-black text-white shadow">₹</div>
+              <div>
+                <div class="text-base font-black text-slate-900">Collect Payment</div>
+                <div class="text-xs font-semibold text-slate-600">Record payment now. The bill updates to paid or due. The guest stays checked in.</div>
+              </div>
+            </div>
+            <div class="rounded-lg border border-amber-300 bg-white px-4 py-2 text-right shadow-sm">
+              <div class="text-[10px] font-black uppercase tracking-wider text-amber-700">Outstanding</div>
+              <div class="font-mono text-xl font-black text-amber-700">${moneyText(due)}</div>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label class="text-[11px] font-black uppercase tracking-wider text-slate-700">Amount</label>
+              <input id="bill-payment-amount" type="number" min="0.01" step="0.01" max="${due}" value="${due}" class="mt-1 w-full rounded-lg border-2 border-amber-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 focus:border-indigo-500 focus:outline-none">
+            </div>
+            <div>
+              <label class="text-[11px] font-black uppercase tracking-wider text-slate-700">Payment Method</label>
+              <select id="bill-payment-method" class="mt-1 w-full rounded-lg border-2 border-amber-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 focus:border-indigo-500 focus:outline-none">
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="card">Card</option>
+                <option value="bank_transfer">Bank Transfer</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-[11px] font-black uppercase tracking-wider text-slate-700">Transaction Ref</label>
+              <input id="bill-payment-ref" type="text" placeholder="Optional" class="mt-1 w-full rounded-lg border-2 border-amber-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none">
+            </div>
+            <div class="flex items-end">
+              <button id="bill-payment-submit" type="button" onclick="recordGeneratedBillPayment()" class="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2.5 text-sm font-black text-white shadow ring-2 ring-indigo-300">Record Payment</button>
+            </div>
+          </div>
+          <div class="text-[11px] font-semibold text-slate-600">Payment is saved to the open folio or booking advance ledger.</div>
+        </div>`;
+    } else {
+      paymentPanel.classList.add('hidden');
+      paymentPanel.innerHTML = '';
+    }
+  }
+  const modal = document.getElementById('modal-invoice');
+  if (modal) modal.scrollTop = 0;
+  document.getElementById('modal-invoice').classList.remove('hidden');
+}
+
+async function recordGeneratedBillPayment() {
+  const bill = window.currentGeneratedBill;
+  if (!bill) return;
+  const amountInput = document.getElementById('bill-payment-amount');
+  const methodInput = document.getElementById('bill-payment-method');
+  const refInput = document.getElementById('bill-payment-ref');
+  const button = document.getElementById('bill-payment-submit');
+  const amount = Number(amountInput ? amountInput.value : 0);
+  const method = methodInput ? methodInput.value : 'cash';
+  const ref = refInput ? refInput.value.trim() : '';
+  const due = Number(bill.balance_due || 0);
+  if (!(amount > 0)) { alert('Enter a valid payment amount.'); return; }
+  if (amount > due + 0.004) { alert(`Payment cannot be more than the outstanding balance of ₹${due.toFixed(2)}.`); return; }
+  const key = 'bill-pay-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+  if (button) { button.disabled = true; button.textContent = 'Recording...'; }
+  try {
+    let res;
+    if (bill.primary_folio_id) {
+      res = await api(`/folios/${bill.primary_folio_id}/payments`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({ amount, payment_method: method, transaction_ref: ref || null, idempotency_key: key })
+      });
+    } else if (bill.reservation_id) {
+      res = await api(`/reservations/${bill.reservation_id}/advances`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({ amount, payment_method: method, transaction_ref: ref || null, idempotency_key: key })
+      });
+    } else {
+      throw new Error('No open folio or booking found to record this payment.');
+    }
+    const scope = bill.scope_type || (bill.primary_folio_id ? 'folio' : 'reservation');
+    const id = bill.scope_id || bill.primary_folio_id || bill.reservation_id;
+    await generateBillWithoutCheckout(scope, id, { silent: true });
+    alert(res && res.duplicate ? 'This payment was already recorded. The bill is unchanged.' : 'Payment recorded. Bill updated.');
+  } catch (err) {
+    alert(err.message);
+    if (button) { button.disabled = false; button.textContent = 'Record Payment'; }
   }
 }
 

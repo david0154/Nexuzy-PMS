@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS properties (
     default_ac_preference TEXT DEFAULT 'ac', -- policy for a mixed category with no choice
     room_assignment_mode TEXT DEFAULT 'manual', -- 'auto' or 'manual'
     booking_edit_enabled INTEGER DEFAULT 0, -- admin/GM can edit dates, room, rate and guest name
+    generate_bill_enabled INTEGER DEFAULT 1, -- Generate Bill without checkout button and route
     auto_assign_on_booking INTEGER DEFAULT 0,
     auto_assign_on_checkin INTEGER DEFAULT 1,
     require_inspected_for_checkin INTEGER DEFAULT 1,
@@ -968,6 +969,48 @@ CREATE TABLE IF NOT EXISTS booking_documents (
     FOREIGN KEY (property_id) REFERENCES properties(id),
     FOREIGN KEY (reservation_id) REFERENCES reservations(id),
     FOREIGN KEY (folio_id) REFERENCES folios(id)
+);
+
+-- Pre-checkout guest bills. Immutable snapshots that do not change stay or room state.
+CREATE TABLE IF NOT EXISTS generated_bills (
+    id TEXT PRIMARY KEY,
+    bill_number TEXT NOT NULL UNIQUE,
+    property_id TEXT NOT NULL,
+    scope_type TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    stay_id TEXT,
+    reservation_id TEXT,
+    group_id TEXT,
+    primary_folio_id TEXT,
+    invoice_kind TEXT NOT NULL DEFAULT 'tax_invoice',
+    is_tax_invoice INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'issued',
+    guest_name TEXT,
+    booking_reference TEXT,
+    invoice_date TEXT NOT NULL,
+    grand_total REAL DEFAULT 0,
+    paid_amount REAL DEFAULT 0,
+    advance_paid REAL DEFAULT 0,
+    balance_due REAL DEFAULT 0,
+    total_tax REAL DEFAULT 0,
+    fingerprint TEXT,
+    cumulative_state_json TEXT,
+    payload_json TEXT NOT NULL,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+);
+
+CREATE TABLE IF NOT EXISTS generated_bill_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bill_id TEXT NOT NULL,
+    property_id TEXT NOT NULL,
+    folio_id TEXT,
+    stay_id TEXT,
+    state_json TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (bill_id) REFERENCES generated_bills(id) ON DELETE CASCADE,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
 );
 
 -- Immutable checkout bill preview snapshots

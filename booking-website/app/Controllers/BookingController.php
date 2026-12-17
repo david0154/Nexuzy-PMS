@@ -18,6 +18,7 @@ use App\Models\Booking;
 use App\Services\AvailabilityService;
 use App\Services\BookingService;
 use App\Services\DocumentService;
+use App\Services\LoyaltyService;
 use App\Services\MailService;
 use App\Services\PricingService;
 use App\Services\RazorpayService;

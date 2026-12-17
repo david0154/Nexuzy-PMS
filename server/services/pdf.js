@@ -105,7 +105,12 @@ function drawMetaBlock(doc, entries, x, y, width = 215) {
     if (!value) continue;
     doc.fillColor('#64748b').text(`${label}:`, x, cursor, { width: 70, continued: false });
     doc.fillColor('#0f172a').text(text(value), x + 70, cursor, { width: width - 70 });
-    cursor += 13;
+    // A wrapped value must push the next row down, so the guest metadata
+    // never overlaps itself or the item table beneath it.
+    doc.font('Helvetica').fontSize(8);
+    const labelHeight = doc.heightOfString(`${label}:`, { width: 70 });
+    const valueHeight = doc.heightOfString(text(value), { width: width - 70 });
+    cursor += Math.max(13, Math.max(labelHeight, valueHeight) + 4);
   }
   return cursor;
 }
@@ -215,7 +220,10 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   if (customer.phone) { doc.text(`Phone: ${text(customer.phone)}`, PAGE_MARGIN, customerY, { width: 280 }); customerY += 11; }
   // Group advance bills print the organizer address when the desk filled it.
   const customerAddress = [customer.address, customer.city, customer.state].filter(Boolean).join(', ');
-  if (customerAddress) { doc.text(text(customerAddress), PAGE_MARGIN, customerY, { width: 280 }); }
+  if (customerAddress) {
+    doc.text(text(customerAddress), PAGE_MARGIN, customerY, { width: 280 });
+    customerY += Math.max(11, doc.heightOfString(text(customerAddress), { width: 280 }) + 3);
+  }
 
   const meta = [];
   if (invoice.booking_reference) meta.push(['Booking', invoice.booking_reference]);
@@ -225,12 +233,17 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   if (invoice.table_number) meta.push(['Table', invoice.table_number]);
   if (invoice.room_number) meta.push(['Room', invoice.room_number]);
   if (invoice.room_category) meta.push(['Room type', invoice.room_category]);
+  if (invoice.check_in_date) meta.push(['Check-in', dateOnly(invoice.check_in_date)]);
+  if (invoice.check_out_date) meta.push(['Check-out', dateOnly(invoice.check_out_date)]);
   if (invoice.guest_count) meta.push(['Guests', invoice.guest_count]);
   if (invoice.place_of_supply) meta.push(['Place of supply', invoice.place_of_supply]);
   if (invoice.payment_method) meta.push(['Payment', String(invoice.payment_method).replace(/_/g, ' ')]);
-  drawMetaBlock(doc, meta, PAGE_MARGIN + 300, y, 215);
+  const metaEndY = drawMetaBlock(doc, meta, PAGE_MARGIN + 300, y, 215);
 
-  y = Math.max(customerY + 6, y + 52);
+  // Start the item table below both the guest block and the full metadata
+  // block. Generated bills carry extra fields (stay, room type, place of
+  // supply), so a fixed 52px gap let the table print over those rows.
+  y = Math.max(customerY, metaEndY) + 8;
   y = drawTableHeader(doc, y);
   // Discounts print as one summary line after the room total, never as item rows.
   const isDiscountItem = (item) => {
@@ -355,6 +368,37 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     doc.fillColor('#64748b').font('Helvetica-Oblique').fontSize(6.5)
       .text('Local tax is a separate non-GST levy and is not included in the taxable value above.', totalsX, y + 2, { width: totalsWidth, align: 'left' });
     y += 16;
+  }
+
+  // Payment history: every advance and later payment already on record, with no
+  // new payment row created by this bill.
+  const paymentRows = Array.isArray(invoice.payments) ? invoice.payments : [];
+  if (paymentRows.length) {
+    if (y > doc.page.height - 150) {
+      doc.addPage();
+      y = PAGE_MARGIN;
+    }
+    y += 12;
+    doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(7)
+      .text('PAYMENT HISTORY', PAGE_MARGIN, y);
+    y += 11;
+    for (const payment of paymentRows) {
+      if (y > doc.page.height - 72) {
+        doc.addPage();
+        y = PAGE_MARGIN;
+      }
+      const label = [
+        payment.receipt_number || 'Payment',
+        payment.created_at ? dateOnly(payment.created_at) : null,
+        String(payment.payment_method || '').replace(/_/g, ' '),
+        String(payment.payment_type || '').replace(/_/g, ' ')
+      ].filter(Boolean).join(' · ');
+      doc.fillColor('#334155').font('Helvetica').fontSize(7.5)
+        .text(text(label), PAGE_MARGIN, y, { width: CONTENT_WIDTH - 115 });
+      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.5)
+        .text(money(payment.amount), PAGE_MARGIN + CONTENT_WIDTH - 105, y, { width: 105, align: 'right' });
+      y += 11;
+    }
   }
 
   const detailsY = y + 8;

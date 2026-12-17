@@ -27,13 +27,13 @@ use App\Core\View;
 // UpdateService::install() writes storage/maintenance.lock before it replaces a
 // single live file, so this marker is checked before the framework boots: a
 // half-installed application is never served to a visitor. A lock older than
-// one hour is treated as abandoned (a shared host can kill a long request) and
-// logged rather than keeping the site offline forever.
+// 15 minutes is treated as abandoned (a shared host can kill a long request)
+// and logged rather than keeping the site offline for an hour.
 if (PHP_SAPI !== 'cli') {
     $maintenanceFile = dirname(__DIR__) . '/storage/maintenance.lock';
     if (is_file($maintenanceFile)) {
         $maintenanceAge = time() - (int) @filemtime($maintenanceFile);
-        if ($maintenanceAge <= 3600) {
+        if ($maintenanceAge <= 900) {
             http_response_code(503);
             header('Retry-After: 300');
             if (strpos((string) ($_SERVER['REQUEST_URI'] ?? ''), '/api/health') === 0) {
@@ -51,7 +51,7 @@ if (PHP_SAPI !== 'cli') {
                 . '</body></html>';
             exit;
         }
-        error_log('[MAINTENANCE] Ignoring a maintenance lock older than one hour at ' . $maintenanceFile);
+        error_log('[MAINTENANCE] Ignoring a maintenance lock older than 15 minutes at ' . $maintenanceFile);
     }
 }
 

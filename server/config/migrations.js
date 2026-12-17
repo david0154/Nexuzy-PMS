@@ -48,6 +48,8 @@ const COLUMNS = {
     ['room_assignment_mode', "TEXT DEFAULT 'manual'"],
     // Admin and General Manager booking edit switch, off by default.
     ['booking_edit_enabled', 'INTEGER DEFAULT 0'],
+    // Generate Bill (without checkout) switch, on by default.
+    ['generate_bill_enabled', 'INTEGER DEFAULT 1'],
     ['default_ac_preference', "TEXT DEFAULT 'ac'"],
     ['auto_assign_on_booking', 'INTEGER DEFAULT 0'],
     ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],
@@ -102,6 +104,9 @@ const COLUMNS = {
     ['closed_at', 'DATETIME'],
     ['closed_by', 'TEXT'],
     ['invoice_id', 'TEXT']
+  ],
+  website_integration: [
+    ['integration_name', 'TEXT']
   ],
   invoices: [
     ['document_type', "TEXT DEFAULT 'tax_invoice'"],
@@ -452,6 +457,7 @@ async function applyMigrations() {
   await db.exec(`CREATE TABLE IF NOT EXISTS website_integration (
     property_id TEXT PRIMARY KEY,
     is_enabled INTEGER DEFAULT 0,
+    integration_name TEXT,
     base_url TEXT,
     key_id TEXT,
     secret_enc TEXT,
@@ -481,6 +487,51 @@ async function applyMigrations() {
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
   await db.run('CREATE INDEX IF NOT EXISTS idx_website_sync_log_property ON website_sync_log(property_id, created_at)');
+
+  // Pre-checkout guest bills. Each row is an immutable snapshot with its own
+  // invoice number. These tables never change a stay, room, folio or payment.
+  await db.exec(`CREATE TABLE IF NOT EXISTS generated_bills (
+    id TEXT PRIMARY KEY,
+    bill_number TEXT NOT NULL UNIQUE,
+    property_id TEXT NOT NULL,
+    scope_type TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    stay_id TEXT,
+    reservation_id TEXT,
+    group_id TEXT,
+    primary_folio_id TEXT,
+    invoice_kind TEXT NOT NULL DEFAULT 'tax_invoice',
+    is_tax_invoice INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'issued',
+    guest_name TEXT,
+    booking_reference TEXT,
+    invoice_date TEXT NOT NULL,
+    grand_total REAL DEFAULT 0,
+    paid_amount REAL DEFAULT 0,
+    advance_paid REAL DEFAULT 0,
+    balance_due REAL DEFAULT 0,
+    total_tax REAL DEFAULT 0,
+    fingerprint TEXT,
+    cumulative_state_json TEXT,
+    payload_json TEXT NOT NULL,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS generated_bill_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bill_id TEXT NOT NULL,
+    property_id TEXT NOT NULL,
+    folio_id TEXT,
+    stay_id TEXT,
+    state_json TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (bill_id) REFERENCES generated_bills(id) ON DELETE CASCADE,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+  )`);
+  await db.run('CREATE INDEX IF NOT EXISTS idx_generated_bills_scope ON generated_bills(property_id, scope_type, scope_id, created_at)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_generated_bills_stay ON generated_bills(stay_id, created_at)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_generated_bills_folio ON generated_bill_sources(folio_id, id)');
 
   const applied = [];
   for (const [table, columns] of Object.entries(COLUMNS)) {

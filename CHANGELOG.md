@@ -4,6 +4,51 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.7] — 2026-12-17
+
+### Generate Bill Without Checkout, Website / OTC tabs and setup window fix
+
+- **Generate Bill Without Checkout.** New separate **Generate Bill** action in
+  reservation details, instant / walk-in booking details, group booking
+  details and guest folio / billing. It creates a pre-checkout invoice snapshot
+  and PDF/print preview without checking out the guest, changing booking or
+  room status, closing the folio or changing the actual checkout date.
+- **Supported bookings.** Instant / walk-in, advance reservations, individual
+  reservations, group bookings and multi-room bookings. Pre-check-in bills are
+  proforma; checked-in bills use the existing tax invoice numbering.
+- **Ledger and payment safety.** Bills read existing room, restaurant, laundry,
+  room-service, additional charges, discounts, GST, advances and payments.
+  Repeating the action with no changes returns the existing bill; later charges
+  create a subsequent bill without duplicating payments. Checkout remains a
+  separate operation and accounting posts only the difference.
+- **Website and OTC tabs.** Reservations now has separate All Bookings,
+  Website Bookings and OTC Bookings tabs. Website bookings show the name set
+  in Website integration name for easy recognition.
+- **First-time setup window.** The setup window fits small screens and scrolls,
+  with responsive hotel, property code, address, tax and bank fields visible.
+- **Payment option on Generate Bill.** After generating a bill from front desk,
+  reservation, walk-in, group or folio, the bill window now shows a **Collect
+  Payment** section when an outstanding balance exists. Staff can enter amount,
+  choose Cash / UPI / Card / Bank Transfer and add a transaction reference.
+- **Record payment and refresh the bill.** Recording payment saves it through
+  the existing folio or reservation advance ledger with duplicate protection,
+  then regenerates the bill. The bill shows updated paid amount and either the
+  remaining **Outstanding** balance or **Bill clear — paid in full**.
+- **Stay state stays safe.** Recording payment from the bill does not check out
+  the guest, change room occupancy or close the folio.
+- **Generated bill PDF layout.** The guest metadata block now reserves its full
+  height before the charge table starts, so **BILLED TO**, stay, room, dates
+  and place of supply no longer overlap the item rows. Wrapped metadata values
+  also move the next row down instead of printing over it.
+- **Visible payment panel on Generate Bill.** The **Collect Payment** panel now
+  appears at the top of the bill window with a highlighted amber panel, large
+  outstanding amount, bigger inputs and a bold **Record Payment** button, so it
+  is visible without scrolling.
+- **Generate Bill on/off switch.** New **Generate Bill option** in Settings
+  (on by default). When off, the Generate Bill buttons are hidden and bill
+  generation without checkout is blocked on the server. Normal checkout billing
+  still works.
+
 ## [1.3.6] — 2026-12-16
 
 ### Group booking, revenue limit, checkout discount and vendor fixes

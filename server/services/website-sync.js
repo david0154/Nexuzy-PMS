@@ -334,7 +334,7 @@ async function ensureConfig(propertyId) {
 async function saveConfig(propertyId, patch) {
   await ensureConfig(propertyId);
   const allowed = [
-    'is_enabled', 'base_url', 'key_id', 'secret_enc', 'secret_hash', 'secret_hint',
+    'is_enabled', 'integration_name', 'base_url', 'key_id', 'secret_enc', 'secret_hash', 'secret_hint',
     'permissions', 'sync_interval', 'availability_days', 'availability_enabled',
     'reservation_enabled', 'payment_enabled', 'last_success_at', 'last_error', 'last_error_at'
   ];
@@ -358,6 +358,7 @@ async function publicConfig(propertyId) {
     return {
       enabled: false,
       connected: false,
+      integration_name: '',
       base_url: '',
       key_id: '',
       secret_hint: '',
@@ -374,6 +375,7 @@ async function publicConfig(propertyId) {
   return {
     enabled: Boolean(row.is_enabled),
     connected: Boolean(row.key_id && row.secret_enc),
+    integration_name: row.integration_name || '',
     base_url: row.base_url || '',
     key_id: row.key_id || '',
     secret_hint: row.secret_hint ? `••••${row.secret_hint}` : '',

@@ -1320,6 +1320,17 @@ function canEditBookings() {
     && Number(currentUser.booking_edit_enabled) === 1);
 }
 
+// Generate Bill without checkout can be switched off in Settings.
+function canGenerateBill() {
+  if (currentProperty && currentProperty.generate_bill_enabled !== undefined) {
+    return Number(currentProperty.generate_bill_enabled) !== 0;
+  }
+  if (currentUser && currentUser.generate_bill_enabled !== undefined) {
+    return Number(currentUser.generate_bill_enabled) !== 0;
+  }
+  return true;
+}
+
 // =========================================================
 // 2. FRONT DESK & STAYS\n// =========================================================
 async function loadFrontDeskData() {
@@ -1359,6 +1370,7 @@ function renderInHouseTable(stays) {
           ? `<button onclick="openEditBooking('stay', '${s.id}')" class="px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white rounded text-[11px] font-semibold border border-indigo-500/30">Edit</button>`
           : ''}
         <button onclick="viewFolio('${s.folio_id}')" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded text-[11px] font-semibold border border-slate-700">Folio</button>
+        ${canGenerateBill() ? `<button onclick="generateBillWithoutCheckout('stay','${s.id}')" class="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white rounded text-[11px] font-semibold border border-emerald-500/30">Generate Bill</button>` : ''}
         <button onclick="extendStay('${s.id}')" class="px-2 py-1 bg-amber-600/20 hover:bg-amber-600 text-amber-300 hover:text-white rounded text-[11px] font-semibold border border-amber-500/30">Extend</button>
         <button onclick="openCheckoutPreview('${s.id}')" class="px-2 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded text-[11px] font-semibold border border-rose-500/30">Checkout Bill</button>
       </td>
@@ -1650,6 +1662,9 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
           <button onclick="viewFolio('${group.master_folio_id}')" class="btn-secondary text-xs">
             Master Folio
           </button>
+          ${!['cancelled', 'completed'].includes(group.status) && canGenerateBill()
+            ? `<button onclick="generateBillWithoutCheckout('group','${group.id}')" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-lg text-xs font-bold transition">Generate Bill</button>`
+            : ''}
           ${group.status !== 'cancelled'
             ? `<button onclick="offerGroupAdvanceInvoice('${group.id}')" class="btn-secondary text-xs">Advance Bill</button>`
             : ''}
@@ -1732,6 +1747,9 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
                 <td class="px-3 py-2.5 whitespace-nowrap space-x-2">
                   ${r.status === 'checked_in' && r.assigned_room_id
                     ? `<button onclick="openGroupRoomOrder('${r.assigned_room_id}')" class="text-[10px] font-bold text-amber-300">Food</button>`
+                    : ''}
+                  ${r.status === 'checked_in' && r.stay_id && canGenerateBill()
+                    ? `<button onclick="generateBillWithoutCheckout('stay','${r.stay_id}')" class="text-[10px] font-bold text-emerald-300">Generate Bill</button>`
                     : ''}
                   ${r.status === 'checked_in'
                     ? `<button onclick="openGroupRoomCheckout('${group.id}','${r.id}')" class="text-[10px] font-bold text-sky-300">Checkout Bill</button>`
@@ -2113,18 +2131,47 @@ async function submitGroupCancel(groupId) {
 // =========================================================
 // 4. RESERVATIONS
 // =========================================================
+let reservationSourceTab = 'all';
+
+function setReservationSourceTab(tab) {
+  reservationSourceTab = ['all', 'website', 'otc'].includes(tab) ? tab : 'all';
+  for (const name of ['all', 'website', 'otc']) {
+    const btn = document.getElementById(`res-tab-${name}`);
+    if (!btn) continue;
+    btn.className = name === reservationSourceTab ? 'btn-primary text-xs' : 'btn-secondary text-xs';
+  }
+  loadReservationsData();
+}
+
 async function loadReservationsData() {
   try {
     const data = await api('/reservations');
+    const allReservations = data.reservations || [];
+    const otaSources = ['makemytrip', 'goibibo', 'booking_com', 'agoda', 'expedia', 'other_ota'];
+    const isWebsiteBooking = r => r.booking_source === 'website' || Boolean(r.website_reference);
+    const isOtcBooking = r => !isWebsiteBooking(r) && !otaSources.includes(String(r.booking_source || '').toLowerCase());
+    const reservations = allReservations.filter(r => {
+      if (reservationSourceTab === 'website') return isWebsiteBooking(r);
+      if (reservationSourceTab === 'otc') return isOtcBooking(r);
+      return true;
+    });
+    const allBtn = document.getElementById('res-tab-all');
+    const websiteBtn = document.getElementById('res-tab-website');
+    const otcBtn = document.getElementById('res-tab-otc');
+    if (allBtn) allBtn.textContent = `All Bookings (${allReservations.length})`;
+    if (websiteBtn) websiteBtn.textContent = `Website Bookings (${allReservations.filter(isWebsiteBooking).length})`;
+    if (otcBtn) otcBtn.textContent = `OTC Bookings (${allReservations.filter(isOtcBooking).length})`;
     const tbody = document.getElementById('tbody-reservations');
     tbody.innerHTML = '';
 
-    if (!data.reservations.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="text-center py-6 text-slate-500">No reservations found.</td></tr>`;
+    if (!reservations.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="text-center py-6 text-slate-500">No reservations in this tab.</td></tr>`;
       return;
     }
 
-    data.reservations.forEach(r => {
+    reservations.forEach(r => {
+      const isWebsiteRow = isWebsiteBooking(r);
+      const isOtcRow = isOtcBooking(r);
       const tr = document.createElement('tr');
       tr.className = 'hover:bg-slate-800/40';
       // A checked-out booking is settled through its folio, not its advance. Once
@@ -2149,7 +2196,7 @@ async function loadReservationsData() {
       try { listSnap = JSON.parse(r.tax_snapshot || '{}') || {}; } catch (err) { listSnap = {}; }
       const listLoyalty = Number(listSnap.loyalty_discount || 0);
       tr.innerHTML = `
-        <td class="px-4 py-3 font-mono text-indigo-400 font-bold">${escapeHtml(r.booking_reference)}${r.booking_source === 'website' ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30" title="Created by the hotel booking website">ONLINE WEBSITE BOOKING</span></div>` : ''}</td>
+        <td class="px-4 py-3 font-mono text-indigo-400 font-bold">${escapeHtml(r.booking_reference)}${isWebsiteRow ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30" title="Created by the hotel booking website">${escapeHtml(r.website_integration_name ? `Website · ${r.website_integration_name}` : 'ONLINE WEBSITE BOOKING')}</span></div>` : (isOtcRow ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30" title="Over-the-counter booking">OTC</span></div>` : '')}</td>
         <td class="px-4 py-3 font-medium text-white">${escapeHtml(r.guest_name)}<div class="text-[10px] text-slate-400">${escapeHtml(r.guest_phone)}</div></td>
         <td class="px-4 py-3 text-slate-300">${escapeHtml(r.room_type_name)} ${Number(r.room_count || 1) > 1 ? `<span class="text-sky-300">× ${Number(r.room_count)} rooms</span>${(r.room_numbers || r.room_number) ? `<span class="text-[10px] text-slate-400"> (#${escapeHtml(r.room_numbers || r.room_number)})</span>` : ''}` : ((r.room_numbers || r.room_number) ? `(#${escapeHtml(r.room_numbers || r.room_number)})` : '')}<div class="text-[10px] text-slate-500">${r.website_reference ? `Website ref: ${escapeHtml(r.website_reference)}` : ''}</div></td>
         <td class="px-4 py-3 text-slate-400">${r.check_in_date} to ${r.check_out_date}
@@ -3505,6 +3552,9 @@ function renderFolioDetails(folio, entries, payments, refunds = [], invoice = nu
              <button onclick="openAddPaymentModal('${folio.id}')" class="btn-primary text-xs">
                Record Payment
              </button>`}
+        ${!isClosed && canGenerateBill() ? `<button onclick="generateBillWithoutCheckout('folio','${folio.id}')" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white rounded-lg text-xs font-bold border border-emerald-500/30 transition">
+          Generate Bill
+        </button>` : ''}
         <button onclick="generateTaxInvoice('${folio.id}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-sm">
           ${invoice ? 'View GST Invoice' : 'GST Tax Invoice'}
         </button>
@@ -3636,6 +3686,9 @@ async function generateTaxInvoice(folioId) {
 
 function showInvoiceDocument(inv) {
     window.currentInvoicePdfPath = inv && inv.folio_id ? `/folios/${inv.folio_id}/invoice/pdf` : null;
+    window.currentGeneratedBill = null;
+    const paymentPanel = document.getElementById('invoice-payment-panel');
+    if (paymentPanel) { paymentPanel.classList.add('hidden'); paymentPanel.innerHTML = ''; }
     const pdfButton = document.getElementById('invoice-download-pdf');
     if (pdfButton) pdfButton.classList.toggle('hidden', !window.currentInvoicePdfPath);
     // A long bill must not push the Print and Close buttons off the screen.
@@ -4549,6 +4602,8 @@ async function loadSettingsData() {
     if (groupRoom) groupRoom.checked = Number(p.group_advance_bill_show_room ?? 1) !== 0;
     const bookingEdit = document.getElementById('edit-booking-edit-enabled');
     if (bookingEdit) bookingEdit.checked = Number(p.booking_edit_enabled ?? 0) !== 0;
+    const generateBillToggle = document.getElementById('edit-generate-bill-enabled');
+    if (generateBillToggle) generateBillToggle.checked = Number(p.generate_bill_enabled ?? 1) !== 0;
 
     if (typeof populateTaxSettings === 'function') populateTaxSettings(p);
 
@@ -4605,7 +4660,9 @@ async function handleSaveHotelProfile(e) {
     group_advance_bill_show_room: document.getElementById('edit-group-bill-show-room')
       ? document.getElementById('edit-group-bill-show-room').checked : undefined,
     booking_edit_enabled: document.getElementById('edit-booking-edit-enabled')
-      ? document.getElementById('edit-booking-edit-enabled').checked : undefined
+      ? document.getElementById('edit-booking-edit-enabled').checked : undefined,
+    generate_bill_enabled: document.getElementById('edit-generate-bill-enabled')
+      ? document.getElementById('edit-generate-bill-enabled').checked : undefined
   };
 
   try {
@@ -4617,6 +4674,7 @@ async function handleSaveHotelProfile(e) {
     currentProperty = res.property;
     if (currentUser && res.property) {
       currentUser.booking_edit_enabled = Number(res.property.booking_edit_enabled || 0);
+      currentUser.generate_bill_enabled = res.property.generate_bill_enabled === undefined ? 1 : Number(res.property.generate_bill_enabled);
     }
     updatePropertyUI();
   } catch (err) {
@@ -6770,6 +6828,8 @@ async function loadWebsiteIntegration() {
   try {
     const data = await api('/website');
     const integration = data.integration || {};
+    const nameInput = document.getElementById('website-integration-name');
+    if (nameInput) nameInput.value = integration.integration_name || '';
     const urlInput = document.getElementById('website-base-url');
     if (urlInput) urlInput.value = integration.base_url || '';
     const enabled = document.getElementById('website-enabled');
@@ -6929,6 +6989,7 @@ async function handleSaveWebsiteIntegration(e) {
     const res = await api('/website', {
       method: 'PATCH',
       body: JSON.stringify({
+        integration_name: (document.getElementById('website-integration-name') || {}).value || '',
         base_url: (document.getElementById('website-base-url') || {}).value || '',
         is_enabled: Boolean((document.getElementById('website-enabled') || {}).checked),
         availability_enabled: Boolean((document.getElementById('website-availability') || {}).checked),

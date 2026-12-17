@@ -14,7 +14,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Core\Settings;
-use App\Services\GeminiService;
+use App\Services\AiService;
 use App\Services\GoogleService;
 use App\Services\HtmlSanitizer;
 use App\Services\MailService;
@@ -564,7 +564,7 @@ final class SettingController extends Controller
     {
         $key = trim((string) $request->input('gemini_api_key', ''));
         if ($key !== '' && strlen($key) < 12) {
-            Session::flash('error', 'The Gemini API key looks too short.');
+            Session::flash('error', 'The AI API key looks too short.');
             return Response::redirect('/admin/settings#ai');
         }
         if ($key !== '') {
@@ -573,45 +573,65 @@ final class SettingController extends Controller
             Settings::set('gemini_api_key', '');
         }
 
-        $model = trim((string) $request->input('gemini_model', GeminiService::DEFAULT_MODEL));
-        if ($model === '' || preg_match('/^[A-Za-z0-9._-]{2,80}$/', $model) !== 1) {
-            $model = GeminiService::DEFAULT_MODEL;
+        $provider = trim((string) $request->input('ai_provider', AiService::DEFAULT_PROVIDER));
+        if (!array_key_exists($provider, AiService::PROVIDERS)) {
+            $provider = AiService::DEFAULT_PROVIDER;
+        }
+        $baseUrl = trim((string) $request->input('ai_base_url', ''));
+        if ($provider === 'custom') {
+            $cleanBase = AiService::sanitizeBaseUrl($baseUrl);
+            if ($cleanBase === '') {
+                Session::flash('error', 'Enter a valid Custom base URL. Use https://… or a localhost URL such as http://localhost:11434/v1.');
+                return Response::redirect('/admin/settings#ai');
+            }
+            $baseUrl = $cleanBase;
+        } else {
+            $baseUrl = '';
+        }
+
+        $model = trim((string) $request->input('gemini_model', ''));
+        if ($model === '' || preg_match('/^[A-Za-z0-9._:\/-]{2,120}$/', $model) !== 1) {
+            $model = AiService::defaultModelFor($provider);
         }
         $limit = max(1, min(200, (int) $request->input('gemini_rate_limit', 20)));
         $enabled = $request->boolean('gemini_enabled');
+        $chatEnabled = $request->boolean('support_chat_enabled');
         Settings::setMany([
+            'ai_provider' => $provider,
+            'ai_base_url' => $baseUrl,
             'gemini_enabled' => $enabled ? '1' : '0',
+            'support_chat_enabled' => $chatEnabled ? '1' : '0',
             'gemini_model' => $model,
             'gemini_rate_limit' => (string) $limit,
         ]);
-        if ($enabled && !GeminiService::apiKeyIsStored()) {
-            Session::flash('error', 'AI assistant is switched on, but no Gemini API key is saved yet. Paste the key and save again.');
+        if ($enabled && !AiService::apiKeyIsStored()) {
+            Session::flash('error', 'AI assistant is switched on, but no API key is saved yet. Paste the key and save again.');
         } else {
-            Session::flash('success', 'Gemini AI settings saved.');
+            Session::flash('success', 'AI support settings saved.');
         }
-        Logger::activity('settings.ai', 'settings', null, ['enabled' => $enabled, 'model' => $model, 'limit' => $limit]);
+        Logger::activity('settings.ai', 'settings', null, ['enabled' => $enabled, 'chat_enabled' => $chatEnabled, 'provider' => $provider, 'model' => $model, 'limit' => $limit]);
         return Response::redirect('/admin/settings#ai');
     }
 
     public function testAi(Request $request): Response
     {
-        if (!GeminiService::enabled()) {
-            Session::flash('error', 'Save a Gemini API key and switch AI assistant on before testing.');
+        if (!AiService::enabled()) {
+            Session::flash('error', 'Save an AI API key and switch AI assistant on before testing.');
             return Response::redirect('/admin/settings#ai');
         }
-        $result = GeminiService::ask('Reply with the single word OK.');
+        $result = AiService::ask('Reply with the single word OK.');
         if ($result['ok']) {
-            Session::flash('success', 'Gemini AI replied: ' . mb_substr(trim((string) $result['text']), 0, 160));
+            Session::flash('success', 'AI replied: ' . mb_substr(trim((string) $result['text']), 0, 160));
         } else {
-            Session::flash('error', 'Gemini AI test failed: ' . (string) ($result['error'] ?? 'Unknown error'));
+            Session::flash('error', 'AI test failed: ' . (string) ($result['error'] ?? 'Unknown error') . ' The local support bot still works for guests.');
         }
         return Response::redirect('/admin/settings#ai');
     }
 
     public function generateAi(Request $request): Response
     {
-        if (!GeminiService::enabled()) {
-            return $this->json(['success' => false, 'error' => 'Enable Gemini AI and save the API key first.'], 400);
+        if (!AiService::enabled()) {
+            return $this->json(['success' => false, 'error' => 'Enable AI and save the API key first.'], 400);
         }
         $prompt = trim((string) $request->input('prompt', ''));
         if ($prompt === '' || mb_strlen($prompt) > 1200) {
@@ -620,9 +640,9 @@ final class SettingController extends Controller
         $hotelName = (string) (App::hotel()['name'] ?? 'the hotel');
         $instruction = 'Write short, clear promotional copy for a hotel offer at ' . $hotelName . '. '
             . 'Return plain text only, 2 to 4 sentences, no markdown and no emoji. Topic: ' . $prompt;
-        $result = GeminiService::ask($instruction);
+        $result = AiService::ask($instruction);
         if (!$result['ok']) {
-            return $this->json(['success' => false, 'error' => (string) ($result['error'] ?? 'Gemini could not write this right now.')], 502);
+            return $this->json(['success' => false, 'error' => (string) ($result['error'] ?? 'AI could not write this right now.')], 502);
         }
         return $this->json(['success' => true, 'text' => mb_substr(trim((string) $result['text']), 0, 1500)]);
     }

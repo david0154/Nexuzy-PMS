@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.3.6
+**Current documented release:** Nexuzy PMS 1.3.7
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.3.6 |
+| Current Documented Release | 1.3.7 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |
@@ -793,7 +793,7 @@ No separate website build step is required.
 | Illustrated Field Guide | [https://pms.nexuzy.in/docs.html](https://pms.nexuzy.in/docs.html) |
 | GitHub Repository | [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) |
 
-The website and the field guide show version 1.3.6.
+The website and the field guide show version 1.3.7.
 
 The field guide has 27 sections:
 
@@ -822,7 +822,7 @@ The field guide has 27 sections:
 - Uninstallation.
 - Troubleshooting.
 
-The homepage gallery and the guide use 33 screenshots that come from the running 1.3.6 app:
+The homepage gallery and the guide use 33 screenshots that come from the running app:
 
 - Dashboard, front desk, group bookings, reservations and the booking form.
 - Rooms and rates, room allocation, room QR, cashier shifts and night audit.

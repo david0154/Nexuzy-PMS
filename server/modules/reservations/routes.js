@@ -723,6 +723,8 @@ router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, r
               g.phone as guest_phone, g.email as guest_email,
               rt.name as room_type_name,
               r.room_number,
+              (SELECT wi.integration_name FROM website_integration wi
+                WHERE wi.property_id = res.property_id LIMIT 1) as website_integration_name,
               (SELECT GROUP_CONCAT(rm.room_number, ', ') FROM (
                  SELECT rm2.room_number FROM room_allocations ra2
                  JOIN rooms rm2 ON rm2.id = ra2.room_id
@@ -912,7 +914,11 @@ router.get('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req
        WHERE s.reservation_id = ? AND i.invoice_type = 'tax_invoice' AND i.status != 'cancelled'
        ORDER BY i.created_at DESC LIMIT 1`,
       [req.params.id]
-    );
+    ).catch(() => null);
+    const websiteRow = await db.get(
+      'SELECT integration_name FROM website_integration WHERE property_id = ? LIMIT 1',
+      [req.user.property_id]
+    ).catch(() => null);
     const history = await db.all(
       `SELECT id, action, details, user_id, created_at FROM audit_logs
        WHERE entity_type = 'reservation' AND entity_id = ?
@@ -921,7 +927,7 @@ router.get('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req
     );
     res.json({
       success: true,
-      reservation: decorateOta(ctx.reservation),
+      reservation: { ...decorateOta(ctx.reservation), website_integration_name: websiteRow ? websiteRow.integration_name : null },
       ota_settlements: otaSettlements,
       payments: ctx.payments,
       refunds: ctx.refunds,

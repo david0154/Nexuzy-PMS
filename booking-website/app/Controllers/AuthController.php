@@ -309,7 +309,7 @@ final class AuthController extends Controller
         if ($target === '' || $target[0] !== '/') {
             return $fallback;
         }
-        if (str_starts_with($target, '//') || strpos($target, '\\\\') !== false
+        if (str_starts_with($target, '//') || strpos($target, '\\') !== false
             || preg_match('/[\x00-\x1F\x7F]/', $target) === 1
             || preg_match('#^/[a-zA-Z][a-zA-Z0-9+.-]*:#', $target) === 1) {
             return $fallback;

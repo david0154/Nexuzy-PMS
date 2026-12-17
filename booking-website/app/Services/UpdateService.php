@@ -568,12 +568,23 @@ final class UpdateService
         self::beginInstallGuard($userId);
 
         try {
-            // 1. Full backup: database dump + every file the update will replace.
-            $created = self::backupDatabaseForUpdate($job);
-            if (!$created['ok']) {
-                throw new \RuntimeException($created['error'] ?? 'The database backup failed.');
+            // 1. Backup: database snapshot only when the package has new
+            // migrations, plus every file the update will replace. Skipping an
+            // unnecessary full dump keeps an install on an active site short
+            // enough for shared-host request limits.
+            $pendingMigrations = self::pendingMigrationFiles($job);
+            if ($pendingMigrations !== []) {
+                $created = self::backupDatabaseForUpdate($job);
+                if (!$created['ok']) {
+                    throw new \RuntimeException($created['error'] ?? 'The database backup failed.');
+                }
+                $state['db_dump'] = $created['file'] ?? null;
+                self::updateHistory($historyId, ['step' => 'database_backed_up']);
+            } else {
+                $state['db_dump'] = null;
+                self::updateHistory($historyId, ['step' => 'no_new_migrations']);
+                Settings::set('update_state', 'backup_complete');
             }
-            $state['db_dump'] = $created['file'] ?? null;
 
             $fileBackup = self::backupFilesForUpdate($job);
             if (!$fileBackup['ok']) {
@@ -1259,6 +1270,35 @@ final class UpdateService
         }
     }
 
+    /**
+     * Migration files in the package that this database has not run yet.
+     *
+     * @param array<string, mixed> $job
+     * @return array<int, string>
+     */
+    private static function pendingMigrationFiles(array $job): array
+    {
+        $done = [];
+        try {
+            $rows = DB::fetchAll('SELECT migration FROM migrations');
+            foreach ($rows as $row) {
+                $done[(string) ($row['migration'] ?? '')] = true;
+            }
+        } catch (\Throwable $e) {
+            // No migrations table yet: every migration file is new.
+        }
+        $pending = [];
+        foreach ((array) ($job['files'] ?? []) as $relative) {
+            if (preg_match('#^database/migrations/([^/]+\.sql)$#', (string) $relative, $m) === 1) {
+                $name = $m[1];
+                if (!isset($done[$name])) {
+                    $pending[] = $name;
+                }
+            }
+        }
+        return array_values(array_unique($pending));
+    }
+
     /** @return array{ok: bool, file?: string, error?: string} */
     private static function backupDatabaseForUpdate(array $job): array
     {
@@ -1268,15 +1308,17 @@ final class UpdateService
         }
         $file = $jobDir . '/database-before-update.sql';
         try {
-            $sql = BackupService::dumpSql();
-            if ($sql === '' || file_put_contents($file, $sql) === false) {
-                return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+            $result = BackupService::dumpSqlToFile($file);
+            if (empty($result['ok']) || !is_file($file) || (int) filesize($file) === 0) {
+                @unlink($file);
+                return ['ok' => false, 'error' => 'The database snapshot could not be written.' . (!empty($result['error']) ? ' ' . $result['error'] : '')];
             }
             // Keep a copy with the other backups so the administrator can find it.
             $copy = BackupService::directory() . '/update-' . (string) $job['id'] . '-db.sql';
             @copy($file, $copy);
             return ['ok' => true, 'file' => $file];
         } catch (\Throwable $e) {
+            @unlink($file);
             return ['ok' => false, 'error' => 'The database snapshot failed: ' . $e->getMessage()];
         }
     }

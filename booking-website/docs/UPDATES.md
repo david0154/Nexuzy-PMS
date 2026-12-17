@@ -94,7 +94,7 @@ No SSH, Git, Composer, Docker, Node.js or background worker is needed. Download
 and install are two separate administrator actions so a single PHP request never
 has to do everything; if a host kills the install request, the site stays in
 maintenance only until the process ends, and an abandoned lock is ignored after
-one hour.
+15 minutes.
 
 ### TLS trust store
 
@@ -148,5 +148,6 @@ intended failure mode: no package, no update.
 | "GitHub rate limit reached" | Anonymous API limit (60/hour). Wait for the reset shown in the message. |
 | "TLS verification failed" | No CA trust store in PHP; see *TLS trust store* above. |
 | "The project directory is not writable" | Set the project root to 755 or 775 so files can be replaced. |
-| Site stuck in maintenance | An install was interrupted. Open Software updates and press **Clear maintenance mode**; a lock older than one hour is ignored automatically. |
+| Site stuck in maintenance | An install was interrupted. Open Software updates and press **Clear maintenance mode**; a lock older than 15 minutes is ignored automatically. |
 | "The package was built from a different commit" | The `latest` channel package does not match the current `main` commit; rebuild it with the workflow. |
+| 405 on `/admin/updates/install` after a refresh | Open **Software updates** again and check the last result. Install only from the **Install Update** button; opening the install URL directly now returns to the updates page. |

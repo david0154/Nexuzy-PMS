@@ -840,15 +840,17 @@ async function createFolioInvoice(conn, {
   );
   if (!entries.length) throw new Error('Cannot invoice an empty folio');
 
-  const payments = await conn.get(
-    `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+  const paymentRows = await conn.all(
+    `SELECT id, amount, payment_type, payment_method FROM payments
      WHERE folio_id = ? AND COALESCE(status, 'posted') = 'posted'`,
     [folioId]
   );
-  const refunds = await conn.get(
-    'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_refunds WHERE folio_id = ?',
+  const refundRows = await conn.all(
+    'SELECT id, amount FROM payment_refunds WHERE folio_id = ?',
     [folioId]
-  ).catch(() => ({ total: 0 }));
+  ).catch(() => []);
+  const payments = { total: paymentRows.reduce((sum, row) => sum + Number(row.amount || 0), 0) };
+  const refunds = { total: refundRows.reduce((sum, row) => sum + Number(row.amount || 0), 0) };
 
   const stay = await conn.get(
     `SELECT s.primary_guest_id, g.first_name, g.last_name, g.gstin AS guest_gstin,
@@ -985,21 +987,58 @@ async function createFolioInvoice(conn, {
 
   // Post the invoice to the ledger: guest receivable, department revenue and
   // output GST, with any advance already on this folio moved from the advance
-  // liability to the receivable.
+  // liability to the receivable. If earlier pre-checkout bills already posted
+  // part of this folio, only the difference is posted so revenue and GST never
+  // double count.
   try {
-    const advancePaid = await conn.get(
-      `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
-       WHERE folio_id = ? AND payment_type = 'advance_deposit'
-         AND COALESCE(status, 'posted') = 'posted'`,
+    const generatedSource = await conn.get(
+      `SELECT s.state_json FROM generated_bill_sources s
+       JOIN generated_bills b ON b.id = s.bill_id
+       WHERE s.folio_id = ? ORDER BY s.id DESC LIMIT 1`,
       [folioId]
-    );
-    await accounting.postGuestInvoice(conn, {
-      propertyId,
-      invoice: { id: invId, invoice_number: invNo, invoice_date: invDate, grand_total: grandTotal, cgst, sgst, igst: 0, total_tax: totalTax },
-      entries,
-      userId,
-      appliedAdvance: Number(advancePaid.total) || 0
-    });
+    ).catch(() => null);
+    const currentState = accounting.invoiceState(entries, paymentRows, refundRows);
+    if (generatedSource && generatedSource.state_json) {
+      let previousState = null;
+      try { previousState = JSON.parse(generatedSource.state_json); } catch (err) { previousState = null; }
+      if (previousState) {
+        await accounting.postGuestInvoiceDelta(conn, {
+          propertyId,
+          invoice: { id: invId, invoice_number: invNo, invoice_date: invDate },
+          userId,
+          previousState,
+          currentState
+        });
+      } else {
+        const advancePaid = await conn.get(
+          `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+           WHERE folio_id = ? AND payment_type = 'advance_deposit'
+             AND COALESCE(status, 'posted') = 'posted'`,
+          [folioId]
+        );
+        await accounting.postGuestInvoice(conn, {
+          propertyId,
+          invoice: { id: invId, invoice_number: invNo, invoice_date: invDate, grand_total: grandTotal, cgst, sgst, igst: 0, total_tax: totalTax },
+          entries,
+          userId,
+          appliedAdvance: Number(advancePaid.total) || 0
+        });
+      }
+    } else {
+      const advancePaid = await conn.get(
+        `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+         WHERE folio_id = ? AND payment_type = 'advance_deposit'
+           AND COALESCE(status, 'posted') = 'posted'`,
+        [folioId]
+      );
+      await accounting.postGuestInvoice(conn, {
+        propertyId,
+        invoice: { id: invId, invoice_number: invNo, invoice_date: invDate, grand_total: grandTotal, cgst, sgst, igst: 0, total_tax: totalTax },
+        entries,
+        userId,
+        appliedAdvance: Number(advancePaid.total) || 0
+      });
+    }
   } catch (err) {
     console.warn(`Accounting: invoice ${invNo} was saved but not posted: ${err.message}`);
   }

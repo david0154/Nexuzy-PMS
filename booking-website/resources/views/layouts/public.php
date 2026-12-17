@@ -14,10 +14,13 @@ $currentPath = $currentPath ?? ('/' . ltrim((string) parse_url((string) ($_SERVE
 $isStaff = $isStaff ?? \App\Core\Auth::isStaff();
 $isAdmin = $isAdmin ?? \App\Core\Auth::isAdmin();
 $aiEnabled = false;
+$supportChatEnabled = true;
 try {
-    $aiEnabled = \App\Services\GeminiService::enabled();
+    $aiEnabled = \App\Services\AiService::enabled();
+    $supportChatEnabled = $supportChatEnabled && \App\Services\AiService::chatEnabled();
 } catch (\Throwable $e) {
     $aiEnabled = false;
+    $supportChatEnabled = false;
 }
 $supportWaNumber = preg_replace('/[^0-9]/', '', (string) ($hotel['whatsapp_number'] ?? ($hotel['phone'] ?? '')));
 $supportPhone = trim((string) ($hotel['phone'] ?? ''));
@@ -227,6 +230,7 @@ $hotelJson = [
     </div>
 </footer>
 
+<?php if ($supportChatEnabled): ?>
 <div class="support-widget" data-support-widget>
     <button type="button" class="support-widget__toggle" data-support-toggle aria-expanded="false" aria-controls="support-panel">
         <span aria-hidden="true">💬</span> Support
@@ -241,17 +245,15 @@ $hotelJson = [
                 <?php if ($aiEnabled): ?>
                     Hello! Ask me about rooms, facilities or your stay. For booking confirmation or payment help, please contact the hotel team directly.
                 <?php else: ?>
-                    Hello! Our AI assistant is currently off. You can call, email or WhatsApp the hotel team using the options below.
+                    Hello! I am the hotel support assistant. Ask about rooms, check-in time, location or policies. For booking confirmation, contact the hotel team.
                 <?php endif; ?>
             </div>
         </div>
-        <?php if ($aiEnabled): ?>
-            <form class="support-panel__form" data-ai-form data-ai-endpoint="<?= e(url('ai/chat')) ?>">
-                <input type="text" name="message" maxlength="1500" placeholder="Type your question…" autocomplete="off" required aria-label="Your question">
-                <button type="submit" class="btn btn--primary btn--sm">Send</button>
-            </form>
-            <p class="support-panel__note">AI answers can be wrong. For room confirmation, contact the hotel.</p>
-        <?php endif; ?>
+        <form class="support-panel__form" data-ai-form data-ai-endpoint="<?= e(url('ai/chat')) ?>">
+            <input type="text" name="message" maxlength="1500" placeholder="Type your question…" autocomplete="off" required aria-label="Your question">
+            <button type="submit" class="btn btn--primary btn--sm">Send</button>
+        </form>
+        <p class="support-panel__note">Answers can be wrong. For room confirmation, contact the hotel.</p>
         <div class="support-panel__contact">
             <?php if ($supportPhone !== ''): ?><a href="tel:<?= e(preg_replace('/[^0-9+]/', '', $supportPhone)) ?>">Call hotel</a><?php endif; ?>
             <?php if ($supportWaNumber !== ''): ?><a href="https://wa.me/<?= e($supportWaNumber) ?>" target="_blank" rel="noopener">WhatsApp</a><?php endif; ?>
@@ -260,6 +262,7 @@ $hotelJson = [
         </div>
     </section>
 </div>
+<?php endif; ?>
 
 <script src="<?= e(asset('js/site.js')) ?>" defer></script>
 <?php if ($gaId !== ''): ?>

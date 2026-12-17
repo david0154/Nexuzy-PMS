@@ -31,7 +31,7 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
     <a href="#seo">SEO</a>
     <a href="#website">Website display</a>
     <a href="#documents">Documents &amp; signature</a>
-    <a href="#ai">Gemini AI</a>
+    <a href="#ai">AI support</a>
     <a href="#policies">Policies</a>
 </div>
 
@@ -796,52 +796,78 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
 <!-- ---------------------------------------------------------------- ai -->
 <?php
 $aiEnabled = \App\Core\Settings::bool('gemini_enabled', false);
-$aiKeyStored = \App\Services\GeminiService::apiKeyIsStored();
+$aiKeyStored = \App\Services\AiService::apiKeyIsStored();
+$aiProvider = \App\Services\AiService::provider();
+$aiInfo = \App\Services\AiService::providerInfo($aiProvider);
+$supportChatEnabled = \App\Services\AiService::chatEnabled();
 ?>
 <div class="a-card" id="ai">
     <div class="a-card__head">
-        <h2>Gemini AI support</h2>
-        <span class="badge badge--<?= $aiEnabled && $aiKeyStored ? 'success' : 'muted' ?>">Gemini AI <?= $aiEnabled && $aiKeyStored ? 'ON' : 'OFF' ?></span>
+        <h2>AI support</h2>
+        <span class="badge badge--<?= $supportChatEnabled ? 'success' : 'muted' ?>">Chat <?= $supportChatEnabled ? 'ON' : 'OFF' ?></span>
     </div>
     <form method="post" action="<?= e(url('admin/settings/ai')) ?>">
         <input type="hidden" name="_token" value="<?= e($csrf) ?>">
         <div class="a-card__body">
             <p class="hint" style="margin-bottom:1rem">
-                Add your Google Gemini API key here. The website uses the Gemini Interactions API
-                (<span class="inline-code">POST https://generativelanguage.googleapis.com/v1beta/interactions</span>)
-                for the guest support widget and the coupon offer writing helper.
+                The website uses any <strong>OpenAI-compatible</strong> AI provider
+                (<span class="inline-code">POST {base URL}/chat/completions</span>)
+                for the guest support chat and the coupon offer writing helper.
+                Choose Gemini, OpenAI, OpenRouter, Groq, Together AI, a local Ollama server or a custom URL.
                 The key is stored encrypted and is never shown again.
             </p>
+            <p class="hint" style="margin-bottom:1rem">
+                When the support chat is on, the small on-site PHP support bot answers even if AI is off or unreachable.
+                It answers common questions from your hotel details, rooms, amenities and FAQ entries.
+            </p>
+            <label class="checkbox" style="margin-bottom:.6rem">
+                <input type="checkbox" name="support_chat_enabled" value="1" <?= $supportChatEnabled ? 'checked' : '' ?>>
+                <span>Show the support chat on the website<br><span class="hint">When off, the chat button, chat panel and /ai/chat stop for all visitors.</span></span>
+            </label>
             <label class="checkbox" style="margin-bottom:1rem">
                 <input type="checkbox" name="gemini_enabled" value="1" <?= $aiEnabled ? 'checked' : '' ?>>
-                <span>Enable AI support on the website<br><span class="hint">When off, the support panel shows hotel contact options only.</span></span>
+                <span>Use external AI for the support chat<br><span class="hint">When off, the on-site PHP support bot answers guests.</span></span>
             </label>
             <div class="form-grid">
+                <div class="field">
+                    <label for="ai_provider">AI provider</label>
+                    <select id="ai_provider" name="ai_provider">
+                        <?php foreach (\App\Services\AiService::PROVIDERS as $providerKey => $providerInfo): ?>
+                            <option value="<?= e($providerKey) ?>" <?= $aiProvider === $providerKey ? 'selected' : '' ?>><?= e($providerInfo['label']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <span class="hint">Gemini, OpenAI, OpenRouter, Groq and Together AI work with their own API key. Choose Custom for Ollama or any other OpenAI-compatible server.</span>
+                </div>
+                <div class="field">
+                    <label for="ai_base_url">Custom base URL <span class="muted">(only for Custom)</span></label>
+                    <input type="text" id="ai_base_url" name="ai_base_url" value="<?= e((string) $val('ai_base_url', '')) ?>" maxlength="255" placeholder="e.g. http://localhost:11434/v1 or https://api.example.com/v1">
+                    <span class="hint">Default for <?= e($aiInfo['label']) ?>: <span class="inline-code"><?= e($aiInfo['base'] !== '' ? $aiInfo['base'] : 'enter a URL') ?></span></span>
+                </div>
                 <div class="field field--full">
-                    <label for="gemini_api_key">Gemini API key</label>
-                    <input type="password" id="gemini_api_key" name="gemini_api_key" value="" autocomplete="new-password" placeholder="<?= $aiKeyStored ? 'A key is saved — leave blank to keep it' : 'Paste your Gemini API key' ?>">
-                    <span class="hint">Create a key in Google AI Studio. <?= $aiKeyStored ? 'A key is currently saved.' : 'No key saved yet.' ?></span>
+                    <label for="gemini_api_key">API key</label>
+                    <input type="password" id="gemini_api_key" name="gemini_api_key" value="" autocomplete="new-password" placeholder="<?= $aiKeyStored ? 'A key is saved — leave blank to keep it' : 'Paste your API key' ?>">
+                    <span class="hint"><?= $aiInfo['key_url'] !== '' ? 'Create a key at ' . e($aiInfo['key_url']) . '. ' : '' ?><?= $aiKeyStored ? 'A key is currently saved.' : 'No key saved yet.' ?> Leave empty to use only the local support bot.</span>
                     <?php if ($aiKeyStored): ?>
                         <label class="checkbox" style="margin-top:.5rem"><input type="checkbox" name="clear_gemini_key" value="1"> <span>Remove the saved API key</span></label>
                     <?php endif; ?>
                 </div>
                 <div class="field">
                     <label for="gemini_model">Model</label>
-                    <input type="text" id="gemini_model" name="gemini_model" value="<?= e((string) $val('gemini_model', \App\Services\GeminiService::DEFAULT_MODEL)) ?>" maxlength="80" pattern="[A-Za-z0-9._\-]+">
-                    <span class="hint">Default: <span class="inline-code">gemini-4-carbon</span></span>
+                    <input type="text" id="gemini_model" name="gemini_model" value="<?= e(\App\Services\AiService::model()) ?>" maxlength="120" pattern="[A-Za-z0-9._:\/\-]+">
+                    <span class="hint">Default for <?= e($aiInfo['label']) ?>: <span class="inline-code"><?= e($aiInfo['model'] !== '' ? $aiInfo['model'] : 'your model name') ?></span></span>
                 </div>
                 <div class="field">
-                    <label for="gemini_rate_limit">AI request limit per visitor per hour</label>
+                    <label for="gemini_rate_limit">Chat request limit per visitor per hour</label>
                     <input type="number" id="gemini_rate_limit" name="gemini_rate_limit" min="1" max="200" value="<?= e((string) max(1, min(200, (int) $val('gemini_rate_limit', 20)))) ?>">
-                    <span class="hint">Each visitor IP can send this many AI questions in one hour.</span>
+                    <span class="hint">Each visitor IP can send this many support chat questions in one hour.</span>
                 </div>
             </div>
         </div>
-        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save Gemini AI settings</button></div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save AI settings</button></div>
     </form>
     <form method="post" action="<?= e(url('admin/settings/ai/test')) ?>" class="a-card__foot" style="border-top:1px solid var(--line,#e5e7eb)">
         <input type="hidden" name="_token" value="<?= e($csrf) ?>">
-        <button class="btn btn--outline" type="submit">Test Gemini connection</button>
+        <button class="btn btn--outline" type="submit">Test AI connection</button>
     </form>
 </div>
 
