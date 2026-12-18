@@ -6,6 +6,7 @@
 
 const { v4: uuidv4 } = require('uuid');
 const pricing = require('./pricing');
+const bookingTypes = require('./booking-types');
 
 const ACTIVE_RESERVATION_STATUSES = [
   'tentative', 'awaiting_advance', 'confirmed', 'partially_paid', 'fully_prepaid', 'checked_in'
@@ -50,6 +51,32 @@ function overlapsSql(alias, fromField, toField) {
   return `date(${alias}.${fromField}) < date(?) AND date(${alias}.${toField}) > date(?)`;
 }
 
+// Time-aware overlap for stays, reservations and group rooms. Overnight rows
+// without timestamps use their date at midnight, so overnight behaviour stays
+// exactly the same while hourly and same-day rows compare real timestamps.
+function timestampOverlap(kind, alias) {
+  let start;
+  let end;
+  if (kind === 'stay') {
+    start = `${alias}.check_in_time`;
+    end = `COALESCE(${alias}.expected_check_out_at, ${alias}.expected_check_out || ' 00:00:00')`;
+  } else if (kind === 'group') {
+    start = `COALESCE(${alias}.check_in_at, ${alias}.planned_check_in || ' 00:00:00')`;
+    end = `COALESCE(${alias}.check_out_at, ${alias}.planned_check_out || ' 00:00:00')`;
+  } else {
+    start = bookingTypes.startExpr(alias);
+    end = bookingTypes.endExpr(alias);
+  }
+  return `${start} < ? AND ${end} > ?`;
+}
+
+function rangeFor(checkIn, checkOut) {
+  const start = bookingTypes.toSqlTimestamp(checkIn);
+  const end = bookingTypes.toSqlTimestamp(checkOut);
+  if (!start || !end) throw Object.assign(new Error('Valid check-in and check-out dates are required'), { statusCode: 400 });
+  return { start, end };
+}
+
 async function propertySettings(conn, propertyId) {
   const property = await conn.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
   return property || {};
@@ -70,9 +97,12 @@ async function blockingMaintenance(conn, propertyId) {
  * and the information needed to rank it for a guest.
  */
 async function listRoomAvailability(conn, propertyId, options = {}) {
-  const checkIn = validDate(options.check_in) ? dateOnly(options.check_in) : isoDay(0);
-  const checkOut = validDate(options.check_out) ? dateOnly(options.check_out) : isoDay(1);
-  if (checkOut <= checkIn) throw Object.assign(new Error('Check-out must be after check-in'), { statusCode: 400 });
+  const checkInRaw = options.check_in || isoDay(0);
+  const checkOutRaw = options.check_out || isoDay(1);
+  const checkIn = validDate(checkInRaw) ? dateOnly(checkInRaw) : bookingTypes.dateOf(checkInRaw);
+  const checkOut = validDate(checkOutRaw) ? dateOnly(checkOutRaw) : bookingTypes.dateOf(checkOutRaw);
+  const range = rangeFor(checkInRaw, checkOutRaw);
+  if (range.end <= range.start) throw Object.assign(new Error('Check-out must be after check-in'), { statusCode: 400 });
 
   const immediate = options.immediate === true;
   const property = await propertySettings(conn, propertyId);
@@ -90,11 +120,11 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
 
   const stayOverlaps = await conn.all(
     `SELECT s.room_id, s.id AS stay_id, s.stay_number, s.status,
-            date(s.check_in_time) AS from_date, date(s.expected_check_out) AS to_date
+            date(s.check_in_time) AS from_date, date(COALESCE(s.expected_check_out_at, s.expected_check_out)) AS to_date
      FROM stays s
      WHERE s.property_id = ? AND s.status IN (${ACTIVE_STAY_STATUSES.map(() => '?').join(',')})
-       AND ${overlapsSql('s', 'check_in_time', 'expected_check_out')}`,
-    [propertyId, ...ACTIVE_STAY_STATUSES, checkOut, checkIn]
+       AND ${timestampOverlap('stay', 's')}`,
+    [propertyId, ...ACTIVE_STAY_STATUSES, range.end, range.start]
   );
   const reservationOverlaps = await conn.all(
     `SELECT res.id AS reservation_id, res.booking_reference, ra.room_id,
@@ -105,7 +135,7 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
      JOIN guests g ON res.guest_id = g.id
      WHERE res.property_id = ? AND ra.allocation_status IN ('assigned', 'checked_in')
        AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
-       AND ${overlapsSql('res', 'check_in_date', 'check_out_date')}
+       AND ${timestampOverlap('reservation', 'res')}
      UNION ALL
      SELECT res.id AS reservation_id, res.booking_reference, res.assigned_room_id AS room_id,
             res.status, res.check_in_date AS from_date, res.check_out_date AS to_date,
@@ -114,9 +144,9 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
      WHERE res.property_id = ? AND res.assigned_room_id IS NOT NULL
        AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
        AND NOT EXISTS (SELECT 1 FROM room_allocations ra WHERE ra.reservation_id = res.id AND ra.allocation_status IN ('assigned', 'checked_in'))
-       AND ${overlapsSql('res', 'check_in_date', 'check_out_date')}`,
-    [propertyId, ...ACTIVE_RESERVATION_STATUSES, checkOut, checkIn,
-      propertyId, ...ACTIVE_RESERVATION_STATUSES, checkOut, checkIn]
+       AND ${timestampOverlap('reservation', 'res')}`,
+    [propertyId, ...ACTIVE_RESERVATION_STATUSES, range.end, range.start,
+      propertyId, ...ACTIVE_RESERVATION_STATUSES, range.end, range.start]
   );
   const groupOverlaps = await conn.all(
     `SELECT gr.assigned_room_id AS room_id, gr.id, gr.guest_name,
@@ -125,8 +155,8 @@ async function listRoomAvailability(conn, propertyId, options = {}) {
      JOIN group_reservations g ON gr.group_id = g.id
      WHERE g.property_id = ? AND gr.assigned_room_id IS NOT NULL
        AND gr.status IN (${ACTIVE_GROUP_STATUSES.map(() => '?').join(',')})
-       AND ${overlapsSql('gr', 'planned_check_in', 'planned_check_out')}`,
-    [propertyId, ...ACTIVE_GROUP_STATUSES, checkOut, checkIn]
+       AND ${timestampOverlap('group', 'gr')}`,
+    [propertyId, ...ACTIVE_GROUP_STATUSES, range.end, range.start]
   );
   const todayStays = await conn.all(
     `SELECT s.room_id, s.stay_number, date(s.check_in_time) AS from_date,
@@ -400,15 +430,16 @@ async function recommendRooms(conn, propertyId, options = {}) {
 
 async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excludeReservationId = null, excludeStayId = null, excludeGroupRoomId = null }) {
   const conflicts = [];
+  const range = rangeFor(checkIn, checkOut);
   const stay = await conn.get(
-    `SELECT s.id, s.stay_number, date(s.check_in_time) AS from_date, date(s.expected_check_out) AS to_date
+    `SELECT s.id, s.stay_number, date(s.check_in_time) AS from_date, date(COALESCE(s.expected_check_out_at, s.expected_check_out)) AS to_date
      FROM stays s
      WHERE s.property_id = ? AND s.room_id = ?
        AND s.status IN (${ACTIVE_STAY_STATUSES.map(() => '?').join(',')})
        AND (? IS NULL OR s.id != ?)
-       AND ${overlapsSql('s', 'check_in_time', 'expected_check_out')}
+       AND ${timestampOverlap('stay', 's')}
      LIMIT 1`,
-    [propertyId, roomId, ...ACTIVE_STAY_STATUSES, excludeStayId, excludeStayId, checkOut, checkIn]
+    [propertyId, roomId, ...ACTIVE_STAY_STATUSES, excludeStayId, excludeStayId, range.end, range.start]
   );
   if (stay) conflicts.push(`occupied by stay ${stay.stay_number} from ${stay.from_date} to ${stay.to_date}`);
 
@@ -419,7 +450,7 @@ async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excl
        AND ra.allocation_status IN ('assigned', 'checked_in')
        AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
        AND (? IS NULL OR res.id != ?)
-       AND ${overlapsSql('res', 'check_in_date', 'check_out_date')}
+       AND ${timestampOverlap('reservation', 'res')}
      UNION ALL
      SELECT res.id, res.booking_reference, res.check_in_date, res.check_out_date
      FROM reservations res
@@ -427,10 +458,10 @@ async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excl
        AND res.status IN (${ACTIVE_RESERVATION_STATUSES.map(() => '?').join(',')})
        AND (? IS NULL OR res.id != ?)
        AND NOT EXISTS (SELECT 1 FROM room_allocations ra WHERE ra.reservation_id = res.id AND ra.allocation_status IN ('assigned', 'checked_in'))
-       AND ${overlapsSql('res', 'check_in_date', 'check_out_date')}
+       AND ${timestampOverlap('reservation', 'res')}
      LIMIT 1`,
-    [propertyId, roomId, ...ACTIVE_RESERVATION_STATUSES, excludeReservationId, excludeReservationId, checkOut, checkIn,
-      propertyId, roomId, ...ACTIVE_RESERVATION_STATUSES, excludeReservationId, excludeReservationId, checkOut, checkIn]
+    [propertyId, roomId, ...ACTIVE_RESERVATION_STATUSES, excludeReservationId, excludeReservationId, range.end, range.start,
+      propertyId, roomId, ...ACTIVE_RESERVATION_STATUSES, excludeReservationId, excludeReservationId, range.end, range.start]
   );
   if (reservation) conflicts.push(`reserved by ${reservation.booking_reference} from ${reservation.check_in_date} to ${reservation.check_out_date}`);
 
@@ -440,9 +471,9 @@ async function findConflicts(conn, { propertyId, roomId, checkIn, checkOut, excl
      WHERE g.property_id = ? AND gr.assigned_room_id = ?
        AND gr.status IN (${ACTIVE_GROUP_STATUSES.map(() => '?').join(',')})
        AND (? IS NULL OR gr.id != ?)
-       AND ${overlapsSql('gr', 'planned_check_in', 'planned_check_out')}
+       AND ${timestampOverlap('group', 'gr')}
      LIMIT 1`,
-    [propertyId, roomId, ...ACTIVE_GROUP_STATUSES, excludeGroupRoomId, excludeGroupRoomId, checkOut, checkIn]
+    [propertyId, roomId, ...ACTIVE_GROUP_STATUSES, excludeGroupRoomId, excludeGroupRoomId, range.end, range.start]
   );
   if (group) conflicts.push(`held by a group booking from ${group.planned_check_in} to ${group.planned_check_out}`);
   return conflicts;
@@ -456,7 +487,11 @@ async function assertRoomAssignable(conn, {
   propertyId, roomId, checkIn, checkOut, excludeReservationId = null, excludeStayId = null,
   immediate = false, requireReady = true, expectedAcType = null, allowAcOverride = false
 }) {
-  if (!validDate(checkIn) || !validDate(checkOut) || dateOnly(checkOut) <= dateOnly(checkIn)) {
+  const range = rangeFor(checkIn, checkOut);
+  if (range.end <= range.start) {
+    throw Object.assign(new Error('Valid check-in and check-out dates are required'), { statusCode: 400 });
+  }
+  if (!validDate(checkIn) && !bookingTypes.parseDateTime(checkIn)) {
     throw Object.assign(new Error('Valid check-in and check-out dates are required'), { statusCode: 400 });
   }
   const room = await conn.get(
@@ -497,7 +532,7 @@ async function assertRoomAssignable(conn, {
     throw Object.assign(new Error(`Room ${room.room_number} is not ready: housekeeping status is ${String(room.housekeeping_status).replace(/_/g, ' ')}`), { statusCode: 409 });
   }
   const conflicts = await findConflicts(conn, {
-    propertyId, roomId, checkIn: dateOnly(checkIn), checkOut: dateOnly(checkOut),
+    propertyId, roomId, checkIn, checkOut,
     excludeReservationId, excludeStayId
   });
   if (conflicts.length) {
@@ -645,8 +680,8 @@ async function assignReservationRoom(conn, {
   let recommendation = null;
   if (!chosenRoom) {
     const recommended = await recommendRooms(conn, propertyId, {
-      check_in: reservation.check_in_date,
-      check_out: reservation.check_out_date,
+      check_in: reservation.check_in_at || reservation.check_in_date,
+      check_out: reservation.check_out_at || reservation.check_out_date,
       room_type_id: reservation.room_type_id,
       adults: adultsPerRoom,
       children: childrenPerRoom,
@@ -694,8 +729,8 @@ async function assignReservationRoom(conn, {
   const room = await assertRoomAssignable(conn, {
     propertyId,
     roomId: chosenRoom,
-    checkIn: reservation.check_in_date,
-    checkOut: reservation.check_out_date,
+    checkIn: reservation.check_in_at || reservation.check_in_date,
+    checkOut: reservation.check_out_at || reservation.check_out_date,
     excludeReservationId: reservation.id,
     immediate: dateOnly(reservation.check_in_date) <= isoDay(0) && reservation.status === 'checked_in',
     requireReady: Boolean(Number(settings.require_inspected_for_checkin ?? 1)),

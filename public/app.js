@@ -947,6 +947,7 @@ function switchTab(tabId) {
 async function loadDashboardData() {
   // A role without the dashboard must not fetch management figures at all.
   if (!canAccessTab('dashboard')) return;
+  if (typeof loadBookingOptions === 'function') loadBookingOptions();
   try {
     // The figures and the room rack are independent: ask for both at once
     // instead of one after the other.
@@ -4521,6 +4522,51 @@ async function whatsappRestaurantBill() {
 // =========================================================
 // 12. SETTINGS, BACKUP, MAIL & GOOGLE DRIVE
 // =========================================================
+// Booking-type feature toggles (Hourly Stay / Same-Day Stay) come from the
+// property settings on the server. The UI only shows what the server allows.
+let bookingOptions = null;
+const BOOKING_TYPE_LABELS = { overnight: 'Overnight', hourly: 'Hourly Stay', same_day: 'Same-Day Stay' };
+
+function fillBookingTypeSelect(id, selected) {
+  const select = document.getElementById(id);
+  if (!select) return;
+  const opts = bookingOptions || {};
+  const allowed = ['overnight'];
+  if (opts.hourly_stay_enabled) allowed.push('hourly');
+  if (opts.same_day_enabled) allowed.push('same_day');
+  const current = allowed.includes(selected) ? selected : 'overnight';
+  select.innerHTML = allowed.map(type => `<option value="${type}">${BOOKING_TYPE_LABELS[type]}</option>`).join('');
+  select.value = current;
+}
+
+function applyBookingOptionsUi() {
+  const opts = bookingOptions || {};
+  const hourlyBtn = document.getElementById('btn-quick-hourly');
+  if (hourlyBtn) hourlyBtn.classList.toggle('hidden', !opts.hourly_stay_enabled);
+  const sameDayBtn = document.getElementById('btn-quick-sameday');
+  if (sameDayBtn) sameDayBtn.classList.toggle('hidden', !opts.same_day_enabled);
+  const walkinType = document.getElementById('walkin-booking-type');
+  if (walkinType) {
+    fillBookingTypeSelect('walkin-booking-type', walkinType.value || 'overnight');
+    if (typeof onWalkInBookingTypeChange === 'function') onWalkInBookingTypeChange();
+  }
+  const resvType = document.getElementById('res-booking-type');
+  if (resvType) {
+    fillBookingTypeSelect('res-booking-type', resvType.value || 'overnight');
+    if (typeof onResvBookingTypeChange === 'function') onResvBookingTypeChange();
+  }
+}
+
+async function loadBookingOptions() {
+  try {
+    bookingOptions = await api('/stays/booking-options');
+  } catch (err) {
+    bookingOptions = { hourly_stay_enabled: false, same_day_enabled: false };
+  }
+  applyBookingOptionsUi();
+  return bookingOptions;
+}
+
 async function loadSettingsData() {
   if (typeof loadWebsiteIntegration === 'function') loadWebsiteIntegration();
   try {
@@ -4604,6 +4650,22 @@ async function loadSettingsData() {
     if (bookingEdit) bookingEdit.checked = Number(p.booking_edit_enabled ?? 0) !== 0;
     const generateBillToggle = document.getElementById('edit-generate-bill-enabled');
     if (generateBillToggle) generateBillToggle.checked = Number(p.generate_bill_enabled ?? 1) !== 0;
+    const setChecked = (id, value) => { const el = document.getElementById(id); if (el) el.checked = Boolean(value); };
+    setChecked('edit-hourly-enabled', Number(p.hourly_stay_enabled) === 1);
+    setChecked('edit-sameday-enabled', Number(p.same_day_enabled) === 1);
+    setChecked('edit-hourly-custom-duration', Number(p.hourly_custom_duration_enabled) === 1);
+    setValue('edit-hourly-base-price', p.hourly_base_price ?? 0);
+    setValue('edit-hourly-min-hours', p.hourly_min_hours ?? 1);
+    setValue('edit-hourly-max-hours', p.hourly_max_hours ?? 12);
+    setValue('edit-hourly-extra-price', p.hourly_extra_hour_price ?? 0);
+    setValue('edit-hourly-grace', p.hourly_grace_minutes ?? 15);
+    setValue('edit-hourly-late-charge', p.hourly_late_checkout_charge ?? 0);
+    setValue('edit-sameday-rate', p.same_day_rate ?? 0);
+    setValue('edit-sameday-checkin', p.same_day_checkin_time || p.checkin_time || '09:00');
+    setValue('edit-sameday-checkout', p.same_day_checkout_time || p.checkout_time || '18:00');
+    setValue('edit-sameday-late-charge', p.same_day_late_checkout_charge ?? 0);
+    setValue('edit-sameday-grace', p.same_day_grace_minutes ?? 15);
+    if (typeof loadBookingOptions === 'function') loadBookingOptions();
 
     if (typeof populateTaxSettings === 'function') populateTaxSettings(p);
 
@@ -4662,7 +4724,21 @@ async function handleSaveHotelProfile(e) {
     booking_edit_enabled: document.getElementById('edit-booking-edit-enabled')
       ? document.getElementById('edit-booking-edit-enabled').checked : undefined,
     generate_bill_enabled: document.getElementById('edit-generate-bill-enabled')
-      ? document.getElementById('edit-generate-bill-enabled').checked : undefined
+      ? document.getElementById('edit-generate-bill-enabled').checked : undefined,
+    hourly_stay_enabled: document.getElementById('edit-hourly-enabled') ? document.getElementById('edit-hourly-enabled').checked : undefined,
+    hourly_base_price: document.getElementById('edit-hourly-base-price') ? Number(document.getElementById('edit-hourly-base-price').value || 0) : undefined,
+    hourly_min_hours: document.getElementById('edit-hourly-min-hours') ? Number(document.getElementById('edit-hourly-min-hours').value || 1) : undefined,
+    hourly_max_hours: document.getElementById('edit-hourly-max-hours') ? Number(document.getElementById('edit-hourly-max-hours').value || 12) : undefined,
+    hourly_extra_hour_price: document.getElementById('edit-hourly-extra-price') ? Number(document.getElementById('edit-hourly-extra-price').value || 0) : undefined,
+    hourly_grace_minutes: document.getElementById('edit-hourly-grace') ? Number(document.getElementById('edit-hourly-grace').value || 0) : undefined,
+    hourly_late_checkout_charge: document.getElementById('edit-hourly-late-charge') ? Number(document.getElementById('edit-hourly-late-charge').value || 0) : undefined,
+    hourly_custom_duration_enabled: document.getElementById('edit-hourly-custom-duration') ? document.getElementById('edit-hourly-custom-duration').checked : undefined,
+    same_day_enabled: document.getElementById('edit-sameday-enabled') ? document.getElementById('edit-sameday-enabled').checked : undefined,
+    same_day_rate: document.getElementById('edit-sameday-rate') ? Number(document.getElementById('edit-sameday-rate').value || 0) : undefined,
+    same_day_checkin_time: document.getElementById('edit-sameday-checkin') ? document.getElementById('edit-sameday-checkin').value || undefined : undefined,
+    same_day_checkout_time: document.getElementById('edit-sameday-checkout') ? document.getElementById('edit-sameday-checkout').value || undefined : undefined,
+    same_day_late_checkout_charge: document.getElementById('edit-sameday-late-charge') ? Number(document.getElementById('edit-sameday-late-charge').value || 0) : undefined,
+    same_day_grace_minutes: document.getElementById('edit-sameday-grace') ? Number(document.getElementById('edit-sameday-grace').value || 0) : undefined
   };
 
   try {
@@ -4677,6 +4753,7 @@ async function handleSaveHotelProfile(e) {
       currentUser.generate_bill_enabled = res.property.generate_bill_enabled === undefined ? 1 : Number(res.property.generate_bill_enabled);
     }
     updatePropertyUI();
+    if (typeof loadBookingOptions === 'function') await loadBookingOptions();
   } catch (err) {
     alert(err.message);
   }
@@ -5381,7 +5458,8 @@ function renderWalkInRoomOptions() {
   onWalkInRoomChange();
 }
 
-async function openWalkInModal() {
+async function openWalkInModal(opts = {}) {
+  await loadBookingOptions();
   walkInRooms = (await api('/rooms')).rooms.filter(r => r.operational_status === 'available');
   walkInTypeRates = {};
   try {
@@ -5425,8 +5503,53 @@ async function openWalkInModal() {
   document.getElementById('walkin-children').value = 0;
   document.getElementById('walkin-nights').value = 1;
   document.getElementById('walkin-deposit').value = 0;
+  document.getElementById('walkin-hours').value = 2;
+  if (document.getElementById('walkin-start-at')) document.getElementById('walkin-start-at').value = '';
+  fillBookingTypeSelect('walkin-booking-type', opts.bookingType || 'overnight');
+  onWalkInBookingTypeChange();
   renderWalkInRoomOptions();
   openModal('modal-walkin');
+}
+
+function inputDateTimeToSql(value) {
+  if (!value) return null;
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(text)) return `${text.replace('T', ' ')}:00`;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(text)) return text.slice(0, 19).replace('T', ' ');
+  return text;
+}
+
+function onWalkInBookingTypeChange() {
+  const type = (document.getElementById('walkin-booking-type') || {}).value || 'overnight';
+  const nonOvernight = type !== 'overnight';
+  ['walkin-start-wrap', 'walkin-hours-wrap'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const show = id === 'walkin-hours-wrap' ? type === 'hourly' : nonOvernight;
+    el.classList.toggle('hidden', !show);
+  });
+  const nightsInput = document.getElementById('walkin-nights');
+  if (nightsInput) nightsInput.closest('div').classList.toggle('opacity-40', nonOvernight);
+  const rateInput = document.getElementById('walkin-rate');
+  if (rateInput) {
+    rateInput.required = true;
+    rateInput.placeholder = nonOvernight ? 'Auto tariff (type to edit)' : '';
+  }
+}
+
+function onResvBookingTypeChange() {
+  const type = (document.getElementById('res-booking-type') || {}).value || 'overnight';
+  const nonOvernight = type !== 'overnight';
+  const hoursWrap = document.getElementById('res-hours-wrap');
+  if (hoursWrap) hoursWrap.classList.toggle('hidden', type !== 'hourly');
+  ['res-start-wrap', 'res-end-wrap'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hidden', !nonOvernight);
+  });
+  ['res-check-in', 'res-check-out'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.required = !nonOvernight;
+  });
 }
 
 function openWalkInModalWithRoom(roomId) {
@@ -5477,6 +5600,10 @@ async function handleWalkInSubmit(e) {
     ac_preference: document.getElementById('walkin-ac') ? document.getElementById('walkin-ac').value : 'any',
     adults: Number(document.getElementById('walkin-adults').value || 1),
     children: Number(document.getElementById('walkin-children').value || 0),
+    booking_type: (document.getElementById('walkin-booking-type') || {}).value || 'overnight',
+    check_in_at: inputDateTimeToSql((document.getElementById('walkin-start-at') || {}).value),
+    hourly_hours: (document.getElementById('walkin-booking-type') || {}).value === 'hourly'
+      ? Number((document.getElementById('walkin-hours') || {}).value || 0) : undefined,
     nights: document.getElementById('walkin-nights').value,
     rate_per_night: document.getElementById('walkin-rate').value,
     rate_is_auto: walkinRateAuto,
@@ -5496,6 +5623,7 @@ async function handleWalkInSubmit(e) {
 }
 
 async function openNewReservationModal() {
+  await loadBookingOptions();
   const roomTypes = (await api('/rooms/types')).roomTypes;
   const select = document.getElementById('res-room-type');
   select.innerHTML = '';
@@ -5519,6 +5647,10 @@ async function openNewReservationModal() {
   const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   document.getElementById('res-check-in').value = today;
   document.getElementById('res-check-out').value = tomorrow;
+  fillBookingTypeSelect('res-booking-type', 'overnight');
+  if (document.getElementById('res-check-in-at')) document.getElementById('res-check-in-at').value = '';
+  if (document.getElementById('res-check-out-at')) document.getElementById('res-check-out-at').value = '';
+  onResvBookingTypeChange();
   document.getElementById('res-adults').value = 1;
   document.getElementById('res-children').value = 0;
   document.getElementById('res-auto-assign').checked = false;
@@ -5663,6 +5795,11 @@ async function handleReservationSubmit(e) {
     discount: Number(document.getElementById('res-discount').value || 0),
     special_requests: document.getElementById('res-special-requests').value || null,
     internal_notes: document.getElementById('res-internal-notes').value || null,
+    booking_type: (document.getElementById('res-booking-type') || {}).value || 'overnight',
+    check_in_at: inputDateTimeToSql((document.getElementById('res-check-in-at') || {}).value),
+    check_out_at: inputDateTimeToSql((document.getElementById('res-check-out-at') || {}).value),
+    hourly_hours: (document.getElementById('res-booking-type') || {}).value === 'hourly'
+      ? Number((document.getElementById('res-hours') || {}).value || 0) : undefined,
     check_in_date: document.getElementById('res-check-in').value,
     check_out_date: document.getElementById('res-check-out').value,
     room_type_id: document.getElementById('res-room-type').value,

@@ -26,11 +26,13 @@ const {
   markAllocationCheckedIn,
   insertAllocation,
   releaseStayAllocation,
-  transferStayRoom
+  transferStayRoom,
+  findConflicts
 } = require('../../services/allocation');
 const pricing = require('../../services/pricing');
 const demandPricing = require('../../services/demand-pricing');
 const loyalty = require('../../services/loyalty');
+const bookingTypes = require('../../services/booking-types');
 
 const APPROVER_ROLES = ['admin', 'general_manager'];
 // Only reception-side roles may create or change a stay.
@@ -48,6 +50,18 @@ function snapshotMatchesPreview(snapshot, preview) {
     return false;
   }
 }
+
+// GET /api/v1/stays/booking-options — booking types and tariffs available to
+// staff. Front desk and cashier roles need this to hide disabled booking types.
+router.get('/booking-options', authenticateToken, requireRoles(...STAY_READ_ROLES), async (req, res) => {
+  try {
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
+    res.json({ success: true, ...bookingTypes.featureSummary(property) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 
 // GET /api/v1/stays/in-house
 router.get('/in-house', authenticateToken, requireRoles(...STAY_READ_ROLES), async (req, res) => {
@@ -158,6 +172,8 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
     );
 
     if (!resv) return res.status(404).json({ success: false, error: 'Reservation not found for this property' });
+    const resvBookingType = resv.booking_type || 'overnight';
+    const isNonOvernight = resvBookingType !== 'overnight';
     const bookedRoomCount = Math.max(1, Number(resv.room_count) || 1);
     // A multi-room booking may be checked in again for the rooms that are
     // still only assigned (a staggered arrival, or the first press that only
@@ -274,7 +290,7 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
       // reservation when the guest checks in, so the folio bill matches the
       // quoted booking total. The discount reduces room rent only, and GST is
       // charged on the discounted room rent.
-      const stayNights = Math.max(1, Math.round(
+      const stayNights = isNonOvernight ? 1 : Math.max(1, Math.round(
         (Date.parse(`${resv.check_out_date}T00:00:00Z`) - Date.parse(`${resv.check_in_date}T00:00:00Z`)) / 86400000
       ) || 1);
       let resvSnapshot = {};
@@ -306,8 +322,8 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
         await assertRoomAssignable(conn, {
           propertyId: req.user.property_id,
           roomId: target.id,
-          checkIn: resv.check_in_date,
-          checkOut: resv.check_out_date,
+          checkIn: resv.check_in_at || resv.check_in_date,
+          checkOut: resv.check_out_at || resv.check_out_date,
           excludeReservationId: reservation_id,
           immediate: true,
           requireReady: false
@@ -318,10 +334,14 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
         const folioId = uuidv4();
         const folioNo = `FOL-${target.room_number}-${Date.now().toString().slice(-4)}`;
 
+        const effectiveCheckInTime = isNonOvernight && resv.check_in_at ? resv.check_in_at : checkInTime;
         await conn.run(
-          `INSERT INTO stays (id, stay_number, property_id, reservation_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?)`,
-          [stayId, stayNo, req.user.property_id, reservation_id, target.id, resv.guest_id, checkInTime, resv.check_out_date, stayNightlyRate, adultsPerRoom, childrenPerRoom, req.user.id]
+          `INSERT INTO stays (id, stay_number, property_id, reservation_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by,
+                              booking_type, expected_check_out_at, hourly_hours, hourly_rate, same_day_rate)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [stayId, stayNo, req.user.property_id, reservation_id, target.id, resv.guest_id, effectiveCheckInTime, resv.check_out_date, stayNightlyRate, adultsPerRoom, childrenPerRoom, req.user.id,
+            resvBookingType, isNonOvernight ? resv.check_out_at : null, isNonOvernight ? resv.hourly_hours : null,
+            isNonOvernight ? resv.hourly_rate : null, isNonOvernight ? resv.same_day_rate : null]
         );
 
         await conn.run(
@@ -338,10 +358,15 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
             ? bookedAc
             : (pricing.normalizeAcType(target.ac_type) || 'ac')
         );
+        const roomChargeDescription = isNonOvernight
+          ? (resvBookingType === 'hourly'
+            ? `Hourly Stay - ${Number(resv.hourly_hours) || 0} hour(s) (${roomAcLabel})`
+            : `Same-Day Stay (${roomAcLabel})`)
+          : `Night 1 Room Rent (${roomAcLabel})`;
         await conn.run(
-          `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
-           VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
-          [uuidv4(), folioId, `Night 1 Room Rent (${roomAcLabel})`, stayNightlyRate, taxRate, firstNightTax, round2(stayNightlyRate + firstNightTax), req.user.id]
+          `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by, idempotency_key)
+           VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?, ?)`,
+          [uuidv4(), folioId, roomChargeDescription, stayNightlyRate, taxRate, firstNightTax, round2(stayNightlyRate + firstNightTax), req.user.id, `stay-room-charge:${stayId}`]
         );
         if (!extraChargesPosted && bookingExtraCharges > 0.004) {
           await conn.run(
@@ -475,13 +500,22 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       return res.status(400).json({ success: false, error: 'First name and phone are required' });
     }
 
-    const stayNights = Number(nights) || 1;
-    if (!Number.isInteger(stayNights) || stayNights < 1 || stayNights > 365) {
-      return res.status(400).json({ success: false, error: 'Nights must be a whole number between 1 and 365' });
+    let requestedBookingType;
+    try {
+      requestedBookingType = bookingTypes.normalizeType(req.body.booking_type || req.body.bookingType, 'overnight');
+    } catch (typeErr) {
+      return res.status(400).json({ success: false, error: typeErr.message });
     }
-    if (rate_per_night !== undefined && rate_per_night !== null && rate_per_night !== ''
-      && (!(Number(rate_per_night) > 0) || Number(rate_per_night) > 1000000)) {
-      return res.status(400).json({ success: false, error: 'Room rate must be greater than zero' });
+    const isNonOvernight = requestedBookingType !== 'overnight';
+    const stayNights = isNonOvernight ? 1 : (Number(nights) || 1);
+    if (!isNonOvernight) {
+      if (!Number.isInteger(stayNights) || stayNights < 1 || stayNights > 365) {
+        return res.status(400).json({ success: false, error: 'Nights must be a whole number between 1 and 365' });
+      }
+      if (rate_per_night !== undefined && rate_per_night !== null && rate_per_night !== ''
+        && (!(Number(rate_per_night) > 0) || Number(rate_per_night) > 1000000)) {
+        return res.status(400).json({ success: false, error: 'Room rate must be greater than zero' });
+      }
     }
     if (deposit_paid !== undefined && !(Number(deposit_paid) >= 0)) {
       return res.status(400).json({ success: false, error: 'Deposit must be zero or greater' });
@@ -492,16 +526,51 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
 
     const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     if (!property) return res.status(404).json({ success: false, error: 'Property not found' });
+    if (isNonOvernight && !bookingTypes.isFeatureEnabled(property, requestedBookingType)) {
+      return res.status(403).json({ success: false, error: bookingTypes.assertEnabled(property, requestedBookingType).message });
+    }
 
-    const checkInTime = new Date().toISOString().replace('T', ' ').substring(0, 19);
-    const expDate = new Date();
-    expDate.setDate(expDate.getDate() + stayNights);
-    const expectedCheckOut = expDate.toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const nowText = nowIso.slice(0, 19).replace('T', ' ');
+    const todayDate = nowIso.slice(0, 10);
+    let checkInTime = nowText;
+    let checkInAt = null;
+    let checkOutAt = null;
+    let hourlyHours = null;
+    let expectedCheckOut;
+    if (isNonOvernight) {
+      if (req.body.check_in_at) {
+        checkInAt = bookingTypes.toSqlTimestamp(req.body.check_in_at);
+      } else {
+        const datePart = bookingTypes.validDate(req.body.check_in_date) || todayDate;
+        const timePart = req.body.check_in_time || nowText.slice(11, 16);
+        checkInAt = bookingTypes.toSqlTimestamp(bookingTypes.combineDateTime(datePart, timePart));
+      }
+      if (!checkInAt) return res.status(400).json({ success: false, error: 'Enter a valid booking start date and time' });
+      checkInTime = checkInAt;
+      if (requestedBookingType === 'hourly') {
+        const rawHours = req.body.hourly_hours !== undefined ? req.body.hourly_hours : req.body.hours;
+        const derived = req.body.check_out_at ? bookingTypes.minutesBetween(checkInAt, req.body.check_out_at) / 60 : NaN;
+        hourlyHours = Number.isFinite(Number(rawHours)) && rawHours !== '' && rawHours !== null && rawHours !== undefined ? Number(rawHours) : derived;
+        if (!Number.isFinite(hourlyHours) || hourlyHours <= 0) {
+          return res.status(400).json({ success: false, error: 'Enter the number of hours for an hourly booking.' });
+        }
+        checkOutAt = req.body.check_out_at ? bookingTypes.toSqlTimestamp(req.body.check_out_at) : bookingTypes.addMinutes(checkInAt, hourlyHours * 60);
+      } else {
+        checkOutAt = req.body.check_out_at ? bookingTypes.toSqlTimestamp(req.body.check_out_at) : null;
+        expectedCheckOut = bookingTypes.dateOf(checkInAt);
+      }
+      expectedCheckOut = requestedBookingType === 'same_day' ? bookingTypes.dateOf(checkInAt) : bookingTypes.dateOf(checkOutAt);
+    } else {
+      const expDate = new Date();
+      expDate.setDate(expDate.getDate() + stayNights);
+      expectedCheckOut = expDate.toISOString().slice(0, 10);
+    }
 
     if (!room_id) {
       const recommended = await recommendRooms(db, req.user.property_id, {
-        check_in: checkInTime.slice(0, 10),
-        check_out: expectedCheckOut,
+        check_in: isNonOvernight ? checkInTime : checkInTime.slice(0, 10),
+        check_out: isNonOvernight ? (checkOutAt || bookingTypes.addMinutes(checkInAt, 24 * 60)) : expectedCheckOut,
         room_type_id,
         adults: adultCount,
         children: childCount,
@@ -533,12 +602,35 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
 
     const room = await db.get(
       `SELECT r.*, rt.name AS room_type_name, rt.tax_rate, rt.max_occupancy, rt.extra_adult_rate,
-              rt.ac_pricing_enabled, rt.ac_sale_mode, rt.ac_base_rate, rt.non_ac_base_rate
+              rt.ac_pricing_enabled, rt.ac_sale_mode, rt.ac_base_rate, rt.non_ac_base_rate,
+              rt.hourly_rate, rt.same_day_rate
        FROM rooms r JOIN room_types rt ON r.room_type_id = rt.id
        WHERE r.id = ? AND r.property_id = ?`,
       [room_id, req.user.property_id]
     );
     if (!room) return res.status(404).json({ success: false, error: 'Room not found for this property' });
+    let nonOvernight = null;
+    if (isNonOvernight) {
+      try {
+        nonOvernight = bookingTypes.normalizeNonOvernightRequest(property, room, {
+          ...req.body,
+          check_in_at: checkInAt,
+          hours: req.body.hourly_hours !== undefined ? req.body.hourly_hours : req.body.hours
+        });
+        // Staff can type a manual room rate. Auto-filled form rates keep the
+        // server tariff.
+        if (req.body.rate_is_auto !== true) {
+          const manualRate = req.body.rate_per_night !== undefined ? req.body.rate_per_night : req.body.manual_rate;
+          nonOvernight = bookingTypes.applyManualRoomRate(property, room, nonOvernight, manualRate);
+        }
+      } catch (typeErr) {
+        return res.status(typeErr.statusCode || 400).json({ success: false, error: typeErr.message });
+      }
+      checkInTime = nonOvernight.start_at;
+      checkOutAt = nonOvernight.end_at;
+      hourlyHours = nonOvernight.booking_type === 'hourly' ? nonOvernight.hours : null;
+      expectedCheckOut = nonOvernight.check_out_date;
+    }
     // A room set to Both can be sold as AC or as Non-AC. Only a room fixed to
     // the other type is refused, so a Both room never loses the guest's choice.
     const roomAc = pricing.normalizeAcType(room.ac_type) || 'ac';
@@ -554,39 +646,44 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
     }
     // The cooling type the guest chose decides the price of a Both room.
     const sellingAc = supportsRequested ? requestedAc : roomAc;
-    // The physical room decides the cooling type; the category decides the
-    // price. A browser-supplied rate is ignored once variant pricing is on.
-    const walkInRules = await pricing.loadRateRules(db, req.user.property_id, room.room_type_id);
-    const walkInType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [room.room_type_id, req.user.property_id]);
-    const walkInDemand = walkInType
-      ? await demandPricing.quoteContext(
-        req.user.property_id, walkInType, sellingAc, checkInTime.slice(0, 10), expectedCheckOut
-      )
-      : null;
-    const walkInQuote = pricing.quote(room, {
-      acType: sellingAc,
-      checkIn: checkInTime.slice(0, 10),
-      checkOut: expectedCheckOut,
-      rooms: 1,
-      adults: adultCount,
-      children: childCount,
-      rules: walkInRules,
-      demand: walkInDemand
-    });
-    if (walkInQuote.stop_sell) {
-      return res.status(409).json({ success: false, error: `This room is closed for sale on ${walkInQuote.stop_sell_dates.join(', ')}` });
-    }
-    // A rate typed by the desk is a deliberate room rate and is kept. The
-    // server quote is only the fallback when the field is empty, so a Both
-    // room always starts at its own published rate.
-    const typedRate = Number(rate_per_night);
-    if (typedRate > 1000000) {
-      return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
-    }
-    const useAutoRate = req.body.rate_is_auto === true || !(typedRate > 0);
-    rate_per_night = useAutoRate ? walkInQuote.rate_per_night : typedRate;
-    if (!(Number(rate_per_night) > 0)) {
-      return res.status(400).json({ success: false, error: 'A valid room rate is required' });
+    if (nonOvernight) {
+      // Server tariff, or the staff manual rate applied above, is the room charge.
+      rate_per_night = nonOvernight.charge.room_amount;
+    } else {
+      // The physical room decides the cooling type; the category decides the
+      // price. A browser-supplied rate is ignored once variant pricing is on.
+      const walkInRules = await pricing.loadRateRules(db, req.user.property_id, room.room_type_id);
+      const walkInType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [room.room_type_id, req.user.property_id]);
+      const walkInDemand = walkInType
+        ? await demandPricing.quoteContext(
+          req.user.property_id, walkInType, sellingAc, checkInTime.slice(0, 10), expectedCheckOut
+        )
+        : null;
+      const walkInQuote = pricing.quote(room, {
+        acType: sellingAc,
+        checkIn: checkInTime.slice(0, 10),
+        checkOut: expectedCheckOut,
+        rooms: 1,
+        adults: adultCount,
+        children: childCount,
+        rules: walkInRules,
+        demand: walkInDemand
+      });
+      if (walkInQuote.stop_sell) {
+        return res.status(409).json({ success: false, error: `This room is closed for sale on ${walkInQuote.stop_sell_dates.join(', ')}` });
+      }
+      // A rate typed by the desk is a deliberate room rate and is kept. The
+      // server quote is only the fallback when the field is empty, so a Both
+      // room always starts at its own published rate.
+      const typedRate = Number(rate_per_night);
+      if (typedRate > 1000000) {
+        return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
+      }
+      const useAutoRate = req.body.rate_is_auto === true || !(typedRate > 0);
+      rate_per_night = useAutoRate ? walkInQuote.rate_per_night : typedRate;
+      if (!(Number(rate_per_night) > 0)) {
+        return res.status(400).json({ success: false, error: 'A valid room rate is required' });
+      }
     }
     if (room.operational_status === 'occupied') {
       return res.status(400).json({ success: false, error: `Room ${room.room_number} is already occupied` });
@@ -651,8 +748,8 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       await assertRoomAssignable(conn, {
         propertyId: req.user.property_id,
         roomId: room_id,
-        checkIn: checkInTime.slice(0, 10),
-        checkOut: expectedCheckOut,
+        checkIn: isNonOvernight ? checkInTime : checkInTime.slice(0, 10),
+        checkOut: isNonOvernight ? checkOutAt : expectedCheckOut,
         immediate: true,
         requireReady: false
       });
@@ -677,9 +774,13 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
 
       // 2. Create Stay
       await conn.run(
-        `INSERT INTO stays (id, stay_number, property_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?)`,
-        [stayId, stayNo, req.user.property_id, room_id, guestId, checkInTime, expectedCheckOut, rate_per_night, adultCount, childCount, req.user.id]
+        `INSERT INTO stays (id, stay_number, property_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by,
+                            booking_type, expected_check_out_at, hourly_hours, hourly_rate, same_day_rate)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [stayId, stayNo, req.user.property_id, room_id, guestId, checkInTime, expectedCheckOut, rate_per_night, adultCount, childCount, req.user.id,
+          requestedBookingType, isNonOvernight ? checkOutAt : null, hourlyHours,
+          isNonOvernight && requestedBookingType === 'hourly' && nonOvernight ? nonOvernight.hourly_rate : null,
+          isNonOvernight && requestedBookingType === 'same_day' && nonOvernight ? nonOvernight.same_day_rate : null]
       );
 
       // 3. Create Folio & post initial charge
@@ -694,10 +795,15 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
 
       const firstNightTax = round2(Number(rate_per_night) * (taxRate / 100));
       const walkInAcLabel = pricing.acLabel(sellingAc);
+      const walkInChargeLabel = isNonOvernight
+        ? (requestedBookingType === 'hourly'
+          ? `Hourly Stay - ${Number(hourlyHours) || 0} hour(s) (${walkInAcLabel})`
+          : `Same-Day Stay (${walkInAcLabel})`)
+        : `Night 1 Room Rent (${walkInAcLabel})`;
       await conn.run(
-        `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
-         VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
-        [uuidv4(), folioId, `Night 1 Room Rent (${walkInAcLabel})`, rate_per_night, taxRate, firstNightTax, round2(Number(rate_per_night) + firstNightTax), req.user.id]
+        `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by, idempotency_key)
+         VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?, ?)`,
+        [uuidv4(), folioId, walkInChargeLabel, rate_per_night, taxRate, firstNightTax, round2(Number(rate_per_night) + firstNightTax), req.user.id, `stay-room-charge:${stayId}`]
       );
 
       if (deposit > 0) {
@@ -1686,19 +1792,130 @@ router.get('/:id/whatsapp', authenticateToken, requireRoles(...CHECKOUT_ROLES), 
 // POST /api/v1/stays/:id/extend (Extend an occupied stay's departure date)
 router.post('/:id/extend', authenticateToken, requireRoles(...STAY_WRITE_ROLES), async (req, res) => {
   try {
-    const nights = Number(req.body.nights);
-    if (!Number.isInteger(nights) || nights < 1 || nights > 365) {
-      return res.status(400).json({ success: false, error: 'Extension must be a whole number of nights between 1 and 365' });
-    }
-
     const stay = await db.get(
-      `SELECT s.*, r.room_number FROM stays s JOIN rooms r ON s.room_id = r.id
+      `SELECT s.*, r.room_number, r.room_type_id, rt.tax_rate, rt.hourly_rate, rt.same_day_rate
+       FROM stays s JOIN rooms r ON s.room_id = r.id JOIN room_types rt ON r.room_type_id = rt.id
        WHERE s.id = ? AND s.property_id = ?`,
       [req.params.id, req.user.property_id]
     );
     if (!stay) return res.status(404).json({ success: false, error: 'Stay not found for this property' });
     if (stay.status !== 'occupied') {
       return res.status(400).json({ success: false, error: 'Only an occupied stay can be extended' });
+    }
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    const stayType = stay.booking_type || 'overnight';
+
+    // Hourly extension: buy additional hours at the configured additional-hour price.
+    if (stayType === 'hourly') {
+      const extra = bookingTypes.hourlyExtensionCharge(property, stay, req.body.hours !== undefined ? req.body.hours : (req.body.additional_hours !== undefined ? req.body.additional_hours : 1));
+      const currentEnd = stay.expected_check_out_at || bookingTypes.combineDateTime(stay.expected_check_out, '00:00');
+      const newEnd = bookingTypes.addMinutes(currentEnd, extra.hours * 60);
+      const conflicts = await findConflicts(db, {
+        propertyId: req.user.property_id, roomId: stay.room_id,
+        checkIn: stay.check_in_time, checkOut: newEnd, excludeStayId: stay.id
+      });
+      if (conflicts.length) {
+        return res.status(409).json({ success: false, error: `Room ${stay.room_number} cannot be extended: ${conflicts.join('; ')}` });
+      }
+      const taxRate = Number(stay.tax_rate || 0);
+      const gst = round2(extra.amount * taxRate / 100);
+      const total = round2(extra.amount + gst);
+      await db.transaction(async (conn) => {
+        const folio = await conn.get('SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1', [stay.id]);
+        if (!folio) throw new Error('Active folio not found for this stay');
+        await conn.run(
+          `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by, idempotency_key)
+           VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?, ?)`,
+          [uuidv4(), folio.id, `Hourly Stay - additional ${extra.hours} hour(s)`, extra.price_per_hour, taxRate, gst, total, req.user.id, `hourly-extend:${stay.id}:${newEnd}`]
+        );
+        await conn.run(
+          `UPDATE stays SET expected_check_out_at = ?, expected_check_out = ?, hourly_hours = COALESCE(hourly_hours, 0) + ? WHERE id = ? AND property_id = ?`,
+          [newEnd, bookingTypes.dateOf(newEnd), extra.hours, stay.id, req.user.property_id]
+        );
+        if (stay.reservation_id) {
+          await conn.run(
+            `UPDATE reservations SET check_out_at = ?, check_out_date = ?, hourly_hours = COALESCE(hourly_hours, 0) + ?, updated_at = CURRENT_TIMESTAMP, version = version + 1
+             WHERE id = ? AND property_id = ?`,
+            [newEnd, bookingTypes.dateOf(newEnd), extra.hours, stay.reservation_id, req.user.property_id]
+          );
+        }
+        await recalcFolio(conn, folio.id);
+      });
+      await logAudit({
+        propertyId: req.user.property_id, userId: req.user.id, action: 'EXTEND_HOURLY_STAY',
+        entityType: 'stay', entityId: stay.id,
+        details: { room_number: stay.room_number, extra_hours: extra.hours, extra_charge: extra.amount, new_check_out_at: newEnd }, req
+      });
+      return res.json({
+        success: true,
+        message: `Room ${stay.room_number} extended by ${extra.hours} hour(s) to ${newEnd}`,
+        extra_hours: extra.hours,
+        new_check_out_at: newEnd,
+        extra_room_charges: extra.amount,
+        gst_amount: gst,
+        total_charge: total
+      });
+    }
+
+    // Same-day late checkout: keep the same calendar date and apply the late fee.
+    if (stayType === 'same_day') {
+      const currentEnd = stay.expected_check_out_at || bookingTypes.combineDateTime(stay.expected_check_out, property.same_day_checkout_time || '18:00');
+      const newEnd = req.body.check_out_at
+        ? bookingTypes.toSqlTimestamp(req.body.check_out_at)
+        : bookingTypes.addMinutes(currentEnd, 60);
+      if (!newEnd) return res.status(400).json({ success: false, error: 'Enter a valid late checkout time' });
+      if (bookingTypes.dateOf(newEnd) !== bookingTypes.dateOf(stay.check_in_time)) {
+        return res.status(400).json({ success: false, error: 'Same-Day late checkout must stay on the same calendar date.' });
+      }
+      if (newEnd <= currentEnd) {
+        return res.status(400).json({ success: false, error: 'Late checkout time must be after the expected checkout time.' });
+      }
+      const conflicts = await findConflicts(db, {
+        propertyId: req.user.property_id, roomId: stay.room_id,
+        checkIn: stay.check_in_time, checkOut: newEnd, excludeStayId: stay.id
+      });
+      if (conflicts.length) {
+        return res.status(409).json({ success: false, error: `Room ${stay.room_number} cannot be extended: ${conflicts.join('; ')}` });
+      }
+      const lateCharge = round2(bookingTypes.lateCheckoutCharge(property, stay, 'same_day'));
+      await db.transaction(async (conn) => {
+        const folio = await conn.get('SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1', [stay.id]);
+        if (!folio) throw new Error('Active folio not found for this stay');
+        if (lateCharge > 0) {
+          await conn.run(
+            `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by, idempotency_key)
+             VALUES (?, ?, date('now'), 'room_rent', 'Same-Day Late Checkout Charge', 1, ?, 0, 0, ?, ?, ?)`,
+            [uuidv4(), folio.id, lateCharge, lateCharge, req.user.id, `sameday-late:${stay.id}:${newEnd}`]
+          );
+        }
+        await conn.run(
+          `UPDATE stays SET expected_check_out_at = ?, late_checkout_charge = COALESCE(late_checkout_charge, 0) + ? WHERE id = ? AND property_id = ?`,
+          [newEnd, lateCharge, stay.id, req.user.property_id]
+        );
+        if (stay.reservation_id) {
+          await conn.run(
+            'UPDATE reservations SET check_out_at = ?, updated_at = CURRENT_TIMESTAMP, version = version + 1 WHERE id = ? AND property_id = ?',
+            [newEnd, stay.reservation_id, req.user.property_id]
+          );
+        }
+        await recalcFolio(conn, folio.id);
+      });
+      await logAudit({
+        propertyId: req.user.property_id, userId: req.user.id, action: 'EXTEND_SAME_DAY_STAY',
+        entityType: 'stay', entityId: stay.id,
+        details: { room_number: stay.room_number, new_check_out_at: newEnd, late_checkout_charge: lateCharge }, req
+      });
+      return res.json({
+        success: true,
+        message: `Room ${stay.room_number} late checkout moved to ${newEnd}`,
+        new_check_out_at: newEnd,
+        late_checkout_charge: lateCharge
+      });
+    }
+
+    const nights = Number(req.body.nights);
+    if (!Number.isInteger(nights) || nights < 1 || nights > 365) {
+      return res.status(400).json({ success: false, error: 'Extension must be a whole number of nights between 1 and 365' });
     }
 
     const base = new Date(`${String(stay.expected_check_out).slice(0, 10)}T00:00:00Z`);
@@ -1708,7 +1925,6 @@ router.post('/:id/extend', authenticateToken, requireRoles(...STAY_WRITE_ROLES),
     base.setUTCDate(base.getUTCDate() + nights);
     const newCheckOut = base.toISOString().slice(0, 10);
 
-    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     await db.transaction(async (conn) => {
       await conn.run('UPDATE stays SET expected_check_out = ? WHERE id = ? AND property_id = ?', [newCheckOut, stay.id, req.user.property_id]);
       if (stay.reservation_id) {
@@ -1742,7 +1958,7 @@ router.post('/:id/extend', authenticateToken, requireRoles(...STAY_WRITE_ROLES),
       extra_room_charges: round2(Number(stay.nightly_rate) * nights)
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
   }
 });
 

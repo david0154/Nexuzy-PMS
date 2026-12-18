@@ -25,6 +25,7 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../config/database');
 const allocation = require('./allocation');
 const pricing = require('./pricing');
+const bookingTypes = require('./booking-types');
 const demandPricing = require('./demand-pricing');
 const notifications = require('./notifications');
 const loyalty = require('./loyalty');
@@ -1076,10 +1077,17 @@ async function handleReservationRequest(propertyId, payload) {
     return { accepted: true, duplicate: true, reservationId: existing.id };
   }
 
-  const checkIn = String(payload.check_in || '');
-  const checkOut = String(payload.check_out || '');
-  const nights = await nightsBetween(checkIn, checkOut);
-  if (!nights) {
+  let bookingType;
+  try {
+    bookingType = bookingTypes.normalizeType(payload.booking_type || payload.bookingType, 'overnight');
+  } catch (typeErr) {
+    return { accepted: false, error: 'invalid_booking_type' };
+  }
+  const isNonOvernight = bookingType !== 'overnight';
+  let checkIn = String(payload.check_in || '');
+  let checkOut = String(payload.check_out || '');
+  const nights = isNonOvernight ? 1 : await nightsBetween(checkIn, checkOut);
+  if (!isNonOvernight && !nights) {
     return { accepted: false, error: 'invalid_dates' };
   }
 
@@ -1104,25 +1112,78 @@ async function handleReservationRequest(propertyId, payload) {
   const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
   if (!property) return { accepted: false, error: 'property_missing' };
 
+  // The PMS enforces the property feature toggles. The website cannot bypass
+  // them, and it must never set hourly or same-day prices on its own.
+  let nonOvernight = null;
+  let checkInAt = null;
+  let checkOutAt = null;
+  let hourlyHours = null;
+  let normalizedRateRow = null;
+  if (isNonOvernight) {
+    if (!bookingTypes.isFeatureEnabled(property, bookingType)) {
+      return { accepted: false, error: 'feature_disabled' };
+    }
+    const day = bookingTypes.validDate(payload.check_in)
+      || (payload.check_in_at ? bookingTypes.dateOf(payload.check_in_at) : null);
+    let startInput = payload.check_in_at || null;
+    if (!startInput && day) {
+      const startTime = payload.check_in_time
+        || (bookingType === 'same_day' ? (property.same_day_checkin_time || '09:00') : '12:00');
+      startInput = bookingTypes.combineDateTime(day, startTime);
+    }
+    let endInput = payload.check_out_at || null;
+    if (!endInput && bookingType === 'same_day' && day) {
+      endInput = bookingTypes.combineDateTime(day, payload.check_out_time || property.same_day_checkout_time || '18:00');
+    }
+    try {
+      nonOvernight = bookingTypes.normalizeNonOvernightRequest(property, roomType, {
+        booking_type: bookingType,
+        check_in_at: startInput,
+        check_out_at: bookingType === 'same_day' ? endInput : undefined,
+        hours: payload.hourly_hours !== undefined ? payload.hourly_hours : payload.hours
+      });
+    } catch (typeErr) {
+      return { accepted: false, error: typeErr.message || 'invalid_booking_time' };
+    }
+    normalizedRateRow = nonOvernight.charge;
+    checkInAt = nonOvernight.start_at;
+    checkOutAt = nonOvernight.end_at;
+    checkIn = nonOvernight.check_in_date;
+    checkOut = nonOvernight.check_out_date;
+    hourlyHours = bookingType === 'hourly' ? nonOvernight.hours : null;
+  }
+
   const requestedAc = pricing.normalizeAcType(payload.ac_preference);
   if (pricing.requiresAcChoice(roomType) && !requestedAc) {
     return { accepted: false, error: 'ac_choice_required' };
   }
   const effectiveAc = pricing.resolveAcType(roomType, requestedAc, property.default_ac_preference);
-  const rateRules = await pricing.loadRateRules(db, propertyId, roomType.id);
-  const demand = await demandPricing.quoteContext(propertyId, roomType, effectiveAc, checkIn, checkOut);
-  const serverQuote = pricing.quote(roomType, {
-    acType: effectiveAc,
-    checkIn,
-    checkOut,
-    rooms: Math.max(1, Number(payload.rooms ?? payload.room_count) || 1),
-    adults: Math.max(1, Number(payload.adults) || 0) || 1,
-    children: Math.max(0, Number(payload.children) || 0),
-    rules: rateRules,
-    demand
-  });
-  if (serverQuote.stop_sell) {
-    return { accepted: false, error: 'stop_sell' };
+  let serverQuote;
+  if (nonOvernight) {
+    serverQuote = {
+      rate_per_night: normalizedRateRow.room_amount,
+      base_nightly_rate: normalizedRateRow.room_amount,
+      room_total: normalizedRateRow.room_amount,
+      nightly_rates: [{ date: checkIn, rate: normalizedRateRow.room_amount }],
+      gst: normalizedRateRow.gst_amount,
+      total: normalizedRateRow.total
+    };
+  } else {
+    const rateRules = await pricing.loadRateRules(db, propertyId, roomType.id);
+    const demand = await demandPricing.quoteContext(propertyId, roomType, effectiveAc, checkIn, checkOut);
+    serverQuote = pricing.quote(roomType, {
+      acType: effectiveAc,
+      checkIn,
+      checkOut,
+      rooms: Math.max(1, Number(payload.rooms ?? payload.room_count) || 1),
+      adults: Math.max(1, Number(payload.adults) || 0) || 1,
+      children: Math.max(0, Number(payload.children) || 0),
+      rules: rateRules,
+      demand
+    });
+    if (serverQuote.stop_sell) {
+      return { accepted: false, error: 'stop_sell' };
+    }
   }
 
   const acFilter = effectiveAc;
@@ -1134,12 +1195,16 @@ async function handleReservationRequest(propertyId, payload) {
     [propertyId, roomType.id, acFilter]
   );
   const placeholders = ACTIVE_RESERVATION_STATUSES.map(() => '?').join(', ');
+  const reqStartTs = nonOvernight ? checkInAt : `${checkIn} 00:00:00`;
+  const reqEndTs = nonOvernight ? checkOutAt : `${checkOut} 00:00:00`;
   const booked = await db.get(
     `SELECT COALESCE(SUM(CASE WHEN COALESCE(room_count, 1) < 1 THEN 1 ELSE room_count END), 0) AS used FROM reservations
-     WHERE property_id = ? AND room_type_id = ? AND check_in_date < ? AND check_out_date > ?
+     WHERE property_id = ? AND room_type_id = ?
+       AND COALESCE(check_in_at, check_in_date || ' 00:00:00') < ?
+       AND COALESCE(check_out_at, check_out_date || ' 00:00:00') > ?
        AND COALESCE(ac_preference, 'any') IN (?, 'any')
        AND status IN (${placeholders})`,
-    [propertyId, roomType.id, checkOut, checkIn, acFilter, ...ACTIVE_RESERVATION_STATUSES]
+    [propertyId, roomType.id, reqEndTs, reqStartTs, acFilter, ...ACTIVE_RESERVATION_STATUSES]
   );
   const roomsRequested = Math.max(1, Number(payload.rooms ?? payload.room_count) || 1);
   const available = Math.max(0, (Number(roomsTotal?.total) || 0) - (Number(booked?.used) || 0));
@@ -1235,8 +1300,9 @@ async function handleReservationRequest(propertyId, payload) {
       status, booking_source, special_requests, room_count, internal_notes,
       total_amount, advance_required, payment_status, confirmed_at, confirmed_by,
       ac_preference, tax_snapshot,
-      website_booking_id, website_reference, website_method, website_sync_status, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+      website_booking_id, website_reference, website_method, website_sync_status,
+      booking_type, check_in_at, check_out_at, hourly_hours, hourly_rate, same_day_rate, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
     [
       reservationId, bookingReference, propertyId, guest.id, checkIn, checkOut,
       roomType.id,
@@ -1267,7 +1333,13 @@ async function handleReservationRequest(propertyId, payload) {
       payload.website_booking_id ? String(payload.website_booking_id) : null,
       payload.request_reference ? String(payload.request_reference) : null,
       payload.booking_method || 'reserve',
-      'synced'
+      'synced',
+      bookingType,
+      nonOvernight ? checkInAt : null,
+      nonOvernight ? checkOutAt : null,
+      hourlyHours,
+      nonOvernight && bookingType === 'hourly' ? nonOvernight.hourly_rate : null,
+      nonOvernight && bookingType === 'same_day' ? nonOvernight.same_day_rate : null
     ]
   );
 
@@ -1831,6 +1903,7 @@ module.exports = {
   pushBookingStatus: (propertyId, reservation, type, reason = null, assignedRoom = null, extra = {}) =>
     pushBookingEvent(propertyId, type, reservation, reason, assignedRoom, extra),
   handleEvent,
+  receiveReservation: handleReservationRequest,
   start,
   stop,
   status,

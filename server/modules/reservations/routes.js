@@ -20,6 +20,7 @@ const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/wha
 const { assignReservationRoom, closeActiveAllocation, insertAllocation } = require('../../services/allocation');
 const { estimateLocalTax } = require('../../services/tax');
 const pricing = require('../../services/pricing');
+const bookingTypes = require('../../services/booking-types');
 const demandPricing = require('../../services/demand-pricing');
 const loyalty = require('../../services/loyalty');
 const {
@@ -96,14 +97,19 @@ async function roomConflict(conn, roomId, checkIn, checkOut, excludeReservationI
   if (['out_of_order', 'out_of_service', 'blocked'].includes(room.operational_status)) {
     return `Room ${room.room_number} is ${room.operational_status.replace(/_/g, ' ')} and cannot be sold`;
   }
+  const start = bookingTypes.toSqlTimestamp(checkIn);
+  const end = bookingTypes.toSqlTimestamp(checkOut);
+  if (!start || !end || end <= start) return 'Valid booking start and end are required';
 
+  // Timestamp overlap: existing_start < requested_end AND existing_end > requested_start.
+  // Bookings without timestamps keep the overnight date boundaries.
   const stay = await conn.get(
     `SELECT room_number FROM rooms WHERE id = ? AND EXISTS (
        SELECT 1 FROM stays s
        WHERE s.room_id = rooms.id AND s.status = 'occupied'
-         AND date(s.check_in_time) < date(?) AND date(s.expected_check_out) > date(?)
+         AND s.check_in_time < ? AND COALESCE(s.expected_check_out_at, s.expected_check_out || ' 00:00:00') > ?
      )`,
-    [roomId, checkOut, checkIn]
+    [roomId, end, start]
   );
   if (stay) return `Double booking prevented: Room ${room.room_number} is already occupied for selected dates.`;
 
@@ -115,9 +121,9 @@ async function roomConflict(conn, roomId, checkIn, checkOut, excludeReservationI
          AND NOT EXISTS (SELECT 1 FROM room_allocations ra WHERE ra.reservation_id = res.id AND ra.allocation_status IN ('assigned', 'checked_in'))
          AND res.status IN ('confirmed','awaiting_advance','tentative','partially_paid','fully_prepaid','checked_in')
          AND (? IS NULL OR res.id != ?)
-         AND date(res.check_in_date) < date(?) AND date(res.check_out_date) > date(?)
+         AND ${bookingTypes.startExpr('res')} < ? AND ${bookingTypes.endExpr('res')} > ?
      )`,
-    [roomId, excludeReservationId, excludeReservationId, checkOut, checkIn]
+    [roomId, excludeReservationId, excludeReservationId, end, start]
   );
   const allocation = await conn.get(
     `SELECT r.room_number FROM rooms r
@@ -126,9 +132,9 @@ async function roomConflict(conn, roomId, checkIn, checkOut, excludeReservationI
        WHERE ra.room_id = r.id AND ra.allocation_status IN ('assigned', 'checked_in')
          AND res.status IN ('confirmed','awaiting_advance','tentative','partially_paid','fully_prepaid','checked_in')
          AND (? IS NULL OR res.id != ?)
-         AND date(res.check_in_date) < date(?) AND date(res.check_out_date) > date(?)
+         AND ${bookingTypes.startExpr('res')} < ? AND ${bookingTypes.endExpr('res')} > ?
      )`,
-    [roomId, excludeReservationId, excludeReservationId, checkOut, checkIn]
+    [roomId, excludeReservationId, excludeReservationId, end, start]
   );
   if (reservation || allocation) return `Double booking prevented: Room ${(reservation || allocation).room_number} is already reserved for selected dates.`;
 
@@ -138,9 +144,9 @@ async function roomConflict(conn, roomId, checkIn, checkOut, excludeReservationI
        SELECT 1 FROM group_room_reservations gr
        WHERE gr.assigned_room_id = r.id
          AND gr.status IN ('reserved','checked_in')
-         AND date(gr.planned_check_in) < date(?) AND date(gr.planned_check_out) > date(?)
+         AND ${bookingTypes.groupStartExpr('gr')} < ? AND ${bookingTypes.groupEndExpr('gr')} > ?
      )`,
-    [roomId, checkOut, checkIn]
+    [roomId, end, start]
   );
   if (group) return `Double booking prevented: Room ${group.room_number} is held by a group reservation for selected dates.`;
   return null;
@@ -535,12 +541,45 @@ router.post('/quote', authenticateToken, requireRoles(...BOOKING_ROLES), async (
     const body = req.body || {};
     const roomType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [body.room_type_id, req.user.property_id]);
     if (!roomType) return res.status(404).json({ success: false, error: 'Room type not found' });
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    const quoteType = bookingTypes.normalizeType(body.booking_type || body.bookingType, 'overnight');
+    if (quoteType !== 'overnight') {
+      const roomsN = Math.max(1, Math.min(50, Number(body.rooms || body.room_count) || 1));
+      const normalized = bookingTypes.normalizeNonOvernightRequest(property, roomType, body);
+      const charge = normalized.charge;
+      return res.json({
+        success: true,
+        quote: {
+          booking_type: quoteType,
+          check_in_at: normalized.start_at,
+          check_out_at: normalized.end_at,
+          hourly_hours: normalized.hours,
+          rate_per_night: charge.room_amount,
+          average_nightly_rate: charge.room_amount,
+          final_nightly_rate: charge.room_amount,
+          base_nightly_rate: charge.room_amount,
+          pre_demand_rate: charge.room_amount,
+          demand_level: 'none',
+          demand_adjustment: 0,
+          occupancy_percent: 0,
+          nightly_rates: [{ date: normalized.check_in_date, rate: charge.room_amount }],
+          dates: [normalized.check_in_date],
+          ac_type: pricing.normalizeAcType(body.ac_preference || body.ac_type) || 'any',
+          room_total: round2(charge.room_amount * roomsN),
+          extra_amount: charge.extra_amount || 0,
+          gst_rate: charge.tax_rate,
+          gst_amount: round2(charge.gst_amount * roomsN),
+          total: round2(charge.total * roomsN),
+          stop_sell: false,
+          stop_sell_dates: []
+        }
+      });
+    }
     const checkIn = pricing.dateOnly(body.check_in_date || body.check_in);
     const checkOut = pricing.dateOnly(body.check_out_date || body.check_out);
     if (!pricing.validDate(checkIn) || !pricing.validDate(checkOut) || pricing.nightsBetween(checkIn, checkOut) <= 0) {
       return res.status(400).json({ success: false, error: 'Valid check-in and check-out dates are required' });
     }
-    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     const requestedAc = pricing.normalizeAcType(body.ac_preference || body.ac_type);
     const effectiveAc = pricing.resolveAcType(roomType, requestedAc, property && property.default_ac_preference);
     const rooms = Math.max(1, Math.min(50, Number(body.rooms || body.room_count) || 1));
@@ -581,12 +620,45 @@ router.post('/loyalty/quote', authenticateToken, requireRoles(...BOOKING_ROLES),
     const body = req.body || {};
     const roomType = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [body.room_type_id, req.user.property_id]);
     if (!roomType) return res.status(404).json({ success: false, error: 'Room type not found' });
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    const quoteType = bookingTypes.normalizeType(body.booking_type || body.bookingType, 'overnight');
+    if (quoteType !== 'overnight') {
+      const roomsN = Math.max(1, Math.min(50, Number(body.rooms || body.room_count) || 1));
+      const normalized = bookingTypes.normalizeNonOvernightRequest(property, roomType, body);
+      const charge = normalized.charge;
+      return res.json({
+        success: true,
+        quote: {
+          booking_type: quoteType,
+          check_in_at: normalized.start_at,
+          check_out_at: normalized.end_at,
+          hourly_hours: normalized.hours,
+          rate_per_night: charge.room_amount,
+          average_nightly_rate: charge.room_amount,
+          final_nightly_rate: charge.room_amount,
+          base_nightly_rate: charge.room_amount,
+          pre_demand_rate: charge.room_amount,
+          demand_level: 'none',
+          demand_adjustment: 0,
+          occupancy_percent: 0,
+          nightly_rates: [{ date: normalized.check_in_date, rate: charge.room_amount }],
+          dates: [normalized.check_in_date],
+          ac_type: pricing.normalizeAcType(body.ac_preference || body.ac_type) || 'any',
+          room_total: round2(charge.room_amount * roomsN),
+          extra_amount: charge.extra_amount || 0,
+          gst_rate: charge.tax_rate,
+          gst_amount: round2(charge.gst_amount * roomsN),
+          total: round2(charge.total * roomsN),
+          stop_sell: false,
+          stop_sell_dates: []
+        }
+      });
+    }
     const checkIn = pricing.dateOnly(body.check_in_date || body.check_in);
     const checkOut = pricing.dateOnly(body.check_out_date || body.check_out);
     if (!pricing.validDate(checkIn) || !pricing.validDate(checkOut) || pricing.nightsBetween(checkIn, checkOut) <= 0) {
       return res.status(400).json({ success: false, error: 'Valid check-in and check-out dates are required' });
     }
-    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     const requestedAc = pricing.normalizeAcType(body.ac_preference || body.ac_type);
     if (pricing.requiresAcChoice(roomType) && !requestedAc) {
       return res.status(400).json({ success: false, error: 'Choose AC or Non-AC for this room category.' });
@@ -962,16 +1034,32 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       apply_loyalty, loyalty_override_percent, loyalty_override_reason
     } = req.body;
 
-    if (!check_in_date || !check_out_date || !room_type_id) {
-      return res.status(400).json({ success: false, error: 'Check-in, check-out dates and room type are required' });
+    let requestedBookingType;
+    try {
+      requestedBookingType = bookingTypes.normalizeType(req.body.booking_type || req.body.bookingType, 'overnight');
+    } catch (typeErr) {
+      return res.status(400).json({ success: false, error: typeErr.message });
     }
-    if (nightsBetween(check_in_date, check_out_date) <= 0) {
-      return res.status(400).json({ success: false, error: 'Check-out date must be after check-in date' });
+    if (!room_type_id) {
+      return res.status(400).json({ success: false, error: 'Room type is required' });
+    }
+    if (requestedBookingType === 'overnight') {
+      if (!check_in_date || !check_out_date) {
+        return res.status(400).json({ success: false, error: 'Check-in, check-out dates and room type are required' });
+      }
+      if (nightsBetween(check_in_date, check_out_date) <= 0) {
+        return res.status(400).json({ success: false, error: 'Check-out date must be after check-in date' });
+      }
+    } else if (!check_in_date && !req.body.check_in_at) {
+      return res.status(400).json({ success: false, error: 'Check-in date and time are required for this booking type' });
     }
 
     const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     const roomTypeRow = await db.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [room_type_id, req.user.property_id]);
     if (!roomTypeRow) return res.status(404).json({ success: false, error: 'Room type not found' });
+    if (requestedBookingType !== 'overnight' && !bookingTypes.isFeatureEnabled(property, requestedBookingType)) {
+      return res.status(403).json({ success: false, error: bookingTypes.assertEnabled(property, requestedBookingType).message });
+    }
 
     const requestedAc = pricing.normalizeAcType(ac_preference);
     if (pricing.requiresAcChoice(roomTypeRow) && !requestedAc) {
@@ -981,46 +1069,87 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       });
     }
     const effectiveAc = pricing.resolveAcType(roomTypeRow, requestedAc, property && property.default_ac_preference);
-    const rateRules = await pricing.loadRateRules(db, req.user.property_id, roomTypeRow.id);
-    // Demand pricing is off unless the hotel turned it on. When it is on, the
-    // adjustment comes from stored inventory and bookings, never the browser.
-    const demand = await demandPricing.quoteContext(
-      req.user.property_id, roomTypeRow, effectiveAc, check_in_date, check_out_date
-    );
-    const serverQuote = pricing.quote(roomTypeRow, {
-      acType: effectiveAc,
-      checkIn: check_in_date,
-      checkOut: check_out_date,
-      rooms: Math.max(1, Number(room_count || 1)),
-      adults: Number(adult_count || 1),
-      children: Number(child_count || 0),
-      discount: 0,
-      rules: rateRules,
-      demand
-    });
-    if (serverQuote.stop_sell) {
-      return res.status(409).json({
-        success: false,
-        error: `This room is closed for sale on ${serverQuote.stop_sell_dates.join(', ')}`
+    let nonOvernight = null;
+    if (requestedBookingType !== 'overnight') {
+      try {
+        nonOvernight = bookingTypes.normalizeNonOvernightRequest(property, roomTypeRow, req.body);
+        // A rate typed by staff is kept. An auto rate from the form keeps the
+        // server tariff.
+        if (req.body.rate_is_auto !== true) {
+          const manualRate = req.body.rate_per_night !== undefined ? req.body.rate_per_night : req.body.manual_rate;
+          nonOvernight = bookingTypes.applyManualRoomRate(property, roomTypeRow, nonOvernight, manualRate);
+        }
+      } catch (typeErr) {
+        return res.status(typeErr.statusCode || 400).json({ success: false, error: typeErr.message });
+      }
+    }
+    const effCheckIn = nonOvernight ? nonOvernight.check_in_date : check_in_date;
+    const effCheckOut = nonOvernight ? nonOvernight.check_out_date : check_out_date;
+    let serverQuote;
+    let rate;
+    let stayPricing;
+    if (nonOvernight) {
+      // Hourly and same-day tariffs are computed on the server; a browser
+      // price is never trusted for these booking types.
+      rate = nonOvernight.charge.room_amount;
+      const typeTaxRate = Number(roomTypeRow.tax_rate || 0);
+      stayPricing = {
+        roomType: roomTypeRow,
+        nights: 1,
+        roomTotal: rate,
+        tax: round2(rate * typeTaxRate / 100),
+        total: nonOvernight.charge.total
+      };
+      serverQuote = {
+        rate_per_night: rate,
+        base_nightly_rate: rate,
+        nightly_rates: [{ date: effCheckIn, rate }],
+        demand_adjustment: 0,
+        stop_sell: false,
+        stop_sell_dates: []
+      };
+    } else {
+      const rateRules = await pricing.loadRateRules(db, req.user.property_id, roomTypeRow.id);
+      // Demand pricing is off unless the hotel turned it on. When it is on, the
+      // adjustment comes from stored inventory and bookings, never the browser.
+      const demand = await demandPricing.quoteContext(
+        req.user.property_id, roomTypeRow, effectiveAc, check_in_date, check_out_date
+      );
+      serverQuote = pricing.quote(roomTypeRow, {
+        acType: effectiveAc,
+        checkIn: check_in_date,
+        checkOut: check_out_date,
+        rooms: Math.max(1, Number(room_count || 1)),
+        adults: Number(adult_count || 1),
+        children: Number(child_count || 0),
+        discount: 0,
+        rules: rateRules,
+        demand
       });
-    }
-    // A rate typed by the front desk is kept, including when the category has
-    // separate AC and Non-AC rates. An empty field uses the server quote, so a
-    // booking never saves without a price.
-    const clientRate = Number(rate_per_night);
-    if (clientRate > 1000000) {
-      return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
-    }
-    // The form marks a rate filled by the server quote as automatic, so demand
-    // pricing and rate rules apply. A rate typed by the desk is kept.
-    const useAutoRate = req.body.rate_is_auto === true || !(clientRate > 0);
-    const rate = useAutoRate ? serverQuote.rate_per_night : clientRate;
-    const stayPricing = await priceStay(db, room_type_id, rate, check_in_date, check_out_date);
-    if (!(Number(rate) > 0)) {
-      return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
+      if (serverQuote.stop_sell) {
+        return res.status(409).json({
+          success: false,
+          error: `This room is closed for sale on ${serverQuote.stop_sell_dates.join(', ')}`
+        });
+      }
+      // A rate typed by the front desk is kept, including when the category has
+      // separate AC and Non-AC rates. An empty field uses the server quote, so a
+      // booking never saves without a price.
+      const clientRate = Number(rate_per_night);
+      if (clientRate > 1000000) {
+        return res.status(400).json({ success: false, error: 'Room rate must be 10,00,000 or less' });
+      }
+      // The form marks a rate filled by the server quote as automatic, so demand
+      // pricing and rate rules apply. A rate typed by the desk is kept.
+      const useAutoRate = req.body.rate_is_auto === true || !(clientRate > 0);
+      rate = useAutoRate ? serverQuote.rate_per_night : clientRate;
+      stayPricing = await priceStay(db, room_type_id, rate, check_in_date, check_out_date);
+      if (!(Number(rate) > 0)) {
+        return res.status(400).json({ success: false, error: 'A valid nightly rate is required' });
+      }
     }
 
-    const bookingNights = Math.max(1, nightsBetween(check_in_date, check_out_date));
+    const bookingNights = nonOvernight ? 1 : Math.max(1, nightsBetween(check_in_date, check_out_date));
     const roomCount = Math.max(1, Math.min(50, Math.floor(Number(room_count || 1)) || 1));
     const additionalCharges = Math.max(0, Number(additional_charges) || 0);
     const discountValue = Math.max(0, Number(discount) || 0);
@@ -1046,7 +1175,7 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       const channel = String(booking_source || 'direct').toLowerCase();
       if (apply_loyalty !== false && loyaltySettings.enabled && loyaltyProfile) {
         loyaltyResult = loyalty.calculateDiscount(loyaltyProfile, loyaltySettings, {
-          roomTotal, nights: bookingNights, rooms: roomCount, roomTypeId: room_type_id, channel, checkIn: check_in_date
+          roomTotal, nights: bookingNights, rooms: roomCount, roomTypeId: room_type_id, channel, checkIn: effCheckIn
         });
         loyaltyAmount = loyaltyResult.discount_amount || 0;
       }
@@ -1101,6 +1230,10 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       captured_at: new Date().toISOString(),
       nights: bookingNights,
       rooms: roomCount,
+      booking_type: requestedBookingType,
+      check_in_at: nonOvernight ? nonOvernight.start_at : null,
+      check_out_at: nonOvernight ? nonOvernight.end_at : null,
+      hourly_hours: nonOvernight ? nonOvernight.hours : null,
       ac_type: effectiveAc,
       ac_label: pricing.acLabel(effectiveAc),
       nightly_rates: serverQuote.nightly_rates,
@@ -1204,7 +1337,11 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
           error.statusCode = 409;
           throw error;
         }
-        const conflict = await roomConflict(conn, assigned_room_id, check_in_date, check_out_date);
+        const conflict = await roomConflict(
+          conn, assigned_room_id,
+          nonOvernight ? nonOvernight.start_at : effCheckIn,
+          nonOvernight ? nonOvernight.end_at : effCheckOut
+        );
         if (conflict) throw new Error(conflict);
       }
 
@@ -1217,10 +1354,16 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
         booking_reference: bookingRef,
         property_id: req.user.property_id,
         guest_id: finalGuestId,
-        check_in_date,
-        check_out_date,
+        check_in_date: effCheckIn,
+        check_out_date: effCheckOut,
         room_type_id,
         assigned_room_id: null,
+        booking_type: requestedBookingType,
+        check_in_at: nonOvernight ? nonOvernight.start_at : null,
+        check_out_at: nonOvernight ? nonOvernight.end_at : null,
+        hourly_hours: nonOvernight ? nonOvernight.hours : null,
+        hourly_rate: nonOvernight && requestedBookingType === 'hourly' ? nonOvernight.hourly_rate : null,
+        same_day_rate: nonOvernight && requestedBookingType === 'same_day' ? nonOvernight.same_day_rate : null,
         adult_count: adult_count || 1,
         child_count: child_count || 0,
         rate_per_night: Number(rate),
@@ -1374,7 +1517,8 @@ router.post('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, 
       if (result.reservation.guest_id) {
         const quoteBreakdown = {
           guest_id: result.reservation.guest_id, room_type_id, channel: String(booking_source || 'direct').toLowerCase(),
-          check_in: check_in_date, check_out: check_out_date, nights: bookingNights, rooms: roomCount,
+          check_in: effCheckIn, check_out: effCheckOut, nights: bookingNights, rooms: roomCount,
+          booking_type: requestedBookingType,
           base_room_amount: roomTotal, demand_adjustment: pricing.round2((serverQuote.demand_adjustment || 0) * bookingNights * roomCount),
           extra_guest_charges: serverQuote.extra_adult_total || 0, manual_discount: discountValue,
           loyalty: loyaltyResult, loyalty_discount: appliedLoyaltyDiscount,
@@ -1489,12 +1633,28 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
   try {
     const reservation = await db.get('SELECT * FROM reservations WHERE id = ? AND property_id = ?', [req.params.id, req.user.property_id]);
     if (!reservation) return res.status(404).json({ success: false, error: 'Reservation not found' });
+    const reservationIsNonOvernight = (reservation.booking_type || 'overnight') !== 'overnight';
+    if (req.body.booking_type !== undefined) {
+      let requestedType;
+      try { requestedType = bookingTypes.normalizeType(req.body.booking_type, 'overnight'); } catch (typeErr) {
+        return res.status(400).json({ success: false, error: typeErr.message });
+      }
+      if (requestedType !== 'overnight') {
+        const typeProperty = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+        if (!bookingTypes.isFeatureEnabled(typeProperty, requestedType)) {
+          return res.status(403).json({ success: false, error: bookingTypes.assertEnabled(typeProperty, requestedType).message });
+        }
+      }
+    }
 
     // Date, room, rate and guest name changes are a manager booking edit.
     // They work only when the hotel turns the edit option on in Settings.
     const coreEditKeys = ['check_in_date', 'check_out_date', 'room_type_id', 'assigned_room_id',
       'rate_per_night', 'guest_data', 'guest_name', 'guest_phone', 'guest_email'];
     const isCoreEdit = coreEditKeys.some(key => req.body[key] !== undefined);
+    if (isCoreEdit && reservationIsNonOvernight) {
+      return res.status(400).json({ success: false, error: 'Use the extension or room change workflow to edit an hourly or same-day booking.' });
+    }
     if (isCoreEdit) {
       if (!APPROVER_ROLES.includes(req.user.role)) {
         return res.status(403).json({ success: false, error: 'Only Admin or General Manager can edit booking dates, room, rate or guest name.' });
@@ -1523,7 +1683,7 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
 
     const checkIn = req.body.check_in_date || reservation.check_in_date;
     const checkOut = req.body.check_out_date || reservation.check_out_date;
-    if (nightsBetween(checkIn, checkOut) <= 0) {
+    if (!reservationIsNonOvernight && nightsBetween(checkIn, checkOut) <= 0) {
       return res.status(400).json({ success: false, error: 'Check-out date must be after check-in date' });
     }
     const roomTypeId = req.body.room_type_id || reservation.room_type_id;

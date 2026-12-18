@@ -15,6 +15,7 @@ const { normalizePhone, whatsappUrl, formatMoney } = require('../../services/wha
 const pricing = require('../../services/pricing');
 const demandPricing = require('../../services/demand-pricing');
 const loyalty = require('../../services/loyalty');
+const bookingTypes = require('../../services/booking-types');
 
 // Payment methods a hotel can record for an advance. The same list as the
 // reservation form, so a UPI or bank advance prints as UPI or bank transfer on
@@ -565,6 +566,12 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
     const groupChildren = Math.max(0, Math.min(5000, Math.round(Number(child_count) || 0)));
 
     const source = String(booking_source || 'direct').trim() || 'direct';
+    let groupBookingType;
+    try {
+      groupBookingType = bookingTypes.normalizeType(req.body.booking_type || req.body.bookingType, 'overnight');
+    } catch (typeErr) {
+      return res.status(400).json({ success: false, error: typeErr.message });
+    }
     const groupNo = `GRP-${Date.now().toString().slice(-6)}`;
     const requestedName = String(group_name || '').trim();
     const namedContact = String(contact_name || '').trim();
@@ -673,16 +680,58 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
         const slotType = await conn.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [r.room_type_id, req.user.property_id]);
         if (!slotType) throw new Error('A chosen room category does not belong to this hotel.');
         const slotAc = pricing.resolveAcType(slotType, r.ac_type, property && property.default_ac_preference);
-        const checkInSlot = r.planned_check_in || planned_start_date;
-        const checkOutSlot = r.planned_check_out || planned_end_date;
-        const slotNights = Math.max(1, nightsBetween(checkInSlot, checkOutSlot));
-        const rateRules = await pricing.loadRateRules(conn, req.user.property_id, slotType.id);
-        const slotDemand = await demandPricing.quoteContext(
-          req.user.property_id, slotType, slotAc, checkInSlot, checkOutSlot, conn
-        );
-        const slotQuote = pricing.quote(slotType, {
-          acType: slotAc, checkIn: checkInSlot, checkOut: checkOutSlot, rooms: 1, adults: 1, rules: rateRules, demand: slotDemand
-        });
+        const slotBookingType = bookingTypes.normalizeType(r.booking_type || groupBookingType, 'overnight');
+        let checkInSlot = r.planned_check_in || planned_start_date;
+        let checkOutSlot = r.planned_check_out || planned_end_date;
+        let slotNonOvernight = null;
+        let slotHours = null;
+        if (slotBookingType !== 'overnight') {
+          if (!bookingTypes.isFeatureEnabled(property, slotBookingType)) {
+            throw Object.assign(new Error(bookingTypes.assertEnabled(property, slotBookingType).message), { statusCode: 403 });
+          }
+          try {
+            slotNonOvernight = bookingTypes.normalizeNonOvernightRequest(property, slotType, {
+              ...r,
+              booking_type: slotBookingType,
+              check_in_at: r.check_in_at || undefined,
+              check_in_date: r.check_in_date || r.planned_check_in || planned_start_date,
+              check_in_time: r.check_in_time || undefined,
+              check_out_time: r.check_out_time || undefined,
+              hours: r.hourly_hours !== undefined ? r.hourly_hours : (r.hours !== undefined ? r.hours : undefined)
+            });
+          } catch (e) {
+            throw Object.assign(new Error(e.message), { statusCode: e.statusCode || 400 });
+          }
+          const slotManualRate = r.rate_per_night !== undefined ? r.rate_per_night : r.nightly_rate;
+          slotNonOvernight = bookingTypes.applyManualRoomRate(property, slotType, slotNonOvernight, slotManualRate);
+          checkInSlot = slotNonOvernight.start_at;
+          checkOutSlot = slotNonOvernight.end_at;
+          slotHours = slotBookingType === 'hourly' ? slotNonOvernight.hours : null;
+          if (r.assigned_room_id) {
+            const slotConflicts = await findConflicts(conn, {
+              propertyId: req.user.property_id, roomId: r.assigned_room_id,
+              checkIn: checkInSlot, checkOut: checkOutSlot
+            });
+            if (slotConflicts.length) {
+              throw Object.assign(new Error(`Room ${r.assigned_room_id} is ${slotConflicts[0]} for these times. Choose a free room.`), { statusCode: 409 });
+            }
+          }
+        }
+        const slotNights = slotBookingType !== 'overnight' ? 1 : Math.max(1, nightsBetween(checkInSlot, checkOutSlot));
+        let slotQuote = {
+          nightly_rates: [{ date: checkInSlot.slice(0, 10), rate: slotNonOvernight ? slotNonOvernight.charge.room_amount : 0 }],
+          rate_per_night: slotNonOvernight ? slotNonOvernight.charge.room_amount : 0,
+          demand_adjustment: 0
+        };
+        if (!slotNonOvernight) {
+          const rateRules = await pricing.loadRateRules(conn, req.user.property_id, slotType.id);
+          const slotDemand = await demandPricing.quoteContext(
+            req.user.property_id, slotType, slotAc, checkInSlot, checkOutSlot, conn
+          );
+          slotQuote = pricing.quote(slotType, {
+            acType: slotAc, checkIn: checkInSlot, checkOut: checkOutSlot, rooms: 1, adults: 1, rules: rateRules, demand: slotDemand
+          });
+        }
 
         // Each room slot has its own guest and its own loyalty result. The
         // group contact person's history is never used for every room.
@@ -713,14 +762,16 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
         // A typed/negotiated slot rate is preserved and does not stack with a
         // loyalty discount. An empty rate gets the server quote and, when the
         // guest is a repeat guest and loyalty is on, the individual discount.
+        // Hourly and same-day group slots use the server tariff and never
+        // receive an overnight loyalty discount.
         const typedSlotRate = Number(r.nightly_rate);
-        const negotiated = typedSlotRate > 0;
-        let nightlyRate = negotiated ? typedSlotRate : slotQuote.rate_per_night;
+        const negotiated = slotNonOvernight ? true : typedSlotRate > 0;
+        let nightlyRate = slotNonOvernight ? slotNonOvernight.charge.room_amount : (negotiated ? typedSlotRate : slotQuote.rate_per_night);
         const baseAmount = round2(nightlyRate * slotNights);
-        let loyaltyResult = { eligible: false, discount_amount: 0, loyalty_tier: null, reason: slotGuestId ? (negotiated ? 'negotiated_rate' : 'loyalty_off') : 'new_guest' };
+        let loyaltyResult = { eligible: false, discount_amount: 0, loyalty_tier: null, reason: slotNonOvernight ? 'fixed_tariff' : (slotGuestId ? (negotiated ? 'negotiated_rate' : 'loyalty_off') : 'new_guest') };
         let loyaltyDiscount = 0;
         let slotProfile = null;
-        if (slotGuestId) {
+        if (slotGuestId && !slotNonOvernight) {
           slotProfile = await loyalty.getGuestLoyaltyProfile(req.user.property_id, slotGuestId, conn);
           if (!negotiated && groupSettings.enabled && slotProfile) {
             loyaltyResult = loyalty.calculateDiscount(slotProfile, groupSettings, {
@@ -747,12 +798,14 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
         };
         await conn.run(
           `INSERT INTO group_room_reservations 
-           (id, group_id, room_type_id, assigned_room_id, guest_id, guest_name, planned_check_in, planned_check_out, nightly_rate, ac_type, rate_breakdown, status, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
+           (id, group_id, room_type_id, assigned_room_id, guest_id, guest_name, planned_check_in, planned_check_out, nightly_rate, ac_type, rate_breakdown, status, notes,
+            booking_type, check_in_at, check_out_at, hourly_hours)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?)`,
           [
             grId, groupId, r.room_type_id, r.assigned_room_id || null, slotGuestId,
             slotGuestName || primaryContact, checkInSlot, checkOutSlot, nightlyRate, slotAc,
-            JSON.stringify(slotBreakdown), r.notes || null
+            JSON.stringify(slotBreakdown), r.notes || null,
+            slotBookingType, slotNonOvernight ? checkInSlot : null, slotNonOvernight ? checkOutSlot : null, slotHours
           ]
         );
         if (slotGuestId) {
@@ -880,9 +933,13 @@ router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_R
         const stayNo = `STY-${Date.now().toString().slice(-6)}-${gr.room_number}`;
         await db.run(
           `INSERT INTO stays 
-           (id, stay_number, property_id, group_room_reservation_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?)`,
-          [stayId, stayNo, req.user.property_id, grId, gr.assigned_room_id, guestId, checkInTime, gr.planned_check_out, gr.nightly_rate]
+           (id, stay_number, property_id, group_room_reservation_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate,
+            booking_type, expected_check_out_at, hourly_hours, hourly_rate, same_day_rate)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?, ?, ?)`,
+          [stayId, stayNo, req.user.property_id, grId, gr.assigned_room_id, guestId,
+            gr.booking_type === 'overnight' || !gr.booking_type ? checkInTime : (gr.check_in_at || checkInTime), gr.planned_check_out, gr.nightly_rate,
+            gr.booking_type || 'overnight', gr.booking_type && gr.booking_type !== 'overnight' ? gr.check_out_at : null,
+            gr.hourly_hours || null, gr.booking_type === 'hourly' ? gr.nightly_rate : null, gr.booking_type === 'same_day' ? gr.nightly_rate : null]
         );
 
         // 2. Create Stay Room Folio
@@ -903,7 +960,10 @@ router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_R
         await db.run(
           `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
            VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
-          [uuidv4(), folioId, `Night 1 Room Rent (${grAcLabel})`, gr.nightly_rate, taxRate, taxAmt, totalNightCharge, req.user.id]
+          [uuidv4(), folioId,
+            gr.booking_type === 'hourly' ? `Hourly Stay - ${Number(gr.hourly_hours) || 1} hour(s) (${grAcLabel})`
+              : (gr.booking_type === 'same_day' ? `Same-Day Stay (${grAcLabel})` : `Night 1 Room Rent (${grAcLabel})`),
+            gr.nightly_rate, taxRate, taxAmt, totalNightCharge, req.user.id]
         );
 
         // 3b. Move this room's equal share of the group advance onto its folio.

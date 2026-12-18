@@ -77,6 +77,22 @@ CREATE TABLE IF NOT EXISTS properties (
     require_inspected_for_checkin INTEGER DEFAULT 1,
     advance_bill_show_room INTEGER DEFAULT 1, -- room number on a reservation advance bill
     group_advance_bill_show_room INTEGER DEFAULT 1, -- room number on a group advance bill
+    -- Hourly Stay and Same-Day Check-in & Checkout (new in 1.3.8). Both are
+    -- disabled by default and operate independently from each other.
+    hourly_stay_enabled INTEGER DEFAULT 0,
+    hourly_base_price REAL DEFAULT 0,
+    hourly_min_hours REAL DEFAULT 1,
+    hourly_max_hours REAL DEFAULT 12,
+    hourly_extra_hour_price REAL DEFAULT 0,
+    hourly_grace_minutes INTEGER DEFAULT 15,
+    hourly_late_checkout_charge REAL DEFAULT 0,
+    hourly_custom_duration_enabled INTEGER DEFAULT 0,
+    same_day_enabled INTEGER DEFAULT 0,
+    same_day_rate REAL DEFAULT 0,
+    same_day_checkin_time TEXT DEFAULT '09:00',
+    same_day_checkout_time TEXT DEFAULT '18:00',
+    same_day_late_checkout_charge REAL DEFAULT 0,
+    same_day_grace_minutes INTEGER DEFAULT 15,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -115,6 +131,9 @@ CREATE TABLE IF NOT EXISTS room_types (
     ac_sale_mode TEXT DEFAULT 'both',            -- 'ac', 'non_ac', 'both'
     ac_base_rate REAL,
     non_ac_base_rate REAL,
+    -- Optional category-specific tariffs for hourly and same-day bookings.
+    hourly_rate REAL,
+    same_day_rate REAL,
     max_occupancy INTEGER DEFAULT 2,
     extra_adult_rate REAL DEFAULT 500,
     tax_rate REAL DEFAULT 12.0, -- GST rate %
@@ -347,6 +366,13 @@ CREATE TABLE IF NOT EXISTS reservations (
     assignment_mode TEXT DEFAULT 'manual',
     assignment_reason TEXT,
     preference_notes TEXT,
+    -- Booking type: 'overnight' (default), 'hourly' or 'same_day'.
+    booking_type TEXT DEFAULT 'overnight',
+    check_in_at TEXT,
+    check_out_at TEXT,
+    hourly_hours REAL,
+    hourly_rate REAL,
+    same_day_rate REAL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (property_id) REFERENCES properties(id),
     FOREIGN KEY (guest_id) REFERENCES guests(id),
@@ -395,6 +421,10 @@ CREATE TABLE IF NOT EXISTS group_room_reservations (
     status TEXT DEFAULT 'reserved', -- 'reserved', 'checked_in', 'checked_out', 'cancelled', 'no_show'
     stay_id TEXT,
     notes TEXT,
+    booking_type TEXT DEFAULT 'overnight',
+    check_in_at TEXT,
+    check_out_at TEXT,
+    hourly_hours REAL,
     FOREIGN KEY (group_id) REFERENCES group_reservations(id) ON DELETE CASCADE,
     FOREIGN KEY (room_type_id) REFERENCES room_types(id),
     FOREIGN KEY (assigned_room_id) REFERENCES rooms(id),
@@ -419,6 +449,12 @@ CREATE TABLE IF NOT EXISTS stays (
     children INTEGER DEFAULT 0,
     checked_in_by TEXT,
     checked_out_by TEXT,
+    booking_type TEXT DEFAULT 'overnight',
+    expected_check_out_at TEXT,
+    hourly_hours REAL,
+    hourly_rate REAL,
+    same_day_rate REAL,
+    late_checkout_charge REAL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (property_id) REFERENCES properties(id),
     FOREIGN KEY (reservation_id) REFERENCES reservations(id),

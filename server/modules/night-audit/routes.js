@@ -53,7 +53,12 @@ router.get('/status', authenticateToken, requireRoles('admin', 'general_manager'
       const postedNights = Number(posted.nights) || 0;
       let willCharge = true;
       let reason = 'Room rent for tonight';
-      if (dateOnly(stay.check_in_time) > currentDate) {
+      if ((stay.booking_type || 'overnight') !== 'overnight') {
+        // Hourly and same-day stays are billed once with their own tariff and
+        // must never receive a full overnight room charge from the audit.
+        willCharge = false;
+        reason = 'Hourly / same-day stay — billed at check-in, no overnight rent posted';
+      } else if (dateOnly(stay.check_in_time) > currentDate) {
         willCharge = false;
         reason = 'Guest arrives after the business date';
       } else if (dateOnly(stay.expected_check_out) <= currentDate) {
@@ -145,7 +150,8 @@ router.post('/run', authenticateToken, requireRoles('admin', 'general_manager', 
          JOIN rooms r ON s.room_id = r.id
          JOIN room_types rt ON r.room_type_id = rt.id
          JOIN folios f ON f.stay_id = s.id
-         WHERE s.status = 'occupied' AND s.property_id = ? AND f.property_id = ?`,
+         WHERE s.status = 'occupied' AND s.property_id = ? AND f.property_id = ?
+           AND COALESCE(s.booking_type, 'overnight') = 'overnight'`,
         [req.user.property_id, req.user.property_id]
       );
 

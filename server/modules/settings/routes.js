@@ -14,6 +14,7 @@ const { logAudit } = require('../../middleware/audit');
 const { LOCAL_TAX_TYPES, ROUNDING_MODES } = require('../../services/tax');
 const gdrive = require('../../services/gdrive');
 const loyalty = require('../../services/loyalty');
+const bookingTypes = require('../../services/booking-types');
 
 const INVOICE_DATE_FORMATS = ['DDMMYYYY', 'YYYYMMDD', 'DD-MM-YYYY', 'YYYY-MM-DD'];
 const INVOICE_RESET_MODES = ['daily', 'monthly', 'yearly', 'never'];
@@ -76,7 +77,12 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
       reception_contact, emergency_contact,
       room_assignment_mode, booking_edit_enabled, generate_bill_enabled, auto_assign_on_booking, auto_assign_on_checkin,
       require_inspected_for_checkin,
-      advance_bill_show_room, group_advance_bill_show_room, default_ac_preference
+      advance_bill_show_room, group_advance_bill_show_room, default_ac_preference,
+      hourly_stay_enabled, hourly_base_price, hourly_min_hours, hourly_max_hours,
+      hourly_extra_hour_price, hourly_grace_minutes, hourly_late_checkout_charge,
+      hourly_custom_duration_enabled,
+      same_day_enabled, same_day_rate, same_day_checkin_time, same_day_checkout_time,
+      same_day_late_checkout_charge, same_day_grace_minutes
     } = req.body;
 
     const prop = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
@@ -128,6 +134,53 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
     }
     if (default_ac_preference !== undefined && !['ac', 'non_ac'].includes(String(default_ac_preference))) {
       return res.status(400).json({ success: false, error: 'Default cooling policy must be AC or Non-AC' });
+    }
+    // Hourly Stay and Same-Day pricing validation. Bad numbers are rejected
+    // instead of being saved as zero or negative tariffs.
+    const moneyFields = [
+      ['hourly_base_price', 'Hourly base price'],
+      ['hourly_extra_hour_price', 'Additional-hour price'],
+      ['hourly_late_checkout_charge', 'Hourly late checkout charge'],
+      ['same_day_rate', 'Same-day rate'],
+      ['same_day_late_checkout_charge', 'Same-day late checkout charge']
+    ];
+    for (const [field, label] of moneyFields) {
+      const value = req.body[field];
+      if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 1000000)) {
+        return res.status(400).json({ success: false, error: `${label} must be between 0 and 10,00,000` });
+      }
+    }
+    const minHours = hourly_min_hours === undefined ? undefined : Number(hourly_min_hours);
+    const maxHours = hourly_max_hours === undefined ? undefined : Number(hourly_max_hours);
+    if (minHours !== undefined && (!Number.isFinite(minHours) || minHours <= 0 || minHours > 24)) {
+      return res.status(400).json({ success: false, error: 'Minimum hourly duration must be between 0.5 and 24 hours' });
+    }
+    if (maxHours !== undefined && (!Number.isFinite(maxHours) || maxHours <= 0 || maxHours > 24)) {
+      return res.status(400).json({ success: false, error: 'Maximum hourly duration must be between 0.5 and 24 hours' });
+    }
+    const effectiveMinHours = minHours === undefined ? Number(prop.hourly_min_hours || 1) : minHours;
+    const effectiveMaxHours = maxHours === undefined ? Number(prop.hourly_max_hours || 12) : maxHours;
+    if (effectiveMaxHours < effectiveMinHours) {
+      return res.status(400).json({ success: false, error: 'Maximum hourly duration cannot be less than the minimum hourly duration' });
+    }
+    for (const [field, label] of [['hourly_grace_minutes', 'Hourly grace period'], ['same_day_grace_minutes', 'Same-day grace period']]) {
+      const value = req.body[field];
+      if (value !== undefined && (!Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > 240)) {
+        return res.status(400).json({ success: false, error: `${label} must be a whole number of minutes between 0 and 240` });
+      }
+    }
+    let normalizedSameDayCheckin;
+    let normalizedSameDayCheckout;
+    try {
+      if (same_day_checkin_time !== undefined) normalizedSameDayCheckin = bookingTypes.normalizeTime(same_day_checkin_time, 'Same-day check-in time');
+      if (same_day_checkout_time !== undefined) normalizedSameDayCheckout = bookingTypes.normalizeTime(same_day_checkout_time, 'Same-day checkout time');
+    } catch (timeErr) {
+      return res.status(400).json({ success: false, error: timeErr.message });
+    }
+    const effectiveSameDayCheckin = normalizedSameDayCheckin || String(prop.same_day_checkin_time || '09:00');
+    const effectiveSameDayCheckout = normalizedSameDayCheckout || String(prop.same_day_checkout_time || '18:00');
+    if (effectiveSameDayCheckout <= effectiveSameDayCheckin) {
+      return res.status(400).json({ success: false, error: 'Same-day checkout time must be after check-in time' });
     }
     const normalizedGstin = gstin === undefined ? undefined : String(gstin || '').trim().toUpperCase();
     if (normalizedGstin) {
@@ -206,7 +259,21 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
            require_inspected_for_checkin = COALESCE(?, require_inspected_for_checkin),
            advance_bill_show_room = COALESCE(?, advance_bill_show_room),
            group_advance_bill_show_room = COALESCE(?, group_advance_bill_show_room),
-           default_ac_preference = COALESCE(?, default_ac_preference)
+           default_ac_preference = COALESCE(?, default_ac_preference),
+           hourly_stay_enabled = COALESCE(?, hourly_stay_enabled),
+           hourly_base_price = COALESCE(?, hourly_base_price),
+           hourly_min_hours = COALESCE(?, hourly_min_hours),
+           hourly_max_hours = COALESCE(?, hourly_max_hours),
+           hourly_extra_hour_price = COALESCE(?, hourly_extra_hour_price),
+           hourly_grace_minutes = COALESCE(?, hourly_grace_minutes),
+           hourly_late_checkout_charge = COALESCE(?, hourly_late_checkout_charge),
+           hourly_custom_duration_enabled = COALESCE(?, hourly_custom_duration_enabled),
+           same_day_enabled = COALESCE(?, same_day_enabled),
+           same_day_rate = COALESCE(?, same_day_rate),
+           same_day_checkin_time = COALESCE(?, same_day_checkin_time),
+           same_day_checkout_time = COALESCE(?, same_day_checkout_time),
+           same_day_late_checkout_charge = COALESCE(?, same_day_late_checkout_charge),
+           same_day_grace_minutes = COALESCE(?, same_day_grace_minutes)
        WHERE id = ?`,
       [
         name, normalizedGstin, address, city, state, country, phone, email,
@@ -253,6 +320,20 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         advance_bill_show_room === undefined ? null : (advance_bill_show_room ? 1 : 0),
         group_advance_bill_show_room === undefined ? null : (group_advance_bill_show_room ? 1 : 0),
         default_ac_preference === undefined ? null : String(default_ac_preference),
+        hourly_stay_enabled === undefined ? null : (hourly_stay_enabled ? 1 : 0),
+        hourly_base_price === undefined ? null : Number(hourly_base_price),
+        minHours === undefined ? null : minHours,
+        maxHours === undefined ? null : maxHours,
+        hourly_extra_hour_price === undefined ? null : Number(hourly_extra_hour_price),
+        hourly_grace_minutes === undefined ? null : Number(hourly_grace_minutes),
+        hourly_late_checkout_charge === undefined ? null : Number(hourly_late_checkout_charge),
+        hourly_custom_duration_enabled === undefined ? null : (hourly_custom_duration_enabled ? 1 : 0),
+        same_day_enabled === undefined ? null : (same_day_enabled ? 1 : 0),
+        same_day_rate === undefined ? null : Number(same_day_rate),
+        normalizedSameDayCheckin === undefined ? null : normalizedSameDayCheckin,
+        normalizedSameDayCheckout === undefined ? null : normalizedSameDayCheckout,
+        same_day_late_checkout_charge === undefined ? null : Number(same_day_late_checkout_charge),
+        same_day_grace_minutes === undefined ? null : Number(same_day_grace_minutes),
         prop.id
       ]
     );

@@ -65,7 +65,23 @@ const COLUMNS = {
     // Weather marker. NULL means the city name is looked up once.
     ['weather_lat', 'REAL'],
     ['weather_lon', 'REAL'],
-    ['weather_place', 'TEXT']
+    ['weather_place', 'TEXT'],
+    // Hourly Stay and Same-Day Check-in & Checkout (new in 1.3.8).
+    // Disabled by default so existing hotels keep the overnight flow.
+    ['hourly_stay_enabled', 'INTEGER DEFAULT 0'],
+    ['hourly_base_price', 'REAL DEFAULT 0'],
+    ['hourly_min_hours', 'REAL DEFAULT 1'],
+    ['hourly_max_hours', 'REAL DEFAULT 12'],
+    ['hourly_extra_hour_price', 'REAL DEFAULT 0'],
+    ['hourly_grace_minutes', 'INTEGER DEFAULT 15'],
+    ['hourly_late_checkout_charge', 'REAL DEFAULT 0'],
+    ['hourly_custom_duration_enabled', 'INTEGER DEFAULT 0'],
+    ['same_day_enabled', 'INTEGER DEFAULT 0'],
+    ['same_day_rate', 'REAL DEFAULT 0'],
+    ['same_day_checkin_time', "TEXT DEFAULT '09:00'"],
+    ['same_day_checkout_time', "TEXT DEFAULT '18:00'"],
+    ['same_day_late_checkout_charge', 'REAL DEFAULT 0'],
+    ['same_day_grace_minutes', 'INTEGER DEFAULT 15']
   ],
   payment_refunds: [
     ['restaurant_booking_id', 'TEXT']
@@ -98,7 +114,13 @@ const COLUMNS = {
   ],
   stays: [
     ['checked_in_by', 'TEXT'],
-    ['checked_out_by', 'TEXT']
+    ['checked_out_by', 'TEXT'],
+    ['booking_type', "TEXT DEFAULT 'overnight'"],
+    ['expected_check_out_at', 'TEXT'],
+    ['hourly_hours', 'REAL'],
+    ['hourly_rate', 'REAL'],
+    ['same_day_rate', 'REAL'],
+    ['late_checkout_charge', 'REAL DEFAULT 0']
   ],
   folios: [
     ['closed_at', 'DATETIME'],
@@ -175,11 +197,17 @@ const COLUMNS = {
     ['ac_pricing_enabled', 'INTEGER DEFAULT 0'],
     ['ac_sale_mode', "TEXT DEFAULT 'both'"],
     ['ac_base_rate', 'REAL'],
-    ['non_ac_base_rate', 'REAL']
+    ['non_ac_base_rate', 'REAL'],
+    ['hourly_rate', 'REAL'],
+    ['same_day_rate', 'REAL']
   ],
   group_room_reservations: [
     ['ac_type', "TEXT DEFAULT 'ac'"],
-    ['rate_breakdown', 'TEXT']
+    ['rate_breakdown', 'TEXT'],
+    ['booking_type', "TEXT DEFAULT 'overnight'"],
+    ['check_in_at', 'TEXT'],
+    ['check_out_at', 'TEXT'],
+    ['hourly_hours', 'REAL']
   ],
   rooms: [
     ['bed_type', "TEXT DEFAULT 'queen'"],
@@ -250,7 +278,13 @@ const COLUMNS = {
     ['website_booking_id', 'TEXT'],
     ['website_reference', 'TEXT'],
     ['website_method', 'TEXT'],
-    ['website_sync_status', 'TEXT']
+    ['website_sync_status', 'TEXT'],
+    ['booking_type', "TEXT DEFAULT 'overnight'"],
+    ['check_in_at', 'TEXT'],
+    ['check_out_at', 'TEXT'],
+    ['hourly_hours', 'REAL'],
+    ['hourly_rate', 'REAL'],
+    ['same_day_rate', 'REAL']
   ],
   payments: [
     ['restaurant_order_id', 'TEXT'],

@@ -360,7 +360,12 @@ async function reservationContext(conn, reservationId, propertyId) {
     state: reservation.guest_state || null
   };
   const booking = reservation.booking_reference;
-  const stayDates = `${dateOnly(reservation.check_in_date)} to ${dateOnly(reservation.check_out_date)}`;
+  const reservationTypeLabel = reservation.booking_type === 'hourly'
+    ? `Hourly Stay (${reservation.hours || reservation.hourly_hours || ''} hour(s))`
+    : (reservation.booking_type === 'same_day' ? 'Same-Day Stay' : null);
+  const stayDates = reservationTypeLabel
+    ? `${dateOnly(reservation.check_in_date)} · ${reservationTypeLabel}`
+    : `${dateOnly(reservation.check_in_date)} to ${dateOnly(reservation.check_out_date)}`;
 
   const staySnapshot = safeJson(reservation.tax_snapshot, {});
   const hasDiscountSplit = staySnapshot.loyalty_discount !== undefined || staySnapshot.promotion_discount !== undefined;
@@ -372,7 +377,7 @@ async function reservationContext(conn, reservationId, propertyId) {
   if (!stays.length) {
     // A confirmed advance booking is not a stay yet. This is a pre-check-in
     // reservation bill, not a tax invoice, and it posts no accounting invoice.
-    const nights = nightsBetween(reservation.check_in_date, reservation.check_out_date);
+    const nights = (reservation.booking_type && reservation.booking_type !== 'overnight') ? 1 : nightsBetween(reservation.check_in_date, reservation.check_out_date);
     const rate = round2(reservation.rate_per_night);
     const roomCount = Math.max(1, Number(reservation.room_count) || 1);
     const taxRate = Number(reservation.room_tax_rate || (property && property.default_room_tax_rate) || 0);
@@ -505,7 +510,7 @@ async function reservationContext(conn, reservationId, propertyId) {
 
   const roomCount = Math.max(1, Number(reservation.room_count) || 1);
   if (stays.length < roomCount) {
-    const nights = nightsBetween(reservation.check_in_date, reservation.check_out_date);
+    const nights = (reservation.booking_type && reservation.booking_type !== 'overnight') ? 1 : nightsBetween(reservation.check_in_date, reservation.check_out_date);
     const rate = round2(reservation.rate_per_night);
     const taxRate = Number(reservation.room_tax_rate || (property && property.default_room_tax_rate) || 0);
     const roomTotal = round2(rate * nights * roomCount);

@@ -6,6 +6,7 @@
 const { v4: uuidv4 } = require('uuid');
 const { nextDocumentNumber, insertDocument } = require('./documents');
 const accounting = require('./accounting');
+const bookingTypes = require('./booking-types');
 
 function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -374,9 +375,14 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
   );
 
   const checkInDate = dateOnly(stay.check_in_time);
-  const nights = Math.max(1, nightsBetweenDates(checkInDate, dateOnly(stay.expected_check_out)));
-  const targetNights = billableNights(stay, options.checkout_date);
+  const bookingType = stay.booking_type || 'overnight';
+  const isOvernight = bookingType === 'overnight';
+  const nights = isOvernight ? Math.max(1, nightsBetweenDates(checkInDate, dateOnly(stay.expected_check_out))) : 1;
   const { rate: roomRate, taxRate: roomTaxRate, postedNights } = roomRentRates(postedEntries, stay);
+  // Non-overnight stays are already on the ledger for their whole duration.
+  // Treat the posted quantity as the target so no night is projected or
+  // reversed for them.
+  const targetNights = isOvernight ? billableNights(stay, options.checkout_date) : Math.max(1, postedNights);
   const pendingNights = Math.max(0, targetNights - postedNights);
   const excessNights = Math.max(0, postedNights - targetNights);
   const nightTax = round2(roomRate * (roomTaxRate / 100));
@@ -463,6 +469,12 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
       floor: stay.floor,
       check_in_time: stay.check_in_time,
       expected_check_out: stay.expected_check_out,
+      booking_type: bookingType,
+      booking_type_label: bookingTypes.LABELS[bookingType] || bookingTypes.LABELS.overnight,
+      check_in_at: stay.check_in_time,
+      check_out_at: stay.check_out_at || stay.expected_check_out_at || stay.expected_check_out,
+      expected_check_out_at: stay.expected_check_out_at || null,
+      hourly_hours: stay.hourly_hours || null,
       nights,
       billable_nights: targetNights,
       pending_room_nights: pendingNights,
@@ -1060,6 +1072,11 @@ async function postStayRoomNights(conn, { stay, userId = null, checkoutDate = nu
     [stay.id]
   );
   if (!stayRow) return { posted: 0, reversed: 0, nights: 0 };
+  // Hourly and same-day stays are charged once with their own tariff (at
+  // check-in, or by an extension). The night audit never projects nights.
+  if ((stayRow.booking_type || 'overnight') !== 'overnight') {
+    return { posted: 0, reversed: 0, nights: 1, nonOvernight: true };
+  }
 
   const folioId = stay.folio_id || (await conn.get(
     'SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1',

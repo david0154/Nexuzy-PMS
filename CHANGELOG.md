@@ -4,6 +4,19 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.8] — 2026-12-18
+
+### Hourly Stay and Same-Day Check-in & Checkout
+
+- **Independent property settings.** Two new toggles: Enable Hourly Stay and Enable Same-Day Check-in & Checkout. Both are OFF by default, saved per property, and do not affect overnight bookings.
+- **Server-enforced booking types.** New types hourly and same_day with timestamps, hourly duration and server tariffs. Disabled types are rejected on reservations, walk-ins, groups and website sync.
+- **Hourly pricing.** Base price for the first minimum hours, additional-hour price, minimum/maximum duration, grace, late checkout charge and custom duration.
+- **Same-Day pricing.** Fixed or category rate, check-in and checkout times, grace and late checkout charge.
+- **Time-based availability.** Overlap check uses timestamps inside transactions. Back-to-back slots are allowed. Overnight date logic is unchanged.
+- **Billing and night audit.** Hourly and same-day stays post one charge and never receive nightly room rent. Night audit skips them. Extensions add extra hours or late-checkout charges.
+- **UI and migration.** Dashboard shortcuts and booking forms show only enabled types. Additive columns added to properties, room_types, reservations, group_room_reservations and stays.
+- **Tests.** New test/booking-types-tests.js added to npm test.
+
 ## [1.3.7] — 2026-12-17
 
 ### Generate Bill Without Checkout, Website / OTC tabs and setup window fix
