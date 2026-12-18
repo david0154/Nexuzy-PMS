@@ -29,7 +29,9 @@ final class HtmlSanitizer
             return '';
         }
 
-        if (!class_exists(\DOMDocument)) {
+        // The class name must be a string: on a host without the DOM extension
+        // an unquoted \DOMDocument throws "Undefined constant DOMDocument".
+        if (!class_exists('DOMDocument') || !class_exists('DOMXPath')) {
             return self::fallback($html, $allowMapIframe);
         }
 

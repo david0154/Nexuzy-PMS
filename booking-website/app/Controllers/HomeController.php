@@ -10,6 +10,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Settings;
 use App\Services\AvailabilityService;
+use App\Services\GoogleReviewsService;
 use App\Services\PricingService;
 
 final class HomeController extends Controller
@@ -44,10 +45,30 @@ final class HomeController extends Controller
         $gallery = DB::fetchAll('SELECT * FROM galleries WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 6');
         $amenities = DB::fetchAll('SELECT * FROM amenities WHERE is_active = 1 ORDER BY sort_order ASC, id ASC');
         $testimonials = DB::fetchAll('SELECT * FROM testimonials WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 6');
+        $googleReviews = null;
         if (Settings::bool('show_reviews_home', true)) {
+            $reviewCards = [];
+            try {
+                $googleReviews = GoogleReviewsService::reviews(5);
+                if (!empty($googleReviews['ok'])) {
+                    foreach ((array) $googleReviews['reviews'] as $googleReview) {
+                        $reviewCards[] = [
+                            'guest_name' => (string) ($googleReview['author'] ?? 'Google user'),
+                            'guest_location' => (string) (($googleReview['relative_time'] ?? '') !== '' ? $googleReview['relative_time'] : 'Google review'),
+                            'rating' => (int) ($googleReview['rating'] ?? 5),
+                            'body' => (string) (($googleReview['text'] ?? '') !== '' ? $googleReview['text'] : 'Rated ' . (int) ($googleReview['rating'] ?? 5) . ' out of 5 on Google'),
+                            'source' => 'Google',
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {
+                $googleReviews = null;
+            }
+            if (!$googleReviews || empty($googleReviews['ok'])) {
+                $googleReviews = null;
+            }
             try {
                 $guestReviews = DB::fetchAll("SELECT * FROM guest_reviews WHERE status = 'approved' ORDER BY id DESC LIMIT 6");
-                $reviewCards = [];
                 foreach ($guestReviews as $review) {
                     $reviewCards[] = [
                         'guest_name' => (string) $review['guest_name'],
@@ -56,10 +77,10 @@ final class HomeController extends Controller
                         'body' => (string) $review['message'],
                     ];
                 }
-                $testimonials = array_slice(array_merge($reviewCards, $testimonials), 0, 6);
             } catch (\Throwable $e) {
                 // Older database before the review migration: keep built-in testimonials.
             }
+            $testimonials = array_slice(array_merge($reviewCards, $testimonials), 0, 6);
         }
         $today = gmdate('Y-m-d');
         $offers = [];
@@ -76,9 +97,21 @@ final class HomeController extends Controller
         $faqs = DB::fetchAll('SELECT * FROM faqs WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 5');
         $restaurantPage = DB::fetch('SELECT * FROM pages WHERE slug = ? AND is_published = 1', ['restaurant']);
 
+        $hotel = App::hotel();
+        $city = trim((string) ($hotel['city'] ?? ''));
+        $defaultTitle = $hotel['name'] . ' — Book Rooms Direct' . ($city !== '' ? ' in ' . $city : '');
+        $defaultDescription = trim((string) ($hotel['tagline'] ?? ''));
+        if ($defaultDescription === '') {
+            $defaultDescription = trim((string) ($hotel['description'] ?? ''));
+        }
+        if ($defaultDescription === '') {
+            $defaultDescription = 'Book rooms directly at ' . $hotel['name'] . ($city !== '' ? ' in ' . $city : '') . ' for the best available rate, confirmed stay and direct hotel support.';
+        }
+        $defaultDescription = mb_substr($defaultDescription, 0, 160);
         return $this->view('home/index', [
-            'title' => (string) (Settings::get('seo_title', '') ?: (App::hotel()['name'] . ' — Book direct')),
-            'metaDescription' => (string) (Settings::get('seo_description', '') ?: (App::hotel()['tagline'] ?? '')),
+            'title' => (string) (Settings::get('seo_title', '') ?: $defaultTitle),
+            'metaDescription' => (string) (Settings::get('seo_description', '') ?: $defaultDescription),
+            'googleReviews' => $googleReviews,
             'canonical' => url('/'),
             'checkIn' => $checkIn,
             'checkOut' => $checkOut,

@@ -330,7 +330,23 @@ async function main() {
     assert.strictEqual(Number(editedDetail.body.group.adult_count), 3);
     assert.strictEqual(editedDetail.body.rooms[0].guest_name, 'Edited Guest');
     assert.strictEqual(Number(editedDetail.body.rooms[0].nightly_rate), 2300);
+    // Adding one more room during edit must be saved and shown in group details.
+    const addRoomPatch = await request('PATCH', `/api/v1/groups/${editGroup.body.groupId}`, {
+      booking_source: 'direct',
+      planned_start_date: day(84),
+      planned_end_date: day(86),
+      rooms: [
+        { id: editDetail.body.rooms[0].id, guest_name: 'Edited Guest', nightly_rate: 2300 },
+        { room_type_id: type.id, guest_name: 'Added Guest', nightly_rate: 2100 }
+      ]
+    });
+    assert.strictEqual(addRoomPatch.status, 200, JSON.stringify(addRoomPatch.body));
+    const addedDetail = await request('GET', `/api/v1/groups/${editGroup.body.groupId}`);
+    assert.strictEqual(addedDetail.body.rooms.length, 2, 'New room added during edit is saved');
+    assert.ok(addedDetail.body.rooms.some(room => room.guest_name === 'Added Guest'), 'Added room shows in group details');
+    assert.strictEqual(Number(addedDetail.body.group.total_rooms), 2, 'Group total rooms is updated');
     pass('Admin / GM can edit group details and room guest / rate');
+    pass('Admin / GM can add a room while editing a group and it shows in details');
 
     // 11. Reservation edit: setting gate, dates, room, name and manual rate.
     const resAvail = await request('GET', `/api/v1/rooms/availability?check_in=${day(90)}&check_out=${day(92)}`);

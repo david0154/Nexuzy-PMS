@@ -112,12 +112,15 @@ return static function (Router $router): void {
     $router->post('/admin/settings/razorpay', [SettingController::class, 'razorpay'], ['csrf', 'admin']);
     $router->post('/admin/settings/razorpay/toggle', [SettingController::class, 'toggleRazorpay'], ['csrf', 'admin']);
     $router->post('/admin/settings/seo', [SettingController::class, 'seo'], ['csrf', 'admin']);
+    $router->post('/admin/settings/google-reviews', [SettingController::class, 'googleReviews'], ['csrf', 'admin']);
+    $router->post('/admin/settings/google-reviews/test', [SettingController::class, 'testGoogleReviews'], ['csrf', 'admin']);
     $router->post('/admin/settings/appearance', [SettingController::class, 'appearance'], ['csrf', 'admin']);
     $router->post('/admin/settings/pms', [SettingController::class, 'pms'], ['csrf', 'admin']);
     $router->post('/admin/settings/pms/generate', [SettingController::class, 'generatePmsCredentials'], ['csrf', 'admin']);
     $router->post('/admin/settings/pms/revoke', [SettingController::class, 'revokePms'], ['csrf', 'admin']);
     $router->post('/admin/settings/branding', [SettingController::class, 'branding'], ['csrf', 'admin']);
     $router->post('/admin/settings/policies', [SettingController::class, 'policies'], ['csrf', 'admin']);
+    $router->post('/admin/settings/policies/generate', [SettingController::class, 'generatePolicies'], ['csrf', 'admin']);
     $router->post('/admin/settings/website', [SettingController::class, 'website'], ['csrf', 'admin']);
     $router->post('/admin/settings/documents', [SettingController::class, 'documents'], ['csrf', 'admin']);
     $router->post('/admin/settings/ai', [SettingController::class, 'ai'], ['csrf', 'admin']);

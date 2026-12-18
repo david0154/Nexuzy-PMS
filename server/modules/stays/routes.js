@@ -270,7 +270,37 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
       const advanceShare = round2(advanceTotal / bookedRoomCount);
       let advanceAllocated = round2(Number(resv.advance_allocated) || 0);
 
+      // Apply the booking discount and additional charges saved on the
+      // reservation when the guest checks in, so the folio bill matches the
+      // quoted booking total. The discount reduces room rent only, and GST is
+      // charged on the discounted room rent.
+      const stayNights = Math.max(1, Math.round(
+        (Date.parse(`${resv.check_out_date}T00:00:00Z`) - Date.parse(`${resv.check_in_date}T00:00:00Z`)) / 86400000
+      ) || 1);
+      let resvSnapshot = {};
+      try { resvSnapshot = JSON.parse(resv.tax_snapshot || '{}') || {}; } catch (err) { resvSnapshot = {}; }
+      const hasDiscountSplit = resvSnapshot.loyalty_discount !== undefined || resvSnapshot.promotion_discount !== undefined;
+      const bookingDiscountRaw = hasDiscountSplit
+        ? Number(resvSnapshot.loyalty_discount || 0) + Number(resvSnapshot.promotion_discount || 0)
+        : Number(resvSnapshot.discount || 0);
+      const roomTotalAll = round2(Number(resv.rate_per_night) * stayNights * bookedRoomCount);
+      const appliedBookingDiscount = round2(Math.min(Math.max(0, bookingDiscountRaw), roomTotalAll));
+      const perRoomDiscount = round2(appliedBookingDiscount / bookedRoomCount);
+      const bookingExtraCharges = Math.max(0, round2(Number(resvSnapshot.additional_charges || 0)));
+      const existingStayRow = await conn.get(
+        "SELECT COUNT(*) AS count FROM stays WHERE property_id = ? AND reservation_id = ? AND status != 'cancelled'",
+        [req.user.property_id, reservation_id]
+      );
+      let roomIndex = Number(existingStayRow && existingStayRow.count) || 0;
+      let extraChargesPosted = roomIndex > 0;
+
       for (const target of roomsToCheckIn) {
+        const roomDiscount = roomIndex === bookedRoomCount - 1
+          ? round2(appliedBookingDiscount - perRoomDiscount * (bookedRoomCount - 1))
+          : perRoomDiscount;
+        roomIndex += 1;
+        const discountedRoomTotal = round2(Math.max(0, Number(resv.rate_per_night) * stayNights - roomDiscount));
+        const stayNightlyRate = round2(discountedRoomTotal / stayNights);
         // Re-validate inside the write transaction: another device may have
         // occupied this room after the screen was loaded.
         await assertRoomAssignable(conn, {
@@ -291,7 +321,7 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
         await conn.run(
           `INSERT INTO stays (id, stay_number, property_id, reservation_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?)`,
-          [stayId, stayNo, req.user.property_id, reservation_id, target.id, resv.guest_id, checkInTime, resv.check_out_date, resv.rate_per_night, adultsPerRoom, childrenPerRoom, req.user.id]
+          [stayId, stayNo, req.user.property_id, reservation_id, target.id, resv.guest_id, checkInTime, resv.check_out_date, stayNightlyRate, adultsPerRoom, childrenPerRoom, req.user.id]
         );
 
         await conn.run(
@@ -300,7 +330,7 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
           [folioId, folioNo, req.user.property_id, stayId]
         );
 
-        const firstNightTax = round2(Number(resv.rate_per_night) * (taxRate / 100));
+        const firstNightTax = round2(stayNightlyRate * (taxRate / 100));
         // A Both room prints the cooling type the guest booked and pays for.
         const bookedAc = pricing.normalizeAcType(resv.ac_preference);
         const roomAcLabel = pricing.acLabel(
@@ -311,8 +341,16 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
         await conn.run(
           `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
            VALUES (?, ?, date('now'), 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
-          [uuidv4(), folioId, `Night 1 Room Rent (${roomAcLabel})`, resv.rate_per_night, taxRate, firstNightTax, round2(Number(resv.rate_per_night) + firstNightTax), req.user.id]
+          [uuidv4(), folioId, `Night 1 Room Rent (${roomAcLabel})`, stayNightlyRate, taxRate, firstNightTax, round2(stayNightlyRate + firstNightTax), req.user.id]
         );
+        if (!extraChargesPosted && bookingExtraCharges > 0.004) {
+          await conn.run(
+            `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
+             VALUES (?, ?, date('now'), 'other', 'Additional charges', 1, ?, 0, 0, ?, ?)`,
+            [uuidv4(), folioId, bookingExtraCharges, bookingExtraCharges, req.user.id]
+          );
+          extraChargesPosted = true;
+        }
 
         if (bookedRoomCount > 1) {
           // One equal share per room. The last room takes the rounding

@@ -12,6 +12,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Core\Validator;
+use App\Services\GoogleReviewsService;
 
 final class ReviewController extends Controller
 {
@@ -21,11 +22,23 @@ final class ReviewController extends Controller
             "SELECT guest_name, guest_location, rating, title, message, created_at
              FROM guest_reviews WHERE status = 'approved' ORDER BY id DESC LIMIT 50"
         );
+        $googleReviews = null;
+        try {
+            $googleReviews = GoogleReviewsService::reviews(5);
+            if (empty($googleReviews['ok'])) {
+                $googleReviews = null;
+            }
+        } catch (\Throwable $e) {
+            $googleReviews = null;
+        }
+        $hotel = App::hotel();
+        $metaDescription = 'Read guest reviews and Google reviews, and share your stay experience at ' . $hotel['name'] . (trim((string) ($hotel['city'] ?? '')) !== '' ? ', ' . $hotel['city'] : '') . '.';
         return $this->view('content/reviews', [
-            'title' => 'Guest reviews — ' . App::hotel()['name'],
-            'metaDescription' => 'Read guest reviews and share your stay experience at ' . App::hotel()['name'] . '.',
+            'title' => 'Guest reviews — ' . $hotel['name'],
+            'metaDescription' => $metaDescription,
             'canonical' => url('reviews'),
             'reviews' => $reviews,
+            'googleReviews' => $googleReviews,
             'bodyClass' => 'page-reviews',
         ]);
     }

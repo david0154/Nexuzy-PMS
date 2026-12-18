@@ -12,7 +12,10 @@
             <h2>Guest reviews</h2>
             <p>Reviews submitted by guests stay hidden until approved here. Approved reviews appear on the homepage and the public reviews page.</p>
         </div>
-        <a class="btn btn--ghost btn--sm" href="<?= e(url('reviews')) ?>" target="_blank" rel="noopener">View public page</a>
+        <div class="row-actions">
+            <?php if (!empty($isAdmin)): ?><a class="btn btn--ghost btn--sm" href="<?= e(url('admin/settings#google-reviews')) ?>">Google reviews settings</a><?php endif; ?>
+            <a class="btn btn--ghost btn--sm" href="<?= e(url('reviews')) ?>" target="_blank" rel="noopener">View public page</a>
+        </div>
     </div>
     <div class="a-card__body a-card__body--flush">
         <?php if (!$reviews): ?>

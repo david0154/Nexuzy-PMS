@@ -15,10 +15,12 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Core\Settings;
 use App\Services\AiService;
+use App\Services\GoogleReviewsService;
 use App\Services\GoogleService;
 use App\Services\HtmlSanitizer;
 use App\Services\MailService;
 use App\Services\PmsService;
+use App\Services\PolicyService;
 use App\Services\RazorpayService;
 use App\Services\Scheduler;
 use App\Services\UploadService;
@@ -38,6 +40,7 @@ final class SettingController extends Controller
             'apiBaseUrl' => App::baseUrl(),
             'detectedBaseUrl' => App::detectedBaseUrl(),
             'policyPages' => self::policyPages(),
+            'googleReviewsCache' => GoogleReviewsService::cached(),
             'mailSummary' => MailService::deliverySummary(),
             'mailFailure' => MailService::lastFailure(),
             'smtpStatus' => MailService::smtpStatus(),
@@ -54,7 +57,7 @@ final class SettingController extends Controller
      */
     private static function policyPages(): array
     {
-        $slugs = ['privacy', 'terms', 'refund', 'cancellation', 'cookie', 'payment-policy'];
+        $slugs = ['privacy', 'terms', 'refund', 'cancellation', 'cookie', 'payment-policy', 'booking-policy'];
         $pages = [];
         foreach ($slugs as $slug) {
             $row = DB::fetch('SELECT * FROM pages WHERE slug = ?', [$slug]);
@@ -105,6 +108,7 @@ final class SettingController extends Controller
         }
 
         $hotel = App::hotel();
+        $oldName = trim((string) ($hotel['name'] ?? ''));
         DB::update('hotels', $data, 'id = ?', [(int) $hotel['id']]);
         Settings::setMany([
             'hotel_name' => $data['name'],
@@ -113,7 +117,12 @@ final class SettingController extends Controller
             'hotel_address' => trim(implode(', ', array_filter([$data['address_line1'], $data['address_line2'], $data['city'], $data['state'], $data['pincode']]))),
             'admin_notification_email' => (string) $request->input('admin_notification_email', $data['email']),
             'maintenance_mode' => $request->boolean('maintenance_mode') ? '1' : '0',
+            'policy_hotel_name' => $data['name'],
         ]);
+        if ($oldName !== '' && $oldName !== $data['name']) {
+            // Keep saved legal pages in step with the new hotel name.
+            PolicyService::renameHotelInPolicies($oldName, $data['name']);
+        }
         App::forgetHotel();
         Logger::activity('settings.hotel', 'settings');
         Session::flash('success', 'Hotel information saved.');
@@ -149,7 +158,31 @@ final class SettingController extends Controller
         if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass'], true)) {
             $themeStyle = 'house';
         }
-        Settings::setMany(['theme_style' => $themeStyle]);
+        $brandingSettings = ['theme_style' => $themeStyle];
+        // Admin-managed section images used on the homepage, About and Restaurant pages.
+        foreach (['lobby_image' => 'remove_lobby_image', 'restaurant_image' => 'remove_restaurant_image'] as $field => $removeField) {
+            $current = trim((string) Settings::get($field, ''));
+            if ($request->boolean($removeField)) {
+                if (str_starts_with($current, 'uploads/')) {
+                    UploadService::delete($current);
+                }
+                $brandingSettings[$field] = '';
+                $current = '';
+            }
+            $file = $request->file($field);
+            if ($file) {
+                $upload = UploadService::image($file, 'branding');
+                if ($upload['ok']) {
+                    if (str_starts_with($current, 'uploads/')) {
+                        UploadService::delete($current);
+                    }
+                    $brandingSettings[$field] = $upload['path'];
+                } else {
+                    Session::flash('error', ucfirst(str_replace('_', ' ', $field)) . ': ' . $upload['error']);
+                }
+            }
+        }
+        Settings::setMany($brandingSettings);
         Logger::activity('settings.branding', 'settings');
         Session::flash('success', 'Branding updated.');
         return Response::redirect('/admin/settings');
@@ -390,6 +423,7 @@ final class SettingController extends Controller
         Settings::setMany([
             'seo_title' => mb_substr(trim((string) $request->input('seo_title', '')), 0, 190),
             'seo_description' => mb_substr(trim((string) $request->input('seo_description', '')), 0, 400),
+            'seo_keywords' => mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) $request->input('seo_keywords', ''))), 0, 300),
             'google_analytics_id' => mb_substr(trim((string) $request->input('google_analytics_id', '')), 0, 40),
             'search_console_verification' => mb_substr(trim((string) $request->input('search_console_verification', '')), 0, 120),
             'og_image' => trim((string) $request->input('og_image', '')),
@@ -428,6 +462,7 @@ final class SettingController extends Controller
             'cancellation' => 'Cancellation Policy',
             'cookie' => 'Cookie Policy',
             'payment-policy' => 'Payment Policy',
+            'booking-policy' => 'Booking Policy',
         ];
         foreach ($labels as $slug => $label) {
             $content = $request->input('policy_' . str_replace('-', '_', $slug));
@@ -452,9 +487,57 @@ final class SettingController extends Controller
             }
         }
 
+        Settings::setMany(['policy_hotel_name' => trim((string) (App::hotel()['name'] ?? ''))]);
         Logger::activity('settings.policies', 'settings');
         Session::flash('success', 'Policies saved. They appear in the website footer and on booking documents.');
-        return Response::redirect('/admin/settings');
+        return Response::redirect('/admin/settings#policies');
+    }
+
+    /**
+     * Rebuild the Indian-law policy pages with placeholders that always show
+     * the current hotel name, address, phone, email and GSTIN.
+     */
+    public function generatePolicies(Request $request): Response
+    {
+        $changed = PolicyService::ensureDefaults(true);
+        Logger::activity('settings.policies.generated', 'settings', null, ['pages' => $changed]);
+        Session::flash('success', 'Legal pages refreshed with the current hotel details (' . $changed . ' page' . ($changed === 1 ? '' : 's') . ').');
+        return Response::redirect('/admin/settings#policies');
+    }
+
+    public function googleReviews(Request $request): Response
+    {
+        $existingKey = (string) Settings::get('google_places_api_key', '');
+        $keyInput = trim((string) $request->input('google_places_api_key', ''));
+        $key = $existingKey;
+        if ($request->boolean('clear_google_places_api_key')) {
+            $key = '';
+        }
+        if ($keyInput !== '') {
+            $key = Crypto::encrypt($keyInput);
+        }
+        Settings::setMany([
+            'google_reviews_enabled' => $request->boolean('google_reviews_enabled') ? '1' : '0',
+            'google_place_id' => mb_substr(trim((string) $request->input('google_place_id', '')), 0, 200),
+            'google_places_api_key' => $key,
+        ]);
+        GoogleReviewsService::clearCache();
+        Logger::activity('settings.google_reviews', 'settings');
+        Session::flash('success', 'Google reviews settings saved.');
+        return Response::redirect('/admin/settings#google-reviews');
+    }
+
+    public function testGoogleReviews(Request $request): Response
+    {
+        $result = GoogleReviewsService::reviews(5, true);
+        if ($result['ok']) {
+            $count = count($result['reviews']);
+            $rating = $result['rating'] !== null ? number_format((float) $result['rating'], 1) . ' / 5' : 'no rating';
+            Session::flash('success', 'Google reviews loaded: ' . $count . ' review' . ($count === 1 ? '' : 's') . ' · ' . $rating . ($result['total'] > 0 ? ' from ' . $result['total'] . ' ratings' : '') . '. Google Places API returns up to 5 reviews.');
+        } else {
+            Session::flash('error', 'Google reviews test failed: ' . ($result['error'] ?? 'unknown error'));
+        }
+        return Response::redirect('/admin/settings#google-reviews');
     }
 
     public function pms(Request $request): Response

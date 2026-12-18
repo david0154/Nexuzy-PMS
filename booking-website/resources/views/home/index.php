@@ -8,8 +8,12 @@
  * @var array<int, array<string, mixed>> $faqs
  * @var array<string, mixed>|null $restaurant
  * @var bool $pmsOnline
+ * @var array<string, mixed>|null $googleReviews
  */
 $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
+$lobbyImage = media_url((string) setting('lobby_image', ''), 'img/lobby.jpg');
+$restaurantImage = media_url((string) setting('restaurant_image', ''), 'img/restaurant.jpg');
+$googleReviews = $googleReviews ?? null;
 ?>
 <section class="hero" style="--hero-image:url('<?= e($heroImage) ?>')">
     <div class="hero__overlay"></div>
@@ -42,7 +46,7 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
             </div>
         </div>
         <div class="intro-media">
-            <img src="<?= e(media_url('img/lobby.jpg')) ?>" alt="Lobby at <?= e($hotel['name']) ?>" loading="lazy" width="640" height="760">
+            <img src="<?= e($lobbyImage) ?>" alt="Lobby at <?= e($hotel['name']) ?>" loading="lazy" width="640" height="760">
             <div class="intro-media__quote">
                 <p>&ldquo;Warm service, quiet rooms, and an easy walk to everything.&rdquo;</p>
                 <span>Guest review</span>
@@ -98,7 +102,7 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
 <section class="section section--dining">
     <div class="container split split--reverse">
         <div class="dining-media">
-            <img src="<?= e(media_url('img/restaurant.jpg')) ?>" alt="Restaurant at <?= e($hotel['name']) ?>" loading="lazy" width="640" height="480">
+            <img src="<?= e($restaurantImage) ?>" alt="Restaurant at <?= e($hotel['name']) ?>" loading="lazy" width="640" height="480">
         </div>
         <div>
             <p class="eyebrow">At the table</p>
@@ -172,6 +176,9 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
             <div>
                 <p class="eyebrow">Guest stories</p>
                 <h2>What our guests say</h2>
+                <?php if (!empty($googleReviews['rating']) && (int) ($googleReviews['total'] ?? 0) > 0): ?>
+                    <p class="review-summary__line"><span class="stars" aria-hidden="true">★</span> <strong><?= e(number_format((float) $googleReviews['rating'], 1)) ?> / 5</strong> from <?= (int) $googleReviews['total'] ?> Google reviews</p>
+                <?php endif; ?>
             </div>
         </div>
         <div class="testimonial-grid">
@@ -180,7 +187,7 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
                     <div class="stars" aria-label="<?= (int) ($testimonial['rating'] ?? 5) ?> out of 5 stars"><?= str_repeat('★', (int) ($testimonial['rating'] ?? 5)) ?></div>
                     <blockquote><?= e($testimonial['body']) ?></blockquote>
                     <figcaption>
-                        <strong><?= e($testimonial['guest_name']) ?></strong>
+                        <strong><?= e($testimonial['guest_name']) ?><?php if (($testimonial['source'] ?? '') === 'Google'): ?> <span class="review-source">Google</span><?php endif; ?></strong>
                         <?php if (!empty($testimonial['guest_location'])): ?><span><?= e($testimonial['guest_location']) ?></span><?php endif; ?>
                     </figcaption>
                 </figure>

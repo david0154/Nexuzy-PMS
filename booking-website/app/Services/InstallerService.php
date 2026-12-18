@@ -397,13 +397,6 @@ final class InstallerService
             ['restaurant', 'Restaurant & Bar', '<h2>Seasonal dining</h2><p>Our restaurant serves regional favourites alongside a concise selection of grills and comfort food. Breakfast is served from 7:00 to 10:30, and the kitchen stays open until 22:30.</p><p>Room service is available for in-house guests throughout the day.</p>'],
             ['facilities', 'Facilities & Amenities', '<h2>Everything you need</h2><p>High-speed Wi-Fi, secure parking, laundry, airport transfers, a fitness corner and a rooftop lounge. Ask the front desk for anything else — we will arrange it.</p>'],
             ['contact', 'Contact us', '<h2>Talk to the front desk</h2><p>Our team answers calls from 7:00 to 23:00, and email around the clock.</p>'],
-            ['terms', 'Terms and Conditions', '<h2>Terms of use</h2><p>These terms govern your use of the ' . $name . ' booking website and your stay with us.</p><h3>Bookings</h3><p>A booking request is confirmed only when the hotel confirms availability and issues a confirmed voucher. Until then the request is pending hotel confirmation.</p><h3>Identification</h3><p>Every adult guest must present a government-issued photo identity at check-in as required by law.</p><h3>Conduct and liability</h3><p>Guests are responsible for damage caused to hotel property. The hotel is not liable for valuables left unsecured.</p>'],
-            ['privacy', 'Privacy Policy', '<h2>Privacy</h2><p>We collect only the information needed to process your booking: your name, contact details, stay dates and payment reference. Card details are handled entirely by our payment gateway and never reach this website.</p><h3>Who can see your data</h3><p>Your booking is visible to the hotel staff who manage reservations, and to you when signed in. We do not sell or share guest data.</p><h3>Your rights</h3><p>Write to the hotel to request a copy of your data, a correction, or deletion where the law allows.</p>'],
-            ['booking-policy', 'Booking Policy', '<h2>Booking policy</h2><h3>Reservation requests</h3><p>Requests are held provisionally and expire automatically if they remain unpaid and unconfirmed after the period shown on your booking.</p><h3>Rates</h3><p>Rates are per room per night and include applicable GST unless stated otherwise. Extra adults may attract an additional charge.</p><h3>Payment</h3><p>Full payment, an advance, or pay-at-hotel may be offered. The balance for an advance booking is payable at the hotel unless paid online.</p>'],
-            ['cancellation', 'Cancellation Policy', '<h2>Cancellation policy</h2><p>Cancellations more than 72 hours before check-in are free of charge. Within 72 hours, one night is chargeable. No-shows are charged one night.</p><h3>How to cancel</h3><p>Sign in to My bookings, or contact the hotel with your booking reference. Cancellations are recorded with a timestamp and a cancellation reason.</p>'],
-            ['refund', 'Refund Policy', '<h2>Refund policy</h2><p>Eligible refunds are returned to the original payment method. Online payments are refunded through the payment gateway; payments made at the hotel are refunded by the hotel.</p><p>Refunds are usually completed within 5–7 working days of approval.</p>'],
-            ['cookie', 'Cookie Policy', '<h2>Cookies</h2><p>This site uses a small number of cookies: a security cookie for the sign-in session, and a preference cookie for your light or dark theme. We do not use third-party advertising cookies.</p><p>You can clear cookies in your browser at any time; the site will still work.</p>'],
-            ['payment-policy', 'Payment Policy', '<h2>Payment policy</h2><p>Online payments are processed by Razorpay using the hotel\'s own merchant account. This website never stores card or UPI credentials.</p><p>A booking is confirmed only after the payment is verified on our server and the hotel system confirms availability.</p>'],
         ];
         foreach ($pages as $index => $page) {
             [$slug, $title, $content] = $page;
@@ -422,6 +415,9 @@ final class InstallerService
                 'sort_order' => $index,
             ]);
         }
+        // Indian hotel legal pages with {{hotel_name}} placeholders, so they
+        // follow the hotel name and address automatically.
+        PolicyService::ensureDefaults(false);
 
         $faqs = [
             ['What time is check-in and check-out?', 'Check-in opens at ' . $hotel['checkin_time'] . ' and check-out is by ' . $hotel['checkout_time'] . '. Early check-in and late check-out can be arranged subject to availability.'],

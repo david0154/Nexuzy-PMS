@@ -3,11 +3,19 @@
  * Public guest reviews and review submission form.
  *
  * @var array<int, array<string, mixed>> $reviews
+ * @var array<string, mixed>|null $googleReviews
  * @var string $csrf
  * @var array<string, mixed> $old
  * @var array<string, mixed> $hotel
  */
 $old = $old ?? [];
+$googleReviews = $googleReviews ?? null;
+$googleList = is_array($googleReviews['reviews'] ?? null) ? $googleReviews['reviews'] : [];
+$hasGoogleSummary = is_array($googleReviews) && !empty($googleReviews['ok']) && (!empty($googleReviews['rating']) || $googleList);
+$googleMapsUrl = is_array($googleReviews) ? trim((string) ($googleReviews['maps_url'] ?? '')) : '';
+if ($googleMapsUrl === '' && !empty($hotel['name'])) {
+    $googleMapsUrl = 'https://www.google.com/maps/search/?api=1&query=' . urlencode(trim(($hotel['name'] ?? '') . ' ' . ($hotel['city'] ?? '')));
+}
 ?>
 <section class="page-head">
     <div class="container">
@@ -17,8 +25,52 @@ $old = $old ?? [];
     </div>
 </section>
 
-<section class="section">
+<?php if ($hasGoogleSummary): ?>
+<section class="section" id="google-reviews" style="padding-bottom:0">
     <div class="container">
+        <div class="review-summary">
+            <div>
+                <p class="eyebrow">Verified on Google Maps</p>
+                <h2>Reviews from Google</h2>
+                <?php if (!empty($googleReviews['rating'])): ?>
+                    <p class="review-summary__rating">
+                        <strong><?= e(number_format((float) $googleReviews['rating'], 1)) ?></strong>
+                        <span class="stars" aria-hidden="true"><?= str_repeat('★', max(1, min(5, (int) round((float) $googleReviews['rating'])))) ?></span>
+                        <?php if ((int) ($googleReviews['total'] ?? 0) > 0): ?><span>from <?= (int) $googleReviews['total'] ?> Google review<?= (int) $googleReviews['total'] === 1 ? '' : 's' ?></span><?php endif; ?>
+                    </p>
+                <?php endif; ?>
+            </div>
+            <?php if ($googleMapsUrl !== ''): ?>
+                <a class="btn btn--outline" href="<?= e($googleMapsUrl) ?>" target="_blank" rel="noopener">See all reviews on Google Maps</a>
+            <?php endif; ?>
+        </div>
+        <?php if ($googleList): ?>
+            <div class="testimonial-grid" style="margin-top:1.2rem">
+                <?php foreach ($googleList as $review): ?>
+                    <figure class="testimonial">
+                        <div class="stars" aria-label="<?= (int) $review['rating'] ?> out of 5 stars"><?= str_repeat('★', max(1, min(5, (int) $review['rating']))) ?></div>
+                        <blockquote><?= $review['text'] !== '' ? nl2br(e((string) $review['text'])) : 'Rated ' . (int) $review['rating'] . ' out of 5 on Google.' ?></blockquote>
+                        <figcaption>
+                            <strong><?= e((string) $review['author']) ?> <span class="review-source">Google</span></strong>
+                            <span><?= e((string) (($review['relative_time'] ?? '') !== '' ? $review['relative_time'] : (($review['time'] ?? '') !== '' ? date('M Y', strtotime((string) $review['time'])) : 'Google review'))) ?></span>
+                        </figcaption>
+                    </figure>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+        <p class="hint" style="margin-top:.8rem">Google Places API shares up to five reviews. Open Google Maps to read every review.</p>
+    </div>
+</section>
+<?php endif; ?>
+
+<section class="section" id="guest-reviews">
+    <div class="container">
+        <div class="section-head">
+            <div>
+                <p class="eyebrow">Direct from our guests</p>
+                <h2>Guest reviews</h2>
+            </div>
+        </div>
         <?php if (!$reviews): ?>
             <div class="form-card" style="text-align:center">
                 <h2>No reviews published yet</h2>

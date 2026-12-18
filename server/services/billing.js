@@ -283,7 +283,7 @@ function taxBreakdown(entries) {
     .map(row => ({
       ...row,
       cgst: round2(row.tax_amount / 2),
-      sgst: round2(row.tax_amount / 2)
+      sgst: round2(row.tax_amount - round2(row.tax_amount / 2))
     }))
     .sort((a, b) => a.tax_rate - b.tax_rate);
 }

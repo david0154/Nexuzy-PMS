@@ -18,7 +18,7 @@
             <?= !empty($page['content']) ? safe_html($page['content']) : ('<p>' . nl2br(e((string) ($hotel['description'] ?? ''))) . '</p>') ?>
         </div>
         <div>
-            <img src="<?= e(media_url('img/lobby.jpg')) ?>" alt="The hotel" style="border-radius:var(--radius);box-shadow:var(--shadow-md);width:100%">
+            <img src="<?= e(media_url((string) setting('lobby_image', ''), 'img/lobby.jpg')) ?>" alt="Lobby at <?= e($hotel['name'] ?? 'the hotel') ?>" style="border-radius:var(--radius);box-shadow:var(--shadow-md);width:100%">
         </div>
     </div>
 </section>

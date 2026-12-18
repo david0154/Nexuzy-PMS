@@ -47,6 +47,21 @@ if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'g
     $themeStyle = 'house';
 }
 $gaId = trim((string) setting('google_analytics_id', ''));
+$metaKeywords = trim((string) setting('seo_keywords', ''));
+if ($metaKeywords === '') {
+    $keywordBits = array_filter([
+        (string) ($hotel['name'] ?? ''),
+        trim((string) ($hotel['city'] ?? '')),
+        trim((string) ($hotel['city'] ?? '')) !== '' ? 'hotels in ' . $hotel['city'] : '',
+        trim((string) ($hotel['city'] ?? '')) !== '' ? 'best hotel in ' . $hotel['city'] : '',
+        trim((string) ($hotel['city'] ?? '')) !== '' ? 'book hotel in ' . $hotel['city'] : '',
+        trim((string) ($hotel['state'] ?? '')) !== '' ? 'hotels in ' . $hotel['state'] : '',
+        'budget hotel', 'family hotel', 'room booking', 'direct booking',
+    ]);
+    $metaKeywords = implode(', ', array_unique($keywordBits));
+}
+$ogImage = trim((string) setting('og_image', ''));
+$ogImageUrl = $ogImage !== '' ? media_url($ogImage, 'img/hero.jpg') : media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
 $hotelJson = [
     '@context' => 'https://schema.org',
     '@type' => 'Hotel',
@@ -55,6 +70,7 @@ $hotelJson = [
     'url' => url('/'),
     'telephone' => $hotel['phone'] ?? '',
     'email' => $hotel['email'] ?? '',
+    'image' => $ogImageUrl,
     'address' => [
         '@type' => 'PostalAddress',
         'streetAddress' => trim(($hotel['address_line1'] ?? '') . ' ' . ($hotel['address_line2'] ?? '')),
@@ -66,6 +82,67 @@ $hotelJson = [
     'checkinTime' => $hotel['checkin_time'] ?? '14:00',
     'checkoutTime' => $hotel['checkout_time'] ?? '11:00',
 ];
+$sameAs = array_values(array_filter([
+    trim((string) ($hotel['facebook_url'] ?? '')),
+    trim((string) ($hotel['instagram_url'] ?? '')),
+    trim((string) ($hotel['twitter_url'] ?? '')),
+]));
+if ($sameAs) {
+    $hotelJson['sameAs'] = $sameAs;
+}
+if (!empty($hotel['latitude']) && !empty($hotel['longitude'])) {
+    $hotelJson['geo'] = [
+        '@type' => 'GeoCoordinates',
+        'latitude' => (float) $hotel['latitude'],
+        'longitude' => (float) $hotel['longitude'],
+    ];
+}
+$hotelAddressForMap = trim(implode(', ', array_filter([$hotel['address_line1'] ?? '', $hotel['address_line2'] ?? '', $hotel['city'] ?? '', $hotel['state'] ?? '', $hotel['pincode'] ?? ''])));
+$hotelJson['hasMap'] = $hotelAddressForMap !== ''
+    ? 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode($hotelAddressForMap)
+    : 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode((string) ($hotel['name'] ?? ''));
+try {
+    $amenityRows = \App\Core\DB::fetchAll('SELECT name FROM amenities WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 15');
+    if ($amenityRows) {
+        $hotelJson['amenityFeature'] = array_map(static fn (array $a): array => [
+            '@type' => 'LocationFeatureSpecification',
+            'name' => (string) $a['name'],
+            'value' => true,
+        ], $amenityRows);
+    }
+} catch (\Throwable $e) {
+    // Amenities table may not exist on an uninstalled site.
+}
+try {
+    $aggregate = null;
+    $googleData = \App\Services\GoogleReviewsService::reviews(5);
+    if (!empty($googleData['ok']) && !empty($googleData['rating']) && (int) ($googleData['total'] ?? 0) > 0) {
+        $aggregate = [
+            '@type' => 'AggregateRating',
+            'ratingValue' => round((float) $googleData['rating'], 1),
+            'reviewCount' => (int) $googleData['total'],
+            'bestRating' => 5,
+            'worstRating' => 1,
+        ];
+    }
+    if ($aggregate === null) {
+        $local = \App\Core\DB::fetch("SELECT COUNT(*) AS c, AVG(rating) AS a FROM guest_reviews WHERE status = 'approved'");
+        if ($local && (int) ($local['c'] ?? 0) > 0) {
+            $aggregate = [
+                '@type' => 'AggregateRating',
+                'ratingValue' => round((float) $local['a'], 1),
+                'reviewCount' => (int) $local['c'],
+                'bestRating' => 5,
+                'worstRating' => 1,
+            ];
+        }
+    }
+    if ($aggregate !== null) {
+        $hotelJson['aggregateRating'] = $aggregate;
+    }
+} catch (\Throwable $e) {
+    // Reviews are optional metadata.
+}
 ?>
 <!doctype html>
 <html lang="en" data-theme="<?= e($themeDefault === 'system' ? 'light' : $themeDefault) ?>"<?= $themeStyle !== 'house' ? ' data-ui-theme="' . e($themeStyle) . '"' : '' ?>>
@@ -75,16 +152,25 @@ $hotelJson = [
     <meta name="csrf-token" content="<?= e($csrf) ?>">
     <title><?= e($pageTitle) ?></title>
     <meta name="description" content="<?= e($metaDescription) ?>">
+    <?php if ($metaKeywords !== ''): ?><meta name="keywords" content="<?= e($metaKeywords) ?>"><?php endif; ?>
     <meta name="robots" content="<?= e($robots) ?>">
     <link rel="canonical" href="<?= e($canonical) ?>">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="<?= e($hotel['name'] ?? '') ?>">
+    <meta property="og:locale" content="en_IN">
     <meta property="og:title" content="<?= e($pageTitle) ?>">
     <meta property="og:description" content="<?= e($metaDescription) ?>">
     <meta property="og:url" content="<?= e($canonical) ?>">
-    <meta property="og:image" content="<?= e(media_url($hotel['hero_image'] ?? null, 'img/hero.jpg')) ?>">
+    <meta property="og:image" content="<?= e($ogImageUrl) ?>">
     <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="<?= e($pageTitle) ?>">
+    <meta name="twitter:description" content="<?= e($metaDescription) ?>">
+    <meta name="twitter:image" content="<?= e($ogImageUrl) ?>">
     <meta name="theme-color" content="#0f3d3e">
+    <?php if (!empty($hotel['latitude']) && !empty($hotel['longitude'])): ?>
+        <meta name="geo.position" content="<?= e((string) $hotel['latitude']) ?>;<?= e((string) $hotel['longitude']) ?>">
+        <meta name="ICBM" content="<?= e((string) $hotel['latitude']) ?>, <?= e((string) $hotel['longitude']) ?>">
+    <?php endif; ?>
     <?php if (!empty($hotel['favicon_path'])): ?>
         <link rel="icon" href="<?= e(media_url($hotel['favicon_path'])) ?>">
     <?php else: ?>

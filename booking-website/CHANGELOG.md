@@ -1,6 +1,53 @@
 # Changelog
 
-## [1.3.1] — 2026-12-17
+## [1.3.2] — 2026-12-18
+
+### Fixed — Public pages crash without the PHP DOM extension
+
+- **About, Restaurant and policy pages no longer show "Something went wrong".**
+  `HtmlSanitizer` checked `class_exists(\DOMDocument)` with an unquoted class
+  name. On servers without the DOM extension PHP raised
+  `Undefined constant "DOMDocument"`, so `/about`, `/restaurant` and every
+  policy page returned HTTP 500. The check now uses string class names and falls
+  back to the plain-text sanitizer when DOM is missing.
+- **Google reviews cache throttle.** After a failed Google refresh, the last
+  saved reviews stay on the website for the 30-minute retry window instead of
+  hitting Google on every page load.
+
+## [1.3.1] — 2026-12-18
+
+### Added — Policies, Google reviews, admin images, settings tabs and SEO
+
+- **Policy pages fixed.** `/booking-policy`, `/cancellation`, `/refund`,
+  `/terms`, `/privacy`, `/cookie` and `/payment-policy` now open normally. The
+  route closure captured the wrong slug argument and stopped with a type error.
+- **Indian hotel legal policies.** Fresh Indian-law templates for Terms,
+  Privacy (DPDP Act, 2023, IT Act, 2000, Grievance Officer), Cookie (technical
+  details and control steps), Booking, Cancellation, Refund and Payment policy.
+  They use placeholders such as `{{hotel_name}}`, `{{hotel_address}}`,
+  `{{hotel_phone}}`, `{{hotel_email}}`, `{{hotel_gstin}}` and `{{jurisdiction}}`,
+  so the hotel name and details change automatically on every page. Admin →
+  Settings → Policies has a **Refresh legal pages** button and now edits the
+  Booking policy too. Existing policy pages get the new default when missing.
+- **Editable section images.** Admin → Settings → Branding can upload the
+  lobby/About image and the restaurant image (defaults `img/lobby.jpg` and
+  `img/restaurant.jpg`). The homepage, About page and Restaurant page use these
+  images. All gallery and room images remain managed in Admin.
+- **Google Maps reviews.** New Admin → Settings → Google reviews card with
+  Place ID and Places API (New) key (stored encrypted), an on/off switch, a
+  test button and a 6-hour cache with stale fallback. Google reviews (up to 5,
+  the API limit) show on the homepage and Reviews page with rating summary,
+  Google badge and a link to all Google Maps reviews. The Reviews page still
+  accepts guest reviews.
+- **Settings tabs fixed.** Admin → Settings now shows only the selected
+  section. Tabs support keyboard arrows, `#section` links and remember the last
+  open section after saving. Styling of the tab bar is improved for desktop and
+  mobile.
+- **SEO improved.** Added SEO keywords field with city/state fallback, OG/Twitter
+  tags, geo meta, richer Hotel JSON-LD (amenities, map, social links, image,
+  aggregateRating from Google or approved guest reviews), better default title
+  and description, and an updated sitemap (reviews, page lastmod, changefreq)
+  and robots.txt (private pages blocked).
 
 ### Added — Support chat on/off switch
 

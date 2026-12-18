@@ -74,9 +74,10 @@ return static function (Router $router): void {
     // Website AI assistant
     $router->post('/ai/chat', [AiController::class, 'chat'], ['csrf']);
 
-    // Policies and legal pages are database-managed
+    // Policies and legal pages are database-managed. Each route captures its
+    // own slug, because the router passes only the request to static paths.
     foreach (['terms', 'privacy', 'booking-policy', 'cancellation', 'refund', 'cookie', 'payment-policy'] as $slug) {
-        $router->get('/' . $slug, static fn ($request, $slugArg = null) => (new ContentController())->page($request, $slug));
+        $router->get('/' . $slug, static fn ($request) => (new ContentController())->page($request, $slug));
     }
 
     // SEO endpoints

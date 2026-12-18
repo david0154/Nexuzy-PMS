@@ -14,6 +14,7 @@ use App\Core\Session;
 use App\Core\Settings;
 use App\Core\Validator;
 use App\Services\MailService;
+use App\Services\PolicyService;
 use App\Services\SupportInbox;
 
 final class ContentController extends Controller
@@ -21,12 +22,32 @@ final class ContentController extends Controller
     public function page(Request $request, string $slug): Response
     {
         $page = DB::fetch('SELECT * FROM pages WHERE slug = ? AND is_published = 1', [$slug]);
+        if (!$page && PolicyService::isPolicy($slug)) {
+            // Existing installations may be missing a legal page: build the
+            // Indian-law default for this hotel on first request.
+            try {
+                PolicyService::ensureDefaults(false);
+                $page = DB::fetch('SELECT * FROM pages WHERE slug = ? AND is_published = 1', [$slug]);
+            } catch (\Throwable $e) {
+                $page = null;
+            }
+        }
         if (!$page) {
             return $this->view('errors/404', ['title' => 'Page not found', 'metaDescription' => ''], 404);
         }
+        $hotel = App::hotel();
+        $page['title'] = PolicyService::render((string) $page['title'], $hotel);
+        $page['content'] = PolicyService::render((string) ($page['content'] ?? ''), $hotel);
+        $metaDescription = PolicyService::render((string) ($page['meta_description'] ?? ''), $hotel);
+        if ($metaDescription === '') {
+            $plain = trim((string) preg_replace('/\s+/', ' ', strip_tags((string) $page['content'])));
+            $metaDescription = mb_substr($plain, 0, 160);
+        }
+        $page['meta_description'] = $metaDescription;
+        $pageTitle = PolicyService::render((string) ($page['meta_title'] ?: $page['title']), $hotel);
         return $this->view('content/page', [
-            'title' => (string) ($page['meta_title'] ?: $page['title']),
-            'metaDescription' => (string) ($page['meta_description'] ?: ''),
+            'title' => $pageTitle,
+            'metaDescription' => $metaDescription,
             'canonical' => url($page['slug']),
             'page' => $page,
             'bodyClass' => 'page-legal',
@@ -81,9 +102,14 @@ final class ContentController extends Controller
     public function about(Request $request): Response
     {
         $page = DB::fetch('SELECT * FROM pages WHERE slug = ? AND is_published = 1', ['about']);
+        $aboutMeta = trim((string) ($page['meta_description'] ?? ''));
+        if ($aboutMeta === '') {
+            $hotel = App::hotel();
+            $aboutMeta = 'About ' . $hotel['name'] . ' in ' . ($hotel['city'] ?? 'India') . '. ' . (string) ($hotel['tagline'] ?? '');
+        }
         return $this->view('content/about', [
             'title' => 'About — ' . App::hotel()['name'],
-            'metaDescription' => (string) ($page['meta_description'] ?? ''),
+            'metaDescription' => $aboutMeta,
             'canonical' => url('about'),
             'page' => $page,
             'bodyClass' => 'page-about',
@@ -217,14 +243,15 @@ final class ContentController extends Controller
     public function sitemap(Request $request): Response
     {
         $urls = [
-            ['loc' => url('/'), 'priority' => '1.0'],
-            ['loc' => url('rooms'), 'priority' => '0.9'],
-            ['loc' => url('gallery'), 'priority' => '0.7'],
-            ['loc' => url('facilities'), 'priority' => '0.6'],
-            ['loc' => url('restaurant'), 'priority' => '0.6'],
-            ['loc' => url('about'), 'priority' => '0.6'],
-            ['loc' => url('faq'), 'priority' => '0.5'],
-            ['loc' => url('contact'), 'priority' => '0.6'],
+            ['loc' => url('/'), 'priority' => '1.0', 'changefreq' => 'daily'],
+            ['loc' => url('rooms'), 'priority' => '0.9', 'changefreq' => 'daily'],
+            ['loc' => url('gallery'), 'priority' => '0.7', 'changefreq' => 'weekly'],
+            ['loc' => url('facilities'), 'priority' => '0.6', 'changefreq' => 'monthly'],
+            ['loc' => url('restaurant'), 'priority' => '0.6', 'changefreq' => 'monthly'],
+            ['loc' => url('about'), 'priority' => '0.6', 'changefreq' => 'monthly'],
+            ['loc' => url('reviews'), 'priority' => '0.7', 'changefreq' => 'weekly'],
+            ['loc' => url('faq'), 'priority' => '0.5', 'changefreq' => 'monthly'],
+            ['loc' => url('contact'), 'priority' => '0.6', 'changefreq' => 'monthly'],
         ];
         $roomTypes = DB::fetchAll(
             'SELECT rt.slug FROM room_types rt
@@ -235,17 +262,28 @@ final class ContentController extends Controller
                ))'
         );
         foreach ($roomTypes as $room) {
-            $urls[] = ['loc' => url('rooms/' . $room['slug']), 'priority' => '0.8'];
+            $urls[] = ['loc' => url('rooms/' . $room['slug']), 'priority' => '0.8', 'changefreq' => 'weekly'];
         }
-        foreach (DB::fetchAll('SELECT slug FROM pages WHERE is_published = 1') as $page) {
-            $urls[] = ['loc' => url($page['slug']), 'priority' => '0.4'];
+        $pages = DB::fetchAll('SELECT slug, updated_at, is_system FROM pages WHERE is_published = 1 ORDER BY sort_order ASC, id ASC');
+        foreach ($pages as $page) {
+            $isPolicy = PolicyService::isPolicy((string) $page['slug']);
+            $urls[] = [
+                'loc' => url($page['slug']),
+                'priority' => $isPolicy ? '0.3' : '0.5',
+                'changefreq' => $isPolicy ? 'yearly' : 'monthly',
+                'lastmod' => !empty($page['updated_at']) ? gmdate('Y-m-d', strtotime((string) $page['updated_at'] . ' UTC')) : null,
+            ];
         }
 
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
         $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
         foreach ($urls as $url) {
-            $xml .= '  <url><loc>' . htmlspecialchars($url['loc'], ENT_XML1) . '</loc>'
-                . '<changefreq>weekly</changefreq><priority>' . $url['priority'] . '</priority></url>' . "\n";
+            $xml .= '  <url><loc>' . htmlspecialchars($url['loc'], ENT_XML1) . '</loc>';
+            if (!empty($url['lastmod'])) {
+                $xml .= '<lastmod>' . htmlspecialchars((string) $url['lastmod'], ENT_XML1) . '</lastmod>';
+            }
+            $xml .= '<changefreq>' . htmlspecialchars((string) ($url['changefreq'] ?? 'weekly'), ENT_XML1) . '</changefreq>';
+            $xml .= '<priority>' . htmlspecialchars((string) $url['priority'], ENT_XML1) . '</priority></url>' . "\n";
         }
         $xml .= '</urlset>';
         return new Response($xml, 200, ['Content-Type' => 'application/xml; charset=UTF-8']);
@@ -256,11 +294,18 @@ final class ContentController extends Controller
         $lines = [
             'User-agent: *',
             'Disallow: /admin',
+            'Disallow: /install',
             'Disallow: /booking/',
             'Disallow: /documents/',
             'Disallow: /pay/',
             'Disallow: /my-bookings',
             'Disallow: /track',
+            'Disallow: /login',
+            'Disallow: /register',
+            'Disallow: /forgot-password',
+            'Disallow: /reset-password',
+            'Disallow: /verify-email',
+            'Disallow: /auth/',
             'Allow: /',
             '',
             'Sitemap: ' . url('sitemap.xml'),

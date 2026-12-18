@@ -6,6 +6,7 @@
 // rebind the listener without restarting the process.
 
 const os = require('os');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');

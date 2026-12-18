@@ -451,6 +451,97 @@ test('On-site PHP support bot replies without an API key', static function (): v
     ok(str_contains($controller, 'AiService::chatEnabled()'), 'AI endpoint rejects requests when support chat is off');
 });
 
+test('Legal policy pages use Indian law and hotel placeholders', static function (): void {
+    $pages = App\Services\PolicyService::defaultPages();
+    same(7, count($pages), 'seven policy pages are provided');
+    foreach (App\Services\PolicyService::slugs() as $slug) {
+        ok(isset($pages[$slug]), 'missing policy template: ' . $slug);
+        ok(str_contains($pages[$slug]['content'], '{{hotel_name}}'), $slug . ' uses the hotel name placeholder');
+    }
+    ok(str_contains($pages['privacy']['content'], 'Digital Personal Data Protection Act, 2023'), 'privacy policy names the DPDP Act');
+    ok(str_contains($pages['privacy']['content'], 'Grievance Officer'), 'privacy policy has a Grievance Officer section');
+    ok(str_contains($pages['terms']['content'], 'Information Technology Act, 2000'), 'terms refer to the IT Act');
+    ok(str_contains($pages['terms']['content'], 'Consumer Protection Act, 2019'), 'terms keep consumer rights');
+    ok(str_contains($pages['cookie']['content'], 'local storage'), 'cookie policy explains technical storage');
+    ok(str_contains($pages['cookie']['content'], 'Razorpay'), 'cookie policy covers payment gateway cookies');
+    ok(str_contains($pages['refund']['content'], '5 to 7 working days'), 'refund policy gives a timeline');
+    $rendered = App\Services\PolicyService::render('{{hotel_name}} at {{hotel_address}}, {{hotel_city}}', [
+        'name' => 'Demo Grand',
+        'legal_name' => 'Demo Hospitality Pvt Ltd',
+        'address_line1' => '12 MG Road',
+        'city' => 'Pune',
+        'state' => 'Maharashtra',
+        'phone' => '020-12345678',
+        'email' => 'stay@example.com',
+        'checkin_time' => '14:00',
+        'checkout_time' => '11:00',
+    ]);
+    ok(str_contains($rendered, 'Demo Grand at 12 MG Road, Pune'), 'placeholders render hotel values');
+    ok(!str_contains($rendered, '{{'), 'placeholders are replaced');
+    $routes = (string) file_get_contents(NXB_ROOT . '/routes/web.php');
+    ok(!str_contains($routes, '$slugArg = null'), 'policy routes no longer pass a null slug argument');
+    ok(str_contains($routes, 'page($request, $slug)'), 'policy routes capture their own slug');
+});
+
+test('Google Maps reviews parse Places API responses', static function (): void {
+    $sample = [
+        'displayName' => ['text' => 'Demo Grand'],
+        'rating' => 4.6,
+        'userRatingCount' => 120,
+        'googleMapsUri' => 'https://maps.google.com/?cid=123',
+        'reviews' => [
+            [
+                'rating' => 5,
+                'text' => ['text' => 'Great stay and helpful staff.'],
+                'relativePublishTimeDescription' => '2 weeks ago',
+                'publishTime' => '2026-12-01T10:00:00Z',
+                'authorAttribution' => ['displayName' => 'Asha', 'photoUri' => 'https://example.com/a.jpg'],
+            ],
+            [
+                'rating' => 4,
+                'text' => ['text' => 'Clean rooms.'],
+                'relativePublishTimeDescription' => 'a month ago',
+                'authorAttribution' => ['displayName' => 'Ravi'],
+            ],
+            ['rating' => 0, 'text' => ['text' => 'Invalid rating should be skipped']],
+        ],
+    ];
+    $result = App\Services\GoogleReviewsService::normalizeResponse($sample, 'ChIJ123', 5);
+    ok($result['ok'], 'response is marked ok');
+    same('Demo Grand', $result['place_name'], 'place name');
+    same(4.6, $result['rating'], 'rating');
+    same(120, $result['total'], 'review count');
+    same(2, count($result['reviews']), 'invalid review is skipped');
+    same('Asha', $result['reviews'][0]['author'], 'author name');
+    same(5, $result['reviews'][0]['rating'], 'review rating');
+    same('Google', $result['reviews'][0]['source'], 'source label');
+    same(1, count(App\Services\GoogleReviewsService::normalizeResponse($sample, 'ChIJ123', 1)['reviews']), 'limit is respected');
+});
+
+test('Admin settings tabs show one section and section images are editable', static function (): void {
+    $view = (string) file_get_contents(NXB_ROOT . '/resources/views/admin/settings/index.php');
+    ok(str_contains($view, 'data-settings-tabs'), 'settings tabs are marked for the tab script');
+    ok(str_contains($view, 'card.hidden = !on'), 'only the selected settings card is visible');
+    ok(str_contains($view, 'id="google-reviews"'), 'Google reviews settings card exists');
+    ok(str_contains($view, 'name="lobby_image"'), 'lobby image can be uploaded from admin');
+    ok(str_contains($view, 'name="restaurant_image"'), 'restaurant image can be uploaded from admin');
+    ok(str_contains($view, 'name="seo_keywords"'), 'SEO keywords field exists');
+    ok(str_contains($view, 'admin/settings/policies/generate'), 'legal pages can be refreshed from admin');
+    $css = (string) file_get_contents(NXB_ROOT . '/public/assets/css/admin.css');
+    ok(str_contains($css, '.settings-tabs'), 'settings tabs have dedicated styles');
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/Admin/SettingController.php');
+    ok(str_contains($controller, "'lobby_image'") && str_contains($controller, "'restaurant_image'"), 'branding saves section images');
+    ok(str_contains($controller, 'generatePolicies') && str_contains($controller, 'googleReviews'), 'new admin actions exist');
+    $home = (string) file_get_contents(NXB_ROOT . '/resources/views/home/index.php');
+    ok(str_contains($home, "setting('lobby_image'") && str_contains($home, "setting('restaurant_image'"), 'home uses admin-managed images');
+    $reviewsView = (string) file_get_contents(NXB_ROOT . '/resources/views/content/reviews.php');
+    ok(str_contains($reviewsView, 'Reviews from Google') && str_contains($reviewsView, 'googleMapsUrl'), 'reviews page shows Google reviews');
+    $layout = (string) file_get_contents(NXB_ROOT . '/resources/views/layouts/public.php');
+    ok(str_contains($layout, 'name="keywords"') && str_contains($layout, 'aggregateRating'), 'layout outputs keywords and rating schema');
+    $homeController = (string) file_get_contents(NXB_ROOT . '/app/Controllers/HomeController.php');
+    ok(str_contains($homeController, 'GoogleReviewsService::reviews'), 'homepage includes Google reviews');
+});
+
 echo "Nexuzy Booking test suite\n";
 echo "=========================\n";
 

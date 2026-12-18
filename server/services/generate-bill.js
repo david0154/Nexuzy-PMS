@@ -362,6 +362,13 @@ async function reservationContext(conn, reservationId, propertyId) {
   const booking = reservation.booking_reference;
   const stayDates = `${dateOnly(reservation.check_in_date)} to ${dateOnly(reservation.check_out_date)}`;
 
+  const staySnapshot = safeJson(reservation.tax_snapshot, {});
+  const hasDiscountSplit = staySnapshot.loyalty_discount !== undefined || staySnapshot.promotion_discount !== undefined;
+  const bookingDiscountRaw = hasDiscountSplit
+    ? Number(staySnapshot.loyalty_discount || 0) + Number(staySnapshot.promotion_discount || 0)
+    : Number(staySnapshot.discount || 0);
+  const bookingDiscount = round2(Math.max(0, bookingDiscountRaw));
+
   if (!stays.length) {
     // A confirmed advance booking is not a stay yet. This is a pre-check-in
     // reservation bill, not a tax invoice, and it posts no accounting invoice.
@@ -369,12 +376,21 @@ async function reservationContext(conn, reservationId, propertyId) {
     const rate = round2(reservation.rate_per_night);
     const roomCount = Math.max(1, Number(reservation.room_count) || 1);
     const taxRate = Number(reservation.room_tax_rate || (property && property.default_room_tax_rate) || 0);
-    const snapshot = safeJson(reservation.tax_snapshot, {});
-    const discount = round2(Number(snapshot.loyalty_discount || 0) + Number(snapshot.promotion_discount || 0) || Number(snapshot.discount || 0) || 0);
+    const snapshot = staySnapshot;
+    const roomTotal = round2(rate * nights * roomCount);
+    const discount = round2(Math.min(bookingDiscount, roomTotal));
+    // GST is charged on the discounted room rent, matching the booking total.
+    const taxableRoom = round2(Math.max(0, roomTotal - discount));
+    const totalTax = snapshot.gst_amount !== undefined
+      ? Math.max(0, round2(Number(snapshot.gst_amount) || 0))
+      : round2(taxableRoom * (taxRate / 100));
+    const perRoomTax = round2(totalTax / roomCount);
     const entries = [];
     for (let index = 0; index < roomCount; index += 1) {
       const base = round2(rate * nights);
-      const tax = round2(base * (taxRate / 100));
+      const tax = index === roomCount - 1
+        ? round2(totalTax - perRoomTax * (roomCount - 1))
+        : perRoomTax;
       entries.push({
         id: `reservation-room-${reservation.id}-${index + 1}`,
         department: 'room_rent',
@@ -396,6 +412,19 @@ async function reservationContext(conn, reservationId, propertyId) {
         tax_rate: 0,
         tax_amount: 0,
         total_amount: -discount
+      });
+    }
+    const extraCharges = Math.max(0, round2(Number(snapshot.additional_charges || 0)));
+    if (extraCharges > 0.004) {
+      entries.push({
+        id: `reservation-extra-${reservation.id}`,
+        department: 'other',
+        description: 'Additional charges',
+        quantity: 1,
+        unit_price: extraCharges,
+        tax_rate: 0,
+        tax_amount: 0,
+        total_amount: extraCharges
       });
     }
     const payments = cleanPayments(await conn.all(
@@ -479,18 +508,26 @@ async function reservationContext(conn, reservationId, propertyId) {
     const nights = nightsBetween(reservation.check_in_date, reservation.check_out_date);
     const rate = round2(reservation.rate_per_night);
     const taxRate = Number(reservation.room_tax_rate || (property && property.default_room_tax_rate) || 0);
+    const roomTotal = round2(rate * nights * roomCount);
+    const discount = round2(Math.min(bookingDiscount, roomTotal));
+    const perRoomDiscount = round2(discount / roomCount);
     for (let index = stays.length; index < roomCount; index += 1) {
       const base = round2(rate * nights);
-      const tax = round2(base * (taxRate / 100));
+      const roomDiscount = index === roomCount - 1
+        ? round2(discount - perRoomDiscount * (roomCount - 1))
+        : perRoomDiscount;
+      const discountedBase = round2(Math.max(0, base - roomDiscount));
+      const nightly = round2(discountedBase / Math.max(1, nights));
+      const tax = round2(discountedBase * (taxRate / 100));
       entries.push({
         id: `reservation-pending-room-${reservation.id}-${index + 1}`,
         department: 'room_rent',
         description: `${reservation.room_type_name || 'Room'} · Room ${index + 1} of ${roomCount} (not yet checked in) — ${nights} night(s), ${stayDates}`,
         quantity: nights,
-        unit_price: rate,
+        unit_price: nightly,
         tax_rate: taxRate,
         tax_amount: tax,
-        total_amount: round2(base + tax)
+        total_amount: round2(discountedBase + tax)
       });
     }
   }

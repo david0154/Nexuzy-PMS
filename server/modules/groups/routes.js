@@ -368,7 +368,90 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
 
       if (Array.isArray(body.rooms)) {
         for (const item of body.rooms) {
-          if (!item || !item.id) continue;
+          if (!item) continue;
+          if (!item.id) {
+            // A new room slot added while editing the group. It is inserted
+            // like a slot on group creation, so it shows in the group details.
+            const roomTypeId = item.room_type_id;
+            const slotType = await conn.get('SELECT * FROM room_types WHERE id = ? AND property_id = ?', [roomTypeId, req.user.property_id]);
+            if (!slotType) throw new Error('A chosen room category does not belong to this hotel.');
+            const options = pricing.categoryAcOptions(slotType);
+            let acType = pricing.normalizeAcType(item.ac_type) || 'ac';
+            if (options.length && !options.includes(acType)) acType = options[0];
+            const checkInSlot = item.planned_check_in || startDate;
+            const checkOutSlot = item.planned_check_out || endDate;
+            if (!checkInSlot || !checkOutSlot || checkOutSlot <= checkInSlot) {
+              throw new Error('Every room slot needs a valid check-in and check-out date.');
+            }
+            const assignedRoomId = item.assigned_room_id || null;
+            if (assignedRoomId) {
+              const room = await conn.get('SELECT * FROM rooms WHERE id = ? AND property_id = ?', [assignedRoomId, req.user.property_id]);
+              if (!room) throw new Error('A chosen room does not belong to this hotel.');
+              if (!pricing.capabilitySupports(pricing.roomCapability(room), acType)) {
+                throw new Error(`Room ${room.room_number} is ${pricing.acLabel(room.ac_type)}, but this slot is priced for ${pricing.acLabel(acType)}.`);
+              }
+              const duplicate = await conn.get(
+                `SELECT gr2.id, r.room_number FROM group_room_reservations gr2
+                 LEFT JOIN rooms r ON r.id = gr2.assigned_room_id
+                 WHERE gr2.group_id = ? AND gr2.assigned_room_id = ?
+                   AND gr2.status IN ('reserved', 'checked_in') LIMIT 1`,
+                [id, assignedRoomId]
+              );
+              if (duplicate) throw new Error(`Room ${duplicate.room_number || ''} is already used by another room in this group.`);
+              const conflicts = await findConflicts(conn, {
+                propertyId: req.user.property_id,
+                roomId: assignedRoomId,
+                checkIn: checkInSlot,
+                checkOut: checkOutSlot
+              });
+              if (conflicts.length) {
+                throw new Error(`Room ${room.room_number} is ${conflicts[0]} for these dates. Choose a free room.`);
+              }
+            }
+            const newRate = item.nightly_rate !== undefined ? Number(item.nightly_rate) : Number(slotType.base_rate);
+            if (!(newRate > 0)) throw new Error('Nightly rate must be greater than zero.');
+            const slotGuestName = String(item.guest_name || '').trim();
+            let slotGuestId = null;
+            if (item.guest_id) {
+              const owned = await conn.get('SELECT id FROM guests WHERE id = ? AND property_id = ?', [item.guest_id, req.user.property_id]);
+              if (!owned) throw new Error('A room guest does not belong to this hotel.');
+              slotGuestId = owned.id;
+            } else if (slotGuestName || item.guest_phone || item.guest_email) {
+              const identity = await loyalty.searchGuestIdentity(req.user.property_id, {
+                name: slotGuestName, phone: item.guest_phone, email: item.guest_email
+              }, conn);
+              if (identity.auto_link) {
+                slotGuestId = identity.candidates[0].guest_id;
+              } else if (slotGuestName) {
+                slotGuestId = uuidv4();
+                const nameParts = slotGuestName.split(/\s+/);
+                await conn.run(
+                  `INSERT INTO guests (id, property_id, first_name, last_name, phone, email)
+                   VALUES (?, ?, ?, ?, ?, ?)`,
+                  [slotGuestId, req.user.property_id, nameParts[0] || 'Group', nameParts.slice(1).join(' ') || null,
+                    String(item.guest_phone || (body.contact_phone !== undefined ? body.contact_phone : group.contact_phone) || 'Not provided').trim(),
+                    String(item.guest_email || '').trim() || null]
+                );
+              }
+            }
+            const slotNights = Math.max(1, nightsBetween(checkInSlot, checkOutSlot));
+            const slotBreakdown = {
+              ac_type: acType, nights: slotNights,
+              negotiated_rate: newRate, final_nightly_rate: newRate,
+              final_room_amount: round2(newRate * slotNights), source: 'group_edit_add'
+            };
+            await conn.run(
+              `INSERT INTO group_room_reservations
+               (id, group_id, room_type_id, assigned_room_id, guest_id, guest_name, planned_check_in, planned_check_out, nightly_rate, ac_type, rate_breakdown, status, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
+              [
+                uuidv4(), id, roomTypeId, assignedRoomId, slotGuestId,
+                slotGuestName || primaryContact, checkInSlot, checkOutSlot, newRate, acType,
+                JSON.stringify(slotBreakdown), item.notes || null
+              ]
+            );
+            continue;
+          }
           const gr = await conn.get('SELECT * FROM group_room_reservations WHERE id = ? AND group_id = ?', [item.id, id]);
           if (!gr) throw new Error('A room slot does not belong to this group.');
           if (['cancelled', 'checked_out'].includes(gr.status)) continue;
@@ -446,6 +529,9 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
       }
     });
 
+    // A newly added room changes the master status (for example a group with
+    // one checked-in room and one new reserved room becomes partially checked in).
+    await refreshGroupStatus(id, req.user.property_id);
     const updated = await db.get('SELECT * FROM group_reservations WHERE id = ? AND property_id = ?', [id, req.user.property_id]);
     await logAudit({
       propertyId: req.user.property_id,
@@ -453,7 +539,11 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
       action: 'UPDATE_GROUP_RESERVATION',
       entityType: 'group_reservation',
       entityId: id,
-      details: { groupNo: group.group_booking_number, roomsUpdated: Array.isArray(body.rooms) ? body.rooms.length : 0 },
+      details: {
+        groupNo: group.group_booking_number,
+        roomsUpdated: Array.isArray(body.rooms) ? body.rooms.filter(item => item && item.id).length : 0,
+        roomsAdded: Array.isArray(body.rooms) ? body.rooms.filter(item => item && !item.id).length : 0
+      },
       req
     });
     res.json({ success: true, message: 'Group booking updated', group: updated });

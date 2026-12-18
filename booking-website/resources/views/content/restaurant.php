@@ -18,7 +18,7 @@
             <?= !empty($page['content']) ? safe_html($page['content']) : '<p>Our kitchen cooks to the season, with familiar dishes done properly and a short menu that changes through the year. Breakfast is included for every room and served until late on weekends.</p><p>Dietary requirements are happily accommodated — please tell us when you book.</p>' ?>
         </div>
         <div>
-            <img src="<?= e(media_url('img/restaurant.jpg')) ?>" alt="Dining room" style="border-radius:var(--radius);box-shadow:var(--shadow-md);width:100%">
+            <img src="<?= e(media_url((string) setting('restaurant_image', ''), 'img/restaurant.jpg')) ?>" alt="Dining at <?= e(\App\Core\App::hotel()['name'] ?? 'the hotel') ?>" style="border-radius:var(--radius);box-shadow:var(--shadow-md);width:100%">
             <?php if ($images): ?>
                 <div class="gallery-grid" style="margin-top:.8rem;grid-template-columns:repeat(3,1fr)">
                     <?php foreach (array_slice($images, 0, 3) as $image): ?>

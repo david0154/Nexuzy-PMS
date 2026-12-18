@@ -19,21 +19,23 @@ $val = static fn (string $key, $default = '') => $settings[$key] ?? $default;
 $pmsSettings = $connection ? (json_decode((string) $connection['settings'], true) ?: []) : [];
 $cronToken = (string) ($settings['cron_token'] ?? '');
 ?>
-<div class="tabs">
-    <a href="#hotel">Hotel</a>
-    <a href="#branding">Branding</a>
-    <a href="#booking">Booking rules</a>
-    <a href="#payments">Payments</a>
-    <a href="#email">Email</a>
-    <a href="#google">Google login</a>
-    <a href="#api">API &amp; integrations</a>
-    <a href="#pms">Nexuzy PMS</a>
-    <a href="#seo">SEO</a>
-    <a href="#website">Website display</a>
-    <a href="#documents">Documents &amp; signature</a>
-    <a href="#ai">AI support</a>
-    <a href="#policies">Policies</a>
-</div>
+<nav class="tabs settings-tabs" data-settings-tabs role="tablist" aria-label="Settings sections">
+    <a href="#hotel" role="tab">Hotel</a>
+    <a href="#branding" role="tab">Branding</a>
+    <a href="#booking" role="tab">Booking rules</a>
+    <a href="#payments" role="tab">Payments</a>
+    <a href="#email" role="tab">Email</a>
+    <a href="#google" role="tab">Google login</a>
+    <a href="#api" role="tab">API &amp; integrations</a>
+    <a href="#pms" role="tab">Nexuzy PMS</a>
+    <a href="#seo" role="tab">SEO</a>
+    <a href="#google-reviews" role="tab">Google reviews</a>
+    <a href="#website" role="tab">Website display</a>
+    <a href="#documents" role="tab">Documents &amp; signature</a>
+    <a href="#ai" role="tab">AI support</a>
+    <a href="#policies" role="tab">Policies</a>
+</nav>
+<noscript><p class="hint" style="margin-bottom:1rem">All settings sections are shown below because JavaScript is off.</p></noscript>
 
 <!-- ------------------------------------------------------------- hotel -->
 <div class="a-card" id="hotel">
@@ -155,7 +157,7 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
 
 <!-- ---------------------------------------------------------- branding -->
 <div class="a-card" id="branding">
-    <div class="a-card__head"><h2>Branding</h2><span class="badge badge--outline">Logo, favicon and hero image</span></div>
+    <div class="a-card__head"><h2>Branding</h2><span class="badge badge--outline">Logo, favicon, hero and section images</span></div>
     <form method="post" action="<?= e(url('admin/settings/branding')) ?>" enctype="multipart/form-data">
         <input type="hidden" name="_token" value="<?= e($csrf) ?>">
         <div class="a-card__body">
@@ -174,6 +176,20 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                     <label for="hero_image">Homepage hero</label>
                     <input type="file" id="hero_image" name="hero_image" accept="image/png,image/jpeg,image/webp">
                     <?php if (!empty($hotel['hero_image'])): ?><img src="<?= e(media_url($hotel['hero_image'])) ?>" alt="" style="max-height:60px;margin-top:.4rem"><?php endif; ?>
+                </div>
+                <div class="field">
+                    <label for="lobby_image">Lobby / About image</label>
+                    <input type="file" id="lobby_image" name="lobby_image" accept="image/png,image/jpeg,image/webp">
+                    <img src="<?= e(media_url((string) $val('lobby_image', ''), 'img/lobby.jpg')) ?>" alt="Current lobby image" style="max-height:70px;margin-top:.4rem;border-radius:6px">
+                    <span class="hint">Shown on the homepage welcome section and the About page. Default file: img/lobby.jpg.</span>
+                    <label class="checkbox" style="margin-top:.35rem"><input type="checkbox" name="remove_lobby_image" value="1"> <span>Use the default lobby image</span></label>
+                </div>
+                <div class="field">
+                    <label for="restaurant_image">Restaurant image</label>
+                    <input type="file" id="restaurant_image" name="restaurant_image" accept="image/png,image/jpeg,image/webp">
+                    <img src="<?= e(media_url((string) $val('restaurant_image', ''), 'img/restaurant.jpg')) ?>" alt="Current restaurant image" style="max-height:70px;margin-top:.4rem;border-radius:6px">
+                    <span class="hint">Shown on the homepage dining section and the Restaurant page. Default file: img/restaurant.jpg.</span>
+                    <label class="checkbox" style="margin-top:.35rem"><input type="checkbox" name="remove_restaurant_image" value="1"> <span>Use the default restaurant image</span></label>
                 </div>
                 <div class="field">
                     <label for="theme_style">Website theme</label>
@@ -711,6 +727,12 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                 <div class="field field--full">
                     <label for="seo_description">Meta description</label>
                     <textarea id="seo_description" name="seo_description" rows="3" maxlength="400"><?= e((string) $val('seo_description')) ?></textarea>
+                    <span class="hint">Up to 160 characters works best. Leave empty to use the hotel tagline and city automatically.</span>
+                </div>
+                <div class="field field--full">
+                    <label for="seo_keywords">SEO keywords</label>
+                    <textarea id="seo_keywords" name="seo_keywords" rows="2" maxlength="300" placeholder="hotel in city, budget hotel, rooms near station, family hotel"><?= e((string) $val('seo_keywords')) ?></textarea>
+                    <span class="hint">Separate keywords with commas. Leave empty to build keywords from the hotel name, city and state automatically.</span>
                 </div>
                 <div class="field">
                     <label for="google_analytics_id">Google Analytics measurement ID</label>
@@ -728,6 +750,70 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
             <p class="hint" style="margin-top:.7rem">Sitemap: <span class="inline-code"><?= e(url('sitemap.xml')) ?></span> · Robots: <span class="inline-code"><?= e(url('robots.txt')) ?></span></p>
         </div>
         <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save SEO settings</button></div>
+    </form>
+</div>
+
+<!-- -------------------------------------------------------- google reviews -->
+<?php
+$grEnabled = \App\Core\Settings::bool('google_reviews_enabled', true);
+$grPlaceId = \App\Services\GoogleReviewsService::placeId();
+$grKeyStored = \App\Services\GoogleReviewsService::apiKeyIsStored();
+$grCache = $googleReviewsCache ?? null;
+$grData = is_array($grCache['data'] ?? null) ? $grCache['data'] : null;
+$grCacheOk = is_array($grCache) && !empty($grCache['ok']);
+?>
+<div class="a-card" id="google-reviews">
+    <div class="a-card__head">
+        <h2>Google Maps reviews</h2>
+        <span class="badge badge--<?= $grCacheOk ? 'success' : ($grKeyStored && $grPlaceId !== '' ? 'warning' : 'muted') ?>">
+            <?= $grCacheOk ? 'Connected' : ($grKeyStored && $grPlaceId !== '' ? 'Not tested' : 'Not configured') ?>
+        </span>
+    </div>
+    <form method="post" action="<?= e(url('admin/settings/google-reviews')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <p class="hint" style="margin-bottom:1rem">
+                Show your existing Google Maps reviews on the homepage and the public Reviews page.
+                This uses the official <strong>Google Places API (New)</strong>. Google returns up to 5 reviews per place.
+                Open Google Cloud Console, enable <strong>Places API (New)</strong>, create an API key, then paste the key and your Place ID here.
+            </p>
+            <label class="checkbox" style="margin-bottom:1rem">
+                <input type="checkbox" name="google_reviews_enabled" value="1" <?= $grEnabled ? 'checked' : '' ?>>
+                <span>Show Google reviews on the website<br><span class="hint">When off, only approved guest reviews from this website are shown.</span></span>
+            </label>
+            <div class="form-grid">
+                <div class="field">
+                    <label for="google_place_id">Google Place ID</label>
+                    <input type="text" id="google_place_id" name="google_place_id" value="<?= e($grPlaceId) ?>" maxlength="200" placeholder="ChIJ...">
+                    <span class="hint">Find it on Google Maps: open your hotel listing, then use the Place ID Finder or a Google Maps link that contains <span class="inline-code">place_id:ChIJ...</span>.</span>
+                </div>
+                <div class="field">
+                    <label for="google_places_api_key">Google Places API key</label>
+                    <input type="password" id="google_places_api_key" name="google_places_api_key" value="" autocomplete="new-password" placeholder="<?= $grKeyStored ? 'A key is saved — leave blank to keep' : 'Paste your API key' ?>">
+                    <span class="hint"><?= $grKeyStored ? 'A key is currently saved (encrypted).' : 'No key saved yet.' ?> Leave blank to keep the saved key.</span>
+                    <?php if ($grKeyStored): ?>
+                        <label class="checkbox" style="margin-top:.4rem"><input type="checkbox" name="clear_google_places_api_key" value="1"> <span>Remove the saved API key</span></label>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <?php if ($grData): ?>
+                <div class="alert <?= $grCacheOk ? 'alert--success' : 'alert--warning' ?>" style="margin-top:1rem">
+                    <div>
+                        <?php if ($grCacheOk): ?>
+                            <p><strong><?= e((string) ($grData['place_name'] ?? 'Google place')) ?></strong> — <?= e(number_format((float) ($grData['rating'] ?? 0), 1)) ?> / 5 from <?= (int) ($grData['total'] ?? 0) ?> Google ratings · <?= count((array) ($grData['reviews'] ?? [])) ?> review(s) loaded.</p>
+                            <p class="hint">Last updated <?= e(dt_local(gmdate('Y-m-d H:i:s', (int) ($grCache['fetched_at'] ?? time())))) ?>. Cache refreshes automatically every 6 hours.</p>
+                        <?php else: ?>
+                            <p><strong>Last Google request failed:</strong> <?= e((string) ($grCache['error'] ?? 'Unknown error')) ?></p>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            <?php endif; ?>
+        </div>
+        <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save Google reviews settings</button></div>
+    </form>
+    <form method="post" action="<?= e(url('admin/settings/google-reviews/test')) ?>" class="a-card__foot" style="border-top:1px solid var(--line,#e5e7eb)">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <button class="btn btn--outline" type="submit">Test connection &amp; refresh reviews</button>
     </form>
 </div>
 
@@ -900,13 +986,14 @@ $supportChatEnabled = \App\Services\AiService::chatEnabled();
                         'terms' => ['policy_terms', 'Terms &amp; conditions'],
                         'refund' => ['policy_refund', 'Refund policy'],
                         'cancellation' => ['policy_cancellation', 'Cancellation policy'],
+                        'booking-policy' => ['policy_booking_policy', 'Booking policy'],
                         'cookie' => ['policy_cookie', 'Cookie policy'],
                         'payment-policy' => ['policy_payment_policy', 'Payment policy'],
                     ] as $slug => [$fieldName, $label]): ?>
                         <div class="field">
                             <label for="<?= e($fieldName) ?>"><?= $label ?></label>
                             <textarea id="<?= e($fieldName) ?>" name="<?= e($fieldName) ?>" rows="6"><?= e((string) ($policyPages[$slug]['content'] ?? '')) ?></textarea>
-                            <span class="hint">Basic HTML is allowed (headings, paragraphs, lists). Public address: /p/<?= e($slug) ?></span>
+                            <span class="hint">Basic HTML is allowed (headings, paragraphs, lists). Public address: /<?= e($slug) ?>. Use placeholders like <span class="inline-code">{{hotel_name}}</span>, <span class="inline-code">{{hotel_address}}</span>, <span class="inline-code">{{hotel_phone}}</span>, <span class="inline-code">{{hotel_email}}</span>, <span class="inline-code">{{hotel_gstin}}</span> and <span class="inline-code">{{jurisdiction}}</span> — they change automatically with your hotel details.</span>
                         </div>
                     <?php endforeach; ?>
                 </div>
@@ -914,4 +1001,72 @@ $supportChatEnabled = \App\Services\AiService::chatEnabled();
         </div>
         <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save policies</button></div>
     </form>
+    <form method="post" action="<?= e(url('admin/settings/policies/generate')) ?>" class="a-card__foot" style="border-top:1px solid var(--line,#e5e7eb);gap:.8rem;flex-wrap:wrap" data-confirm="Replace all seven legal pages with the latest Indian hotel templates? Your custom edits to policy pages will be replaced.">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div style="flex:1;min-width:240px">
+            <strong style="font-size:.86rem">Refresh legal pages with current hotel details</strong>
+            <p class="hint" style="margin:.2rem 0 0">Rebuilds Privacy, Terms, Cookie, Booking, Cancellation, Refund and Payment pages using Indian law templates that fill in the hotel name, address, phone, email, GSTIN and jurisdiction automatically.</p>
+        </div>
+        <button class="btn btn--outline" type="submit">Refresh legal pages</button>
+    </form>
 </div>
+
+<script>
+(function () {
+    var bar = document.querySelector('[data-settings-tabs]');
+    if (!bar) { return; }
+    var root = bar.parentElement;
+    var cards = Array.prototype.filter.call(root.children, function (el) {
+        return el.classList && el.classList.contains('a-card');
+    });
+    if (!cards.length) { return; }
+    var tabs = Array.prototype.slice.call(bar.querySelectorAll('a[href^="#"]'));
+    function activate(id, updateHash) {
+        var found = cards.some(function (card) { return card.id === id; });
+        if (!found) { id = cards[0].id || ''; }
+        cards.forEach(function (card) {
+            var on = card.id === id;
+            card.hidden = !on;
+            card.classList.toggle('is-active', on);
+        });
+        tabs.forEach(function (tab) {
+            var on = tab.getAttribute('href') === '#' + id;
+            tab.classList.toggle('is-active', on);
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+            tab.setAttribute('tabindex', on ? '0' : '-1');
+        });
+        if (id) {
+            try { localStorage.setItem('nxb-settings-tab', id); } catch (err) {}
+            if (updateHash && window.history && history.replaceState) {
+                history.replaceState(null, '', '#' + id);
+            }
+        }
+    }
+    tabs.forEach(function (tab) {
+        tab.addEventListener('click', function (event) {
+            event.preventDefault();
+            var id = tab.getAttribute('href').slice(1);
+            activate(id, true);
+            var card = document.getElementById(id);
+            if (card && card.scrollIntoView) { card.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+        });
+        tab.addEventListener('keydown', function (event) {
+            var index = tabs.indexOf(tab);
+            var next = null;
+            if (event.key === 'ArrowRight') { next = tabs[(index + 1) % tabs.length]; }
+            if (event.key === 'ArrowLeft') { next = tabs[(index - 1 + tabs.length) % tabs.length]; }
+            if (event.key === 'Home') { next = tabs[0]; }
+            if (event.key === 'End') { next = tabs[tabs.length - 1]; }
+            if (next) { event.preventDefault(); next.focus(); next.click(); }
+        });
+    });
+    window.addEventListener('hashchange', function () {
+        activate((location.hash || '').replace(/^#/, ''), false);
+    });
+    var initial = (location.hash || '').replace(/^#/, '');
+    if (!initial) {
+        try { initial = localStorage.getItem('nxb-settings-tab') || ''; } catch (err) {}
+    }
+    activate(initial, !!initial);
+})();
+</script>
