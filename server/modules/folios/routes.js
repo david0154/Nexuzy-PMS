@@ -14,6 +14,7 @@ const {
 const { nextDocumentNumber, insertDocument } = require('../../services/documents');
 const { sendInvoicePdf } = require('../../services/pdf');
 const notifications = require('../../services/notifications');
+const gstin = require('../../services/gstin');
 
 const POSTING_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
 const FOLIO_READ_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
@@ -31,6 +32,7 @@ async function loadFolioContext(folioId, propertyId) {
             r.room_number, res.booking_reference,
             g.first_name || ' ' || COALESCE(g.last_name, '') as guest_name,
             g.phone as guest_phone, g.email as guest_email, g.address as guest_address,
+            g.city as guest_city, g.state as guest_state,
             g.gstin as guest_gstin, g.company_name as guest_company,
             grp.group_name, grp.group_booking_number
      FROM folios f
@@ -127,7 +129,8 @@ router.get('/:id', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (
     );
 
     const invoice = await db.get(
-      `SELECT id, invoice_number, invoice_date, grand_total, paid_amount, balance_due, status
+      `SELECT id, invoice_number, invoice_date, grand_total, paid_amount, balance_due, status,
+              customer_name, customer_gstin, place_of_supply
        FROM invoices WHERE folio_id = ? AND status != 'cancelled'
        ORDER BY created_at DESC LIMIT 1`,
       [req.params.id]
@@ -567,6 +570,60 @@ router.post('/:id/invoice', authenticateToken, requireRoles(...POSTING_ROLES), a
   } catch (err) {
     const status = /empty folio/i.test(err.message) ? 400 : 500;
     res.status(status).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Optional Guest GSTIN and billing details (works after checkout too)
+// ---------------------------------------------------------------
+router.get('/:id/billing', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (req, res) => {
+  try {
+    const data = await gstin.getBilling(db, { scope: 'folio', id: req.params.id, propertyId: req.user.property_id });
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+});
+
+router.patch('/:id/billing', authenticateToken, requireRoles(...POSTING_ROLES), async (req, res) => {
+  try {
+    const result = await db.transaction(async (conn) => gstin.updateBilling(conn, {
+      scope: 'folio', id: req.params.id, propertyId: req.user.property_id,
+      input: req.body || {}, userId: req.user.id
+    }));
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'UPDATE_GUEST_GSTIN',
+      entityType: 'folio',
+      entityId: req.params.id,
+      details: {
+        changed: result.changed,
+        gstin: result.billing.billing.gstin,
+        amendment: result.amendment ? result.amendment.amendment_number : null
+      },
+      req
+    });
+    res.json({
+      success: true,
+      changed: result.changed,
+      message: result.amendment
+        ? `GST information saved. Invoice amended vide ${result.amendment.amendment_number}; invoice number and amount are unchanged.`
+        : 'GST information saved.',
+      amendment: result.amendment || null,
+      ...result.billing
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/billing/audit', authenticateToken, requireRoles(...POSTING_ROLES), async (req, res) => {
+  try {
+    const rows = await gstin.listAudit(db, { propertyId: req.user.property_id, folioId: req.params.id });
+    res.json({ success: true, audit: rows });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 

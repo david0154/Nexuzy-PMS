@@ -1523,6 +1523,7 @@ async function loadGroupsData() {
     if (!data.groups.length) {
       container.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-slate-500">No group reservations found. Click "Create Group Booking" above.</div>`;
       renderGroupTodaySummary([], groupTodayIso());
+      updateGroupStatusTabs({ reserved: 0, check_in: 0, checked_out: 0 });
       updateGroupSearchCount(0, 0);
       return;
     }
@@ -1561,8 +1562,9 @@ async function loadGroupsData() {
       return String((a.group || {}).group_booking_number || '').localeCompare(String((b.group || {}).group_booking_number || ''));
     });
 
+    const tabCounts = { reserved: 0, check_in: 0, checked_out: 0 };
     for (const fullGroup of groupsData) {
-      const card = renderGroupCard(fullGroup.group, fullGroup.rooms, fullGroup.masterFolio, container, fullGroup.payments || [], fullGroup.refunds || []);
+      const card = renderGroupCard(fullGroup.group, fullGroup.rooms, fullGroup.masterFolio, container, fullGroup.payments || [], fullGroup.refunds || [], fullGroup.settlement || null, fullGroup.advanceAllocation || null);
       const group = fullGroup.group;
       const searchParts = [
         group.group_name, group.group_booking_number, group.status, group.contact_name,
@@ -1570,13 +1572,59 @@ async function loadGroupsData() {
         ...(fullGroup.rooms || []).flatMap(room => [room.room_number, room.guest_name, room.status, room.ac_type])
       ];
       card.dataset.groupSearch = searchParts.filter(Boolean).join(' ').toLowerCase();
+      const tab = groupBookingTab(fullGroup);
+      card.dataset.groupTab = tab;
+      tabCounts[tab] += 1;
       groupListCards.push(card);
     }
+    if (!window.groupStatusTab) {
+      window.groupStatusTab = tabCounts.check_in > 0 ? 'check_in'
+        : (tabCounts.reserved > 0 ? 'reserved' : 'checked_out');
+    }
     renderGroupTodaySummary(groupsData, today);
+    updateGroupStatusTabs(tabCounts);
     filterGroupsList();
   } catch (err) {
     console.error('Error loading groups:', err);
   }
+}
+
+function groupBookingTab(entry) {
+  const group = entry.group || {};
+  const rooms = (entry.rooms || []).filter(room => room.status !== 'cancelled');
+  if (group.status === 'cancelled') return 'checked_out';
+  if (rooms.some(room => room.status === 'checked_in')) return 'check_in';
+  if (group.status === 'completed' || (rooms.length > 0 && rooms.every(room => room.status === 'checked_out'))) return 'checked_out';
+  return 'reserved';
+}
+
+function currentGroupStatusTab() {
+  const tab = window.groupStatusTab || 'reserved';
+  return ['reserved', 'check_in', 'checked_out'].includes(tab) ? tab : 'reserved';
+}
+
+function groupStatusTabLabel(tab) {
+  if (tab === 'check_in') return 'Check In';
+  if (tab === 'checked_out') return 'Already Checked Out';
+  return 'Reserved';
+}
+
+function setGroupStatusTab(tab) {
+  if (!['reserved', 'check_in', 'checked_out'].includes(tab)) return;
+  window.groupStatusTab = tab;
+  updateGroupStatusTabs(window.groupStatusTabCounts || {});
+  filterGroupsList();
+}
+
+function updateGroupStatusTabs(counts) {
+  window.groupStatusTabCounts = counts || {};
+  ['reserved', 'check_in', 'checked_out'].forEach(tab => {
+    const btn = document.getElementById(`group-status-tab-${tab}`);
+    if (!btn) return;
+    const count = Number((counts || {})[tab] || 0);
+    btn.textContent = `${groupStatusTabLabel(tab)} (${count})`;
+    btn.className = `${tab === currentGroupStatusTab() ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'} px-3 py-1.5 rounded-lg text-xs font-bold transition`;
+  });
 }
 
 function updateGroupSearchCount(shown, total) {
@@ -1589,18 +1637,100 @@ function updateGroupSearchCount(shown, total) {
 function filterGroupsList() {
   const input = document.getElementById('group-search-input');
   const query = input ? input.value.trim().toLowerCase() : '';
+  const tab = currentGroupStatusTab();
+  const tabCards = groupListCards.filter(card => (card.dataset.groupTab || 'reserved') === tab);
   let shown = 0;
   for (const card of groupListCards) {
-    const match = !query || (card.dataset.groupSearch || '').includes(query);
+    const matchTab = (card.dataset.groupTab || 'reserved') === tab;
+    const matchQuery = !query || (card.dataset.groupSearch || '').includes(query);
+    const match = matchTab && matchQuery;
     card.classList.toggle('hidden', !match);
     if (match) shown += 1;
   }
-  updateGroupSearchCount(shown, groupListCards.length);
+  updateGroupStatusTabs(window.groupStatusTabCounts || {});
+  updateGroupSearchCount(shown, tabCards.length);
+  const empty = document.getElementById('group-search-empty');
+  if (empty && groupListCards.length > 0) {
+    if (tabCards.length === 0) {
+      empty.textContent = `No group bookings in ${groupStatusTabLabel(tab)} tab.`;
+      empty.classList.remove('hidden');
+    } else if (shown === 0) {
+      empty.textContent = 'No group booking matches your search.';
+      empty.classList.remove('hidden');
+    }
+  }
 }
 
-function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [], groupRefunds = []) {
-  // Every booked room carries the same share of the group advance.
+async function saveGroupGst(groupId) {
+  const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const btn = document.getElementById(`group-save-gst-${groupId}`);
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const res = await api(`/groups/${groupId}/billing`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        gstin: val(`group-gstin-${groupId}`),
+        reason: 'Updated from group booking'
+      })
+    });
+    alert(res.message || 'Group GST information saved.');
+    if (typeof loadGroupsData === 'function') await loadGroupsData();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save / Update Group GSTIN'; }
+  }
+}
+
+function toggleGroupGstPanel(groupId) {
+  const panel = document.getElementById(`group-gst-panel-${groupId}`);
+  if (panel) panel.classList.toggle('hidden');
+}
+
+function toggleGroupActionsPanel(groupId) {
+  const panel = document.getElementById(`group-actions-panel-${groupId}`);
+  if (panel) panel.classList.toggle('hidden');
+}
+
+function toggleGroupBillingMore(groupId) {
+  const panel = document.getElementById(`group-billing-more-${groupId}`);
+  if (panel) panel.classList.toggle('hidden');
+}
+
+function toggleGroupRoomMore(id) {
+  const menu = document.getElementById(id);
+  if (menu) menu.classList.toggle('hidden');
+}
+
+async function editGroupRoomGst(groupId, roomReservationId) {
+  try {
+    const current = await api(`/groups/${groupId}/rooms/${roomReservationId}/billing`);
+    const b = current.billing || {};
+    const gstin = prompt('Guest GSTIN (leave blank to skip / remove):', b.gstin || '');
+    if (gstin === null) return;
+    const res = await api(`/groups/${groupId}/rooms/${roomReservationId}/billing`, {
+      method: 'PATCH',
+      body: JSON.stringify({ gstin: gstin.trim(), reason: 'Updated from group room row' })
+    });
+    alert(res.message || 'Individual guest GST information saved.');
+    if (typeof loadGroupsData === 'function') await loadGroupsData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [], groupRefunds = [], settlement = null, advanceAllocation = null) {
+  const money2 = value => Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const advanceShare = rooms.length ? Math.round((Number(group.deposit_amount || 0) / rooms.length) * 100) / 100 : 0;
+  const st = (settlement && settlement.totals) || {};
+  const settlementRooms = new Map(((settlement && settlement.rooms) || []).map(row => [row.room_slot_id, row]));
+  const allocationRooms = new Map(((advanceAllocation && advanceAllocation.rooms) || []).map(row => [row.room_slot_id, row]));
+  const activeRoomRows = rooms.filter(room => room.status !== 'cancelled');
+  const checkedInRoomCount = rooms.filter(room => room.status === 'checked_in').length;
+  const checkedOutRoomCount = rooms.filter(room => room.status === 'checked_out').length;
+  const cancelledRoomCount = rooms.filter(room => room.status === 'cancelled').length;
+  const reservedRoomCount = rooms.filter(room => room.status === 'reserved').length;
+
   const canEditGroup = canEditBookings() && group.status !== 'cancelled'
     && rooms.some(room => room.status === 'reserved');
   const paymentsTotal = groupPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
@@ -1660,32 +1790,85 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2 justify-end">
-          <button onclick="viewFolio('${group.master_folio_id}')" class="btn-secondary text-xs">
-            Master Folio
-          </button>
-          ${!['cancelled', 'completed'].includes(group.status) && canGenerateBill()
-            ? `<button onclick="generateBillWithoutCheckout('group','${group.id}')" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-lg text-xs font-bold transition">Generate Bill</button>`
+          ${!['cancelled', 'completed'].includes(group.status)
+            ? `<button onclick="openGroupCollectPayment('${group.id}')" class="btn-primary text-xs">Collect Payment</button>`
+            : ''}
+          ${!['cancelled', 'completed'].includes(group.status)
+            ? `<button onclick="completeGroupCheckout('${group.id}')" class="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-200 border border-indigo-500/30 rounded-lg text-xs font-bold transition">Group Checkout</button>`
             : ''}
           ${group.status !== 'cancelled'
-            ? `<button onclick="offerGroupAdvanceInvoice('${group.id}')" class="btn-secondary text-xs">Advance Bill</button>`
+            ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-xs">Checkout PDF</button>`
             : ''}
           ${canEditGroup
-            ? `<button onclick="openEditGroupModal('${group.id}')" class="btn-secondary text-xs">Edit Group</button>`
+            ? `<button onclick="openEditGroupModal('${group.id}')" class="btn-secondary text-xs">Edit / Rooms</button>`
             : ''}
-          ${canCancelGroup
-            ? `<button onclick="openGroupCancelDialog('${group.id}', ${Number(group.deposit_amount) || 0}, '${escapeHtml(group.group_booking_number || '')}')" class="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 rounded-lg text-xs font-bold transition">Cancel Group</button>`
-            : ''}
-          ${cancelBlockedNote
-            ? `<span class="px-2 py-1 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold" title="A room of this group is already checked in. Cancel those rooms one by one.">${cancelBlockedNote}</span>`
-            : ''}
+          <button type="button" onclick="toggleGroupActionsPanel('${group.id}')" class="btn-secondary text-xs">More &#9662;</button>
         </div>
       </div>
     </div>
 
+    <div id="group-actions-panel-${group.id}" class="hidden mt-3 p-3 bg-slate-800/40 border border-slate-700 rounded-xl">
+      <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">More group actions</div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="viewFolio('${group.master_folio_id}')" class="btn-secondary text-xs">Master Folio</button>
+        ${!['cancelled', 'completed'].includes(group.status) && canGenerateBill()
+          ? `<button onclick="generateBillWithoutCheckout('group','${group.id}')" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-lg text-xs font-bold transition">Generate Bill</button>`
+          : ''}
+        ${group.status !== 'cancelled'
+          ? `<button onclick="offerGroupAdvanceInvoice('${group.id}')" class="btn-secondary text-xs">Advance Bill</button>`
+          : ''}
+        <button onclick="showGroupPaymentHistory('${group.id}')" class="btn-secondary text-xs">Payment History</button>
+        <button onclick="showGroupInvoices('${group.id}')" class="btn-secondary text-xs">Group Invoices</button>
+        <button onclick="toggleGroupGstPanel('${group.id}')" class="btn-secondary text-xs">Group GST / Reprint</button>
+        ${canEditGroup && advanceAllocation
+          ? `<button onclick="openGroupAdvanceAllocation('${group.id}')" class="btn-secondary text-xs">Allocate Advance</button>`
+          : ''}
+        ${canEditGroup && advanceAllocation
+          ? `<button onclick="redistributeGroupAdvance('${group.id}')" class="btn-secondary text-xs">Redistribute Advance Equally</button>`
+          : ''}
+        ${!['cancelled', 'completed'].includes(group.status) && canEditGroup
+          ? `<button onclick="openGroupRefund('${group.id}')" class="btn-secondary text-xs">Group Refund</button>`
+          : ''}
+        ${canCancelGroup
+          ? `<button onclick="openGroupCancelDialog('${group.id}', ${Number(group.deposit_amount) || 0}, '${escapeHtml(group.group_booking_number || '')}')" class="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 rounded-lg text-xs font-bold transition">Cancel Group</button>`
+          : ''}
+        ${cancelBlockedNote
+          ? `<span class="px-2 py-1 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold" title="A room of this group is already checked in. Cancel those rooms one by one.">${cancelBlockedNote}</span>`
+          : ''}
+      </div>
+    </div>
+
+    <div class="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+      <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Active / Total rooms</div><div class="font-mono font-bold text-white text-base">${activeRoomRows.length} / ${rooms.length}</div><div class="text-[10px] text-slate-500">${reservedRoomCount} reserved · ${checkedInRoomCount} in · ${checkedOutRoomCount} out · ${cancelledRoomCount} cancelled</div></div>
+      <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Total charges</div><div class="font-mono font-bold text-white text-base">₹${money2(st.total_charges)}</div></div>
+      <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Payments received</div><div class="font-mono font-bold text-emerald-300 text-base">₹${money2(st.total_payments)}</div><div class="text-[10px] text-slate-500">Advance ₹${money2(st.total_advance)}</div></div>
+      <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Balance due</div><div class="font-mono font-bold ${Number(st.outstanding || 0) > 0.004 ? 'text-amber-300' : 'text-emerald-300'} text-base">₹${money2(st.outstanding)}</div></div>
+    </div>
+    <div class="mt-2">
+      <button type="button" onclick="toggleGroupBillingMore('${group.id}')" class="text-[11px] text-slate-400 hover:text-white">More billing details &#9662;</button>
+      <div id="group-billing-more-${group.id}" class="hidden mt-2 grid grid-cols-2 gap-2 text-xs">
+        <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Transferred balances</div><div class="font-mono font-bold text-sky-300 text-base">₹${money2(st.transferred_balance)}</div></div>
+        <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Unallocated advance</div><div class="font-mono font-bold text-indigo-300 text-base">₹${money2(advanceAllocation ? advanceAllocation.unallocated_advance : 0)}</div><div class="text-[10px] text-slate-500">Total advance ₹${money2(advanceAllocation ? advanceAllocation.total_advance : group.deposit_amount)}</div></div>
+      </div>
+    </div>
+
+    <div id="group-gst-panel-${group.id}" class="hidden mt-4 p-3 bg-slate-800/40 border border-slate-700 rounded-xl">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Group Billing GST Information (Consolidated Invoice / Settlement)</div>
+        <button onclick="downloadAuthorizedFile('/groups/${group.id}/bill/pdf', 'group-bill-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Consolidated Bill PDF</button>
+      </div>
+      <div class="flex flex-wrap items-end gap-2 mt-2">
+        <div class="min-w-[220px] flex-1"><label class="input-label">Group GSTIN</label><input id="group-gstin-${group.id}" maxlength="20" value="${escapeHtml(group.billing_gstin || '')}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>
+        <button id="group-save-gst-${group.id}" onclick="saveGroupGst('${group.id}')" class="btn-primary text-xs">Save / Update Group GSTIN</button>
+      </div>
+      <div class="text-[10px] text-slate-500 mt-2">Only GSTIN is needed. Billing name, address and state come from the existing group/guest details. Each guest has a separate GSTIN. Use More &rarr; Guest GST on a room row to update only that guest.</div>
+    </div>
+
     <div class="mt-4">
-      <div class="flex items-center justify-between mb-3">
-        <div class="text-xs font-bold text-slate-300">
-          Independent Room Stay Records (${rooms.length} rooms)
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <div class="text-xs font-bold text-slate-300">Rooms (${rooms.length})</div>
+          <div class="text-[10px] text-slate-500">Tick rooms to check in or out together. Use More on a row for food, bill, payment, transfer and GST.</div>
         </div>
         <div class="flex items-center space-x-2">
           <button onclick="handleBulkGroupCheckIn('${group.id}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-sm">
@@ -1698,66 +1881,65 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
       </div>
 
       <div class="overflow-x-auto rounded-xl border border-slate-800">
-        <table class="w-full text-left text-xs text-slate-300">
-          <thead class="bg-slate-800/80 text-slate-400 uppercase tracking-wider text-[11px]">
+        <table class="w-full min-w-[1180px] text-left text-xs text-slate-300">
+          <thead class="bg-slate-800/80 text-slate-400 uppercase tracking-wider text-[10px]">
             <tr>
-              <th class="px-3 py-2.5 w-10 text-center">
+              <th class="px-2 py-2.5 w-8 text-center">
                 <input type="checkbox" onchange="toggleAllGroupCheckboxes('${group.id}', this)" class="rounded bg-slate-700 border-slate-600">
               </th>
-              <th class="px-3 py-2.5">Room</th>
-              <th class="px-3 py-2.5">Cooling</th>
-              <th class="px-3 py-2.5">Occupant Guest</th>
-              <th class="px-3 py-2.5">Planned Dates</th>
-              <th class="px-3 py-2.5">Actual In</th>
-              <th class="px-3 py-2.5">Actual Out</th>
-              <th class="px-3 py-2.5">Rate</th>
-              <th class="px-3 py-2.5">Folio</th>
-              <th class="px-3 py-2.5">Status</th>
-              <th class="px-3 py-2.5">Actions</th>
+              <th class="px-2 py-2.5">Room</th>
+              <th class="px-2 py-2.5">Guest</th>
+              <th class="px-2 py-2.5">Planned</th>
+              <th class="px-2 py-2.5">Actual In / Out</th>
+              <th class="px-2 py-2.5">Status</th>
+              <th class="px-2 py-2.5 text-right">Bill</th>
+              <th class="px-2 py-2.5 text-right">Advance</th>
+              <th class="px-2 py-2.5 text-right">Paid</th>
+              <th class="px-2 py-2.5 text-right">Outstanding</th>
+              <th class="px-2 py-2.5">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800" id="tbody-group-${group.id}">
-            ${rooms.map(r => `
-              <tr class="hover:bg-slate-800/40">
-                <td class="px-3 py-2.5 text-center">
+            ${rooms.map(r => {
+              const sr = settlementRooms.get(r.id) || {};
+              const roomAdvance = Number((allocationRooms.get(r.id) || {}).advance_allocated ?? sr.advance_allocated ?? 0);
+              const roomBill = Number(sr.total_charges ?? ((r.folio_id ? (r.balance || 0) : 0) || 0));
+              const roomPaid = Number(sr.payments || 0);
+              const roomDue = Number(sr.outstanding ?? (r.folio_id ? Math.max(0, Number(r.balance || 0)) : 0));
+              return `
+              <tr class="grp-room-row hover:bg-slate-800/40 align-top">
+                <td class="px-2 py-2.5 text-center">
                   <input type="checkbox" name="grp-room-check-${group.id}" value="${r.id}" class="rounded bg-slate-700 border-slate-600">
                 </td>
-                <td class="px-3 py-2.5 font-bold text-white">#${escapeHtml(r.room_number || 'Unassigned')}</td>
-                <td class="px-3 py-2.5">
-                  <span class="px-2 py-0.5 text-[10px] font-bold rounded uppercase ${String(r.ac_type || 'ac') === 'non_ac' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'}">
-                    ${groupAcLabel(r.ac_type)}
-                  </span>
+                <td class="px-2 py-2.5 font-bold text-white">#${escapeHtml(r.room_number || 'Unassigned')}<div class="text-[9px] font-normal text-slate-500">${groupAcLabel(r.ac_type)}</div></td>
+                <td class="px-2 py-2.5 text-white font-medium max-w-[130px]">${escapeHtml(r.guest_name || 'Group Guest')}</td>
+                <td class="px-2 py-2.5 text-slate-400 whitespace-nowrap">${r.planned_check_in}<div>to ${r.planned_check_out}</div></td>
+                <td class="px-2 py-2.5 font-mono text-[10px] text-slate-400 whitespace-nowrap">${r.actual_check_in ? r.actual_check_in.slice(0, 16) : '—'}<div>${r.actual_check_out ? r.actual_check_out.slice(0, 16) : '—'}</div></td>
+                <td class="px-2 py-2.5">
+                  <span class="px-2 py-0.5 text-[10px] font-bold rounded uppercase ${getStayStatusBadge(r.status)}">${r.status.replace(/_/g, ' ')}</span>
                 </td>
-                <td class="px-3 py-2.5 text-white font-medium">${escapeHtml(r.guest_name || 'Group Guest')}</td>
-                <td class="px-3 py-2.5 text-slate-400">${r.planned_check_in} to ${r.planned_check_out}</td>
-                <td class="px-3 py-2.5 font-mono text-[11px] text-slate-400">${r.actual_check_in ? r.actual_check_in.slice(0, 16) : '—'}</td>
-                <td class="px-3 py-2.5 font-mono text-[11px] text-slate-400">${r.actual_check_out ? r.actual_check_out.slice(0, 16) : '—'}</td>
-                <td class="px-3 py-2.5 font-mono">₹${r.nightly_rate}
-                  <div class="text-[10px] text-slate-500">Advance share ₹${advanceShare.toLocaleString()}</div>
-                </td>
-                <td class="px-3 py-2.5">
-                  ${r.folio_id 
-                    ? `<button onclick="viewFolio('${r.folio_id}')" class="text-indigo-400 font-mono hover:underline">₹${r.balance || 0}</button>`
-                    : '—'}
-                </td>
-                <td class="px-3 py-2.5">
-                  <span class="px-2 py-0.5 text-[10px] font-bold rounded uppercase ${getStayStatusBadge(r.status)}">
-                    ${r.status}
-                  </span>
-                </td>
-                <td class="px-3 py-2.5 whitespace-nowrap space-x-2">
-                  ${r.status === 'checked_in' && r.assigned_room_id
-                    ? `<button onclick="openGroupRoomOrder('${r.assigned_room_id}')" class="text-[10px] font-bold text-amber-300">Food</button>`
-                    : ''}
-                  ${r.status === 'checked_in' && r.stay_id && canGenerateBill()
-                    ? `<button onclick="generateBillWithoutCheckout('stay','${r.stay_id}')" class="text-[10px] font-bold text-emerald-300">Generate Bill</button>`
-                    : ''}
-                  ${r.status === 'checked_in'
-                    ? `<button onclick="openGroupRoomCheckout('${group.id}','${r.id}')" class="text-[10px] font-bold text-sky-300">Checkout Bill</button>`
-                    : ''}
+                <td class="px-2 py-2.5 text-right font-mono">₹${money2(roomBill)}${r.folio_id ? `<div><button onclick="viewFolio('${r.folio_id}')" class="text-[10px] text-indigo-400 hover:underline">View Folio</button></div>` : ''}</td>
+                <td class="px-2 py-2.5 text-right font-mono text-indigo-300">₹${money2(roomAdvance)}</td>
+                <td class="px-2 py-2.5 text-right font-mono text-emerald-300">₹${money2(roomPaid)}</td>
+                <td class="px-2 py-2.5 text-right font-mono font-bold ${roomDue > 0.004 ? 'text-amber-300' : 'text-emerald-300'}">₹${money2(roomDue)}</td>
+                <td class="px-2 py-2.5">
+                  <div class="flex flex-wrap gap-1 max-w-[260px]">
+                    ${r.status === 'checked_in' ? `<button onclick="openGroupRoomCheckout('${group.id}','${r.id}')" class="px-2 py-1 rounded bg-sky-600/20 text-sky-300 text-[10px] font-bold">Checkout</button>` : ''}
+                    ${canEditGroup && r.status === 'reserved' ? `<button onclick="removeGroupRoomDirect('${group.id}','${r.id}')" class="px-2 py-1 rounded bg-rose-600/20 text-rose-300 text-[10px] font-bold">Remove Room</button>` : ''}
+                    ${(r.status === 'checked_in' || sr.invoice_id || r.folio_id || r.stay_id) ? `<button type="button" onclick="toggleGroupRoomMore('grp-more-${group.id}-${r.id}')" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-[10px] font-bold">More &#9662;</button>` : ''}
+                  </div>
+                  ${(r.status === 'checked_in' || sr.invoice_id || r.folio_id || r.stay_id) ? `<div id="grp-more-${group.id}-${r.id}" class="hidden flex-wrap gap-1 mt-1">
+                    ${r.status === 'checked_in' && r.assigned_room_id ? `<button onclick="openGroupRoomOrder('${r.assigned_room_id}')" class="px-1.5 py-1 rounded bg-slate-800 text-amber-300 text-[10px] font-bold">Food</button>` : ''}
+                    ${r.status === 'checked_in' && r.stay_id && canGenerateBill() ? `<button onclick="generateBillWithoutCheckout('stay','${r.stay_id}')" class="px-1.5 py-1 rounded bg-slate-800 text-emerald-300 text-[10px] font-bold">Generate Bill</button>` : ''}
+                    ${r.folio_id && r.status === 'checked_in' ? `<button onclick="openGroupRoomPayment('${group.id}','${r.id}','${r.folio_id}', ${money2(roomDue)})" class="px-1.5 py-1 rounded bg-slate-800 text-emerald-300 text-[10px] font-bold">Collect Payment</button>` : ''}
+                    ${r.folio_id && (r.status === 'checked_in' || Number(r.balance || 0) > 0.004) ? `<button onclick="openGroupTransferBalance('${group.id}','${r.id}')" class="px-1.5 py-1 rounded bg-slate-800 text-purple-300 text-[10px] font-bold">Transfer Balance</button>` : ''}
+                    ${r.status === 'checked_out' && sr.invoice_id ? `<button onclick="showGroupInvoice('${sr.invoice_id}')" class="px-1.5 py-1 rounded bg-slate-800 text-indigo-300 text-[10px] font-bold">View Invoice</button>` : ''}
+                    ${r.folio_id ? `<button onclick="downloadAuthorizedFile('/folios/${r.folio_id}/invoice/pdf', 'guest-invoice-${escapeHtml(r.room_number || r.id)}.pdf')" class="px-1.5 py-1 rounded bg-slate-800 text-emerald-300 text-[10px] font-bold">${sr.invoice_id ? 'Download PDF' : 'Reprint Bill'}</button>` : ''}
+                    ${r.stay_id || r.folio_id ? `<button onclick="editGroupRoomGst('${group.id}','${r.id}')" class="px-1.5 py-1 rounded bg-slate-800 text-indigo-300 text-[10px] font-bold">Guest GST</button>` : ''}
+                  </div>` : ''}
                 </td>
               </tr>
-            `).join('')}
+            `; }).join('')}
           </tbody>
         </table>
       </div>
@@ -1857,8 +2039,17 @@ function closeGroupRoomCheckout() {
 /** Full bill for one checked-in group room, with discount, payment and transfer. */
 async function openGroupRoomCheckout(groupId, roomReservationId) {
   try {
-    const data = await api(`/groups/${groupId}/rooms/${roomReservationId}/checkout-preview`);
-    groupRoomCheckoutState = { groupId, roomReservationId };
+    const [data, detail] = await Promise.all([
+      api(`/groups/${groupId}/rooms/${roomReservationId}/checkout-preview`),
+      api(`/groups/${groupId}`)
+    ]);
+    data.checkoutDestinations = (detail.rooms || []).filter(room => room.id !== roomReservationId && room.status === 'checked_in');
+    data.masterFolio = detail.masterFolio || null;
+    groupRoomCheckoutState = {
+      groupId,
+      roomReservationId,
+      idempotencyKey: (crypto.randomUUID ? crypto.randomUUID() : `room-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+    };
     renderGroupRoomCheckout(data);
   } catch (err) {
     alert(err.message);
@@ -1929,6 +2120,12 @@ function renderGroupRoomCheckout(data) {
       </div>
 
       <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <div class="text-[10px] font-bold uppercase text-indigo-300">Guest GSTIN (optional)</div>
+        <p class="text-[10px] text-slate-500">Enter only the GSTIN. Name, address and place of supply come from the guest and hotel details already on the bill. Leave blank to checkout without GSTIN.</p>
+        <div class="max-w-xs"><label class="input-label">Guest GSTIN</label><input id="grp-chk-gstin" maxlength="20" value="${escapeHtml(((preview.stay && preview.stay.guest && preview.stay.guest.gstin) || ''))}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>
+      </div>
+
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
         <div class="text-[10px] font-bold uppercase text-indigo-300">Discount on room rent (optional)</div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div><label class="input-label">Amount (₹)</label><input type="number" id="grp-chk-discount-amount" min="0" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
@@ -1938,8 +2135,9 @@ function renderGroupRoomCheckout(data) {
       </div>
 
       <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
-        <div class="text-[10px] font-bold uppercase text-emerald-300">Collect payment at checkout</div>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div class="text-[10px] font-bold uppercase text-emerald-300">Collect payment at checkout (partial allowed)</div>
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <div><label class="input-label">Amount to collect now (₹)</label><input type="number" id="grp-chk-pay-amount" min="0" step="0.01" value="${Math.max(0, Number(t.balance_due || 0)).toFixed(2)}" class="input-field text-xs py-1.5 font-mono"></div>
           <div>
             <label class="input-label">Payment method</label>
             <select id="grp-chk-method" class="input-field text-xs py-1.5">
@@ -1951,19 +2149,27 @@ function renderGroupRoomCheckout(data) {
           </div>
           <div class="sm:col-span-2"><label class="input-label">Payment / UPI / card reference (optional)</label><input type="text" id="grp-chk-ref" maxlength="120" class="input-field text-xs py-1.5"></div>
         </div>
-        <label class="flex items-start gap-2 text-[11px] text-slate-300">
-          <input type="checkbox" id="grp-chk-transfer" class="mt-0.5 rounded bg-slate-700 border-slate-600">
-          <span>Transfer the balance to the group master folio instead of collecting now. (A refund due is recorded with the method above.)</span>
-        </label>
+        <div>
+          <label class="input-label">Transfer unpaid remaining balance to</label>
+          <select id="grp-chk-transfer-to" class="input-field text-xs py-1.5" onchange="onGroupCheckoutTransferTargetChange()">
+            <option value="master">Group Master Folio (${escapeHtml((data.masterFolio && data.masterFolio.folio_number) || 'master')})</option>
+            ${(data.checkoutDestinations || []).map(room => `<option value="room:${room.id}">Room #${escapeHtml(room.room_number || '')} — ${escapeHtml(room.guest_name || 'Group guest')}</option>`).join('')}
+          </select>
+        </div>
+        <p class="text-[10px] text-slate-500">Partial payment first, then the remaining unpaid balance is transferred to the selected room folio or group master folio. Refund due is recorded with the method above. Source invoice keeps its original amount.</p>
       </div>
 
       <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
         <button type="button" onclick="closeGroupRoomCheckout()" class="btn-secondary text-xs">Close</button>
-        <button type="button" onclick="submitGroupRoomCheckout(false)" class="btn-primary text-xs">Collect &amp; Checkout</button>
-        <button type="button" onclick="submitGroupRoomCheckout(true)" class="btn-secondary text-xs">Transfer to Master &amp; Checkout</button>
+        <button type="button" onclick="submitGroupRoomCheckout(false)" class="btn-primary text-xs" id="grp-chk-submit-pay">Collect &amp; Checkout</button>
+        <button type="button" onclick="submitGroupRoomCheckout(true)" class="btn-secondary text-xs" id="grp-chk-submit-transfer">Transfer Remaining Balance &amp; Checkout</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
+}
+
+function onGroupCheckoutTransferTargetChange() {
+  // Kept as a hook for future preview updates; the selected target is read on submit.
 }
 
 async function submitGroupRoomCheckout(transferRequested) {
@@ -1973,19 +2179,27 @@ async function submitGroupRoomCheckout(transferRequested) {
   const reason = ((document.getElementById('grp-chk-discount-reason') || {}).value || '').trim();
   const method = (document.getElementById('grp-chk-method') || {}).value || 'cash';
   const ref = ((document.getElementById('grp-chk-ref') || {}).value || '').trim();
-  const checkboxTransfer = Boolean((document.getElementById('grp-chk-transfer') || {}).checked);
-  const transfer = Boolean(transferRequested) || checkboxTransfer;
-  if (!confirm(`Check out this group room${amount > 0 || percent > 0 ? ' with discount' : ''}? ${transfer ? 'The balance goes to the group master folio.' : `Collect by ${String(method).toUpperCase()}.`}`)) return;
+  const payAmount = Number((document.getElementById('grp-chk-pay-amount') || {}).value) || 0;
+  const target = (document.getElementById('grp-chk-transfer-to') || {}).value || 'master';
+  const transfer = Boolean(transferRequested);
+  const targetRoomId = target.startsWith('room:') ? target.slice(5) : null;
+  const targetLabel = targetRoomId ? 'selected room folio' : 'group master folio';
+  if (!confirm(`Check out this group room${amount > 0 || percent > 0 ? ' with discount' : ''}?${payAmount > 0 ? ` Collect ₹${payAmount.toFixed(2)} by ${String(method).toUpperCase()}.` : ''}${transfer ? ` Transfer the remaining unpaid balance to the ${targetLabel}.` : ' No balance is transferred.'}`)) return;
   try {
     const res = await api(`/groups/${groupRoomCheckoutState.groupId}/rooms/${groupRoomCheckoutState.roomReservationId}/checkout`, {
       method: 'POST',
+      headers: { 'Idempotency-Key': groupRoomCheckoutState.idempotencyKey },
       body: JSON.stringify({
         discount_amount: amount,
         discount_percent: percent,
         discount_reason: reason,
+        payment_amount: payAmount,
         payment_method: method,
         transaction_ref: ref || null,
-        transfer_balance_to_master: transfer
+        transfer_balance_to_master: transfer && !targetRoomId,
+        transfer_to_room_reservation_id: transfer ? targetRoomId : null,
+        idempotency_key: groupRoomCheckoutState.idempotencyKey,
+        gstin: ((document.getElementById('grp-chk-gstin') || {}).value || '').trim()
       })
     });
     alert(res.message);
@@ -1994,6 +2208,441 @@ async function submitGroupRoomCheckout(transferRequested) {
     loadGroupsData();
     loadDashboardData();
     if (typeof loadFrontDeskData === 'function') loadFrontDeskData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function closeGroupActionOverlay(id) {
+  const el = document.getElementById(id);
+  if (el) el.remove();
+}
+
+async function showGroupInvoice(invoiceId) {
+  try {
+    const res = await api(`/bills/invoices/${invoiceId}`);
+    if (res.invoice && typeof showInvoiceDocument === 'function') showInvoiceDocument(res.invoice);
+    else alert('Invoice could not be loaded.');
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function showGroupPaymentHistory(groupId) {
+  try {
+    const data = await api(`/groups/${groupId}`);
+    const payments = data.payments || [];
+    const refunds = data.refunds || [];
+    const transfers = data.transfers || [];
+    const old = document.getElementById('group-payment-history-overlay');
+    if (old) old.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'group-payment-history-overlay';
+    overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+    overlay.innerHTML = `
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+        <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+          <h3 class="text-base font-black text-white">Payment History · ${escapeHtml((data.group && data.group.group_booking_number) || '')}</h3>
+          <button onclick="closeGroupActionOverlay('group-payment-history-overlay')" class="text-slate-400 text-lg">&times;</button>
+        </div>
+        <div class="text-[11px] text-slate-400">Group: ${escapeHtml((data.group && data.group.group_name) || '')} · Advance: ₹${Number((data.group && data.group.deposit_amount) || 0).toLocaleString()}</div>
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-left text-xs text-slate-300">
+            <thead class="bg-slate-800/80 text-[10px] uppercase text-slate-400"><tr><th class="px-2 py-2">Receipt</th><th class="px-2 py-2">Date</th><th class="px-2 py-2">Type</th><th class="px-2 py-2">Method</th><th class="px-2 py-2">Room / Folio</th><th class="px-2 py-2 text-right">Amount</th><th class="px-2 py-2">PDF</th></tr></thead>
+            <tbody class="divide-y divide-slate-800">
+              ${payments.length ? payments.map(p => `<tr>
+                <td class="px-2 py-2 font-mono text-indigo-300">${escapeHtml(p.receipt_number || '')}</td>
+                <td class="px-2 py-2 text-slate-400">${String(p.created_at || '').slice(0, 16)}</td>
+                <td class="px-2 py-2">${escapeHtml(String(p.payment_type || 'payment').replace(/_/g, ' '))}</td>
+                <td class="px-2 py-2 uppercase">${escapeHtml(String(p.payment_method || '').replace(/_/g, ' '))}</td>
+                <td class="px-2 py-2 text-slate-400">${escapeHtml(p.room_number ? `Room ${p.room_number}` : '')} ${escapeHtml(p.folio_number || '')}</td>
+                <td class="px-2 py-2 text-right font-mono text-emerald-300">₹${Number(p.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                <td class="px-2 py-2"><button onclick="downloadAuthorizedFile('/groups/${groupId}/payments/${p.id}/receipt/pdf', 'receipt-${escapeHtml(p.receipt_number || p.id)}.pdf')" class="text-emerald-300 font-bold">PDF</button></td>
+              </tr>`).join('') : '<tr><td colspan="7" class="px-3 py-4 text-center text-slate-500">No payments recorded.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        ${refunds.length ? `<div><div class="text-[10px] font-bold uppercase text-rose-300 mb-1">Refunds</div>${refunds.map(r => `<div class="flex justify-between py-1 border-b border-slate-800"><span>${escapeHtml(r.receipt_number || '')} · ${escapeHtml(r.reason || '')}</span><span class="font-mono text-rose-300">₹${Number(r.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>`).join('')}</div>` : ''}
+        ${transfers.length ? `<div><div class="text-[10px] font-bold uppercase text-purple-300 mb-1">Balance Transfers</div>${transfers.map(t => `<div class="flex flex-wrap justify-between gap-2 py-1 border-b border-slate-800"><span>${escapeHtml(t.transfer_reference || '')} · ${escapeHtml(t.source_folio_number || '')} → ${escapeHtml(t.destination_folio_number || '')} · ${escapeHtml(t.status)}</span><span class="font-mono text-purple-300">₹${Number(t.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>`).join('')}</div>` : ''}
+        <div class="flex justify-end"><button onclick="downloadAuthorizedFile('/groups/${groupId}/checkout-pdf', 'group-checkout-settlement.pdf')" class="btn-primary text-xs">Download Group Checkout PDF</button></div>
+      </div>`;
+    document.body.appendChild(overlay);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function showGroupInvoices(groupId) {
+  try {
+    const res = await api(`/groups/${groupId}/invoices`);
+    const invoices = res.invoices || [];
+    const old = document.getElementById('group-invoices-overlay');
+    if (old) old.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'group-invoices-overlay';
+    overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+    overlay.innerHTML = `
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+        <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+          <h3 class="text-base font-black text-white">Group Invoices · ${escapeHtml(groupId)}</h3>
+          <button onclick="closeGroupActionOverlay('group-invoices-overlay')" class="text-slate-400 text-lg">&times;</button>
+        </div>
+        <div class="flex justify-end"><button onclick="downloadAuthorizedFile('/groups/${groupId}/checkout-pdf', 'group-checkout-settlement.pdf')" class="btn-secondary text-xs">Consolidated Group Settlement PDF</button></div>
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-left text-xs text-slate-300">
+            <thead class="bg-slate-800/80 text-[10px] uppercase text-slate-400"><tr><th class="px-2 py-2">Invoice</th><th class="px-2 py-2">Room / Folio</th><th class="px-2 py-2">Customer</th><th class="px-2 py-2 text-right">Total</th><th class="px-2 py-2 text-right">Paid</th><th class="px-2 py-2 text-right">Due</th><th class="px-2 py-2">Actions</th></tr></thead>
+            <tbody class="divide-y divide-slate-800">
+              ${invoices.length ? invoices.map(inv => `<tr>
+                <td class="px-2 py-2 font-mono text-indigo-300">${escapeHtml(inv.invoice_number || '')}<div class="text-[10px] text-slate-500">${escapeHtml(inv.invoice_date || '')}</div></td>
+                <td class="px-2 py-2">${inv.room_number ? `Room ${escapeHtml(inv.room_number)}` : 'Group master'}<div class="text-[10px] text-slate-500">${escapeHtml(inv.folio_number || '')}</div></td>
+                <td class="px-2 py-2">${escapeHtml(inv.customer_name || '')}${inv.customer_gstin ? `<div class="text-[10px] font-mono text-slate-400">${escapeHtml(inv.customer_gstin)}</div>` : ''}</td>
+                <td class="px-2 py-2 text-right font-mono">₹${Number(inv.grand_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                <td class="px-2 py-2 text-right font-mono text-emerald-300">₹${Number(inv.paid_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                <td class="px-2 py-2 text-right font-mono">₹${Number(inv.balance_due || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                <td class="px-2 py-2 whitespace-nowrap"><button onclick="showGroupInvoice('${inv.id}')" class="text-indigo-300 font-bold mr-2">View</button><button onclick="downloadAuthorizedFile('/bills/invoices/${inv.id}/pdf', '${escapeHtml(inv.invoice_number || inv.id)}.pdf')" class="text-emerald-300 font-bold">PDF</button></td>
+              </tr>`).join('') : '<tr><td colspan="7" class="px-3 py-4 text-center text-slate-500">No invoices issued yet.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function openGroupTransferBalance(groupId, roomReservationId) {
+  try {
+    const data = await api(`/groups/${groupId}`);
+    const rooms = (data.rooms || []).filter(room => !['cancelled', 'checked_out'].includes(room.status));
+    const source = rooms.find(room => room.id === roomReservationId);
+    if (!source) return alert('Room not found.');
+    const destinations = rooms.filter(room => room.id !== roomReservationId && room.status === 'checked_in');
+    const old = document.getElementById('group-transfer-overlay');
+    if (old) old.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'group-transfer-overlay';
+    overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+    overlay.innerHTML = `
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+        <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+          <h3 class="text-base font-black text-white">Transfer Unpaid Balance · Room ${escapeHtml(source.room_number || '')}</h3>
+          <button onclick="closeGroupActionOverlay('group-transfer-overlay')" class="text-slate-400 text-lg">&times;</button>
+        </div>
+        <div class="text-[11px] text-slate-400">Current room folio balance: <b class="text-amber-300 font-mono">₹${Number(source.balance || 0).toFixed(2)}</b>. Only receivable balance is moved; no new sale or payment is created, and the source invoice keeps its original number and amount.</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div><label class="input-label">Amount (₹)</label><input type="number" id="grp-tr-amount" min="0.01" step="0.01" value="${Math.max(0, Number(source.balance || 0)).toFixed(2)}" class="input-field text-xs py-1.5 font-mono"></div>
+          <div><label class="input-label">Destination</label><select id="grp-tr-dest" class="input-field text-xs py-1.5"><option value="master">Group Master Folio</option>${destinations.map(r => `<option value="room:${r.id}">Room #${escapeHtml(r.room_number || '')} — ${escapeHtml(r.guest_name || 'Group guest')}</option>`).join('')}</select></div>
+        </div>
+        <div><label class="input-label">Reason (optional)</label><input type="text" id="grp-tr-reason" maxlength="300" class="input-field text-xs py-1.5" placeholder="e.g. Room guest leaves; group pays"></div>
+        <div class="flex justify-end gap-2"><button onclick="closeGroupActionOverlay('group-transfer-overlay')" class="btn-secondary text-xs">Cancel</button><button onclick="submitGroupTransferBalance('${groupId}','${roomReservationId}')" class="btn-primary text-xs">Transfer Balance</button></div>
+        <div class="pt-2 border-t border-slate-800">
+          <div class="text-[10px] font-bold uppercase text-purple-300 mb-1">Transfer History</div>
+          ${(data.transfers || []).length ? data.transfers.map(t => `<div class="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-slate-800"><div><span class="font-mono text-slate-200">${escapeHtml(t.transfer_reference || '')}</span> · ₹${Number(t.amount || 0).toFixed(2)} · ${escapeHtml(t.status)}<div class="text-[10px] text-slate-500">${escapeHtml(t.reason || '')} ${t.reversal_reason ? `· Reversal: ${escapeHtml(t.reversal_reason)}` : ''}</div></div>${t.status === 'posted' ? `<button onclick="reverseGroupTransfer('${groupId}','${t.id}')" class="text-rose-300 font-bold text-[10px]">Reverse</button>` : ''}</div>`).join('') : '<div class="text-slate-500">No transfers yet.</div>'}
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function submitGroupTransferBalance(groupId, roomReservationId) {
+  const amount = Number((document.getElementById('grp-tr-amount') || {}).value);
+  const dest = (document.getElementById('grp-tr-dest') || {}).value || 'master';
+  const reason = ((document.getElementById('grp-tr-reason') || {}).value || '').trim();
+  if (!(amount > 0)) return alert('Enter a valid transfer amount.');
+  const key = (crypto.randomUUID ? crypto.randomUUID() : `tr-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  try {
+    const res = await api(`/groups/${groupId}/transfer-balance`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({
+        source_room_reservation_id: roomReservationId,
+        destination: dest === 'master' ? 'master' : undefined,
+        destination_master: dest === 'master',
+        destination_room_reservation_id: dest.startsWith('room:') ? dest.slice(5) : null,
+        amount,
+        reason: reason || null,
+        idempotency_key: key
+      })
+    });
+    alert(res.message || 'Balance transferred.');
+    closeGroupActionOverlay('group-transfer-overlay');
+    loadGroupsData();
+    loadDashboardData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function reverseGroupTransfer(groupId, transferId) {
+  const reason = prompt('Enter reversal reason:', 'Transfer reversed');
+  if (reason === null) return;
+  if (!confirm('Reverse this balance transfer? Linked debit/credit entries are reversed and the audit trail is kept.')) return;
+  try {
+    const res = await api(`/groups/${groupId}/transfers/${transferId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) });
+    alert(res.message || 'Transfer reversed.');
+    closeGroupActionOverlay('group-transfer-overlay');
+    loadGroupsData();
+    loadDashboardData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function openGroupRoomPayment(groupId, roomReservationId, folioId, due) {
+  const old = document.getElementById('group-room-payment-overlay');
+  if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'group-room-payment-overlay';
+  overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+  overlay.innerHTML = `
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-4 sm:p-5 space-y-3 text-xs">
+      <div class="flex justify-between items-center border-b border-slate-800 pb-2"><h3 class="text-base font-black text-white">Collect Room Payment</h3><button onclick="closeGroupActionOverlay('group-room-payment-overlay')" class="text-slate-400 text-lg">&times;</button></div>
+      <div class="text-[11px] text-slate-400">Outstanding room balance: <b class="text-amber-300 font-mono">₹${Number(due || 0).toFixed(2)}</b>. Partial room payment is allowed; a receipt is issued immediately.</div>
+      <div><label class="input-label">Amount (₹)</label><input type="number" id="grp-rp-amount" min="0.01" step="0.01" value="${Math.max(0, Number(due || 0)).toFixed(2)}" class="input-field text-xs py-1.5 font-mono"></div>
+      <div><label class="input-label">Payment method</label><select id="grp-rp-method" class="input-field text-xs py-1.5"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option></select></div>
+      <div><label class="input-label">Reference (optional)</label><input type="text" id="grp-rp-ref" maxlength="120" class="input-field text-xs py-1.5"></div>
+      <div><label class="input-label">Notes (optional)</label><input type="text" id="grp-rp-notes" maxlength="200" class="input-field text-xs py-1.5"></div>
+      <div class="flex justify-end gap-2"><button onclick="closeGroupActionOverlay('group-room-payment-overlay')" class="btn-secondary text-xs">Cancel</button><button onclick="submitGroupRoomPayment('${groupId}','${folioId}')" class="btn-primary text-xs">Record Payment</button></div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+async function submitGroupRoomPayment(groupId, folioId) {
+  const amount = Number((document.getElementById('grp-rp-amount') || {}).value);
+  const method = (document.getElementById('grp-rp-method') || {}).value || 'cash';
+  const ref = ((document.getElementById('grp-rp-ref') || {}).value || '').trim();
+  const notes = ((document.getElementById('grp-rp-notes') || {}).value || '').trim();
+  if (!(amount > 0)) return alert('Enter a valid payment amount.');
+  const key = (crypto.randomUUID ? crypto.randomUUID() : `rp-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  try {
+    const res = await api(`/folios/${folioId}/payments`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({ amount, payment_method: method, transaction_ref: ref || null, notes: notes || null, idempotency_key: key })
+    });
+    alert(res.duplicate ? `Payment already recorded. Receipt ${res.receiptNumber}` : `Payment recorded. Receipt ${res.receiptNumber}`);
+    closeGroupActionOverlay('group-room-payment-overlay');
+    loadGroupsData();
+    loadDashboardData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+const groupCollectDoneCallbacks = {};
+const groupRefundDoneCallbacks = {};
+
+async function openGroupCollectPayment(groupId, onDone) {
+  try {
+    const res = await api(`/groups/${groupId}/settlement-preview`);
+    const outstanding = Number((res.settlement && res.settlement.totals && res.settlement.totals.outstanding) || 0);
+    if (!(outstanding > 0.004)) return alert('This group has no outstanding balance to collect.');
+    groupCollectDoneCallbacks[groupId] = typeof onDone === 'function' ? onDone : null;
+    const old = document.getElementById('group-collect-overlay');
+    if (old) old.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'group-collect-overlay';
+    overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+    overlay.innerHTML = `
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+        <div class="flex justify-between items-center border-b border-slate-800 pb-2"><h3 class="text-base font-black text-white">Collect Group Payment</h3><button onclick="closeGroupActionOverlay('group-collect-overlay')" class="text-slate-400 text-lg">&times;</button></div>
+        <div class="text-[11px] text-slate-400">Group outstanding: <b class="text-amber-300 font-mono">₹${outstanding.toFixed(2)}</b>. Split the payment across cash, UPI, card and bank transfer rows. Partial collection is allowed.</div>
+        <div id="grp-cp-rows" class="space-y-2"></div>
+        <button type="button" onclick="addGroupCollectRow()" class="btn-secondary text-xs">+ Add Split Tender Row</button>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800"><button onclick="closeGroupActionOverlay('group-collect-overlay')" class="btn-secondary text-xs">Cancel</button><button onclick="submitGroupCollectPayment('${groupId}')" class="btn-primary text-xs">Record Group Payment</button></div>
+      </div>`;
+    document.body.appendChild(overlay);
+    addGroupCollectRow(outstanding.toFixed(2));
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function addGroupCollectRow(defaultAmount = '') {
+  const container = document.getElementById('grp-cp-rows');
+  if (!container) return;
+  const row = document.createElement('div');
+  row.className = 'grid grid-cols-2 sm:grid-cols-12 gap-2 items-end p-2 bg-slate-800/60 border border-slate-700 rounded-lg';
+  row.innerHTML = `
+    <div class="sm:col-span-3"><label class="input-label">Amount (₹)</label><input type="number" name="cp-amount" min="0.01" step="0.01" value="${escapeHtml(String(defaultAmount))}" class="input-field text-xs py-1.5 font-mono"></div>
+    <div class="sm:col-span-3"><label class="input-label">Method</label><select name="cp-method" class="input-field text-xs py-1.5"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option><option value="other">Other</option></select></div>
+    <div class="sm:col-span-5"><label class="input-label">Reference / Notes</label><input type="text" name="cp-ref" maxlength="160" class="input-field text-xs py-1.5"></div>
+    <div class="sm:col-span-1"><button type="button" onclick="this.closest('div.grid').remove()" class="text-rose-400 font-bold pb-1" title="Remove row">&times;</button></div>`;
+  container.appendChild(row);
+}
+
+async function submitGroupCollectPayment(groupId) {
+  const rows = [...document.querySelectorAll('#grp-cp-rows > div')].map(row => ({
+    amount: Number((row.querySelector('[name="cp-amount"]') || {}).value) || 0,
+    payment_method: (row.querySelector('[name="cp-method"]') || {}).value || 'cash',
+    transaction_ref: ((row.querySelector('[name="cp-ref"]') || {}).value || '').trim() || null
+  })).filter(row => row.amount > 0);
+  if (!rows.length) return alert('Enter at least one payment amount.');
+  const key = (crypto.randomUUID ? crypto.randomUUID() : `cp-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const total = rows.reduce((sum, row) => sum + row.amount, 0);
+  if (!confirm(`Record group payment of ₹${total.toFixed(2)} across ${rows.length} tender row(s)?`)) return;
+  try {
+    const res = await api(`/groups/${groupId}/collect-payment`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({ payments: rows, idempotency_key: key })
+    });
+    alert(res.message || 'Group payment recorded.');
+    closeGroupActionOverlay('group-collect-overlay');
+    const doneCb = groupCollectDoneCallbacks[groupId];
+    delete groupCollectDoneCallbacks[groupId];
+    await loadGroupsData();
+    loadDashboardData();
+    if (typeof doneCb === 'function') await doneCb();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function openGroupAdvanceAllocation(groupId) {
+  try {
+    const summary = await api(`/groups/${groupId}/advance-allocation`);
+    const rows = summary.rooms || [];
+    const old = document.getElementById('group-advance-overlay');
+    if (old) old.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'group-advance-overlay';
+    overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+    overlay.innerHTML = `
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+        <div class="flex justify-between items-center border-b border-slate-800 pb-2"><h3 class="text-base font-black text-white">Allocate Group Advance</h3><button onclick="closeGroupActionOverlay('group-advance-overlay')" class="text-slate-400 text-lg">&times;</button></div>
+        <div class="text-[11px] text-slate-400">Total advance received: <b class="text-emerald-300 font-mono">₹${Number(summary.total_advance || 0).toFixed(2)}</b> · Allocated: <b class="text-indigo-300 font-mono">₹${Number(summary.allocated_advance || 0).toFixed(2)}</b> · Unallocated: <b class="text-amber-300 font-mono">₹${Number(summary.unallocated_advance || 0).toFixed(2)}</b>. Original receipts never change; only planned shares for reserved rooms or applied shares for checked-in rooms are adjusted.</div>
+        <div class="overflow-x-auto rounded-xl border border-slate-800"><table class="w-full text-left text-xs text-slate-300"><thead class="bg-slate-800/80 text-[10px] uppercase text-slate-400"><tr><th class="px-2 py-2">Room</th><th class="px-2 py-2">Guest</th><th class="px-2 py-2">Status</th><th class="px-2 py-2">Stage</th><th class="px-2 py-2 text-right">Allocation (₹)</th></tr></thead><tbody class="divide-y divide-slate-800">
+          ${rows.map(row => `<tr><td class="px-2 py-2 font-bold text-white">#${escapeHtml(row.room_number || '—')}</td><td class="px-2 py-2">${escapeHtml(row.guest_name || 'Group guest')}</td><td class="px-2 py-2">${escapeHtml(row.status || '')}</td><td class="px-2 py-2 text-[10px] text-slate-400">${row.applied_at ? 'Applied on check-in' : 'Planned (not applied)'}</td><td class="px-2 py-2 text-right">${row.status === 'checked_in' && row.applied_at ? `<span class="font-mono text-emerald-300">₹${Number(row.advance_allocated || 0).toFixed(2)}</span>` : `<input type="number" min="0" step="0.01" data-room-id="${row.room_slot_id}" data-original="${Number(row.advance_allocated || 0)}" value="${Number(row.advance_allocated || 0).toFixed(2)}" class="w-28 px-2 py-1 bg-slate-900 border border-slate-700 rounded text-right font-mono">`}</td></tr>`).join('') || '<tr><td colspan="5" class="px-3 py-4 text-center text-slate-500">No eligible rooms.</td></tr>'}
+        </tbody></table></div>
+        <div class="flex justify-end gap-2"><button onclick="closeGroupActionOverlay('group-advance-overlay')" class="btn-secondary text-xs">Cancel</button><button onclick="submitGroupAdvanceAllocation('${groupId}')" class="btn-primary text-xs">Save Allocation</button></div>
+      </div>`;
+    document.body.appendChild(overlay);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function submitGroupAdvanceAllocation(groupId) {
+  const inputs = [...document.querySelectorAll('#group-advance-overlay input[data-room-id]')];
+  const changes = inputs.filter(input => Math.abs(Number(input.value || 0) - Number(input.dataset.original || 0)) > 0.004);
+  if (!changes.length) return alert('No allocation change to save.');
+  try {
+    for (const input of changes) {
+      await api(`/groups/${groupId}/allocate-advance`, {
+        method: 'POST',
+        body: JSON.stringify({ room_reservation_id: input.dataset.roomId, amount: Number(input.value || 0) })
+      });
+    }
+    alert('Group advance allocation saved.');
+    closeGroupActionOverlay('group-advance-overlay');
+    loadGroupsData();
+  } catch (err) {
+    alert(err.message);
+    loadGroupsData();
+  }
+}
+
+async function redistributeGroupAdvance(groupId) {
+  if (!confirm('Redistribute the remaining unapplied group advance equally across eligible rooms? No new payment or receipt will be created; applied allocations are not changed silently.')) return;
+  try {
+    const res = await api(`/groups/${groupId}/redistribute-advance`, { method: 'POST', body: JSON.stringify({ notes: 'Equal redistribution from group card' }) });
+    alert(res.message || 'Advance redistributed.');
+    loadGroupsData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function openGroupRefund(groupId, onDone) {
+  try {
+    const res = await api(`/groups/${groupId}/settlement-preview`);
+    const refundDue = Number((res.settlement && res.settlement.totals && res.settlement.totals.refund_due) || 0);
+    if (!(refundDue > 0.004)) return alert('This group has no refundable credit balance.');
+    groupRefundDoneCallbacks[groupId] = typeof onDone === 'function' ? onDone : null;
+    const old = document.getElementById('group-refund-overlay');
+    if (old) old.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'group-refund-overlay';
+    overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+    overlay.innerHTML = `
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-4 sm:p-5 space-y-3 text-xs">
+        <div class="flex justify-between items-center border-b border-slate-800 pb-2"><h3 class="text-base font-black text-white">Record Group Refund</h3><button onclick="closeGroupActionOverlay('group-refund-overlay')" class="text-slate-400 text-lg">&times;</button></div>
+        <div class="text-[11px] text-slate-400">Refundable credit: <b class="text-emerald-300 font-mono">₹${refundDue.toFixed(2)}</b></div>
+        <div><label class="input-label">Refund amount (₹)</label><input type="number" id="grp-rf-amount" min="0.01" step="0.01" value="${refundDue.toFixed(2)}" class="input-field text-xs py-1.5 font-mono"></div>
+        <div><label class="input-label">Refund method</label><select id="grp-rf-method" class="input-field text-xs py-1.5"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option></select></div>
+        <div><label class="input-label">Reason</label><input type="text" id="grp-rf-reason" maxlength="300" class="input-field text-xs py-1.5" placeholder="e.g. Excess group advance returned"></div>
+        <div class="flex justify-end gap-2"><button onclick="closeGroupActionOverlay('group-refund-overlay')" class="btn-secondary text-xs">Cancel</button><button onclick="submitGroupRefund('${groupId}')" class="btn-primary text-xs">Record Refund</button></div>
+      </div>`;
+    document.body.appendChild(overlay);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function submitGroupRefund(groupId) {
+  const amount = Number((document.getElementById('grp-rf-amount') || {}).value);
+  const method = (document.getElementById('grp-rf-method') || {}).value || 'cash';
+  const reason = ((document.getElementById('grp-rf-reason') || {}).value || '').trim();
+  if (!(amount > 0)) return alert('Enter a valid refund amount.');
+  try {
+    const res = await api(`/groups/${groupId}/refund`, { method: 'POST', body: JSON.stringify({ amount, refund_method: method, reason: reason || null }) });
+    alert(res.message || 'Refund recorded.');
+    closeGroupActionOverlay('group-refund-overlay');
+    const doneCb = groupRefundDoneCallbacks[groupId];
+    delete groupRefundDoneCallbacks[groupId];
+    await loadGroupsData();
+    loadDashboardData();
+    if (typeof doneCb === 'function') await doneCb();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function completeGroupCheckout(groupId) {
+  try {
+    const res = await api(`/groups/${groupId}/settlement-preview`);
+    const t = (res.settlement && res.settlement.totals) || {};
+    if (Number(t.outstanding || 0) > 0.004) {
+      if (confirm(`Group outstanding balance is ₹${Number(t.outstanding).toFixed(2)}. Collect payment now and continue group checkout?`)) {
+        await openGroupCollectPayment(groupId, () => completeGroupCheckout(groupId));
+      }
+      return;
+    }
+    if (Number(t.refund_due || 0) > 0.004) {
+      if (confirm(`Group has refundable credit of ₹${Number(t.refund_due).toFixed(2)}. Record refund now and continue group checkout?`)) {
+        await openGroupRefund(groupId, () => completeGroupCheckout(groupId));
+      }
+      return;
+    }
+    const msg = `Complete group checkout?\nTotal charges: ₹${Number(t.total_charges || 0).toFixed(2)}\nTotal payments: ₹${Number(t.total_payments || 0).toFixed(2)}\nOutstanding: ₹${Number(t.outstanding || 0).toFixed(2)}\n\nAll occupied rooms must already be checked out. Reserved rooms that never arrived will be released. This creates one consolidated group settlement document.`;
+    if (!confirm(msg)) return;
+    const done = await api(`/groups/${groupId}/complete-checkout`, { method: 'POST', body: JSON.stringify({}) });
+    alert(done.message || 'Group checkout completed.');
+    loadGroupsData();
+    loadDashboardData();
+    if (done.document_number) {
+      if (confirm(`Settlement ${done.document_number} created. Download consolidated PDF now?`)) {
+        await downloadAuthorizedFile(`/groups/${groupId}/checkout-pdf`, `group-settlement-${done.document_number}.pdf`);
+      }
+    }
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function removeGroupRoomDirect(groupId, roomReservationId) {
+  if (!confirm('Remove this reserved room from the group? The slot is cancelled, availability is released, eligible advance is redistributed equally, and financial history is kept.')) return;
+  const reason = prompt('Reason for removing this room (optional):', 'Removed from group');
+  if (reason === null) return;
+  try {
+    const res = await api(`/groups/${groupId}/rooms/${roomReservationId}/remove`, { method: 'POST', body: JSON.stringify({ reason }) });
+    alert(res.message || 'Room removed from group.');
+    loadGroupsData();
+    loadDashboardData();
   } catch (err) {
     alert(err.message);
   }
@@ -2150,7 +2799,9 @@ async function loadReservationsData() {
     const allReservations = data.reservations || [];
     const otaSources = ['makemytrip', 'goibibo', 'booking_com', 'agoda', 'expedia', 'other_ota'];
     const isWebsiteBooking = r => r.booking_source === 'website' || Boolean(r.website_reference);
-    const isOtcBooking = r => !isWebsiteBooking(r) && !otaSources.includes(String(r.booking_source || '').toLowerCase());
+    // OTC is its own explicit booking source. Direct bookings must not appear
+    // in the OTC tab or get an OTC badge by default.
+    const isOtcBooking = r => !isWebsiteBooking(r) && String(r.booking_source || '').toLowerCase() === 'otc';
     const reservations = allReservations.filter(r => {
       if (reservationSourceTab === 'website') return isWebsiteBooking(r);
       if (reservationSourceTab === 'otc') return isOtcBooking(r);
@@ -3507,6 +4158,28 @@ function renderFolioEmptyState(message) {
   container.innerHTML = `<div class="text-center py-10 text-slate-400 text-sm">${folioEscape(message)}</div>`;
 }
 
+async function saveFolioGst(folioId) {
+  const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const btn = document.getElementById('folio-save-gst');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const res = await api(`/folios/${folioId}/billing`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        gstin: val('folio-gstin'),
+        reason: 'Updated from folio'
+      })
+    });
+    alert(res.message || 'GST information saved.');
+    await loadFoliosData();
+    await loadSelectedFolio();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save / Update GST Information'; }
+  }
+}
+
 function viewFolio(folioId) {
   currentSelectedFolioId = folioId;
   // switchTab always reloads the folio list, which keeps the opened folio selected.
@@ -3563,6 +4236,22 @@ function renderFolioDetails(folio, entries, payments, refunds = [], invoice = nu
           Invoice PDF
         </button>` : ''}
       </div>
+    </div>
+
+    <!-- Optional Guest GSTIN: only GSTIN is needed; bill keeps existing guest/hotel details -->
+    <div class="mt-4 p-3 bg-slate-800/40 border border-slate-700 rounded-xl">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Guest GSTIN (optional)</div>
+        <div class="flex flex-wrap gap-2">
+          ${invoice ? `<button onclick="downloadAuthorizedFile('/folios/${folio.id}/invoice/pdf', '${invoice.invoice_number}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Final Bill / PDF</button>` : ''}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-end gap-2 mt-2">
+        <div class="min-w-[220px] max-w-xs flex-1"><label class="input-label">Guest GSTIN</label><input id="folio-gstin" maxlength="20" value="${escapeHtml(folio.guest_gstin || '')}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>
+        <button id="folio-save-gst" onclick="saveFolioGst('${folio.id}')" class="btn-primary text-xs">Save / Update GSTIN</button>
+      </div>
+      <div class="text-[10px] text-slate-500 mt-1">Only GSTIN is needed. Name, address and place of supply come from existing guest and hotel details. GSTIN is format and check-digit validated only. After invoice issue, changes create an amendment and keep invoice number and amount unchanged.</div>
+      ${invoice && invoice.customer_gstin ? `<div class="text-[10px] text-slate-400 mt-1">Invoice GSTIN: <span class="font-mono text-slate-200">${escapeHtml(invoice.customer_gstin)}</span></div>` : ''}
     </div>
 
     <!-- Charges Ledger Table -->
@@ -4545,6 +5234,11 @@ function applyBookingOptionsUi() {
   if (hourlyBtn) hourlyBtn.classList.toggle('hidden', !opts.hourly_stay_enabled);
   const sameDayBtn = document.getElementById('btn-quick-sameday');
   if (sameDayBtn) sameDayBtn.classList.toggle('hidden', !opts.same_day_enabled);
+  const anyEnabled = Boolean(opts.hourly_stay_enabled || opts.same_day_enabled);
+  const walkinWrap = document.getElementById('walkin-booking-type-wrap');
+  if (walkinWrap) walkinWrap.classList.toggle('hidden', !anyEnabled);
+  const resvWrap = document.getElementById('res-booking-type-wrap');
+  if (resvWrap) resvWrap.classList.toggle('hidden', !anyEnabled);
   const walkinType = document.getElementById('walkin-booking-type');
   if (walkinType) {
     fillBookingTypeSelect('walkin-booking-type', walkinType.value || 'overnight');
@@ -5695,9 +6389,9 @@ function onBookingSourceChange() {
   const panel = document.getElementById('res-ota-panel');
   if (!select || !panel) return;
   const source = select.value || 'direct';
-  const isOta = source !== 'direct';
-  // Direct bookings never show or submit OTA fields; they appear only after an
-  // OTA source is chosen.
+  // Direct, OTC and hotel website bookings are hotel channels, not OTAs.
+  const isOta = !['direct', 'otc', 'website'].includes(source);
+  // Only real OTA sources show or submit OTA fields.
   panel.classList.toggle('hidden', !isOta);
   panel.querySelectorAll('input, select, textarea').forEach(field => { field.disabled = !isOta; });
   const platform = document.getElementById('res-ota-platform-wrap');
@@ -5821,7 +6515,7 @@ async function handleReservationSubmit(e) {
   };
 
   const source = document.getElementById('res-booking-source').value;
-  if (source !== 'direct') {
+  if (!['direct', 'otc', 'website'].includes(source)) {
     const otaCommissionType = document.getElementById('res-ota-commission-type').value;
     const otaCommissionValue = Number(document.getElementById('res-ota-commission-rate').value || 0);
     Object.assign(payload, {
@@ -6548,11 +7242,14 @@ async function openEditGroupModal(groupId) {
         room_type_id: room.room_type_id,
         ac_type: room.ac_type || 'ac',
         assigned_room_id: room.assigned_room_id || '',
+        room_number: room.room_number || '',
         guest_name: room.guest_name || '',
+        guest_phone: room.guest_phone || '',
         nightly_rate: room.nightly_rate
       });
     }
     if (!editable.length) await addGroupRoomRow();
+    updateGroupEditSummary();
     openModal('modal-group');
   } catch (err) {
     alert(err.message);
@@ -6717,13 +7414,14 @@ async function addGroupRoomRow(prefill = {}) {
       ${groupRoomOptions(chosenType.id || '', div, chosenAc)}
     </select>
     <input type="text" name="slot-guest" value="${escapeHtml(prefill.guest_name || '')}" placeholder="Guest name" class="col-span-2 md:col-span-2 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white">
-    <input type="text" name="slot-guest-phone" placeholder="Guest phone" class="col-span-2 md:col-span-1 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white min-w-0">
+    <input type="text" name="slot-guest-phone" value="${escapeHtml(prefill.guest_phone || '')}" placeholder="Guest phone" class="col-span-2 md:col-span-1 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white min-w-0">
     <div class="col-span-2 md:col-span-2 flex items-center space-x-1 min-w-0">
       <input type="number" name="slot-rate" value="${firstRate}" title="Nightly rate" class="w-full min-w-0 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white font-mono">
-      <button type="button" onclick="document.getElementById('${rowId}').remove()" class="text-rose-400 font-bold px-1" title="Remove room">&times;</button>
+      <button type="button" onclick="removeGroupEditRoomRow(this)" class="text-rose-400 font-bold px-1" title="Remove room">&times;</button>
     </div>
   `;
   container.appendChild(div);
+  updateGroupEditSummary();
   const roomSelect = div.querySelector('[name="slot-room"]');
   if (roomSelect && prefill.assigned_room_id) {
     if (![...roomSelect.options].some(option => option.value === prefill.assigned_room_id)) {
@@ -6732,6 +7430,50 @@ async function addGroupRoomRow(prefill = {}) {
     }
     roomSelect.value = prefill.assigned_room_id;
   }
+}
+
+// Remove a room slot from the edit form with a confirmation that explains the
+// advance redistribution. Existing removed slots are cancelled on save; history
+// and receipts stay unchanged. Checked-in rooms cannot be removed here.
+function removeGroupEditRoomRow(button) {
+  const row = button.closest('#grp-room-slots-container > div');
+  if (!row) return;
+  const status = row.dataset.status || 'new';
+  if (status === 'checked_in') {
+    alert('A checked-in room cannot be removed. Check out the room first.');
+    return;
+  }
+  const allRows = [...document.querySelectorAll('#grp-room-slots-container > div')];
+  if (allRows.length <= 1) {
+    alert('At least one room is required in a group booking.');
+    return;
+  }
+  const deposit = Number((document.getElementById('grp-deposit') || {}).value) || 0;
+  const remaining = allRows.filter(item => item !== row);
+  const distributable = remaining.filter(item => item.dataset.status !== 'checked_in').length || remaining.length;
+  const preview = deposit > 0 && distributable > 0 ? `\nThe group advance of ₹${deposit.toLocaleString()} will be redistributed equally: about ₹${(deposit / distributable).toLocaleString('en-IN', { maximumFractionDigits: 2 })} per eligible room.` : '';
+  const slotLabel = row.querySelector('[name="slot-room"]');
+  const roomLabel = slotLabel && slotLabel.selectedOptions[0] ? slotLabel.selectedOptions[0].textContent : 'this room';
+  if (!confirm(`Remove ${roomLabel} from this group?\nThe room slot is cancelled, availability is released and financial history is kept.${preview}`)) return;
+  row.remove();
+  updateGroupEditSummary();
+}
+
+function updateGroupEditSummary() {
+  const box = document.getElementById('grp-edit-summary');
+  if (!box) return;
+  if (!editingGroupId) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const rows = [...document.querySelectorAll('#grp-room-slots-container > div')];
+  const deposit = Number((document.getElementById('grp-deposit') || {}).value) || 0;
+  const reservedCount = rows.filter(row => row.dataset.status !== 'checked_in').length;
+  const checkedInCount = rows.length - reservedCount;
+  const equalShare = reservedCount > 0 ? deposit / reservedCount : 0;
+  box.classList.remove('hidden');
+  box.innerHTML = `<div class="flex flex-wrap gap-x-4 gap-y-1"><span><b>Rooms on save:</b> ${rows.length}</span><span><b>Checked-in:</b> ${checkedInCount}</span><span><b>Reserved / new:</b> ${reservedCount}</span><span><b>Group advance:</b> ₹${deposit.toLocaleString()}</span><span><b>Equal share for reserved rooms:</b> ₹${equalShare.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></div><div class="text-[10px] text-slate-400 mt-1">Removing a reserved room cancels its slot and redistributes eligible unapplied advance equally. Checked-in rooms must be checked out first. Existing receipts are never changed.</div>`;
 }
 
 async function handleGroupSubmit(e) {

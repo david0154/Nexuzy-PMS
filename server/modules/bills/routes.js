@@ -7,6 +7,8 @@ const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const bills = require('../../services/generate-bill');
 const { sendInvoicePdf } = require('../../services/pdf');
+const { getInvoiceResponse } = require('../../services/billing');
+const gstin = require('../../services/gstin');
 
 const BILL_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
 
@@ -98,6 +100,74 @@ router.get('/:id/pdf', authenticateToken, requireRoles(...BILL_ROLES), async (re
     const bill = await bills.getGeneratedBill(db, req.params.id, req.user.property_id);
     if (!bill) return res.status(404).json({ success: false, error: 'Bill not found for this property.' });
     await sendInvoicePdf(res, bill, `${bill.invoice_number || 'guest-bill'}.pdf`);
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Invoice history and unified reprint (no new invoice or payment)
+// ---------------------------------------------------------------
+router.get('/invoices', authenticateToken, requireRoles(...BILL_ROLES), async (req, res) => {
+  try {
+    const term = String(req.query.search || '').trim();
+    const params = [req.user.property_id];
+    let where = 'i.property_id = ?';
+    if (term) {
+      const like = `%${term}%`;
+      where += ` AND (i.invoice_number LIKE ? OR COALESCE(i.customer_name, '') LIKE ?
+        OR COALESCE(i.customer_gstin, '') LIKE ? OR COALESCE(g.first_name || ' ' || COALESCE(g.last_name, ''), '') LIKE ?
+        OR COALESCE(gr.group_name, '') LIKE ?)`;
+      params.push(like, like, like, like, like);
+    }
+    const rows = await db.all(
+      `SELECT i.id, i.invoice_number, i.invoice_date, i.grand_total, i.paid_amount, i.balance_due,
+              i.status, i.place_of_supply, i.customer_name, i.customer_gstin, i.folio_id,
+              f.folio_number, s.stay_number, r.room_number, res.booking_reference,
+              g.first_name || ' ' || COALESCE(g.last_name, '') AS guest_name,
+              gr.group_name, gr.group_booking_number,
+              (SELECT a.amendment_number FROM invoice_amendments a WHERE a.invoice_id = i.id ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1) AS amendment_number
+       FROM invoices i
+       LEFT JOIN folios f ON f.id = i.folio_id
+       LEFT JOIN stays s ON s.id = f.stay_id
+       LEFT JOIN rooms r ON r.id = s.room_id
+       LEFT JOIN guests g ON g.id = s.primary_guest_id
+       LEFT JOIN reservations res ON res.id = s.reservation_id
+       LEFT JOIN group_reservations gr ON gr.id = f.group_reservation_id
+       WHERE ${where}
+       ORDER BY i.created_at DESC, i.rowid DESC LIMIT 300`,
+      params
+    );
+    res.json({
+      success: true,
+      invoices: rows.map(row => ({
+        ...row,
+        customer_name: row.customer_name || row.guest_name || row.group_name || 'Guest',
+        reprint_url: `/api/v1/bills/invoices/${row.id}/pdf`
+      }))
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/invoices/:invoiceId', authenticateToken, requireRoles(...BILL_ROLES), async (req, res) => {
+  try {
+    const owned = await db.get('SELECT id FROM invoices WHERE id = ? AND property_id = ?', [req.params.invoiceId, req.user.property_id]);
+    if (!owned) return res.status(404).json({ success: false, error: 'Invoice not found for this property.' });
+    const invoice = await getInvoiceResponse(db, owned.id);
+    res.json({ success: true, invoice, reprint: true });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/invoices/:invoiceId/pdf', authenticateToken, requireRoles(...BILL_ROLES), async (req, res) => {
+  try {
+    const owned = await db.get('SELECT id, invoice_number FROM invoices WHERE id = ? AND property_id = ?', [req.params.invoiceId, req.user.property_id]);
+    if (!owned) return res.status(404).json({ success: false, error: 'Invoice not found for this property.' });
+    const invoice = await getInvoiceResponse(db, owned.id);
+    await sendInvoicePdf(res, invoice, `${owned.invoice_number}.pdf`);
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
   }

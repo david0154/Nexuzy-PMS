@@ -29,8 +29,42 @@ async function openReservationManage(reservationId) {
     const data = await api(`/reservations/${reservationId}`);
     managedReservationData = data;
     renderReservationManage(data);
+    loadReservationBilling(reservationId);
   } catch (err) {
     container.innerHTML = `<div class="text-rose-400 text-xs">${err.message}</div>`;
+  }
+}
+
+async function loadReservationBilling(reservationId) {
+  try {
+    const res = await api(`/reservations/${reservationId}/billing`);
+    const b = res.billing || {};
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+    set('resmgr-gstin', b.gstin);
+    const note = document.getElementById('resmgr-gst-note');
+    if (note && res.invoice) note.textContent = `Invoice ${res.invoice.invoice_number} · Amount ₹${Number(res.invoice.grand_total || 0).toFixed(2)}${res.invoice.amendment_number ? ' · Amended by ' + res.invoice.amendment_number : ''}`;
+  } catch (err) { /* optional section: never block booking view */ }
+}
+async function saveReservationGst() {
+  if (!managedReservationId) return;
+  const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const btn = document.getElementById('resmgr-save-gst');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const res = await api(`/reservations/${managedReservationId}/billing`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        gstin: val('resmgr-gstin'),
+        reason: 'Updated from reservation details'
+      })
+    });
+    alert(res.message || 'GST information saved.');
+    await loadReservationBilling(managedReservationId);
+    if (typeof openReservationManage === 'function') openReservationManage(managedReservationId);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save / Update GST Information'; }
   }
 }
 
@@ -83,6 +117,21 @@ function renderReservationManage(data) {
           ? `${inv.invoice_number} · Paid ${money(inv.paid_amount)} · Balance ${money(inv.balance_due)}`
           : `Advance ${money(t.net_advance)} · Balance ${money(t.balance_due)}`}</div>
       </div>
+    </div>
+
+    <div class="mt-4 p-3 bg-slate-800/40 border border-slate-700 rounded-xl">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Guest GST Information (optional)</div>
+        <div class="flex flex-wrap gap-2">
+          ${inv ? `<button onclick="downloadAuthorizedFile('/reservations/${r.id}/bill/pdf', '${inv.invoice_number}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Final Invoice PDF</button>` : `<button onclick="downloadAuthorizedFile('/reservations/${r.id}/bill/pdf', 'booking-${r.booking_reference}.pdf')" class="btn-secondary text-[11px] py-1">Download Bill PDF</button>`}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-end gap-2 mt-2">
+        <div class="min-w-[220px] max-w-xs flex-1"><label class="input-label">Guest GSTIN</label><input id="resmgr-gstin" maxlength="20" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>
+        <button id="resmgr-save-gst" onclick="saveReservationGst()" class="btn-primary text-xs">Save / Update GSTIN</button>
+      </div>
+      <div class="text-[10px] text-slate-500 mt-1">Only GSTIN is needed. Billing name, address and place of supply come from existing booking and hotel details. Updating GSTIN never changes invoice number, amount, payments or booking status.</div>
+      <div id="resmgr-gst-note" class="text-[11px] text-slate-400 mt-1"></div>
     </div>
 
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4 text-xs">
@@ -600,8 +649,20 @@ function clearCheckoutDate() {
   openCheckoutPreview(checkoutPreviewState.stayId, null, true);
 }
 
+function checkoutBillingAttr(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function checkoutBillingPayload() {
+  const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const out = {};
+  const map = { 'checkout-gstin': 'gstin' };
+  for (const [id, key] of Object.entries(map)) { const v = get(id); if (v) out[key] = v; }
+  return out;
+}
 function renderCheckoutPreview(preview) {
   const t = preview.totals;
+  const guest = (preview.stay && preview.stay.guest) || {};
+  const billingGuest = { gstin: guest.gstin || '', name: guest.company || guest.name || '', address: guest.address || '', city: guest.city || '', state: guest.state || '', email: guest.email || '' };
   const container = document.getElementById('checkout-preview-content');
   const entries = (preview.entries || []).filter(e => !(e.department === 'discount' && !Number(e.is_transferred)));
   const posted = preview.restaurant.posted_to_room || [];
@@ -718,6 +779,14 @@ function renderCheckoutPreview(preview) {
       </div>
     </div>` : ''}
 
+    <div class="mt-3 p-3 bg-slate-800/50 border border-slate-700 rounded-lg">
+      <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Guest GST Information (optional)</div>
+      <p class="text-[10px] text-slate-500 mt-0.5">Enter only the GSTIN if needed. Name, address and place of supply come from the guest and hotel details already on the bill. Leave blank to checkout without GSTIN.</p>
+      <div class="max-w-xs mt-2">
+        <label class="input-label">Guest GSTIN</label><input id="checkout-gstin" maxlength="20" value="${checkoutBillingAttr(billingGuest.gstin)}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV">
+      </div>
+    </div>
+
     <div class="mt-3 p-3 bg-slate-900/60 border border-slate-700 rounded-lg text-[10px] text-slate-400">
       <div class="font-bold uppercase tracking-wider text-slate-300 mb-1">GST compliance</div>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-1">
@@ -777,7 +846,7 @@ async function confirmCheckoutBill() {
   try {
     await api(`/stays/${checkoutPreviewState.stayId}/checkout-preview/confirm`, {
       method: 'POST',
-      body: JSON.stringify({ checkout_date: checkoutPreviewState.checkoutDate || null })
+      body: JSON.stringify({ checkout_date: checkoutPreviewState.checkoutDate || null, ...checkoutBillingPayload() })
     });
     alert('Bill preview confirmed and snapshotted. Collect any balance, then generate the final invoice.');
     await openCheckoutPreview(checkoutPreviewState.stayId);
@@ -791,7 +860,7 @@ async function generateCheckoutInvoice() {
   try {
     const res = await api(`/stays/${checkoutPreviewState.stayId}/invoice`, {
       method: 'POST',
-      body: JSON.stringify({ checkout_date: checkoutPreviewState.checkoutDate || null })
+      body: JSON.stringify({ checkout_date: checkoutPreviewState.checkoutDate || null, ...checkoutBillingPayload() })
     });
     if (res.duplicate) alert(`Invoice ${res.invoice.invoice_number} already exists. Showing the issued invoice.`);
     showInvoiceDocument(res.invoice);
@@ -828,7 +897,8 @@ async function collectAndCheckout(method) {
       body: JSON.stringify({
         payment_method: method,
         refund_acknowledged: refundAcknowledged,
-        checkout_date: checkoutPreviewState.checkoutDate || null
+        checkout_date: checkoutPreviewState.checkoutDate || null,
+        ...checkoutBillingPayload()
       })
     });
     const invoiceNumber = res.invoice ? res.invoice.invoice_number : '';
@@ -865,7 +935,8 @@ async function completeCheckout() {
       method: 'POST',
       body: JSON.stringify({
         refund_acknowledged: refundAcknowledged,
-        checkout_date: checkoutPreviewState.checkoutDate || null
+        checkout_date: checkoutPreviewState.checkoutDate || null,
+        ...checkoutBillingPayload()
       })
     });
     alert(`Room ${preview.stay.room_number} checked out.${res.invoice ? '\nInvoice ' + res.invoice.invoice_number : ''}\nHousekeeping notified.`);

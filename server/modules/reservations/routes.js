@@ -23,6 +23,7 @@ const pricing = require('../../services/pricing');
 const bookingTypes = require('../../services/booking-types');
 const demandPricing = require('../../services/demand-pricing');
 const loyalty = require('../../services/loyalty');
+const gstin = require('../../services/gstin');
 const {
   BOOKING_SOURCES,
   LABELS,
@@ -774,7 +775,7 @@ router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, r
     if (settlement_status) { where.push('res.settlement_status = ?'); params.push(settlement_status); }
     if (ota_payment_status) { where.push('res.ota_payment_status = ?'); params.push(ota_payment_status); }
     if (ota_only === '1' || ota_only === 'true') {
-      where.push("res.booking_source != 'direct'");
+      where.push("res.booking_source NOT IN ('direct', 'otc', 'website')");
     }
     if (booking_date_from) { where.push('date(COALESCE(res.ota_booking_date, res.created_at)) >= date(?)'); params.push(booking_date_from); }
     if (booking_date_to) { where.push('date(COALESCE(res.ota_booking_date, res.created_at)) <= date(?)'); params.push(booking_date_to); }
@@ -858,7 +859,7 @@ router.get('/ota/meta', authenticateToken, requireRoles(...BOOKING_ROLES), async
 router.get('/ota/summary', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
     const { from, to } = req.query;
-    const where = ["res.property_id = ?", "res.booking_source != 'direct'"];
+    const where = ["res.property_id = ?", "res.booking_source NOT IN ('direct', 'otc', 'website')"];
     const params = [req.user.property_id];
     if (from) { where.push('date(res.check_in_date) >= date(?)'); params.push(from); }
     if (to) { where.push('date(res.check_in_date) <= date(?)'); params.push(to); }
@@ -2624,6 +2625,51 @@ router.post('/:id/extend', authenticateToken, requireRoles(...BOOKING_ROLES), as
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------
+// Optional Guest GSTIN after checkout (reservation details)
+// ---------------------------------------------------------------
+router.get('/:id/billing', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const data = await gstin.getBilling(db, { scope: 'reservation', id: req.params.id, propertyId: req.user.property_id });
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+});
+
+router.patch('/:id/billing', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
+  try {
+    const result = await db.transaction(async (conn) => gstin.updateBilling(conn, {
+      scope: 'reservation', id: req.params.id, propertyId: req.user.property_id,
+      input: req.body || {}, userId: req.user.id
+    }));
+    await logAudit({
+      propertyId: req.user.property_id,
+      userId: req.user.id,
+      action: 'UPDATE_GUEST_GSTIN',
+      entityType: 'reservation',
+      entityId: req.params.id,
+      details: {
+        changed: result.changed,
+        gstin: result.billing.billing.gstin,
+        amendment: result.amendment ? result.amendment.amendment_number : null
+      },
+      req
+    });
+    res.json({
+      success: true,
+      changed: result.changed,
+      message: result.amendment
+        ? `GST information saved. Invoice amended vide ${result.amendment.amendment_number}; invoice number and amount are unchanged.`
+        : 'GST information saved.',
+      amendment: result.amendment || null,
+      ...result.billing
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
   }
 });
 

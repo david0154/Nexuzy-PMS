@@ -11,6 +11,7 @@ const { round2 } = require('./billing');
 
 const BOOKING_SOURCES = [
   { value: 'direct', label: 'Direct Booking' },
+  { value: 'otc', label: 'OTC Booking' },
   { value: 'website', label: 'Hotel Website (Nexuzy Booking)' },
   { value: 'makemytrip', label: 'MakeMyTrip' },
   { value: 'goibibo', label: 'Goibibo' },
@@ -26,6 +27,12 @@ const BOOKING_SOURCE_VALUES = BOOKING_SOURCES.map(s => s.value);
 const SOURCE_ALIASES = {
   direct_booking: 'direct',
   direct: 'direct',
+  otc: 'otc',
+  otc_booking: 'otc',
+  over_the_counter: 'otc',
+  counter: 'otc',
+  walk_in: 'otc',
+  walkin: 'otc',
   website_booking: 'website',
   booking_website: 'website',
   hotel_website: 'website',
@@ -85,7 +92,7 @@ function normalizeBookingSource(raw) {
 // never has OTA commission, prepayment or settlement fields.
 function isOtaSource(source) {
   const normalized = normalizeBookingSource(source);
-  return normalized !== 'direct' && normalized !== 'website';
+  return normalized !== 'direct' && normalized !== 'website' && normalized !== 'otc';
 }
 
 function sourceLabel(source) {

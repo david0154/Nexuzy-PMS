@@ -608,16 +608,31 @@ function revenueCode(department) {
   return DEPARTMENT_REVENUE[String(department || '').toLowerCase()] || CODE.OTHER_REVENUE;
 }
 
+// A transfer entry reallocates a receivable. It is never department revenue.
+function isTransferEntry(entry) {
+  return Boolean(entry) && (String(entry.department || '').toLowerCase() === 'transfer' || entry.reference_type === 'folio_transfer');
+}
+
 // Guest room, restaurant and other folio charges become a tax invoice:
 // Debit guest receivable, credit each revenue account and the output GST.
 async function postGuestInvoice(conn, { propertyId, invoice, entries = [], userId = null, appliedAdvance = 0 }) {
   if (!invoice || !propertyId) return null;
   const accounts = await accountMap(conn, propertyId);
-  const grand = money(invoice.grand_total);
+  const fullGrand = money(invoice.grand_total);
+  if (!(fullGrand > 0)) return null;
+  // Incoming transferred receivable is moved by its own linked transfer
+  // journal, so this invoice posts only its own original charges and tax.
+  const incomingTransfer = money((entries || [])
+    .filter(entry => isTransferEntry(entry) && Number(entry.total_amount) > 0)
+    .reduce((sum, entry) => sum + Number(entry.total_amount || 0), 0));
+  const grand = money(fullGrand - incomingTransfer);
   if (!(grand > 0)) return null;
 
   const taxEntries = entries.filter(entry => String(entry.department) === 'tax');
-  const chargeEntries = entries.filter(entry => String(entry.department) !== 'tax');
+  // Transfer entries are posted only when the destination invoice is raised.
+  // They are receivable reallocations, not new department revenue, so they are
+  // kept out of revenue distribution.
+  const chargeEntries = entries.filter(entry => String(entry.department) !== 'tax' && !isTransferEntry(entry));
   const chargeBase = money(chargeEntries.reduce((sum, entry) => sum + Number(entry.quantity) * Number(entry.unit_price), 0));
   const totalTax = money(invoice.total_tax || 0);
   const revenueTotal = money(grand - totalTax);

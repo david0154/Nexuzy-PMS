@@ -743,6 +743,12 @@ async function displayInvoiceItems(conn, entries) {
 async function getInvoiceResponse(conn, invoiceId) {
   const invoice = await conn.get('SELECT * FROM invoices WHERE id = ?', [invoiceId]);
   if (!invoice) return null;
+  const amendments = await conn.all(
+    `SELECT id, amendment_number, previous_gstin, new_gstin, reason, created_by, created_at
+     FROM invoice_amendments WHERE invoice_id = ? ORDER BY created_at ASC, rowid ASC`,
+    [invoice.id]
+  ).catch(() => []);
+  const latestAmendment = amendments.length ? amendments[amendments.length - 1] : null;
   const entries = await conn.all(
     'SELECT * FROM folio_entries WHERE folio_id = ? ORDER BY date ASC, created_at ASC',
     [invoice.folio_id]
@@ -778,8 +784,31 @@ async function getInvoiceResponse(conn, invoiceId) {
     advancePaid = 0;
   }
 
+  const hasSnapshot = Boolean(invoice.customer_gstin || invoice.customer_name || invoice.billing_address || invoice.billing_city || invoice.billing_state);
+  const fallbackGuestName = context ? (`${context.first_name || ''} ${context.last_name || ''}`.trim() || context.company_name || 'Guest') : 'Guest';
+  const customer = hasSnapshot ? {
+    name: invoice.customer_name || fallbackGuestName,
+    company: invoice.customer_company || null,
+    gstin: invoice.customer_gstin || null,
+    phone: invoice.billing_phone || (context ? context.guest_phone : null),
+    email: invoice.billing_email || null,
+    address: invoice.billing_address || null,
+    city: invoice.billing_city || null,
+    state: invoice.billing_state || null
+  } : {
+    name: context ? (`${context.first_name || ''} ${context.last_name || ''}`.trim() || context.company_name || 'Guest') : 'Guest',
+    company: context ? context.company_name : null,
+    gstin: context ? context.guest_gstin : null,
+    phone: context ? context.guest_phone : null,
+    address: context ? context.guest_address : null,
+    city: context ? context.guest_city : null,
+    state: context ? context.guest_state : null
+  };
   return {
     ...invoice,
+    amendment_number: latestAmendment ? latestAmendment.amendment_number : null,
+    invoice_amendments: amendments,
+    original_invoice_number: invoice.invoice_number,
     room_rent: netRoomRent(entries),
     discount: saleDiscountTotal(entries),
     room_number: context ? context.room_number : null,
@@ -801,15 +830,7 @@ async function getInvoiceResponse(conn, invoiceId) {
       bank_ifsc: context.bank_ifsc,
       upi_id: context.upi_id
     } : null,
-    customer: {
-      name: context ? (`${context.first_name || ''} ${context.last_name || ''}`.trim() || context.company_name || 'Guest') : 'Guest',
-      company: context ? context.company_name : null,
-      gstin: context ? context.guest_gstin : null,
-      phone: context ? context.guest_phone : null,
-      address: context ? context.guest_address : null,
-      city: context ? context.guest_city : null,
-      state: context ? context.guest_state : null
-    },
+    customer,
     folio_number: context ? context.folio_number : null,
     stay_number: context ? context.stay_number : null,
     restaurant_orders: await restaurantOrderDetails(conn, invoice.folio_id),
@@ -884,8 +905,18 @@ async function createFolioInvoice(conn, {
   let subtotal = 0;
   let taxableValue = 0;
   let totalTax = 0;
+  let transferSettled = 0;
+  const isTransfer = (entry) => String(entry.department || '').toLowerCase() === 'transfer' || entry.reference_type === 'folio_transfer' || entry.reference_type === 'folio_transfer_reversal';
   for (const entry of entries) {
     const lineTotal = Number(entry.quantity) * Number(entry.unit_price);
+    if (isTransfer(entry)) {
+      // A transferred-out balance settles the source invoice without reducing
+      // its original value. A transferred-in balance is receivable on the
+      // destination invoice and is not a taxable sale.
+      if (lineTotal < 0) transferSettled = round2(transferSettled + Math.abs(lineTotal));
+      else subtotal += lineTotal;
+      continue;
+    }
     subtotal += lineTotal;
     if (Number(entry.tax_rate) > 0 || isSaleDiscountEntry(entry)) taxableValue += lineTotal;
     totalTax += Number(entry.tax_amount || 0);
@@ -896,7 +927,7 @@ async function createFolioInvoice(conn, {
   const grandTotal = round2(subtotal + totalTax);
   const cgst = round2(totalTax / 2);
   const sgst = round2(totalTax - cgst);
-  const paidAmount = round2(Number(payments.total) - Number(refunds.total));
+  const paidAmount = round2(Number(payments.total) - Number(refunds.total) + transferSettled);
   const balanceDue = round2(grandTotal - paidAmount);
   const advanceRow = await conn.get(
     `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
@@ -910,19 +941,38 @@ async function createFolioInvoice(conn, {
   const invNo = await nextDocumentNumber(conn, propertyId, 'tax_invoice');
   const invDate = new Date().toISOString().slice(0, 10);
   const breakdown = taxBreakdown(entries);
+  const folioGroup = (!stay || !stay.first_name) && folio.group_reservation_id
+    ? await conn.get('SELECT * FROM group_reservations WHERE id = ?', [folio.group_reservation_id]).catch(() => null)
+    : null;
+  const snapName = stay
+    ? (`${stay.first_name || ''} ${stay.last_name || ''}`.trim() || stay.company_name || 'Guest')
+    : (folioGroup ? (folioGroup.billing_name || folioGroup.group_name || folioGroup.contact_name || 'Group') : 'Guest');
+  const snapCompany = folioGroup && folioGroup.billing_name
+    ? null
+    : (stay ? (stay.company_name || null) : null);
+  const snapGstin = folioGroup ? (folioGroup.billing_gstin || null) : (stay ? (stay.guest_gstin || null) : null);
+  const snapAddress = folioGroup ? (folioGroup.billing_address || folioGroup.address || null) : (stay ? (stay.guest_address || null) : null);
+  const snapCity = folioGroup ? (folioGroup.billing_city || folioGroup.city || null) : (stay ? (stay.guest_city || null) : null);
+  const snapState = folioGroup ? (folioGroup.billing_state || folioGroup.state || null) : (stay ? (stay.guest_state || null) : null);
+  const snapEmail = folioGroup ? (folioGroup.billing_email || folioGroup.contact_email || null) : null;
+  const snapPhone = folioGroup ? (folioGroup.billing_phone || folioGroup.contact_phone || null) : (stay ? (stay.guest_phone || null) : null);
+  const snapPos = folioGroup ? (folioGroup.billing_state || folioGroup.state || null) : (stay ? stay.property_state : null);
 
   await conn.run(
     `INSERT INTO invoices
      (id, invoice_number, property_id, folio_id, guest_id, invoice_date, subtotal,
       cgst_amount, sgst_amount, igst_amount, total_tax, grand_total, paid_amount,
-      balance_due, invoice_type, status, document_type, place_of_supply, tax_breakdown,
+      balance_due, invoice_type, status, document_type, place_of_supply,
+      customer_name, customer_company, customer_gstin, billing_address, billing_city,
+      billing_state, billing_email, billing_phone, tax_breakdown,
       snapshot_id, confirmed_by, confirmed_at, is_locked)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'tax_invoice', 'issued',
-             'tax_invoice', ?, ?, ?, ?, CURRENT_TIMESTAMP, 1)`,
+             'tax_invoice', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 1)`,
     [
-      invId, invNo, propertyId, folioId, stay ? stay.primary_guest_id : null, invDate,
+      invId, invNo, propertyId, folioId, (stay && stay.primary_guest_id) || null, invDate,
       subtotal, cgst, sgst, totalTax, grandTotal, paidAmount, balanceDue,
-      stay ? stay.property_state : null, JSON.stringify(breakdown), snapshotId, userId
+      snapPos, snapName, snapCompany, snapGstin, snapAddress, snapCity, snapState,
+      snapEmail, snapPhone, JSON.stringify(breakdown), snapshotId, userId
     ]
   );
 
@@ -961,16 +1011,17 @@ async function createFolioInvoice(conn, {
       bank_ifsc: stay.bank_ifsc,
       upi_id: stay.upi_id
     } : null,
-    customer: stay ? {
-      name: customerName,
-      company: stay.company_name,
-      gstin: stay.guest_gstin,
-      phone: stay.guest_phone,
-      address: stay.guest_address || null,
-      city: stay.guest_city || null,
-      state: stay.guest_state || null
-    } : { name: customerName },
-    items: await displayInvoiceItems(conn, entries),
+    customer: {
+      name: snapName || customerName,
+      company: snapCompany,
+      gstin: snapGstin,
+      phone: snapPhone,
+      email: snapEmail,
+      address: snapAddress,
+      city: snapCity,
+      state: snapState
+    },
+    items: await displayInvoiceItems(conn, entries.filter(entry => !(isTransfer(entry) && Number(entry.total_amount) < 0))),
     restaurant_orders: await restaurantOrderDetails(conn, folioId),
     room_rent: netRoomRent(entries),
     discount: saleDiscountTotal(entries),
@@ -981,6 +1032,7 @@ async function createFolioInvoice(conn, {
     total_tax: totalTax,
     grand_total: grandTotal,
     paid_amount: paidAmount,
+    transfer_settled: transferSettled,
     advance_paid: advancePaid,
     balance_due: balanceDue,
     tax_breakdown: breakdown
@@ -1188,7 +1240,12 @@ async function allocateAdvanceToFolio(conn, {
     if (rest > 0.004) {
       await conn.run('UPDATE payments SET amount = ? WHERE id = ?', [rest, row.id]);
     } else {
-      await conn.run('DELETE FROM payments WHERE id = ?', [row.id]);
+      // Preserve the original advance row and its receipt for audit. The
+      // allocated child row carries the payment on the room folio, so the
+      // original row is excluded from folio totals by its status.
+      await conn.run("UPDATE payments SET status = 'allocated', notes = COALESCE(notes, '') || ? WHERE id = ?", [
+        ` | Allocated to room folio${roomNumber ? ` ${roomNumber}` : ''}`.slice(0, 200), row.id
+      ]);
     }
 
     const roomTag = String(roomNumber || '').replace(/[^A-Za-z0-9]/g, '');

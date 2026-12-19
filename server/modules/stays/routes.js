@@ -33,6 +33,7 @@ const pricing = require('../../services/pricing');
 const demandPricing = require('../../services/demand-pricing');
 const loyalty = require('../../services/loyalty');
 const bookingTypes = require('../../services/booking-types');
+const gstin = require('../../services/gstin');
 
 const APPROVER_ROLES = ['admin', 'general_manager'];
 // Only reception-side roles may create or change a stay.
@@ -1170,6 +1171,10 @@ router.post('/:id/checkout-preview/confirm', authenticateToken, requireRoles(...
         userId: req.user.id,
         nights: billableNights(stay, checkoutDate)
       });
+      if (gstin.hasAnyBillingValue(req.body)) {
+        const folioRow = await conn.get('SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1', [req.params.id]);
+        if (folioRow) await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: folioRow.id, input: req.body, userId: req.user.id });
+      }
       const preview = await buildCheckoutPreview(conn, req.params.id, req.user.property_id, { checkout_date: checkoutDate });
       if (!preview) throw new Error('Stay not found');
       const snapshot = await confirmCheckoutPreview(conn, {
@@ -1224,6 +1229,9 @@ router.post('/:id/invoice', authenticateToken, requireRoles(...CHECKOUT_ROLES), 
     // locked tax invoice carries every night of the stay.
     await db.transaction(async (conn) => {
       await postStayRoomNights(conn, { stay, userId: req.user.id, checkoutDate });
+      if (gstin.hasAnyBillingValue(req.body)) {
+        await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: stay.folio_id, input: req.body, userId: req.user.id });
+      }
     });
 
     const snapshot = await db.get(
@@ -1312,6 +1320,9 @@ router.post('/:id/check-out', authenticateToken, requireRoles(...CHECKOUT_ROLES)
           userId: req.user.id,
           nights: billableNights(stay, checkoutDate)
         });
+      }
+      if (gstin.hasAnyBillingValue(req.body)) {
+        await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: stay.folio_id, input: req.body, userId: req.user.id });
       }
     });
 
@@ -1504,6 +1515,9 @@ router.post('/:id/checkout-payment', authenticateToken, requireRoles(...CHECKOUT
       if (!property) throw new Error('Property not found');
 
       const checkoutDate = req.body.checkout_date || null;
+      if (gstin.hasAnyBillingValue(req.body)) {
+        await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: stay.folio_id, input: req.body, userId: req.user.id });
+      }
       await postStayRoomNights(conn, { stay, userId: req.user.id, checkoutDate });
       await postLocalTaxForStay(conn, property, stay, {
         userId: req.user.id,

@@ -289,6 +289,13 @@ CREATE TABLE IF NOT EXISTS group_reservations (
     status TEXT DEFAULT 'confirmed', -- 'confirmed', 'partially_checked_in', 'fully_checked_in', 'partially_checked_out', 'completed', 'cancelled'
     notes TEXT,
     master_folio_id TEXT,
+    billing_gstin TEXT,
+    billing_name TEXT,
+    billing_address TEXT,
+    billing_city TEXT,
+    billing_state TEXT,
+    billing_email TEXT,
+    billing_phone TEXT,
     deposit_amount REAL DEFAULT 0,
     deposit_allocated REAL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -554,6 +561,14 @@ CREATE TABLE IF NOT EXISTS invoices (
     status TEXT DEFAULT 'issued', -- 'issued', 'cancelled', 'paid'
     document_type TEXT DEFAULT 'tax_invoice',
     place_of_supply TEXT,
+    customer_name TEXT,
+    customer_company TEXT,
+    customer_gstin TEXT,
+    billing_address TEXT,
+    billing_city TEXT,
+    billing_state TEXT,
+    billing_email TEXT,
+    billing_phone TEXT,
     tax_breakdown TEXT,
     snapshot_id TEXT,
     confirmed_by TEXT,
@@ -565,6 +580,112 @@ CREATE TABLE IF NOT EXISTS invoices (
     FOREIGN KEY (folio_id) REFERENCES folios(id),
     FOREIGN KEY (guest_id) REFERENCES guests(id)
 );
+
+-- Optional GSTIN / billing change history and invoice amendment references
+CREATE TABLE IF NOT EXISTS gstin_audit_log (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    reservation_id TEXT,
+    folio_id TEXT,
+    invoice_id TEXT,
+    group_id TEXT,
+    group_room_reservation_id TEXT,
+    guest_id TEXT,
+    previous_gstin TEXT,
+    new_gstin TEXT,
+    previous_billing_json TEXT,
+    new_billing_json TEXT,
+    changed_by TEXT,
+    reason TEXT,
+    amendment_ref TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id)
+);
+CREATE TABLE IF NOT EXISTS invoice_amendments (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    invoice_id TEXT NOT NULL,
+    amendment_number TEXT NOT NULL UNIQUE,
+    previous_gstin TEXT,
+    new_gstin TEXT,
+    previous_billing_json TEXT,
+    new_billing_json TEXT,
+    reason TEXT,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (invoice_id) REFERENCES invoices(id)
+);
+
+-- Group folio balance transfers (receivable reallocation, never a new sale or payment)
+CREATE TABLE IF NOT EXISTS folio_transfers (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    source_folio_id TEXT NOT NULL,
+    destination_folio_id TEXT NOT NULL,
+    amount REAL NOT NULL,
+    transfer_reference TEXT NOT NULL UNIQUE,
+    reason TEXT,
+    status TEXT DEFAULT 'posted', -- posted, reversed
+    idempotency_key TEXT,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    reversed_by TEXT,
+    reversed_at DATETIME,
+    reversal_reason TEXT,
+    FOREIGN KEY (property_id) REFERENCES properties(id),
+    FOREIGN KEY (group_id) REFERENCES group_reservations(id),
+    FOREIGN KEY (source_folio_id) REFERENCES folios(id),
+    FOREIGN KEY (destination_folio_id) REFERENCES folios(id)
+);
+CREATE INDEX IF NOT EXISTS idx_folio_transfers_group ON folio_transfers(property_id, group_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_folio_transfers_idempotency ON folio_transfers(property_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+-- Group advance allocation history. Each row is an auditable allocation event.
+CREATE TABLE IF NOT EXISTS group_advance_allocations (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    room_slot_id TEXT,
+    folio_id TEXT,
+    allocation_amount REAL NOT NULL,
+    allocation_type TEXT NOT NULL, -- initial, manual, redistribution, checkin, removal_reversal
+    reference_id TEXT,
+    notes TEXT,
+    status TEXT DEFAULT 'active', -- active, reversed
+    applied_at DATETIME,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    reversed_by TEXT,
+    reversed_at DATETIME,
+    reversal_reason TEXT,
+    FOREIGN KEY (property_id) REFERENCES properties(id),
+    FOREIGN KEY (group_id) REFERENCES group_reservations(id),
+    FOREIGN KEY (room_slot_id) REFERENCES group_room_reservations(id),
+    FOREIGN KEY (folio_id) REFERENCES folios(id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_advance_alloc_group ON group_advance_allocations(property_id, group_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_group_advance_alloc_room ON group_advance_allocations(group_id, room_slot_id, status);
+
+-- Immutable group checkout settlement statement snapshots
+CREATE TABLE IF NOT EXISTS group_settlement_snapshots (
+    id TEXT PRIMARY KEY,
+    property_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    document_id TEXT,
+    document_number TEXT,
+    total_charges REAL DEFAULT 0,
+    total_payments REAL DEFAULT 0,
+    total_advance REAL DEFAULT 0,
+    transferred_balance REAL DEFAULT 0,
+    outstanding REAL DEFAULT 0,
+    snapshot_data TEXT,
+    created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (property_id) REFERENCES properties(id),
+    FOREIGN KEY (group_id) REFERENCES group_reservations(id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_settlement_group ON group_settlement_snapshots(group_id, created_at);
 
 -- Restaurant Tables
 CREATE TABLE IF NOT EXISTS restaurant_tables (

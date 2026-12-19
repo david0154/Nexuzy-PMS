@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.3.8
+**Current documented release:** Nexuzy PMS 1.3.9
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.3.8 |
+| Current Documented Release | 1.3.9 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |
@@ -460,6 +460,8 @@ Suppliers and purchase orders:
 Supported booking source options:
 
 - Direct Booking.
+- OTC Booking (walk-in / counter booking).
+- Hotel Website (Nexuzy Booking).
 - MakeMyTrip.
 - Goibibo.
 - Booking.com.
@@ -469,8 +471,9 @@ Supported booking source options:
 
 Features:
 
+- OTC Bookings tab shows only bookings with explicit booking source OTC. Direct bookings do not show as OTC.
+- OTA fields appear only for real OTA sources, not for Direct, OTC or Hotel Website.
 - OTA reference tracking.
-- OTA booking status.
 - OTA payment status.
 - Commission tracking.
 - Hotel settlement tracking.
@@ -773,8 +776,17 @@ Double-entry books, written from the real hotel transactions:
 - Group address, city, state and country on the group form.
 - Group advance bill with the hotel invoice number, every room slot, its cooling type, its rate and the advance received. It can be printed again at any time or sent on WhatsApp.
 - Cancel the whole group while every room is still reserved. A group with a room already checked in is cancelled room by room.
-- Each group room can check in, take food orders, check out and pay on its own, or send the rest of its bill to the master folio.
-- The group advance is split over the rooms, one room at a time.
+- Each group room can check in, take food orders, check out and pay on its own, or send the rest of its bill to the master folio or another group room.
+- Partial room payment at checkout with unpaid balance transfer to another room folio or the master folio. The source invoice keeps its original number and amount; transfer creates linked receivable entries only.
+- Split group payment collection across cash, UPI, card, bank transfer, cheque and other. Receipts print per payment.
+- Consolidated group checkout settlement PDF with unique document number on reprint, plus individual room invoices and receipts.
+- Room-wise group advance allocation and equal redistribution without new payments or receipts. Applied advance is preserved.
+- Explicit or omitted reserved room removal cancels the slot, releases availability, recalculates active rooms and redistributes eligible advance. Financial history is kept.
+- Complete Group Checkout requires all occupied rooms checked out, no unresolved outstanding or refundable credit, releases never-occupied reserved rooms and creates one settlement document.
+- Optional Guest GSTIN works on group and individual room billing. Only GSTIN is entered; billing name, address and place of supply come from existing guest, group and hotel details. Changes after checkout keep the issued invoice unchanged and record an amendment.
+- Group card GST panel and room row Reprint / Guest GST options stay hidden until clicked (Group GST / Reprint or More).
+- Group card shows main actions first (Collect Payment, Group Checkout, Checkout PDF, Edit / Rooms, More). Extra billing details and secondary actions open on click. The group form keeps contact and address fields in one optional section.
+- Groups page has three tabs to filter all group bookings: Reserved, Check In and Already Checked Out. Group Checkout can collect due payment or refund in the same flow.
 
 The full change history for the current release is in `CHANGELOG.md`.
 
@@ -793,7 +805,7 @@ No separate website build step is required.
 | Illustrated Field Guide | [https://pms.nexuzy.in/docs.html](https://pms.nexuzy.in/docs.html) |
 | GitHub Repository | [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) |
 
-The website and the field guide show version 1.3.8.
+The website and the field guide show version 1.3.9.
 
 The field guide has 27 sections:
 

@@ -4,6 +4,47 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.3.9] — 2026-12-19
+
+### Optional Guest GSTIN, post-checkout update and invoice reprint
+
+- Optional Guest GSTIN and billing details at checkout (reservation, walk-in, same-day, hourly, group room). Checkout works normally when GSTIN is blank.
+- GSTIN is validated on the server for format, state code and checksum. Validation shows that the number is format-validated only; GST registration status is not verified.
+- Add or update GSTIN after checkout from Completed Folio, Reservation Details, Group Booking and individual group room records. Booking status, checkout and payment records are not changed.
+- Issued invoices keep their invoice number, date, amount and payments. Billing changes on an issued invoice create an amendment reference (AMD-...) and an audit row in gstin_audit_log.
+- Final invoice reprint and PDF download from completed folio, reservation and group billing, plus unified invoice history and reprint under Bills.
+- Additive migration: invoice billing snapshot columns, group billing columns, gstin_audit_log and invoice_amendments tables.
+
+### Advanced group checkout, balance transfer and advance allocation
+
+- Individual group room checkout with partial payment amount and unpaid balance transfer to another group room folio or the group master folio.
+- Balance transfer uses linked receivable debit/credit entries only. No new sale or payment. Source invoice number and amount stay unchanged, and source due becomes zero after a valid transfer. Transfers can be reversed with a reason and audit trail.
+- Split group payment collection (cash, UPI, card, bank transfer, cheque, other) with idempotency, cashier shift totals, group payment history and receipt PDFs.
+- Complete Group Checkout: requires all occupied rooms checked out, settled/transferred room balances and zero master balance or handled refund. Never-occupied reserved rooms are released. One consolidated settlement document (GSS) is created and reprints keep the same number.
+- Consolidated group settlement PDF with room table, charges, payments, transfers and outstanding totals. Individual group room GST invoices and payment receipts can be viewed and reprinted.
+- Group advance allocation: equal initial room planning, room-wise allocation for reserved rooms and applied shares on check-in, manual allocation and equal redistribution of eligible advance. Applied amounts and original receipts are preserved; history is audited.
+- Remove Room action and Group Edit removal: only reserved rooms with no stay, folio, payment or invoice activity can be removed. The slot is cancelled, availability released, active room count updated, eligible advance redistributed, group status refreshed and the action audited. History is never deleted.
+- New additive tables `folio_transfers`, `group_advance_allocations`, `group_settlement_snapshots` and migration `ensureGroupCheckoutSchema`.
+- New tests `test/group-checkout-v139-tests.js` (included in `npm test`).
+
+### GSTIN input simplification and group options visibility
+
+- Guest GSTIN forms ask only for GSTIN. Billing name, email, address, city and state fields are removed from checkout, folio, reservation, group, group room and group checkout forms; existing guest, group and hotel details stay on the bill.
+- GSTIN copy/paste normalization removes spaces, hyphens, dots and slashes, accepts lowercase input and rejects only a real format, state-code or check-digit problem. The check-digit error now shows the expected last character.
+- Fixed example GSTIN placeholders to a valid check-digit example (`27AAPFU0939F1ZV`) and increased the input length to allow pasted values with separators.
+- Group card GST panel and room row Reprint / Invoice / Guest GST options are hidden until the user clicks Group GST / Reprint or More. Group GST panel no longer opens by default.
+- Simpler group card: only Collect Payment, Complete Checkout, Edit / Rooms and More stay visible. Billing, invoice, PDF, advance, refund and cancel actions sit in the More group actions panel. Summary shows four main numbers, with extra billing details and extra room actions behind toggles.
+- Simpler group form: dates, guests, advance and rooms are first. Contact and address fields sit in one optional section.
+- Groups page has three tabs to filter all group bookings: Reserved, Check In and Already Checked Out. Each tab shows its group count and group bookings in date order. Group rooms stay in one flat list inside each card.
+- Group Checkout and Checkout PDF buttons stay visible on the group card. Group Checkout collects due payment or refund in the same flow, then completes checkout and offers the settlement PDF.
+
+### Booking type and booking source UI fixes
+
+- Booking Type field, Hourly and Same-Day shortcuts are hidden when both Hourly Stay and Same-Day Check-in & Checkout are disabled in Settings.
+- OTC is an explicit booking source (`otc`). OTC Bookings tab shows only OTC bookings; Direct bookings no longer show as OTC.
+- Added OTC Booking and Hotel Website options to the booking source list. OTA panel and OTA fields appear only for real OTA sources.
+- OTA-only list and management filters exclude Direct, OTC and Hotel Website bookings.
+
 ## [1.3.8] — 2026-12-18
 
 ### Hourly Stay and Same-Day Check-in & Checkout

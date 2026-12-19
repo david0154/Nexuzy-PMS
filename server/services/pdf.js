@@ -237,6 +237,7 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   if (invoice.check_out_date) meta.push(['Check-out', dateOnly(invoice.check_out_date)]);
   if (invoice.guest_count) meta.push(['Guests', invoice.guest_count]);
   if (invoice.place_of_supply) meta.push(['Place of supply', invoice.place_of_supply]);
+  if (invoice.amendment_number) meta.push(['Amended by', invoice.amendment_number]);
   if (invoice.payment_method) meta.push(['Payment', String(invoice.payment_method).replace(/_/g, ' ')]);
   const metaEndY = drawMetaBlock(doc, meta, PAGE_MARGIN + 300, y, 215);
 

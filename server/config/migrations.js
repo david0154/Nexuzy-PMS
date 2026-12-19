@@ -110,7 +110,14 @@ const COLUMNS = {
     ['state', 'TEXT'],
     ['country', 'TEXT'],
     ['adult_count', 'INTEGER DEFAULT 1'],
-    ['child_count', 'INTEGER DEFAULT 0']
+    ['child_count', 'INTEGER DEFAULT 0'],
+    ['billing_gstin', 'TEXT'],
+    ['billing_name', 'TEXT'],
+    ['billing_address', 'TEXT'],
+    ['billing_city', 'TEXT'],
+    ['billing_state', 'TEXT'],
+    ['billing_email', 'TEXT'],
+    ['billing_phone', 'TEXT']
   ],
   stays: [
     ['checked_in_by', 'TEXT'],
@@ -138,7 +145,15 @@ const COLUMNS = {
     ['confirmed_by', 'TEXT'],
     ['confirmed_at', 'DATETIME'],
     ['is_locked', 'INTEGER DEFAULT 0'],
-    ['notes', 'TEXT']
+    ['notes', 'TEXT'],
+    ['customer_name', 'TEXT'],
+    ['customer_company', 'TEXT'],
+    ['customer_gstin', 'TEXT'],
+    ['billing_address', 'TEXT'],
+    ['billing_city', 'TEXT'],
+    ['billing_state', 'TEXT'],
+    ['billing_email', 'TEXT'],
+    ['billing_phone', 'TEXT']
   ],
   restaurant_orders: [
     ['outlet_id', 'TEXT'],
@@ -567,6 +582,25 @@ async function applyMigrations() {
   await db.run('CREATE INDEX IF NOT EXISTS idx_generated_bills_stay ON generated_bills(stay_id, created_at)');
   await db.run('CREATE INDEX IF NOT EXISTS idx_generated_bills_folio ON generated_bill_sources(folio_id, id)');
 
+  // Optional guest GSTIN management (new in 1.3.9). Existing invoices keep
+  // their original rows; new snapshot columns are added without data loss.
+  await db.exec(`CREATE TABLE IF NOT EXISTS gstin_audit_log (
+    id TEXT PRIMARY KEY, property_id TEXT NOT NULL, reservation_id TEXT, folio_id TEXT,
+    invoice_id TEXT, group_id TEXT, group_room_reservation_id TEXT, guest_id TEXT,
+    previous_gstin TEXT, new_gstin TEXT, previous_billing_json TEXT, new_billing_json TEXT,
+    changed_by TEXT, reason TEXT, amendment_ref TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS invoice_amendments (
+    id TEXT PRIMARY KEY, property_id TEXT NOT NULL, invoice_id TEXT NOT NULL,
+    amendment_number TEXT NOT NULL UNIQUE, previous_gstin TEXT, new_gstin TEXT,
+    previous_billing_json TEXT, new_billing_json TEXT, reason TEXT, created_by TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await db.run('CREATE INDEX IF NOT EXISTS idx_gstin_audit_property ON gstin_audit_log(property_id, created_at)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_gstin_audit_folio ON gstin_audit_log(folio_id)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_invoice_amendments_invoice ON invoice_amendments(invoice_id)');
+
   const applied = [];
   for (const [table, columns] of Object.entries(COLUMNS)) {
     if (!(await tableExists(table))) continue;
@@ -774,6 +808,7 @@ async function applyMigrations() {
   // already renamed or added accounts keeps every row it has.
   await ensureAccountingSchema(db);
   await ensureLoyaltySchema(db);
+  await ensureGroupCheckoutSchema(db);
   const accountsCreated = await ensureAllProperties(db);
   if (accountsCreated) console.log(`✓ Default chart of accounts ready for existing properties`);
 
@@ -824,4 +859,36 @@ async function ensureLoyaltySchema(conn) {
   `);
 }
 
-module.exports = { applyMigrations, COLUMNS, ensureLoyaltySchema };
+async function ensureGroupCheckoutSchema(conn) {
+  await conn.exec(`
+    CREATE TABLE IF NOT EXISTS folio_transfers (
+      id TEXT PRIMARY KEY, property_id TEXT NOT NULL, group_id TEXT NOT NULL,
+      source_folio_id TEXT NOT NULL, destination_folio_id TEXT NOT NULL, amount REAL NOT NULL,
+      transfer_reference TEXT NOT NULL UNIQUE, reason TEXT, status TEXT DEFAULT 'posted',
+      idempotency_key TEXT, created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      reversed_by TEXT, reversed_at DATETIME, reversal_reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_folio_transfers_group ON folio_transfers(property_id, group_id, created_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_folio_transfers_idempotency ON folio_transfers(property_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS group_advance_allocations (
+      id TEXT PRIMARY KEY, property_id TEXT NOT NULL, group_id TEXT NOT NULL,
+      room_slot_id TEXT, folio_id TEXT, allocation_amount REAL NOT NULL,
+      allocation_type TEXT NOT NULL, reference_id TEXT, notes TEXT,
+      status TEXT DEFAULT 'active', applied_at DATETIME, created_by TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP, reversed_by TEXT,
+      reversed_at DATETIME, reversal_reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_advance_alloc_group ON group_advance_allocations(property_id, group_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_group_advance_alloc_room ON group_advance_allocations(group_id, room_slot_id, status);
+    CREATE TABLE IF NOT EXISTS group_settlement_snapshots (
+      id TEXT PRIMARY KEY, property_id TEXT NOT NULL, group_id TEXT NOT NULL,
+      document_id TEXT, document_number TEXT, total_charges REAL DEFAULT 0,
+      total_payments REAL DEFAULT 0, total_advance REAL DEFAULT 0,
+      transferred_balance REAL DEFAULT 0, outstanding REAL DEFAULT 0,
+      snapshot_data TEXT, created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_settlement_group ON group_settlement_snapshots(group_id, created_at);
+  `);
+}
+
+module.exports = { applyMigrations, COLUMNS, ensureLoyaltySchema, ensureGroupCheckoutSchema };

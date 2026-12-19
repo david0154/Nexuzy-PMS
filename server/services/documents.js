@@ -17,7 +17,8 @@ const PREFIXES = {
   proforma: 'PRO',
   credit_note: 'CRN',
   restaurant_bill: 'RST',
-  restaurant_booking: 'RBK'
+  restaurant_booking: 'RBK',
+  group_settlement: 'GSS'
 };
 
 function fiscalYear(date = new Date()) {

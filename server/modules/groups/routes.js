@@ -16,6 +16,8 @@ const pricing = require('../../services/pricing');
 const demandPricing = require('../../services/demand-pricing');
 const loyalty = require('../../services/loyalty');
 const bookingTypes = require('../../services/booking-types');
+const gstin = require('../../services/gstin');
+const groupBilling = require('../../services/group-billing');
 
 // Payment methods a hotel can record for an advance. The same list as the
 // reservation form, so a UPI or bank advance prints as UPI or bank transfer on
@@ -103,7 +105,7 @@ async function buildGroupBill(conn, groupId, propertyId, userId) {
     [groupId]
   );
   const payments = await conn.all(
-    'SELECT * FROM payments WHERE group_id = ? ORDER BY rowid ASC',
+    `SELECT * FROM payments WHERE group_id = ? AND COALESCE(status, 'posted') = 'posted' ORDER BY rowid ASC`,
     [groupId]
   );
 
@@ -159,14 +161,16 @@ async function buildGroupBill(conn, groupId, propertyId, userId) {
       bank_ifsc: property && property.bank_ifsc,
       upi_id: property && property.upi_id
     },
+    place_of_supply: group.billing_state || group.state || (property && property.state) || null,
     customer: {
-      name: group.contact_name || group.group_name,
-      company: group.group_name,
-      gstin: null,
-      phone: group.contact_phone || '',
-      address: group.address || null,
-      city: group.city || null,
-      state: group.state || null
+      name: group.billing_name || group.contact_name || group.group_name,
+      company: group.billing_name ? null : group.group_name,
+      gstin: group.billing_gstin || null,
+      phone: group.billing_phone || group.contact_phone || '',
+      email: group.billing_email || group.contact_email || null,
+      address: group.billing_address || group.address || null,
+      city: group.billing_city || group.city || null,
+      state: group.billing_state || group.state || null
     },
     room_number: roomNumbers.join(', '),
     room_category: `${rooms.length} room(s) · ${group.group_name}`,
@@ -210,7 +214,9 @@ async function refreshGroupStatus(groupId, propertyId) {
   } else if (checkedInCount + cancelledCount === total && checkedInCount > 0) {
     newStatus = 'fully_checked_in';
   } else if (checkedOutCount + cancelledCount === total && checkedOutCount > 0) {
-    newStatus = 'completed';
+    // All rooms are checked out, but the group is completed only through the
+    // dedicated Complete Group Checkout settlement step.
+    newStatus = 'partially_checked_out';
   } else if (checkedOutCount > 0 && (checkedInCount > 0 || statuses.includes('reserved'))) {
     newStatus = 'partially_checked_out';
   } else if (cancelledCount === total) {
@@ -302,7 +308,20 @@ router.get('/:id', authenticateToken, requireRoles(...GROUP_ROLES), async (req, 
       [req.user.property_id, id, ...scopeParams]
     ).catch(() => []);
 
-    res.json({ success: true, group, rooms, masterFolio, payments, refunds });
+    let settlement = null;
+    let advanceAllocation = null;
+    try {
+      settlement = await groupBilling.buildGroupSettlement(db, id, req.user.property_id);
+      advanceAllocation = settlement.advance_allocation;
+    } catch (summaryErr) {
+      console.warn('Group summary could not be built:', summaryErr.message);
+    }
+    res.json({
+      success: true, group, rooms, masterFolio, payments, refunds,
+      settlement, summary: settlement ? settlement.totals : null,
+      advanceAllocation,
+      transfers: settlement ? settlement.transfers : []
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -346,6 +365,13 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
       ? Math.max(0, Math.min(5000, Math.round(Number(body.child_count) || 0)))
       : Number(group.child_count) || 0;
 
+    const submittedExistingIds = new Set();
+    if (Array.isArray(body.rooms)) {
+      for (const item of body.rooms) if (item && item.id) submittedExistingIds.add(item.id);
+    }
+    let addedRooms = 0;
+    const addedRoomIds = new Set();
+    let removedRoomNumbers = [];
     await db.transaction(async (conn) => {
       await conn.run(
         `UPDATE group_reservations SET
@@ -441,16 +467,19 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
               negotiated_rate: newRate, final_nightly_rate: newRate,
               final_room_amount: round2(newRate * slotNights), source: 'group_edit_add'
             };
+            const newSlotId = uuidv4();
             await conn.run(
               `INSERT INTO group_room_reservations
                (id, group_id, room_type_id, assigned_room_id, guest_id, guest_name, planned_check_in, planned_check_out, nightly_rate, ac_type, rate_breakdown, status, notes)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
               [
-                uuidv4(), id, roomTypeId, assignedRoomId, slotGuestId,
+                newSlotId, id, roomTypeId, assignedRoomId, slotGuestId,
                 slotGuestName || primaryContact, checkInSlot, checkOutSlot, newRate, acType,
                 JSON.stringify(slotBreakdown), item.notes || null
               ]
             );
+            addedRoomIds.add(newSlotId);
+            addedRooms += 1;
             continue;
           }
           const gr = await conn.get('SELECT * FROM group_room_reservations WHERE id = ? AND group_id = ?', [item.id, id]);
@@ -526,8 +555,53 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
               item.notes !== undefined ? item.notes : gr.notes, gr.id]
           );
         }
-        await conn.run('UPDATE group_reservations SET total_rooms = (SELECT COUNT(*) FROM group_room_reservations WHERE group_id = ? AND status != \'cancelled\') WHERE id = ?', [id, id]);
       }
+
+      // Explicit removal list and omitted existing room slots both use the
+      // audited removal workflow. Omitted checked-in or checked-out rows are
+      // historical and are never removed by omission.
+      const explicitRemove = Array.isArray(body.removed_room_ids) ? body.removed_room_ids : [];
+      const existingSlots = await conn.all(
+        "SELECT gr.id, r.room_number, gr.status FROM group_room_reservations gr LEFT JOIN rooms r ON r.id = gr.assigned_room_id WHERE gr.group_id = ?",
+        [id]
+      );
+      const removeIds = new Set(explicitRemove.filter(Boolean));
+      if (Array.isArray(body.rooms)) {
+        for (const slot of existingSlots) {
+          if (slot.status === 'reserved' && !submittedExistingIds.has(slot.id) && !addedRoomIds.has(slot.id)) removeIds.add(slot.id);
+        }
+      }
+      for (const removeId of removeIds) {
+        const slot = existingSlots.find(row => row.id === removeId);
+        if (!slot) continue;
+        if (slot.status === 'checked_in' || slot.status === 'checked_out') {
+          if (explicitRemove.includes(removeId)) {
+            throw new Error(`Room ${slot.room_number || ''} is occupied or has checkout history and cannot be removed.`);
+          }
+          continue;
+        }
+        if (slot.status === 'cancelled') continue;
+        const removed = await groupBilling.removeRoomSlot(conn, {
+          propertyId: req.user.property_id, groupId: id, roomReservationId: slot.id,
+          userId: req.user.id, reason: body.removal_reason || 'Removed from Group Edit', redistribute: false
+        });
+        removedRoomNumbers.push(removed.room.room_number || slot.id);
+      }
+      // Recalculate active room count, then redistribute the eligible advance
+      // equally when rooms were removed or added.
+      await conn.run(
+        "UPDATE group_reservations SET total_rooms = (SELECT COUNT(*) FROM group_room_reservations WHERE group_id = ? AND status != 'cancelled') WHERE id = ?",
+        [id, id]
+      );
+      if (removedRoomNumbers.length || addedRooms > 0) {
+        await groupBilling.redistributeAdvance(conn, {
+          propertyId: req.user.property_id, groupId: id, userId: req.user.id,
+          type: 'redistribution',
+          notes: addedRooms > 0 ? 'Recalculation after adding a room' : 'Redistribution after room removal'
+        });
+        await groupBilling.updateDepositAllocated(conn, id);
+      }
+      await groupBilling.refreshGroupStatusConn(conn, id, req.user.property_id);
     });
 
     // A newly added room changes the master status (for example a group with
@@ -543,11 +617,18 @@ router.patch('/:id', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async
       details: {
         groupNo: group.group_booking_number,
         roomsUpdated: Array.isArray(body.rooms) ? body.rooms.filter(item => item && item.id).length : 0,
-        roomsAdded: Array.isArray(body.rooms) ? body.rooms.filter(item => item && !item.id).length : 0
+        roomsAdded: addedRooms,
+        roomsRemoved: removedRoomNumbers,
+        removedRoomNumbers
       },
       req
     });
-    res.json({ success: true, message: 'Group booking updated', group: updated });
+    res.json({
+      success: true,
+      message: removedRoomNumbers.length ? `Group booking updated. Room(s) ${removedRoomNumbers.join(', ')} removed.` : 'Group booking updated',
+      group: updated,
+      removed_rooms: removedRoomNumbers
+    });
   } catch (err) {
     res.status(err.statusCode || 400).json({ success: false, error: err.message });
   }
@@ -834,6 +915,13 @@ router.post('/', authenticateToken, requireRoles(...GROUP_ROLES), async (req, re
           }
         }
       }
+      // Create the room-wise advance allocation rows only after every room
+      // slot exists. Reserved rooms get an equal planned share of the advance.
+      if (deposit > 0) {
+        await groupBilling.initializeGroupAdvances(conn, {
+          propertyId: req.user.property_id, groupId, userId: req.user.id
+        });
+      }
     });
 
     await logAudit({
@@ -874,14 +962,6 @@ router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_R
       [groupId, req.user.property_id]
     );
     if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
-
-    // The group advance is shared equally by every booked room. Each room bill
-    // shows its own share as soon as that room checks in, even when the group
-    // arrives one room at a time.
-    const groupRooms = Math.max(1, Number(group.total_rooms) || 1);
-    const depositTotal = round2(Number(group.deposit_amount) || 0);
-    const depositShare = round2(depositTotal / groupRooms);
-    let depositAllocated = round2(Number(group.deposit_allocated) || 0);
 
     const checkInTime = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
@@ -966,29 +1046,15 @@ router.post('/:id/check-in-selected', authenticateToken, requireRoles(...GROUP_R
             gr.nightly_rate, taxRate, taxAmt, totalNightCharge, req.user.id]
         );
 
-        // 3b. Move this room's equal share of the group advance onto its folio.
-        if (depositTotal > 0 && group.master_folio_id) {
-          const remainingDeposit = round2(depositTotal - depositAllocated);
-          const take = round2(Math.min(depositShare, remainingDeposit));
-          if (take > 0) {
-            const moved = await allocateAdvanceToFolio(db, {
-              propertyId: req.user.property_id,
-              folioId,
-              groupId,
-              sourceFolioId: group.master_folio_id,
-              amount: take,
-              roomNumber: gr.room_number,
-              userId: req.user.id,
-              notes: `Share of group advance for Room ${gr.room_number}`
-            });
-            depositAllocated = round2(depositAllocated + moved);
-            await db.run(
-              'UPDATE group_reservations SET deposit_allocated = ? WHERE id = ?',
-              [depositAllocated, groupId]
-            );
-            await recalcFolio(db, group.master_folio_id);
-          }
-        }
+        // 3b. Move this room's planned advance share (or the equal fallback
+        // for old groups without allocation rows) onto its folio.
+        await groupBilling.applyRoomAdvanceOnCheckin(db, {
+          propertyId: req.user.property_id,
+          group: await db.get('SELECT * FROM group_reservations WHERE id = ? AND property_id = ?', [groupId, req.user.property_id]),
+          room: gr,
+          folioId,
+          userId: req.user.id
+        });
 
         // 4. Update group_room_reservation record
         await db.run(
@@ -1076,35 +1142,19 @@ router.post('/:id/check-out-selected', authenticateToken, requireRoles(...GROUP_
           throw new Error(`Room ${gr ? gr.room_number : grId} is not in checked-in status`);
         }
 
-        // If folio has outstanding balance and user requested transfer to master folio:
-        if (gr.balance > 0 && transfer_balance_to_master && group.master_folio_id) {
-          // Transfer to master folio
-          await db.run(
-            `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
-             VALUES (?, ?, date('now'), 'other', ?, 1, ?, 0, 0, ?, ?)`,
-            [uuidv4(), group.master_folio_id, `Transferred charges from Room ${gr.room_number}`, gr.balance, gr.balance, req.user.id]
-          );
-
-          // Credit room folio
-          await db.run(
-            `INSERT INTO folio_entries (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by, is_transferred, transferred_to_folio_id)
-             VALUES (?, ?, date('now'), 'discount', ?, 1, ?, 0, 0, ?, ?, 1, ?)`,
-            [uuidv4(), gr.folio_id, `Transferred to Group Master Folio`, -gr.balance, -gr.balance, req.user.id, group.master_folio_id]
-          );
-
-          // Update master folio balance
-          await db.run(
-            `UPDATE folios SET total_charges = total_charges + ?, balance = balance + ? WHERE id = ?`,
-            [gr.balance, gr.balance, group.master_folio_id]
-          );
-
-          // Set room folio balance to 0 and settled
-          await db.run(
-            `UPDATE folios SET balance = 0, status = 'settled' WHERE id = ?`,
-            [gr.folio_id]
-          );
-        } else if (gr.balance > 0 && !transfer_balance_to_master) {
-          throw new Error(`Room ${gr.room_number} has an unpaid balance of ₹${gr.balance}. Settle payment or select 'Transfer to Master Folio'.`);
+        // Recompute the live balance. An outstanding room balance can move to
+        // the master folio through the linked transfer ledger, never as a new
+        // sale or payment.
+        const liveFolio = gr.folio_id ? await recalcFolio(db, gr.folio_id) : { balance: 0 };
+        const liveBalance = round2(liveFolio.balance);
+        if (liveBalance > 0.004 && transfer_balance_to_master && group.master_folio_id) {
+          await groupBilling.transferBalance(db, {
+            propertyId: req.user.property_id, groupId, sourceRoomReservationId: grId,
+            destinationMaster: true, amount: liveBalance, reason: 'Group staggered room checkout balance transfer',
+            userId: req.user.id
+          });
+        } else if (liveBalance > 0.004 && !transfer_balance_to_master) {
+          throw new Error(`Room ${gr.room_number} has an unpaid balance of ₹${liveBalance}. Settle payment or select 'Transfer to Master Folio'.`);
         }
 
         // 1. Update stay status
@@ -1207,6 +1257,7 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
     const body = req.body || {};
     const method = cleanAdvanceMethod(body.payment_method, 'cash');
     const transferToMaster = Boolean(body.transfer_balance_to_master);
+    const transferToRoomId = body.transfer_to_room_reservation_id || null;
     const checkoutDate = body.checkout_date || null;
     const discountReason = String(body.discount_reason || '').trim().slice(0, 200);
     let discountPercent = Number(body.discount_percent) || 0;
@@ -1235,6 +1286,12 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
       );
       if (!stay || !stay.folio_id) throw new Error('Active room folio not found for this group room');
       const folioId = stay.folio_id;
+      if (gstin.hasAnyBillingValue(body)) {
+        await gstin.applyCheckoutBilling(conn, {
+          propertyId: req.user.property_id, folioId, input: body,
+          userId: req.user.id, reason: 'Group room checkout billing details'
+        });
+      }
 
       await postStayRoomNights(conn, { stay, userId: req.user.id, checkoutDate });
 
@@ -1270,6 +1327,8 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
       let payment = null;
       let refund = null;
       let transferred = 0;
+      let paidNow = 0;
+      let transferredToRoom = null;
 
       if (refundDue > 0.004) {
         if (!['cash', 'upi', 'card', 'bank_transfer'].includes(method)) {
@@ -1292,68 +1351,72 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
         refund = { id: refundId, receipt_number: refundNo, amount: refundDue, refund_method: method };
         preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, { checkout_date: checkoutDate });
       } else if (balanceDue > 0.004) {
-        if (transferToMaster && group.master_folio_id) {
-          await conn.run(
-            `INSERT INTO folio_entries
-             (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
-             VALUES (?, ?, date('now'), 'other', ?, 1, ?, 0, 0, ?, ?)`,
-            [uuidv4(), group.master_folio_id, `Transferred charges from Room ${room.room_number || ''}`.trim(), balanceDue, balanceDue, req.user.id]
-          );
-          await conn.run(
-            `INSERT INTO folio_entries
-             (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by, is_transferred, transferred_to_folio_id)
-             VALUES (?, ?, date('now'), 'discount', 'Transferred to Group Master Folio', 1, ?, 0, 0, ?, ?, 1, ?)`,
-            [uuidv4(), folioId, -balanceDue, -balanceDue, req.user.id, group.master_folio_id]
-          );
-          await conn.run(
-            'UPDATE folios SET total_charges = total_charges + ?, balance = balance + ? WHERE id = ?',
-            [balanceDue, balanceDue, group.master_folio_id]
-          );
-          await recalcFolio(conn, folioId);
-          await recalcFolio(conn, group.master_folio_id);
-          transferred = balanceDue;
-          preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, { checkout_date: checkoutDate });
-        } else {
-          if (!['cash', 'upi', 'card', 'bank_transfer'].includes(method)) {
+        const hasPaymentInput = body.payment_amount !== undefined && body.payment_amount !== null && body.payment_amount !== '';
+        const transferRequested = Boolean(transferToMaster || transferToRoomId);
+        let payNow = hasPaymentInput ? round2(Number(body.payment_amount)) : (transferRequested ? 0 : balanceDue);
+        if (!Number.isFinite(payNow) || payNow < 0) {
+          throw new Error('Payment amount must be zero or greater.');
+        }
+        if (payNow > balanceDue + 0.004) {
+          throw new Error(`Payment amount cannot exceed the room balance of ₹${balanceDue.toFixed(2)}.`);
+        }
+        const remaining = round2(balanceDue - payNow);
+        if (payNow > 0.004) {
+          if (!groupBilling.ROOM_METHODS.includes(method)) {
             throw new Error('Choose Cash, UPI, Card or Bank transfer');
           }
           const receipt = await recordPayment(conn, {
             propertyId: req.user.property_id,
             folioId,
             groupId: group.id,
-            amount: balanceDue,
+            amount: payNow,
             paymentMethod: method,
             paymentType: 'settlement',
             cashierId: req.user.id,
             transactionRef: body.transaction_ref || null,
             notes: `Group room checkout payment${room.room_number ? ` Room ${room.room_number}` : ''}`,
+            idempotencyKey: body.idempotency_key ? `${body.idempotency_key}:room-pay` : null,
             receiptPayload: {
               document_label: 'GROUP ROOM CHECKOUT PAYMENT RECEIPT',
               is_tax_invoice: false,
               disclaimer: 'This document acknowledges money received. It is not a tax invoice.',
               room_number: room.room_number || null,
               guest_name: room.guest_name || null,
-              amount: balanceDue,
+              amount: payNow,
               payment_method: method,
               transaction_ref: body.transaction_ref || null,
               received_at: new Date().toISOString()
             }
           });
           payment = receipt.payment;
-          const shift = await conn.get(
-            "SELECT id FROM cashier_shifts WHERE user_id = ? AND status = 'open' ORDER BY opening_time DESC LIMIT 1",
-            [req.user.id]
-          );
-          if (shift) {
-            let field = 'total_cash';
-            if (method === 'card') field = 'total_card';
-            else if (method === 'upi') field = 'total_upi';
-            if (['total_cash', 'total_card', 'total_upi'].includes(field)) {
-              await conn.run(`UPDATE cashier_shifts SET ${field} = ${field} + ? WHERE id = ?`, [balanceDue, shift.id]);
-            }
-          }
-          preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, { checkout_date: checkoutDate });
+          paidNow = payNow;
+          await groupBilling.updateCashierShift(conn, { userId: req.user.id, method, amount: payNow });
         }
+        if (remaining > 0.004) {
+          if (!transferRequested) {
+            throw new Error(`Room ${room.room_number || ''} has an unpaid balance of ₹${remaining.toFixed(2)}. Collect full payment or transfer the remaining balance to another room or the group master folio.`.trim());
+          }
+          if (transferToMaster && !group.master_folio_id) {
+            throw new Error('Group master folio not found');
+          }
+          if (transferToRoomId && transferToRoomId === room.id) {
+            throw new Error('Choose another room or the group master folio for the balance transfer.');
+          }
+          const transferResult = await groupBilling.transferBalance(conn, {
+            propertyId: req.user.property_id,
+            groupId: group.id,
+            sourceRoomReservationId: room.id,
+            destinationMaster: Boolean(transferToMaster),
+            destinationRoomReservationId: transferToMaster ? null : transferToRoomId,
+            amount: remaining,
+            reason: body.transfer_reason || `Unpaid balance at checkout of Room ${room.room_number || ''}`.trim(),
+            userId: req.user.id,
+            idempotencyKey: body.idempotency_key ? `${body.idempotency_key}:transfer` : null
+          });
+          transferred = remaining;
+          transferredToRoom = transferToMaster ? 'master' : transferResult.destination.label;
+        }
+        preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, { checkout_date: checkoutDate });
       }
 
       const snapshot = await confirmCheckoutPreview(conn, {
@@ -1411,7 +1474,7 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
         [req.user.id, stay.id]
       );
 
-      return { group, room, preview, payment, refund, invoice, discountAmount, transferred, balanceDue, refundDue };
+      return { group, room, preview, payment, refund, invoice, discountAmount, transferred, transferredToRoom, paidNow, balanceDue, refundDue };
     });
 
     const newMasterStatus = await refreshGroupStatus(req.params.id, req.user.property_id);
@@ -1428,6 +1491,7 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
         payment_method: method,
         collected: result.payment ? result.payment.amount : 0,
         transferred: result.transferred,
+        transferred_to: result.transferredToRoom,
         refund: result.refund ? result.refund.amount : 0,
         invoice_number: result.invoice ? result.invoice.invoice_number : null,
         newMasterStatus
@@ -1438,7 +1502,7 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
     const pieces = [`Room ${result.room.room_number || ''} checked out`];
     if (result.discountAmount > 0.004) pieces.push(`discount ₹${result.discountAmount.toFixed(2)}`);
     if (result.payment) pieces.push(`collected ₹${Number(result.payment.amount).toFixed(2)} by ${method.toUpperCase()}`);
-    if (result.transferred > 0.004) pieces.push(`₹${result.transferred.toFixed(2)} transferred to master folio`);
+    if (result.transferred > 0.004) pieces.push(`₹${result.transferred.toFixed(2)} transferred to ${result.transferredToRoom || 'master folio'}`);
     if (result.refund) pieces.push(`refund ₹${Number(result.refund.amount).toFixed(2)}`);
     if (result.invoice) pieces.push(`invoice ${result.invoice.invoice_number}`);
 
@@ -1450,7 +1514,10 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
       refund: result.refund || null,
       invoice: result.invoice || null,
       discount_amount: result.discountAmount,
-      transferred: result.transferred
+      transferred: result.transferred,
+      transferred_to: result.transferredToRoom,
+      payment_amount: result.paidNow,
+      remaining_due: 0
     });
   } catch (err) {
     res.status(err.statusCode || 400).json({ success: false, error: err.message });
@@ -1469,30 +1536,29 @@ router.post('/:id/rooms/:roomReservationId/cancel', authenticateToken, requireRo
     );
     if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
 
-    const gr = await db.get('SELECT * FROM group_room_reservations WHERE id = ? AND group_id = ?', [roomReservationId, groupId]);
-    if (!gr) {
-      return res.status(404).json({ success: false, error: 'Group room reservation not found' });
-    }
-    if (gr.status === 'checked_in') {
-      return res.status(400).json({ success: false, error: 'Cannot cancel a room that is currently checked in' });
-    }
-
-    await db.run("UPDATE group_room_reservations SET status = 'cancelled' WHERE id = ?", [roomReservationId]);
-    const newMasterStatus = await refreshGroupStatus(groupId, req.user.property_id);
-
+    const result = await db.transaction(async (conn) => groupBilling.removeRoomSlot(conn, {
+      propertyId: req.user.property_id, groupId, roomReservationId, userId: req.user.id,
+      reason: reason || 'Room cancelled within group', redistribute: true
+    }));
+    const newMasterStatus = result.group_status;
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
       action: 'CANCEL_GROUP_ROOM',
       entityType: 'group_room_reservation',
       entityId: roomReservationId,
-      details: { reason, newMasterStatus },
+      details: { group_id: groupId, reason, newMasterStatus, total_rooms: result.total_rooms,
+        advance_allocated: result.advance_after.allocated_advance },
       req
     });
 
-    res.json({ success: true, message: 'Room cancelled within group', groupStatus: newMasterStatus });
+    res.json({
+      success: true, message: 'Room cancelled within group. Eligible group advance redistributed.',
+      groupStatus: newMasterStatus, total_rooms: result.total_rooms,
+      advance_after: result.advance_after
+    });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
   }
 });
 
@@ -1745,6 +1811,461 @@ router.patch('/:id/rooms/:roomReservationId/guest', authenticateToken, requireRo
     res.json({ success: true, guest_id: guestId, profile, loyalty: loyaltyResult, message: profile && profile.status === 'REPEAT_GUEST' ? 'Repeat guest recognised' : 'Guest saved' });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// Optional GSTIN for group consolidated bill and individual guests
+router.get('/:id/billing', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const data = await gstin.getBilling(db, { scope: 'group', id: req.params.id, propertyId: req.user.property_id });
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+});
+router.patch('/:id/billing', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const result = await db.transaction(async (conn) => gstin.updateBilling(conn, {
+      scope: 'group', id: req.params.id, propertyId: req.user.property_id,
+      input: req.body || {}, userId: req.user.id
+    }));
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id, action: 'UPDATE_GROUP_GSTIN',
+      entityType: 'group', entityId: req.params.id,
+      details: { changed: result.changed, gstin: result.billing.billing.gstin, amendment: result.amendment ? result.amendment.amendment_number : null }, req
+    });
+    res.json({ success: true, changed: result.changed, message: 'Group GST information saved.', amendment: result.amendment || null, ...result.billing });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/rooms/:roomReservationId/billing', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const data = await gstin.getBilling(db, {
+      scope: 'group_room', id: req.params.roomReservationId, groupId: req.params.id,
+      propertyId: req.user.property_id
+    });
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+});
+router.patch('/:id/rooms/:roomReservationId/billing', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const result = await db.transaction(async (conn) => gstin.updateBilling(conn, {
+      scope: 'group_room', id: req.params.roomReservationId, groupId: req.params.id,
+      propertyId: req.user.property_id, input: req.body || {}, userId: req.user.id
+    }));
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id, action: 'UPDATE_GUEST_GSTIN',
+      entityType: 'group_room_reservation', entityId: req.params.roomReservationId,
+      details: { group_id: req.params.id, changed: result.changed, gstin: result.billing.billing.gstin }, req
+    });
+    res.json({ success: true, changed: result.changed, message: 'Individual guest GST information saved.', amendment: result.amendment || null, ...result.billing });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// v1.3.9 — Group checkout, transfers, advance allocation, settlement & PDFs
+// ---------------------------------------------------------------------------
+
+async function findGroupPayment(conn, propertyId, groupId, paymentId) {
+  return conn.get(
+    `SELECT p.* FROM payments p
+     WHERE p.id = ? AND p.property_id = ? AND (
+       p.group_id = ? OR p.folio_id IN (
+         SELECT f.id FROM folios f WHERE f.property_id = ? AND (
+           f.id = (SELECT master_folio_id FROM group_reservations WHERE id = ? AND property_id = ?)
+           OR f.group_reservation_id = ?
+           OR f.stay_id IN (SELECT s.id FROM stays s JOIN group_room_reservations gr ON gr.stay_id = s.id WHERE gr.group_id = ?)
+         )
+       )
+     )`,
+    [paymentId, propertyId, groupId, propertyId, groupId, propertyId, groupId, groupId]
+  );
+}
+
+router.post('/:id/rooms/:roomReservationId/remove', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await db.transaction(async (conn) => groupBilling.removeRoomSlot(conn, {
+      propertyId: req.user.property_id,
+      groupId: req.params.id,
+      roomReservationId: req.params.roomReservationId,
+      userId: req.user.id,
+      reason: body.reason || 'Removed from group edit',
+      redistribute: body.redistribute !== false
+    }));
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id,
+      action: 'REMOVE_GROUP_ROOM', entityType: 'group_room_reservation',
+      entityId: req.params.roomReservationId,
+      details: {
+        group_id: req.params.id,
+        room_number: result.room.room_number || null,
+        reason: body.reason || null,
+        total_rooms: result.total_rooms,
+        group_status: result.group_status,
+        advance_allocated: result.advance_after.allocated_advance,
+        advance_unallocated: result.advance_after.unallocated_advance
+      },
+      req
+    });
+    res.json({
+      success: true,
+      message: `Room ${result.room.room_number || ''} removed from the group. Active rooms: ${result.total_rooms}. Advance allocation updated.`.replace('  ', ' ').trim(),
+      ...result
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/advance-allocation', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const summary = await groupBilling.getAdvanceSummary(db, req.params.id, req.user.property_id);
+    res.json({ success: true, ...summary });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/allocate-advance', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const summary = await db.transaction(async (conn) => groupBilling.allocateManual(conn, {
+      propertyId: req.user.property_id, groupId: req.params.id,
+      roomReservationId: body.room_reservation_id || body.room_slot_id,
+      amount: body.amount, userId: req.user.id, notes: body.notes || body.reason || null
+    }));
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id,
+      action: 'GROUP_ADVANCE_ALLOCATED', entityType: 'group_reservation', entityId: req.params.id,
+      details: { room_slot_id: body.room_reservation_id || body.room_slot_id || null, amount: Number(body.amount) || 0,
+        allocated_advance: summary.allocated_advance, unallocated_advance: summary.unallocated_advance }, req
+    });
+    res.json({ success: true, message: 'Group advance allocation saved.', advance_allocation: summary, ...summary });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/redistribute-advance', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async (req, res) => {
+  try {
+    const result = await db.transaction(async (conn) => groupBilling.redistributeAdvance(conn, {
+      propertyId: req.user.property_id, groupId: req.params.id, userId: req.user.id,
+      type: 'redistribution', notes: (req.body && req.body.notes) || 'Equal redistribution of remaining group advance'
+    }));
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id,
+      action: 'GROUP_ADVANCE_REDISTRIBUTED', entityType: 'group_reservation', entityId: req.params.id,
+      details: { available: result.available, room_count: result.room_count,
+        allocated_advance: result.summary.allocated_advance, unallocated_advance: result.summary.unallocated_advance }, req
+    });
+    res.json({
+      success: true,
+      message: `Remaining group advance redistributed equally across ${result.room_count} eligible room(s). No new payment or receipt was created.`,
+      advance_allocation: result.summary,
+      ...result.summary
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/transfer-balance', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const idempotencyKey = body.idempotency_key || req.headers['idempotency-key'] || null;
+    const result = await db.transaction(async (conn) => groupBilling.transferBalance(conn, {
+      propertyId: req.user.property_id, groupId: req.params.id,
+      sourceRoomReservationId: body.source_room_reservation_id || body.source_room_slot_id || null,
+      sourceFolioId: body.source_folio_id || null,
+      destinationRoomReservationId: body.destination_room_reservation_id || body.destination_room_slot_id || null,
+      destinationFolioId: body.destination_folio_id || null,
+      destinationMaster: body.destination === 'master' || Boolean(body.destination_master) || Boolean(body.transfer_balance_to_master),
+      amount: body.amount, reason: body.reason || null, userId: req.user.id,
+      idempotencyKey: idempotencyKey ? String(idempotencyKey) : null
+    }));
+    if (!result.duplicate) {
+      await logAudit({
+        propertyId: req.user.property_id, userId: req.user.id,
+        action: 'GROUP_BALANCE_TRANSFERRED', entityType: 'folio_transfer', entityId: result.transfer.id,
+        details: {
+          group_id: req.params.id, amount: result.transfer.amount,
+          transfer_reference: result.transfer.transfer_reference,
+          source_folio_id: result.transfer.source_folio_id, destination_folio_id: result.transfer.destination_folio_id,
+          reason: result.transfer.reason
+        }, req
+      });
+    }
+    res.json({
+      success: true,
+      duplicate: Boolean(result.duplicate),
+      message: result.duplicate ? 'This transfer was already recorded.' : `Transferred ₹${Number(result.transfer.amount).toFixed(2)}. Reference ${result.transfer.transfer_reference}.`,
+      ...result
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/transfers/:transferId/reverse', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async (req, res) => {
+  try {
+    const result = await db.transaction(async (conn) => groupBilling.reverseTransfer(conn, {
+      propertyId: req.user.property_id, groupId: req.params.id, transferId: req.params.transferId,
+      reason: (req.body && req.body.reason) || null, userId: req.user.id
+    }));
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id,
+      action: 'GROUP_BALANCE_TRANSFER_REVERSED', entityType: 'folio_transfer', entityId: req.params.transferId,
+      details: { group_id: req.params.id, reason: (req.body && req.body.reason) || null,
+        transfer_reference: result.transfer.transfer_reference }, req
+    });
+    res.json({ success: true, message: 'Balance transfer reversed with an audit trail.', ...result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/settlement-preview', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const statement = await groupBilling.buildGroupSettlement(db, req.params.id, req.user.property_id);
+    res.json({ success: true, settlement: statement, ...statement });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+});
+
+function assembleSplitPayments(body) {
+  if (Array.isArray(body.payments) && body.payments.length) return body.payments;
+  if (body.amount !== undefined && Number(body.amount) > 0) {
+    return [{ amount: body.amount, payment_method: body.payment_method, transaction_ref: body.transaction_ref, notes: body.notes }];
+  }
+  return [];
+}
+
+router.post('/:id/collect-payment', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const idempotencyKey = body.idempotency_key || req.headers['idempotency-key'] || null;
+    const payments = assembleSplitPayments(body);
+    const result = await db.transaction(async (conn) => groupBilling.collectGroupPayments(conn, {
+      propertyId: req.user.property_id, groupId: req.params.id, payments,
+      userId: req.user.id, idempotencyKey: idempotencyKey ? String(idempotencyKey) : null,
+      notes: body.notes || null
+    }));
+    if (!result.duplicate) {
+      await logAudit({
+        propertyId: req.user.property_id, userId: req.user.id,
+        action: 'GROUP_PAYMENT_COLLECTED', entityType: 'group_reservation', entityId: req.params.id,
+        details: { group_id: req.params.id, total_received: result.total_received,
+          payment_count: result.payments.length, remaining_outstanding: result.remaining_outstanding }, req
+      });
+    }
+    res.json({
+      success: true, duplicate: Boolean(result.duplicate),
+      message: result.duplicate ? 'This payment was already recorded.' : `Group payment of ₹${Number(result.total_received || 0).toFixed(2)} recorded.`,
+      ...result
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/:id/refund', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await db.transaction(async (conn) => groupBilling.refundGroup(conn, {
+      propertyId: req.user.property_id, groupId: req.params.id, amount: body.amount,
+      refundMethod: body.refund_method || body.payment_method || 'cash', reason: body.reason || null,
+      transactionRef: body.transaction_ref || null, userId: req.user.id
+    }));
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id,
+      action: 'GROUP_REFUND_RECORDED', entityType: 'group_reservation', entityId: req.params.id,
+      details: { group_id: req.params.id, amount: result.refund.amount, receipt_number: result.refund.receipt_number,
+        reason: result.refund.reason }, req
+    });
+    res.json({ success: true, message: `Group refund of ₹${Number(result.refund.amount).toFixed(2)} recorded. Receipt ${result.refund.receipt_number}.`, ...result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+async function completeGroupCheckoutHandler(req, res) {
+  try {
+    const body = req.body || {};
+    const result = await db.transaction(async (conn) => {
+      const group = await groupBilling.getGroup(conn, req.params.id, req.user.property_id);
+      if (group.status === 'cancelled') throw Object.assign(new Error('A cancelled group cannot be checked out.'), { statusCode: 400 });
+      const occupied = await conn.all(
+        `SELECT gr.id, r.room_number FROM group_room_reservations gr
+         LEFT JOIN rooms r ON r.id = gr.assigned_room_id
+         WHERE gr.group_id = ? AND gr.status = 'checked_in'`, [group.id]
+      );
+      if (occupied.length) {
+        throw new Error(`Room(s) ${occupied.map(r => r.room_number || r.id).join(', ')} are still checked in. Complete their individual checkout or balance transfer first.`);
+      }
+      const checkedOut = await conn.all(
+        "SELECT id FROM group_room_reservations WHERE group_id = ? AND status = 'checked_out'", [group.id]
+      );
+      if (!checkedOut.length) throw new Error('No completed room checkout found for this group.');
+      // Reserved rooms that never arrived are cancelled/released in the same transaction.
+      const reserved = await conn.all(
+        "SELECT gr.id, r.room_number FROM group_room_reservations gr LEFT JOIN rooms r ON r.id = gr.assigned_room_id WHERE gr.group_id = ? AND gr.status = 'reserved'", [group.id]
+      );
+      for (const room of reserved) {
+        await groupBilling.removeRoomSlot(conn, {
+          propertyId: req.user.property_id, groupId: group.id, roomReservationId: room.id,
+          userId: req.user.id, reason: 'Group checkout completed before room check-in', redistribute: false
+        });
+      }
+      const activeCount = await conn.get(
+        "SELECT COUNT(*) AS n FROM group_room_reservations WHERE group_id = ? AND status != 'cancelled'", [group.id]
+      );
+      await conn.run('UPDATE group_reservations SET total_rooms = ? WHERE id = ?', [Number(activeCount.n) || 0, group.id]);
+      await groupBilling.updateDepositAllocated(conn, group.id);
+      const master = await conn.get('SELECT id FROM folios WHERE id = ?', [group.master_folio_id]);
+      if (master) await recalcFolio(conn, master.id);
+      const statement = await groupBilling.buildGroupSettlement(conn, group.id, req.user.property_id);
+      if (statement.totals.outstanding > 0.004) {
+        throw new Error(`Group has an unresolved outstanding balance of ₹${statement.totals.outstanding.toFixed(2)}. Collect the group payment first.`);
+      }
+      if (statement.totals.refund_due > 0.004) {
+        throw new Error(`Group has a refundable credit of ₹${statement.totals.refund_due.toFixed(2)}. Record the group refund first.`);
+      }
+      const doc = await groupBilling.ensureSettlementDocument(conn, {
+        propertyId: req.user.property_id, groupId: group.id, userId: req.user.id, statement
+      });
+      await conn.run("UPDATE group_reservations SET status = 'completed' WHERE id = ? AND property_id = ?", [group.id, req.user.property_id]);
+      const updatedGroup = await conn.get('SELECT * FROM group_reservations WHERE id = ?', [group.id]);
+      return { group: updatedGroup, statement, document_number: doc.document_number, document_id: doc.document_id };
+    });
+    await logAudit({
+      propertyId: req.user.property_id, userId: req.user.id,
+      action: 'GROUP_CHECKOUT_COMPLETED', entityType: 'group_reservation', entityId: req.params.id,
+      details: { group_id: req.params.id, document_number: result.document_number,
+        total_charges: result.statement.totals.total_charges, total_payments: result.statement.totals.total_payments,
+        outstanding: result.statement.totals.outstanding }, req
+    });
+    res.json({
+      success: true,
+      message: `Group checkout completed. Settlement statement ${result.document_number || ''}.`.trim(),
+      ...result
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+}
+router.post('/:id/complete-checkout', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), completeGroupCheckoutHandler);
+router.post('/:id/settlement', authenticateToken, requireRoles(...GROUP_EDIT_ROLES), completeGroupCheckoutHandler);
+
+async function sendGroupSettlementPdf(req, res) {
+  try {
+    const result = await db.transaction(async (conn) => {
+      const statement = await groupBilling.buildGroupSettlement(conn, req.params.id, req.user.property_id);
+      const doc = await groupBilling.ensureSettlementDocument(conn, {
+        propertyId: req.user.property_id, groupId: req.params.id, userId: req.user.id, statement
+      });
+      return { statement, document_number: doc.document_number };
+    });
+    const payload = groupBilling.buildSettlementPayload(result.statement, result.document_number);
+    await sendInvoicePdf(res, payload, `group-checkout-settlement-${result.statement.group.group_booking_number}.pdf`);
+  } catch (err) {
+    if (!res.headersSent) res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+}
+router.get('/:id/checkout-pdf', authenticateToken, requireRoles(...GROUP_ROLES), sendGroupSettlementPdf);
+router.get('/:id/settlement-pdf', authenticateToken, requireRoles(...GROUP_ROLES), sendGroupSettlementPdf);
+
+router.get('/:id/invoices', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const group = await groupBilling.getGroup(db, req.params.id, req.user.property_id);
+    const invoices = await db.all(
+      `SELECT i.id, i.invoice_number, i.invoice_date, i.grand_total, i.paid_amount, i.balance_due,
+              i.customer_name, i.customer_gstin, i.status, f.folio_number, r.room_number, gr.id AS room_slot_id
+       FROM invoices i
+       JOIN folios f ON f.id = i.folio_id
+       LEFT JOIN stays s ON s.id = f.stay_id
+       LEFT JOIN rooms r ON r.id = s.room_id
+       LEFT JOIN group_room_reservations gr ON gr.stay_id = s.id
+       WHERE i.property_id = ? AND i.status != 'cancelled' AND (
+         f.id = ? OR f.group_reservation_id = ? OR gr.group_id = ?
+       )
+       ORDER BY i.created_at ASC`,
+      [req.user.property_id, group.master_folio_id || '', group.id, group.id]
+    );
+    res.json({ success: true, invoices });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/:id/payments/:paymentId/receipt/pdf', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const payment = await findGroupPayment(db, req.user.property_id, req.params.id, req.params.paymentId);
+    if (!payment) return res.status(404).json({ success: false, error: 'Group payment not found' });
+    const group = await groupBilling.getGroup(db, req.params.id, req.user.property_id);
+    const property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
+    const document = await db.get(
+      `SELECT * FROM booking_documents WHERE property_id = ? AND document_number = ? LIMIT 1`,
+      [req.user.property_id, payment.receipt_number]
+    ).catch(() => null);
+    let payload = null;
+    if (document && document.payload) {
+      try { payload = JSON.parse(document.payload); } catch (err) { payload = null; }
+    }
+    const base = payload || {
+      document_label: payment.payment_type === 'advance_deposit' ? 'ADVANCE PAYMENT RECEIPT' : 'GROUP PAYMENT RECEIPT',
+      is_tax_invoice: false,
+      disclaimer: 'This document acknowledges money received. It is not a tax invoice.',
+      amount: Number(payment.amount),
+      payment_method: payment.payment_method,
+      transaction_ref: payment.transaction_ref,
+      received_at: payment.created_at
+    };
+    const invoice = {
+      ...base,
+      invoice_number: payment.receipt_number,
+      date: String(payment.created_at || new Date().toISOString()).slice(0, 10),
+      document_label: base.document_label || 'GROUP PAYMENT RECEIPT',
+      is_tax_invoice: false,
+      group_booking_number: group.group_booking_number,
+      group_name: group.group_name,
+      customer: {
+        name: group.billing_name || group.group_name || group.contact_name,
+        gstin: group.billing_gstin || null,
+        phone: group.billing_phone || group.contact_phone || null,
+        email: group.billing_email || group.contact_email || null,
+        address: group.billing_address || group.address || null,
+        city: group.billing_city || group.city || null,
+        state: group.billing_state || group.state || null
+      },
+      property: property ? {
+        name: property.name, address: property.address, city: property.city, state: property.state,
+        gstin: property.gstin, phone: property.phone, email: property.email,
+        logo_url: property.logo_url, currency_symbol: property.currency_symbol || '₹',
+        bank_name: property.bank_name, bank_account_number: property.bank_account_number,
+        bank_ifsc: property.bank_ifsc, upi_id: property.upi_id
+      } : null,
+      items: [{
+        description: `Group payment received - ${group.group_booking_number}`,
+        hsn_sac: '', quantity: 1, unit_price: Number(base.amount || payment.amount), tax_rate: 0, tax_amount: 0,
+        total_amount: Number(base.amount || payment.amount)
+      }],
+      subtotal: Number(base.amount || payment.amount),
+      grand_total: Number(base.amount || payment.amount),
+      paid_amount: Number(base.amount || payment.amount),
+      balance_due: 0,
+      currency_symbol: '₹'
+    };
+    await sendInvoicePdf(res, invoice, `group-payment-receipt-${payment.receipt_number}.pdf`);
+  } catch (err) {
+    if (!res.headersSent) res.status(err.statusCode || 500).json({ success: false, error: err.message });
   }
 });
 
