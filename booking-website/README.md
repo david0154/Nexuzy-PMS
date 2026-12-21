@@ -36,11 +36,11 @@
 
 ---
 
-**Version 1.3.3** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
+**Version 1.3.4** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
 
-- Product: **Nexuzy Booking v1.3.3**
+- Product: **Nexuzy Booking v1.3.4**
 - Source code: **https://github.com/david0154/nexuzy-booking**
-- Release packages: [`Nexuzy-Booking-v1.3.3-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.3/Nexuzy-Booking-v1.3.3-cpanel.zip) · [`Nexuzy-Booking-v1.3.3-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.3/Nexuzy-Booking-v1.3.3-source.zip)
+- Release packages: [`Nexuzy-Booking-v1.3.4-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.4/Nexuzy-Booking-v1.3.4-cpanel.zip) · [`Nexuzy-Booking-v1.3.4-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.4/Nexuzy-Booking-v1.3.4-source.zip)
 - Hotel system: **Nexuzy PMS v1.2.3 or newer** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
 - Documentation: [`docs/`](docs/INSTALLATION.md) — installation, cPanel, database, API, PMS integration, backup, upgrade
 - Developed by [Nexuzy Lab](https://nexuzy.in) · Powered by Nexuzy PMS · MIT licensed
@@ -55,18 +55,19 @@ connects it to its own PMS installation.
 There is **no Nexuzy account, API key, licence server, central database or subscription**. Every hotel owns its
 website, database, customers, reservations, photographs and payment records.
 
-## What's new in v1.3.3
+## What's new in v1.3.4
 
-The v1.3.3 release fixes booking with children and improves the checkout, mobile design and admin design tools:
+The v1.3.4 release fixes the booking save error and includes all v1.3.3 improvements:
 
+- **Booking save error fixed** — the save code now receives the guest address and availability note, so confirming a booking no longer shows "We hit an unexpected problem". A test checks the save step captures every variable it uses.
 - **Booking with children fixed** — the guest check no longer counts children against the adult bed count. A room for 2 adults + 1 child now accepts 2 adults and 1 child. Clear messages appear when a room is too small.
 - **Guest details at checkout** — the checkout asks for full name, email, mobile number, address and city, and shows an adult / child / room selector that recalculates the total. The booking page also shows the guest address.
 - **Booking steps and safer confirm** — a three-step bar shows choose stay, guest details and confirm booking. The confirm button disables after it is pressed so a double booking cannot be created.
 - **Admin → Settings → Custom CSS** — administrators can add their own CSS to restyle the public website (colours, fonts, spacing, layout). Unsafe tags and script links are removed.
 - **Mobile and design polish** — better phone and tablet layout for the header, hero, search form, checkout, summary cards, tables, footer and support chat, with larger tap targets and no input zoom on phones.
-- **Tests** — new tests cover the child capacity check, checkout fields, booking steps and custom CSS.
+- **Tests** — tests cover the save step variables, child capacity check, checkout fields, booking steps and custom CSS.
 
-Release: [Nexuzy Booking v1.3.3](https://github.com/david0154/nexuzy-booking/releases/tag/v1.3.3)
+Release: [Nexuzy Booking v1.3.4](https://github.com/david0154/nexuzy-booking/releases/tag/v1.3.4)
 
 ---
 
@@ -121,12 +122,12 @@ The README header uses `logo.png` and `logo_txt.png` directly from the repositor
 | Cron | cPanel cron or system cron for the eight workers |
 | PMS | Nexuzy PMS 1.2.3 or newer for the optional integration |
 
-## Download v1.3.3
+## Download v1.3.4
 
-- **cPanel / production package:** [Nexuzy-Booking-v1.3.3-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.3/Nexuzy-Booking-v1.3.3-cpanel.zip)
-- **Source package:** [Nexuzy-Booking-v1.3.3-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.3/Nexuzy-Booking-v1.3.3-source.zip)
-- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.3/SHA256SUMS.txt)
-- **All release assets and notes:** [GitHub v1.3.3 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.3.3)
+- **cPanel / production package:** [Nexuzy-Booking-v1.3.4-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.4/Nexuzy-Booking-v1.3.4-cpanel.zip)
+- **Source package:** [Nexuzy-Booking-v1.3.4-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.4/Nexuzy-Booking-v1.3.4-source.zip)
+- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.4/SHA256SUMS.txt)
+- **All release assets and notes:** [GitHub v1.3.4 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.3.4)
 
 ## Installation (cPanel, no SSH)
 

@@ -148,8 +148,8 @@ final class BookingService
 
         $booking = DB::transaction(function () use (
             $roomType, $quote, $input, $customerId, $checkIn, $checkOut, $nights, $adults, $children,
-            $rooms, $method, $name, $email, $phone, $expiresAt, $initialStatus, $ip, $userAgent, $connectionId,
-            $acPreference
+            $rooms, $method, $name, $email, $phone, $address, $availability, $expiresAt, $initialStatus,
+            $ip, $userAgent, $connectionId, $acPreference
         ) {
             // Lock the room category for the rest of this transaction, then
             // re-check availability here so two simultaneous guests cannot both

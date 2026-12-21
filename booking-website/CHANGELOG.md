@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.4] — 2026-12-21
+
+### Fixed — booking save error
+
+- **Booking no longer stops on "We hit an unexpected problem".** The save
+  code did not pass the new guest address (and availability note) into the
+  database transaction, so PHP threw an undefined-variable error on submit.
+  Both values are now passed in, and a test checks that the transaction
+  captures every variable it uses.
+
 ## [1.3.3] — 2026-12-21
 
 ### Fixed — booking with children

@@ -815,7 +815,7 @@ html[data-theme="dark"] .unconfirmed-panel { background: #3a2f14; color: #fef3c7
 html[data-theme="dark"] .unconfirmed-panel h2 { color: #fde68a; }
 
 /* ==========================================================================
-   v1.3.3 — checkout steps, guest count and mobile polish
+   v1.3.4 — checkout steps, guest count and mobile polish
    ========================================================================== */
 .checkout-steps {
     list-style: none; margin: 2rem 0 0; padding: 0;

@@ -611,7 +611,38 @@ test('Admin can add custom CSS design for the public website', static function (
     ok(str_contains($routes, "/admin/settings/css") && str_contains($routes, "'customCss'"), 'custom CSS route is admin and CSRF protected');
     ok(str_contains($routes, "[SettingController::class, 'customCss'], ['csrf', 'admin']"), 'custom CSS route requires CSRF and admin role');
     $manifest = App\Core\Version::all();
-    ok(version_compare((string) $manifest['version'], '1.3.3', '>='), 'version is 1.3.3 or newer');
+    ok(version_compare((string) $manifest['version'], '1.3.4', '>='), 'version is 1.3.4 or newer');
+});
+
+test('Booking create transaction captures every variable it uses', static function (): void {
+    $source = (string) file_get_contents(NXB_ROOT . '/app/Services/BookingService.php');
+    $start = strpos($source, '$booking = DB::transaction(function () use (');
+    ok($start !== false, 'create transaction closure exists');
+    $bodyStart = strpos($source, ') {', $start);
+    $bodyEnd = strpos($source, 'return Booking::find($id);', $bodyStart);
+    ok($bodyStart !== false && $bodyEnd !== false, 'create transaction closure body is found');
+    $useList = substr($source, $start, $bodyStart - $start);
+    $body = substr($source, $bodyStart, $bodyEnd - $bodyStart);
+    ok(str_contains($useList, '$address'), 'closure captures $address');
+    ok(str_contains($useList, '$availability'), 'closure captures $availability');
+    preg_match_all('/\$[A-Za-z_][A-Za-z0-9_]*/', $useList, $useMatches);
+    $captured = array_flip($useMatches[0]);
+    // Variables assigned inside the body are local. Every other variable must
+    // come from the use list, or PHP raises an undefined-variable error that the
+    // error handler turns into the 500 "unexpected problem" page.
+    $assigned = [];
+    preg_match_all('/(?:^|[\s;,({])(\$[A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)/m', $body, $assignMatches);
+    foreach ($assignMatches[1] as $name) {
+        $assigned[$name] = true;
+    }
+    $bodyVars = [];
+    preg_match_all('/\$[A-Za-z_][A-Za-z0-9_]*/', $body, $bodyMatches);
+    foreach ($bodyMatches[0] as $name) {
+        if (!isset($captured[$name]) && !isset($assigned[$name])) {
+            $bodyVars[$name] = true;
+        }
+    }
+    same([], array_keys($bodyVars), 'every variable used in the create transaction is captured or local');
 });
 
 echo "Nexuzy Booking test suite\n";
