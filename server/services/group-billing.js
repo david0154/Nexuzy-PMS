@@ -741,6 +741,8 @@ async function buildGroupSettlement(conn, groupId, propertyId) {
         const key = cleanMethod(p.payment_method, 'cash');
         methods[key] = round2((methods[key] || 0) + Number(p.amount || 0));
       }
+      // True room charge for this room, without internal balance transfers.
+      const roomCharges = round2(fs.total_charges + fs.transfers_out - fs.transfers_in);
       Object.assign(baseRow, {
         folio_id: fs.folio_id,
         folio_number: fs.folio_number,
@@ -748,8 +750,8 @@ async function buildGroupSettlement(conn, groupId, propertyId) {
         invoice_id: invoice ? invoice.id : null,
         invoice_number: invoice ? invoice.invoice_number : null,
         bill_number: fs.folio_number,
-        charges: round2(fs.total_charges + fs.transfers_out - fs.transfers_in),
-        total_charges: fs.total_charges,
+        charges: roomCharges,
+        total_charges: roomCharges,
         breakdown: fs.breakdown,
         tax: fs.breakdown.tax,
         discount: fs.breakdown.discounts,
@@ -811,6 +813,13 @@ async function buildGroupSettlement(conn, groupId, propertyId) {
   const allPayments = await conn.all(
     `SELECT COALESCE(SUM(p.amount), 0) AS total FROM payments p
      WHERE p.property_id = ? AND p.group_id = ? AND COALESCE(p.status, 'posted') = 'posted'`,
+    [propertyId, groupId]
+  );
+  const paymentRows = await conn.all(
+    `SELECT p.id, p.receipt_number, p.payment_method, p.payment_type, p.amount, p.created_at
+     FROM payments p
+     WHERE p.property_id = ? AND p.group_id = ? AND COALESCE(p.status, 'posted') = 'posted'
+     ORDER BY p.created_at ASC, p.rowid ASC`,
     [propertyId, groupId]
   );
   const allRefunds = await conn.get(
@@ -876,6 +885,7 @@ async function buildGroupSettlement(conn, groupId, propertyId) {
       reversal_reason: t.reversal_reason
     })),
     advance_allocation: allocationSummary,
+    payments: paymentRows,
     totals: {
       total_charges: totalCharges,
       room_charges: roomsCharges,
@@ -911,7 +921,9 @@ async function ensureSettlementDocument(conn, { propertyId, groupId, userId = nu
     };
   }
   const data = statement || await buildGroupSettlement(conn, groupId, propertyId);
-  const number = await nextDocumentNumber(conn, propertyId, 'group_settlement', { prefix: 'GSS' });
+  // Follow the hotel invoice prefix from Settings, like tax invoices. GSS is
+  // used only when no custom invoice prefix is set.
+  const number = await nextDocumentNumber(conn, propertyId, 'group_settlement');
   const payload = buildSettlementPayload(data, number);
   const documentId = await insertDocument(conn, {
     propertyId, groupId, folioId: data.group.master_folio_id || null,
@@ -933,33 +945,55 @@ async function ensureSettlementDocument(conn, { propertyId, groupId, userId = nu
   return { snapshot, document_id: documentId, document_number: number };
 }
 
+function settlementTax(statement) {
+  return round2((statement.rooms || []).reduce((sum, r) => sum + Number(r.tax || 0), 0));
+}
+
 function buildSettlementPayload(statement, documentNumber) {
   const group = statement.group || {};
   const customer = group.billing || {};
   const property = statement.property || {};
   const items = [];
+  const statementItem = (description, gross, tax) => {
+    const grossAmount = round2(gross);
+    const taxAmount = round2(tax);
+    const taxable = round2(Math.max(0, grossAmount - taxAmount));
+    return {
+      description,
+      hsn_sac: '996311',
+      quantity: 1,
+      unit_price: taxable,
+      tax_rate: taxable > 0.004 ? round2((taxAmount / taxable) * 100) : 0,
+      tax_amount: taxAmount,
+      total_amount: grossAmount
+    };
+  };
   for (const room of statement.rooms || []) {
     if (room.status === 'cancelled') continue;
     const bd = room.breakdown || {};
     const pieces = [];
-    if (bd.room) pieces.push(`Room ${round2(bd.room)}`);
     if (bd.restaurant) pieces.push(`Restaurant ${round2(bd.restaurant)}`);
     if (bd.laundry) pieces.push(`Laundry ${round2(bd.laundry)}`);
     if (bd.room_service) pieces.push(`Room service ${round2(bd.room_service)}`);
     if (bd.other) pieces.push(`Other ${round2(bd.other)}`);
     if (bd.discounts) pieces.push(`Discount -${round2(bd.discounts)}`);
-    if (bd.tax) pieces.push(`GST ${round2(bd.tax)}`);
-    if (room.transfer_in) pieces.push(`Transfer in ${round2(room.transfer_in)}`);
-    if (room.transfer_out) pieces.push(`Transfer out ${round2(room.transfer_out)}`);
-    items.push({
-      description: `Room ${room.room_number || 'Unassigned'} - ${room.guest_name || 'Guest'} (${String(room.status || '').replace(/_/g, ' ')}): ${pieces.join(', ') || 'No charges'}`,
-      hsn_sac: '996311',
-      quantity: 1,
-      unit_price: room.charges,
-      tax_rate: 0,
-      tax_amount: room.tax,
-      total_amount: room.total_charges
-    });
+    const gross = room.charges !== undefined ? room.charges : room.total_charges;
+    items.push(statementItem(
+      `Room ${room.room_number || 'Unassigned'} - ${room.guest_name || 'Guest'} (${String(room.status || '').replace(/_/g, ' ')})${pieces.length ? `: ${pieces.join(', ')}` : ''}`,
+      gross,
+      room.tax
+    ));
+  }
+  // Extra charges posted directly on the group master folio (for example a
+  // restaurant bill). Internal balance transfers are not sale lines.
+  const masterBreakdown = (statement.master_folio && statement.master_folio.breakdown) || {};
+  const masterGross = round2(
+    (Number(masterBreakdown.room) || 0) + (Number(masterBreakdown.restaurant) || 0)
+    + (Number(masterBreakdown.laundry) || 0) + (Number(masterBreakdown.room_service) || 0)
+    + (Number(masterBreakdown.other) || 0) - (Number(masterBreakdown.discounts) || 0)
+  );
+  if (masterGross > 0.004) {
+    items.push(statementItem('Group master folio charges', masterGross, masterBreakdown.tax));
   }
   const totals = statement.totals || {};
   const methods = totals.payment_methods || {};
@@ -967,9 +1001,9 @@ function buildSettlementPayload(statement, documentNumber) {
     invoice_number: documentNumber,
     booking_reference: group.group_booking_number,
     date: today(),
-    document_label: 'GROUP CHECKOUT SETTLEMENT STATEMENT',
+    document_label: 'GROUP CHECKOUT INVOICE',
     is_tax_invoice: false,
-    disclaimer: 'Consolidated group checkout settlement statement. Individual room GST tax invoices are issued separately.',
+    disclaimer: 'Consolidated group checkout invoice. Individual room GST tax invoices are issued separately.',
     property,
     customer: {
       name: customer.name || group.group_name,
@@ -1009,17 +1043,20 @@ function buildSettlementPayload(statement, documentNumber) {
       folio_number: r.folio_number
     })),
     transfers: statement.transfers || [],
-    payment_summary: methods,
+    // The group settlement prints charges and totals only. Receipt-level
+    // payment history stays in the app, not on the settlement PDF.
+    payments: [],
+    payment_summary: {},
     totals,
     items,
-    subtotal: round2(totals.total_charges),
-    taxable_value: round2(Math.max(0, totals.total_charges)),
-    total_tax: round2((statement.rooms || []).reduce((sum, r) => sum + Number(r.tax || 0), 0)),
-    cgst: round2((statement.rooms || []).reduce((sum, r) => sum + Number(r.tax || 0), 0) / 2),
-    sgst: round2((statement.rooms || []).reduce((sum, r) => sum + Number(r.tax || 0), 0) / 2),
+    subtotal: round2(Math.max(0, Number(totals.total_charges || 0) - settlementTax(statement))),
+    taxable_value: round2(Math.max(0, Number(totals.total_charges || 0) - settlementTax(statement))),
+    total_tax: settlementTax(statement),
+    cgst: round2(settlementTax(statement) / 2),
+    sgst: round2(settlementTax(statement) / 2),
     grand_total: totals.total_charges,
     paid_amount: totals.total_payments,
-    advance_paid: totals.total_advances,
+    advance_paid: totals.total_advance,
     balance_due: totals.outstanding,
     refund_due: totals.refund_due || 0,
     currency_symbol: '₹'

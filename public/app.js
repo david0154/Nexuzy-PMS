@@ -1797,7 +1797,7 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
             ? `<button onclick="completeGroupCheckout('${group.id}')" class="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-200 border border-indigo-500/30 rounded-lg text-xs font-bold transition">Group Checkout</button>`
             : ''}
           ${group.status !== 'cancelled'
-            ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-xs">Checkout PDF</button>`
+            ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-xs">${group.status === 'completed' ? 'Checkout PDF' : 'Preview PDF'}</button>`
             : ''}
           ${canEditGroup
             ? `<button onclick="openEditGroupModal('${group.id}')" class="btn-secondary text-xs">Edit / Rooms</button>`
@@ -2602,35 +2602,273 @@ async function submitGroupRefund(groupId) {
   }
 }
 
+let groupCheckoutState = null;
+
+function groupCheckoutSettleAmounts(totals) {
+  const t = totals || {};
+  // Reserved rooms are released on completion, so their estimate is never charged.
+  const reserved = Number(t.reserved_estimate || 0);
+  const raw = Number(t.balance_raw !== undefined
+    ? t.balance_raw
+    : (Number(t.total_charges || 0) - Number(t.total_payments || 0))) - reserved;
+  const net = Math.round(raw * 100) / 100;
+  return {
+    charges: Math.round((Number(t.total_charges || 0) - reserved) * 100) / 100,
+    reservedEstimate: reserved,
+    due: net > 0.004 ? net : 0,
+    refund: net < -0.004 ? Math.abs(net) : 0
+  };
+}
+
+async function loadGroupCheckoutPreview(groupId) {
+  const [previewRes, detail] = await Promise.all([
+    api(`/groups/${groupId}/settlement-preview`),
+    api(`/groups/${groupId}`)
+  ]);
+  const settlement = previewRes.settlement || previewRes;
+  return {
+    settlement,
+    group: detail.group || {},
+    rooms: detail.rooms || [],
+    amounts: groupCheckoutSettleAmounts(settlement.totals)
+  };
+}
+
 async function completeGroupCheckout(groupId) {
   try {
-    const res = await api(`/groups/${groupId}/settlement-preview`);
-    const t = (res.settlement && res.settlement.totals) || {};
-    if (Number(t.outstanding || 0) > 0.004) {
-      if (confirm(`Group outstanding balance is ₹${Number(t.outstanding).toFixed(2)}. Collect payment now and continue group checkout?`)) {
-        await openGroupCollectPayment(groupId, () => completeGroupCheckout(groupId));
-      }
-      return;
+    const data = await loadGroupCheckoutPreview(groupId);
+    if (data.group.status === 'completed') return alert('This group checkout is already complete.');
+    if (data.group.status === 'cancelled') return alert('A cancelled group cannot be checked out.');
+    groupCheckoutState = {
+      groupId,
+      ...data,
+      idempotencyKey: (crypto.randomUUID ? crypto.randomUUID() : `grp-chk-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+    };
+    renderGroupCheckoutModal();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function closeGroupCheckoutModal() {
+  const overlay = document.getElementById('group-checkout-overlay');
+  if (overlay) overlay.remove();
+  groupCheckoutState = null;
+}
+
+function renderGroupCheckoutModal() {
+  const state = groupCheckoutState;
+  if (!state) return;
+  const group = state.group || {};
+  const rooms = state.rooms || [];
+  const settlement = state.settlement || {};
+  const t = settlement.totals || {};
+  const amounts = state.amounts || groupCheckoutSettleAmounts(t);
+  const settlementRooms = new Map((settlement.rooms || []).map(row => [row.room_slot_id, row]));
+  const fmt = value => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const checkedIn = rooms.filter(r => r.status === 'checked_in');
+  const reserved = rooms.filter(r => r.status === 'reserved');
+  const checkedOut = rooms.filter(r => r.status === 'checked_out');
+  const activeRooms = rooms.filter(r => !['cancelled'].includes(r.status));
+  const old = document.getElementById('group-checkout-overlay');
+  if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'group-checkout-overlay';
+  overlay.className = 'fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-3 overflow-y-auto';
+  const primaryLabel = amounts.due > 0.004 ? 'Collect & Complete Checkout'
+    : (amounts.refund > 0.004 ? 'Refund & Complete Checkout' : 'Complete Checkout');
+  overlay.innerHTML = `
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+      <div class="flex flex-wrap justify-between items-start gap-3 pb-3 border-b border-slate-800">
+        <div>
+          <h3 class="text-lg font-black text-white">Group Checkout · ${escapeHtml(group.group_name || '')}</h3>
+          <p class="text-[11px] text-slate-400">${escapeHtml(group.group_booking_number || '')} · ${escapeHtml(group.planned_start_date || '')} to ${escapeHtml(group.planned_end_date || '')} · ${activeRooms.length} room(s)</p>
+        </div>
+        <div class="text-right">
+          <div class="text-[10px] text-slate-500 uppercase font-bold">${amounts.due > 0.004 ? 'Balance due' : (amounts.refund > 0.004 ? 'Refund due' : 'Settled')}</div>
+          <div class="text-2xl font-mono font-black ${amounts.due > 0.004 ? 'text-rose-400' : (amounts.refund > 0.004 ? 'text-amber-400' : 'text-emerald-400')}">${fmt(amounts.due > 0.004 ? amounts.due : amounts.refund)}</div>
+        </div>
+      </div>
+
+      <div class="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-[11px] text-indigo-200 space-y-1">
+        ${checkedIn.length ? `<div>${checkedIn.length} checked-in room(s) will be checked out together now. Any unpaid room balance moves to the group master folio. Each room gets its own tax invoice.</div>` : ''}
+        ${checkedOut.length ? `<div>${checkedOut.length} room(s) are already checked out.</div>` : ''}
+        ${reserved.length ? `<div>${reserved.length} reserved room(s) not checked in will be released. Their estimate (${fmt(amounts.reservedEstimate)}) is not charged.</div>` : ''}
+        <div>One consolidated group checkout invoice is created at the end.</div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Total charges</div><div class="font-mono font-bold text-white text-sm">${fmt(amounts.charges)}</div></div>
+        <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Payments received</div><div class="font-mono font-bold text-emerald-300 text-sm">${fmt(t.total_payments)}</div><div class="text-[10px] text-slate-500">Advance ${fmt(t.total_advance)}</div></div>
+        <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Tax</div><div class="font-mono font-bold text-white text-sm">${fmt((settlement.rooms || []).reduce((sum, r) => sum + Number(r.tax || 0), 0))}</div></div>
+        <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">${amounts.due > 0.004 ? 'Pay now' : (amounts.refund > 0.004 ? 'Refund now' : 'Balance')}</div><div class="font-mono font-bold ${amounts.due > 0.004 ? 'text-rose-300' : (amounts.refund > 0.004 ? 'text-amber-300' : 'text-emerald-300')} text-sm">${fmt(amounts.due > 0.004 ? amounts.due : amounts.refund)}</div></div>
+      </div>
+
+      <div class="overflow-x-auto rounded-xl border border-slate-800">
+        <table class="w-full text-left text-[11px] text-slate-300">
+          <thead class="bg-slate-800/80 text-slate-400 uppercase text-[10px]">
+            <tr><th class="px-2 py-2">Room</th><th class="px-2 py-2">Guest</th><th class="px-2 py-2">Status</th><th class="px-2 py-2 text-right">Charges</th><th class="px-2 py-2 text-right">Paid</th><th class="px-2 py-2 text-right">Balance</th></tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800">
+            ${rooms.length ? rooms.map(room => {
+              const sr = settlementRooms.get(room.id) || {};
+              return `<tr>
+                <td class="px-2 py-2 font-bold text-white">#${escapeHtml(room.room_number || 'Unassigned')}</td>
+                <td class="px-2 py-2">${escapeHtml(room.guest_name || 'Group guest')}</td>
+                <td class="px-2 py-2"><span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase ${getStayStatusBadge(room.status)}">${String(room.status || '').replace(/_/g, ' ')}</span></td>
+                <td class="px-2 py-2 text-right font-mono">${room.status === 'reserved' ? '—' : fmt(sr.total_charges)}</td>
+                <td class="px-2 py-2 text-right font-mono text-emerald-300">${room.status === 'reserved' ? '—' : fmt(sr.payments)}</td>
+                <td class="px-2 py-2 text-right font-mono">${room.status === 'reserved' ? '—' : fmt(sr.outstanding)}</td>
+              </tr>`;
+            }).join('') : '<tr><td colspan="6" class="px-3 py-4 text-center text-slate-500">No rooms found.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <div class="text-[10px] font-bold uppercase text-indigo-300">Group discount on room rent (optional)</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div><label class="input-label">Amount (₹)</label><input type="number" id="grp-co-discount-amount" min="0" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
+          <div><label class="input-label">or Percent (%)</label><input type="number" id="grp-co-discount-percent" min="0" max="100" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
+          <div class="sm:col-span-2"><label class="input-label">Discount reason</label><input type="text" id="grp-co-discount-reason" maxlength="200" placeholder="e.g. Corporate group discount" class="input-field text-xs py-1.5"></div>
+        </div>
+        <p class="text-[10px] text-slate-500">Applies to room rent of checked-in rooms only and is split across those rooms in proportion to their open room rent. If amount and percent are both entered, amount is used. The server recalculates the final due when you complete checkout.</p>
+      </div>
+
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <div class="text-[10px] font-bold uppercase text-indigo-300">Group GSTIN (optional)</div>
+        <div class="max-w-xs"><label class="input-label">Group GSTIN</label><input id="grp-co-gstin" maxlength="20" value="${escapeHtml(group.billing_gstin || '')}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>
+        <p class="text-[10px] text-slate-500">Leave blank to checkout without GSTIN. Guest GSTIN for one room is set from that room's More menu.</p>
+      </div>
+
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <div class="text-[10px] font-bold uppercase text-emerald-300">${amounts.due > 0.004 ? 'Collect payment at checkout' : (amounts.refund > 0.004 ? 'Refund at checkout' : 'Payment settled')}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+          <div><label class="input-label">Payment / refund method</label>
+            <select id="grp-co-method" class="input-field text-xs py-1.5">
+              <option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2 flex flex-wrap items-end justify-end gap-2">
+            <button type="button" id="grp-co-primary" onclick="runGroupCheckoutFlow()" class="btn-primary text-xs">${primaryLabel}</button>
+          </div>
+        </div>
+        ${amounts.due > 0.004 || amounts.refund > 0.004 ? `<div class="flex flex-wrap gap-2">
+          <button type="button" onclick="runGroupCheckoutFlow('cash')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold">Cash &amp; Checkout</button>
+          <button type="button" onclick="runGroupCheckoutFlow('upi')" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold">UPI &amp; Checkout</button>
+          <button type="button" onclick="runGroupCheckoutFlow('card')" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold">Card &amp; Checkout</button>
+        </div>` : ''}
+        <p class="text-[10px] text-slate-500">The balance after any discount is collected or refunded in this step. For a partial payment before checkout, use Collect Payment on the group card.</p>
+      </div>
+
+      <div id="grp-co-status" class="hidden p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200"></div>
+
+      <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
+        <button type="button" onclick="closeGroupCheckoutModal()" class="btn-secondary text-xs">Close</button>
+        <button type="button" onclick="downloadAuthorizedFile('/groups/${state.groupId}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || state.groupId)}.pdf')" class="btn-secondary text-xs">Preview PDF</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+function setGroupCheckoutBusy(busy, message) {
+  const status = document.getElementById('grp-co-status');
+  if (status) {
+    status.textContent = message || '';
+    status.classList.toggle('hidden', !message);
+  }
+  document.querySelectorAll('#group-checkout-overlay button, #group-checkout-overlay input, #group-checkout-overlay select')
+    .forEach(el => { el.disabled = Boolean(busy); });
+}
+
+async function runGroupCheckoutFlow(quickMethod) {
+  if (!groupCheckoutState) return;
+  const state = groupCheckoutState;
+  const groupId = state.groupId;
+  const methodSel = document.getElementById('grp-co-method');
+  const method = quickMethod || (methodSel ? methodSel.value : 'cash') || 'cash';
+  const discountAmount = Math.max(0, Number((document.getElementById('grp-co-discount-amount') || {}).value) || 0);
+  const discountPercentRaw = Math.max(0, Math.min(100, Number((document.getElementById('grp-co-discount-percent') || {}).value) || 0));
+  const discountPercent = discountAmount > 0 ? 0 : discountPercentRaw;
+  const discountReason = ((document.getElementById('grp-co-discount-reason') || {}).value || '').trim();
+  let preview;
+  try {
+    preview = await loadGroupCheckoutPreview(groupId);
+  } catch (err) {
+    return alert(err.message);
+  }
+  state.group = preview.group;
+  state.rooms = preview.rooms;
+  state.settlement = preview.settlement;
+  state.amounts = preview.amounts;
+  const checkedIn = preview.rooms.filter(r => r.status === 'checked_in');
+  const checkedOut = preview.rooms.filter(r => r.status === 'checked_out');
+  const reserved = preview.rooms.filter(r => r.status === 'reserved');
+  if (!checkedIn.length && !checkedOut.length) {
+    return alert('No checked-in or checked-out room found for this group.');
+  }
+  const due = preview.amounts.due;
+  const refund = preview.amounts.refund;
+  const methodLabel = String(method).replace(/_/g, ' ').toUpperCase();
+  const lines = [`Complete group checkout for ${state.group.group_name || 'this group'}?`];
+  if (checkedIn.length) lines.push(`${checkedIn.length} checked-in room(s) will be checked out.`);
+  if (checkedOut.length) lines.push(`${checkedOut.length} room(s) are already checked out.`);
+  if (reserved.length) lines.push(`${reserved.length} reserved room(s) not checked in will be released.`);
+  if (discountAmount > 0) lines.push(`Apply group discount of ₹${discountAmount.toFixed(2)} on room rent.`);
+  else if (discountPercent > 0) lines.push(`Apply group discount of ${discountPercent}% on room rent.`);
+  if (discountAmount > 0 || discountPercent > 0) {
+    lines.push('The final amount after discount is calculated by the server. If the discount leaves a balance due it is collected now; if it leaves a credit the refund is recorded now.');
+  } else {
+    if (due > 0.004) lines.push(`Collect ₹${due.toFixed(2)} by ${methodLabel}.`);
+    if (refund > 0.004) lines.push(`Record refund of ₹${refund.toFixed(2)} by ${methodLabel}.`);
+  }
+  lines.push(`Payment / refund method: ${methodLabel}.`);
+  lines.push('Individual room invoices and one consolidated group checkout invoice will be created.');
+  if (!confirm(lines.join('\n'))) return;
+
+  const keyBase = state.idempotencyKey;
+  setGroupCheckoutBusy(true, 'Starting group checkout...');
+  try {
+    const gstEl = document.getElementById('grp-co-gstin');
+    const gstVal = gstEl ? gstEl.value.trim() : '';
+    if ((gstVal || '') !== String(state.group.billing_gstin || '').trim()) {
+      setGroupCheckoutBusy(true, 'Saving group GSTIN...');
+      await api(`/groups/${groupId}/billing`, {
+        method: 'PATCH',
+        body: JSON.stringify({ gstin: gstVal, reason: 'Updated at group checkout' })
+      });
     }
-    if (Number(t.refund_due || 0) > 0.004) {
-      if (confirm(`Group has refundable credit of ₹${Number(t.refund_due).toFixed(2)}. Record refund now and continue group checkout?`)) {
-        await openGroupRefund(groupId, () => completeGroupCheckout(groupId));
-      }
-      return;
-    }
-    const msg = `Complete group checkout?\nTotal charges: ₹${Number(t.total_charges || 0).toFixed(2)}\nTotal payments: ₹${Number(t.total_payments || 0).toFixed(2)}\nOutstanding: ₹${Number(t.outstanding || 0).toFixed(2)}\n\nAll occupied rooms must already be checked out. Reserved rooms that never arrived will be released. This creates one consolidated group settlement document.`;
-    if (!confirm(msg)) return;
-    const done = await api(`/groups/${groupId}/complete-checkout`, { method: 'POST', body: JSON.stringify({}) });
-    alert(done.message || 'Group checkout completed.');
-    loadGroupsData();
+    setGroupCheckoutBusy(true, 'Checking out rooms, applying discount and settling group balance...');
+    const done = await api(`/groups/${groupId}/checkout`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': keyBase },
+      body: JSON.stringify({
+        payment_method: method,
+        discount_amount: discountAmount,
+        discount_percent: discountPercent,
+        discount_reason: discountReason,
+        idempotency_key: keyBase
+      })
+    });
+    closeGroupCheckoutModal();
+    const doneLines = [done.message || 'Group checkout completed.'];
+    if (Number(done.discount_amount) > 0.004) doneLines.push(`Group discount applied: ₹${Number(done.discount_amount).toFixed(2)}.`);
+    if (Number(done.payment_received) > 0.004) doneLines.push(`Payment collected: ₹${Number(done.payment_received).toFixed(2)} by ${methodLabel}.`);
+    if (done.refund && Number(done.refund.amount) > 0.004) doneLines.push(`Refund recorded: ₹${Number(done.refund.amount).toFixed(2)} by ${methodLabel}.`);
+    if ((done.rooms_checked_out || []).length) doneLines.push(`Rooms checked out: ${done.rooms_checked_out.length}.`);
+    alert(doneLines.join('\n'));
+    await loadGroupsData();
     loadDashboardData();
+    if (typeof loadFrontDeskData === 'function') loadFrontDeskData();
     if (done.document_number) {
-      if (confirm(`Settlement ${done.document_number} created. Download consolidated PDF now?`)) {
-        await downloadAuthorizedFile(`/groups/${groupId}/checkout-pdf`, `group-settlement-${done.document_number}.pdf`);
+      if (confirm(`Invoice ${done.document_number} created. Download consolidated checkout PDF now?`)) {
+        await downloadAuthorizedFile(`/groups/${groupId}/checkout-pdf`, `group-checkout-${done.document_number}.pdf`);
       }
     }
   } catch (err) {
+    setGroupCheckoutBusy(false, '');
     alert(err.message);
+    await loadGroupsData();
   }
 }
 

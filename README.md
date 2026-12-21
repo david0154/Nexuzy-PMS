@@ -782,11 +782,11 @@ Double-entry books, written from the real hotel transactions:
 - Consolidated group checkout settlement PDF with unique document number on reprint, plus individual room invoices and receipts.
 - Room-wise group advance allocation and equal redistribution without new payments or receipts. Applied advance is preserved.
 - Explicit or omitted reserved room removal cancels the slot, releases availability, recalculates active rooms and redistributes eligible advance. Financial history is kept.
-- Complete Group Checkout requires all occupied rooms checked out, no unresolved outstanding or refundable credit, releases never-occupied reserved rooms and creates one settlement document.
+- Group Checkout opens one checkout window: it checks out all checked-in rooms, copies unpaid room balances to the group master folio, collects the full due or records the refund by Cash / UPI / Card / Bank transfer, releases never-occupied reserved rooms and creates one settlement document. Admin, General Manager, Front Desk and Cashier can complete it. The window also takes an optional group discount on room rent (amount or percent, with reason), split across checked-in rooms in proportion to their open rent. The whole checkout runs as one server transaction with retry safety; a failed step saves nothing. Before completion the PDF button says Preview PDF; the final settlement PDF prints as GROUP CHECKOUT INVOICE (PREVIEW before completion) with full room charges, GST rate, taxable value, GST and grand total, without a Payment History list. Front Desk and Cashier can also collect payment and record a refund at group checkout.
 - Optional Guest GSTIN works on group and individual room billing. Only GSTIN is entered; billing name, address and place of supply come from existing guest, group and hotel details. Changes after checkout keep the issued invoice unchanged and record an amendment.
 - Group card GST panel and room row Reprint / Guest GST options stay hidden until clicked (Group GST / Reprint or More).
-- Group card shows main actions first (Collect Payment, Group Checkout, Checkout PDF, Edit / Rooms, More). Extra billing details and secondary actions open on click. The group form keeps contact and address fields in one optional section.
-- Groups page has three tabs to filter all group bookings: Reserved, Check In and Already Checked Out. Group Checkout can collect due payment or refund in the same flow.
+- Group card shows main actions first (Collect Payment, Group Checkout, Preview PDF / Checkout PDF, Edit / Rooms, More). Extra billing details and secondary actions open on click. The group form keeps contact and address fields in one optional section.
+- Groups page has three tabs to filter all group bookings: Reserved, Check In and Already Checked Out. Group Checkout works in one window like single room checkout.
 
 The full change history for the current release is in `CHANGELOG.md`.
 

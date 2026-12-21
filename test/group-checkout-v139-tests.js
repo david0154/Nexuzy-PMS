@@ -396,6 +396,194 @@ async function main() {
     assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM invoices WHERE id = ?', [inv103.id])).n, 1);
     pass('Scenario 8: group and individual GSTIN update after checkout, reprint keeps invoice amount and single document');
 
+    // -----------------------------------------------------------------
+    // Scenario 9: single-window checkout flow + preview PDF does not lock settlement
+    // -----------------------------------------------------------------
+    const flowRooms = await freeRooms(day(200), day(201), 3);
+    assert.ok(flowRooms.length === 3, 'Three free rooms for group flow test');
+    const flowGroupId = await createGroup(day(200), day(201), flowRooms, [1800, 2200, 2600]);
+    const flowDetail = await groupDetail(flowGroupId);
+    const flowCheckInIds = flowDetail.rooms.slice(0, 2).map(r => r.id);
+    const flowReserved = flowDetail.rooms.find(r => !flowCheckInIds.includes(r.id));
+    const flowCheckIn = await request('POST', `/api/v1/groups/${flowGroupId}/check-in-selected`, {
+      room_reservation_ids: flowCheckInIds
+    });
+    assert.strictEqual(flowCheckIn.status, 200, JSON.stringify(flowCheckIn.body));
+    const flowPreviewPdf = await request('GET', `/api/v1/groups/${flowGroupId}/checkout-pdf`);
+    assert.strictEqual(flowPreviewPdf.status, 200);
+    assert.strictEqual(flowPreviewPdf.raw.slice(0, 4).toString(), '%PDF');
+    assert.ok(/preview/i.test(String(flowPreviewPdf.headers['content-disposition'] || '')), 'Early checkout PDF is marked as preview');
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM group_settlement_snapshots WHERE group_id = ?', [flowGroupId])).n, 0, 'Preview PDF does not lock a settlement snapshot');
+    const flowKey = 'group-flow-test';
+    for (const roomId of flowCheckInIds) {
+      const roomKey = `${flowKey}:room:${roomId}`;
+      const roomCheckout = await request('POST', `/api/v1/groups/${flowGroupId}/rooms/${roomId}/checkout`, {
+        payment_amount: 0,
+        payment_method: 'upi',
+        transfer_balance_to_master: true,
+        idempotency_key: roomKey
+      });
+      assert.strictEqual(roomCheckout.status, 200, JSON.stringify(roomCheckout.body));
+      assert.ok(roomCheckout.body.invoice && roomCheckout.body.invoice.invoice_number, 'Each checked-in room gets its own invoice');
+    }
+    const flowAfterRooms = await request('GET', `/api/v1/groups/${flowGroupId}/settlement-preview`);
+    assert.strictEqual(flowAfterRooms.status, 200, JSON.stringify(flowAfterRooms.body));
+    const flowTotals = flowAfterRooms.body.totals;
+    const flowRaw = money(Number(flowTotals.balance_raw || 0) - Number(flowTotals.reserved_estimate || 0));
+    const flowDue = flowRaw > 0.004 ? flowRaw : 0;
+    assert.ok(flowDue > 0, `Group flow has payable balance ${flowDue}`);
+    const flowPay = await request('POST', `/api/v1/groups/${flowGroupId}/collect-payment`, {
+      idempotency_key: `${flowKey}:pay`,
+      payments: [{ amount: flowDue, payment_method: 'card' }]
+    });
+    assert.strictEqual(flowPay.status, 200, JSON.stringify(flowPay.body));
+    await db.run("UPDATE properties SET invoice_prefix = 'NEX' WHERE id = (SELECT id FROM properties LIMIT 1)");
+    const flowComplete = await request('POST', `/api/v1/groups/${flowGroupId}/complete-checkout`, {});
+    assert.strictEqual(flowComplete.status, 200, JSON.stringify(flowComplete.body));
+    assert.strictEqual(flowComplete.body.group.status, 'completed');
+    assert.ok(String(flowComplete.body.document_number || '').startsWith('NEX-'), `Group settlement uses hotel invoice prefix: ${flowComplete.body.document_number}`);
+    await db.run("UPDATE properties SET invoice_prefix = 'INV' WHERE id = (SELECT id FROM properties LIMIT 1)");
+    const reservedAfterFlow = await db.get('SELECT status FROM group_room_reservations WHERE id = ?', [flowReserved.id]);
+    assert.strictEqual(reservedAfterFlow.status, 'cancelled', 'Reserved room is released on group completion');
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM group_settlement_snapshots WHERE group_id = ?', [flowGroupId])).n, 1, 'Completion creates one settlement snapshot');
+    const flowPdfFinal = await request('GET', `/api/v1/groups/${flowGroupId}/checkout-pdf`);
+    assert.strictEqual(flowPdfFinal.status, 200);
+    assert.ok(/settlement/i.test(String(flowPdfFinal.headers['content-disposition'] || '')), 'Completed group PDF is the final settlement');
+    const flowDocRow = await db.get("SELECT payload FROM booking_documents WHERE group_id = ? AND document_type = 'group_settlement' ORDER BY created_at DESC LIMIT 1", [flowGroupId]);
+    const flowPayload = JSON.parse(flowDocRow.payload);
+    assert.strictEqual(flowPayload.document_label, 'GROUP CHECKOUT INVOICE');
+    assert.ok(Math.abs(money(Number(flowPayload.taxable_value) + Number(flowPayload.total_tax)) - money(flowPayload.grand_total)) < 0.05, 'Settlement PDF taxable value plus GST equals grand total');
+    assert.strictEqual((flowPayload.payments || []).length, 0, 'Settlement PDF does not print payment history');
+    const flowItems = flowPayload.items || [];
+    assert.ok(flowItems.length >= 2, 'Settlement PDF has one line per checked-out room');
+    const flowItemSum = money(flowItems.reduce((sum, item) => sum + Number(item.total_amount || 0), 0));
+    assert.ok(Math.abs(flowItemSum - money(flowPayload.grand_total)) < 0.05, `Settlement item amounts (${flowItemSum}) add up to grand total (${flowPayload.grand_total})`);
+    for (const item of flowItems) {
+      assert.ok(money(item.total_amount) > 1, 'Settlement room line prints the full room charge, not a transfer remainder');
+      assert.ok(Math.abs(money(Number(item.unit_price) + Number(item.tax_amount)) - money(item.total_amount)) < 0.05, 'Line rate plus GST equals line amount');
+      if (Number(item.tax_amount) > 0) assert.ok(Number(item.tax_rate) > 0, 'Line GST rate is printed when GST is charged');
+    }
+    // Front desk can complete group checkout, like single room checkout.
+    if (frontDeskToken) {
+      const fdFlowRooms = await freeRooms(day(220), day(221), 2);
+      const fdGroupId = await createGroup(day(220), day(221), fdFlowRooms, [1500, 1500]);
+      const fdDetail = await groupDetail(fdGroupId);
+      const fdCheckIn = await request('POST', `/api/v1/groups/${fdGroupId}/check-in-selected`, {
+        room_reservation_ids: fdDetail.rooms.map(r => r.id)
+      }, frontDeskToken);
+      assert.strictEqual(fdCheckIn.status, 200, JSON.stringify(fdCheckIn.body));
+      for (const room of fdDetail.rooms) {
+        const roomOut = await request('POST', `/api/v1/groups/${fdGroupId}/rooms/${room.id}/checkout`, {
+          payment_amount: 0, payment_method: 'cash', transfer_balance_to_master: true,
+          idempotency_key: `fd-flow:${room.id}`
+        }, frontDeskToken);
+        assert.strictEqual(roomOut.status, 200, JSON.stringify(roomOut.body));
+      }
+      const fdPreview = await request('GET', `/api/v1/groups/${fdGroupId}/settlement-preview`, null, frontDeskToken);
+      const fdDue = money(Number(fdPreview.body.totals.balance_raw || 0) - Number(fdPreview.body.totals.reserved_estimate || 0));
+      if (fdDue > 0.004) {
+        const fdPay = await request('POST', `/api/v1/groups/${fdGroupId}/collect-payment`, {
+          idempotency_key: 'fd-flow:pay', payments: [{ amount: fdDue, payment_method: 'cash' }]
+        }, frontDeskToken);
+        assert.strictEqual(fdPay.status, 200, JSON.stringify(fdPay.body));
+      }
+      const fdComplete = await request('POST', `/api/v1/groups/${fdGroupId}/complete-checkout`, {}, frontDeskToken);
+      assert.strictEqual(fdComplete.status, 200, JSON.stringify(fdComplete.body));
+      assert.strictEqual(fdComplete.body.group.status, 'completed', 'Front desk can complete group checkout');
+    }
+    pass('Scenario 9: single-window group checkout flow (room checkout, collect, complete) and preview/final PDF behave correctly');
+
+    // -----------------------------------------------------------------
+    // Scenario 10: one-call group checkout with group discount, rollback and retry safety
+    // -----------------------------------------------------------------
+    const discRooms = await freeRooms(day(240), day(241), 3);
+    assert.ok(discRooms.length === 3, 'Three free rooms for group discount checkout test');
+    const discGroupId = await createGroup(day(240), day(241), discRooms, [2000, 3000, 1500]);
+    const discDetail = await groupDetail(discGroupId);
+    const discCheckInIds = discDetail.rooms.slice(0, 2).map(r => r.id);
+    const discReserved = discDetail.rooms.find(r => !discCheckInIds.includes(r.id));
+    const discCheckIn = await request('POST', `/api/v1/groups/${discGroupId}/check-in-selected`, {
+      room_reservation_ids: discCheckInIds
+    });
+    assert.strictEqual(discCheckIn.status, 200, JSON.stringify(discCheckIn.body));
+    // A discount larger than open room rent fails and rolls back the whole checkout.
+    const tooBig = await request('POST', `/api/v1/groups/${discGroupId}/checkout`, {
+      payment_method: 'cash', discount_amount: 999999, idempotency_key: 'disc-too-big'
+    });
+    assert.strictEqual(tooBig.status, 400, JSON.stringify(tooBig.body));
+    assert.ok(/open room rent/i.test(String(tooBig.body.error || '')), JSON.stringify(tooBig.body));
+    assert.notStrictEqual((await db.get('SELECT status FROM group_reservations WHERE id = ?', [discGroupId])).status, 'completed');
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM group_room_reservations WHERE group_id = ? AND status = ?', [discGroupId, 'checked_in'])).n, 2, 'Failed discount rolls back room checkout');
+    // Valid one-call checkout with a ₹500 group discount.
+    const discKey = 'group-discount-checkout';
+    const discDone = await request('POST', `/api/v1/groups/${discGroupId}/checkout`, {
+      payment_method: 'upi', discount_amount: 500, discount_reason: 'Corporate group discount', idempotency_key: discKey
+    });
+    assert.strictEqual(discDone.status, 200, JSON.stringify(discDone.body));
+    assert.strictEqual(discDone.body.group.status, 'completed');
+    assert.strictEqual(money(discDone.body.discount_amount), 500, 'Group discount total is applied in full');
+    assert.strictEqual(discDone.body.rooms_checked_out.length, 2);
+    assert.ok(String(discDone.body.document_number || '').length > 0);
+    assert.ok(Number(discDone.body.payment_received) > 0.004, 'Balance after discount is collected');
+    assert.strictEqual(money(discDone.body.statement.totals.outstanding), 0);
+    assert.ok(Math.abs(money(discDone.body.statement.totals.total_charges) - money(discDone.body.payment_received)) < 0.05, 'Collected amount equals charges after discount');
+    assert.strictEqual((await db.get('SELECT status FROM group_room_reservations WHERE id = ?', [discReserved.id])).status, 'cancelled', 'Reserved room is released');
+    const discEntries = await db.all(
+      `SELECT e.total_amount FROM folio_entries e JOIN folios f ON f.id = e.folio_id
+       JOIN stays s ON s.id = f.stay_id JOIN group_room_reservations gr ON gr.id = s.group_room_reservation_id
+       WHERE gr.group_id = ? AND e.department = 'discount' AND e.reference_type = 'checkout_discount'`, [discGroupId]
+    );
+    const discEntryTotal = money(discEntries.reduce((sum, e) => sum + Math.abs(Number(e.total_amount) || 0), 0));
+    assert.ok(Math.abs(discEntryTotal - 500) < 0.05, `Room discount entries add up to ₹500, got ${discEntryTotal}`);
+    const discInvoices = await db.all(
+      `SELECT i.grand_total FROM invoices i JOIN folios f ON f.id = i.folio_id
+       JOIN stays s ON s.id = f.stay_id JOIN group_room_reservations gr ON gr.id = s.group_room_reservation_id
+       WHERE gr.group_id = ? AND i.status != 'cancelled'`, [discGroupId]
+    );
+    assert.strictEqual(discInvoices.length, 2, 'Each checked-in room gets an invoice');
+    const discInvTotal = money(discInvoices.reduce((sum, i) => sum + Number(i.grand_total || 0), 0));
+    assert.ok(Math.abs(discInvTotal - money(discDone.body.statement.totals.total_charges)) < 0.05, 'Room invoices add up to group invoice total after discount');
+    // A retry after completion returns the same invoice and creates nothing new.
+    const payCountBefore = (await db.get('SELECT COUNT(*) AS n FROM payments WHERE group_id = ?', [discGroupId])).n;
+    const discRetry = await request('POST', `/api/v1/groups/${discGroupId}/checkout`, {
+      payment_method: 'upi', discount_amount: 500, idempotency_key: discKey
+    });
+    assert.strictEqual(discRetry.status, 200, JSON.stringify(discRetry.body));
+    assert.strictEqual(discRetry.body.already_completed, true);
+    assert.strictEqual(discRetry.body.document_number, discDone.body.document_number, 'Retry keeps the same invoice number');
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM group_settlement_snapshots WHERE group_id = ?', [discGroupId])).n, 1);
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM payments WHERE group_id = ?', [discGroupId])).n, payCountBefore, 'Retry does not record another payment');
+    // Percent discount and front-desk access with the one-call checkout.
+    const pctRooms = await freeRooms(day(250), day(251), 2);
+    assert.ok(pctRooms.length === 2, 'Two free rooms for percent discount test');
+    const pctGroupId = await createGroup(day(250), day(251), pctRooms, [2000, 2000]);
+    const pctDetail = await groupDetail(pctGroupId);
+    const pctCheckIn = await request('POST', `/api/v1/groups/${pctGroupId}/check-in-selected`, {
+      room_reservation_ids: pctDetail.rooms.map(r => r.id)
+    }, frontDeskToken || token);
+    assert.strictEqual(pctCheckIn.status, 200, JSON.stringify(pctCheckIn.body));
+    const pctDone = await request('POST', `/api/v1/groups/${pctGroupId}/checkout`, {
+      payment_method: 'card', discount_percent: 10, discount_reason: 'Loyalty 10%', idempotency_key: 'group-pct-checkout'
+    }, frontDeskToken || token);
+    assert.strictEqual(pctDone.status, 200, JSON.stringify(pctDone.body));
+    assert.strictEqual(pctDone.body.group.status, 'completed');
+    assert.ok(Number(pctDone.body.discount_amount) > 0.004, 'Percent discount is applied');
+    const pctDiscountEntries = await db.all(
+      `SELECT e.total_amount FROM folio_entries e JOIN folios f ON f.id = e.folio_id
+       JOIN stays s ON s.id = f.stay_id JOIN group_room_reservations gr ON gr.id = s.group_room_reservation_id
+       WHERE gr.group_id = ? AND e.department = 'discount' AND e.reference_type = 'checkout_discount'`, [pctGroupId]
+    );
+    const pctRentEntries = await db.all(
+      `SELECT e.quantity, e.unit_price FROM folio_entries e JOIN folios f ON f.id = e.folio_id
+       JOIN stays s ON s.id = f.stay_id JOIN group_room_reservations gr ON gr.id = s.group_room_reservation_id
+       WHERE gr.group_id = ? AND e.department = 'room_rent'`, [pctGroupId]
+    );
+    const pctDiscountTotal = money(pctDiscountEntries.reduce((sum, e) => sum + Math.abs(Number(e.total_amount) || 0), 0));
+    const pctRentTotal = money(pctRentEntries.reduce((sum, e) => sum + Number(e.quantity) * Number(e.unit_price), 0));
+    assert.ok(Math.abs(pctDiscountTotal - money(pctRentTotal * 0.10)) < 0.05, `Percent discount is 10% of room rent (${pctDiscountTotal} of ${pctRentTotal})`);
+    assert.strictEqual(money(pctDone.body.statement.totals.outstanding), 0);
+    pass('Scenario 10: one-call group checkout applies group discount (amount and percent), rolls back on error and is retry-safe');
+
     console.log(`\nALL ${passCount} GROUP CHECKOUT v1.3.9 TESTS PASSED\n`);
   } finally {
     await new Promise(resolve => server.close(resolve));

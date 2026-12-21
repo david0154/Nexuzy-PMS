@@ -77,7 +77,7 @@ async function nextDocumentNumber(conn, propertyId, documentType, options = {}) 
   // invoice and credit note. The default 'INV' prefix means "not customised",
   // so the document keeps its own short series (ADV, RCP, ...).
   const customPrefix = String((prop && prop.invoice_prefix) || '').trim().toUpperCase();
-  const customPrefixTypes = ['tax_invoice', 'booking_bill', 'advance_receipt', 'payment_receipt', 'credit_note', 'proforma'];
+  const customPrefixTypes = ['tax_invoice', 'booking_bill', 'advance_receipt', 'payment_receipt', 'credit_note', 'proforma', 'group_settlement'];
   const useCustomPrefix = !options.prefix && customPrefix && customPrefix !== 'INV' && customPrefixTypes.includes(documentType);
   if (useCustomPrefix) prefix = customPrefix;
 
