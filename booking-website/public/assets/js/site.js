@@ -119,6 +119,30 @@
         refresh();
     }
 
+    /* ---------------- checkout: guest count + double submit guard ---------------- */
+    var guestCountForm = doc.querySelector('[data-guest-count-form]');
+    if (guestCountForm) {
+        guestCountForm.querySelectorAll('[data-guest-count]').forEach(function (select) {
+            select.addEventListener('change', function () {
+                // Reload the checkout with the new guest count so the server
+                // recalculates rooms, capacity and the total.
+                guestCountForm.submit();
+            });
+        });
+    }
+    var checkoutForm = doc.querySelector('[data-checkout-form]');
+    if (checkoutForm) {
+        checkoutForm.addEventListener('submit', function () {
+            var submit = checkoutForm.querySelector('[data-book-submit]');
+            if (!submit) { return; }
+            window.setTimeout(function () {
+                submit.disabled = true;
+                submit.classList.add('is-loading');
+                submit.textContent = 'Please wait…';
+            }, 20);
+        });
+    }
+
     /* ---------------- Razorpay payment ---------------- */
     function loadRazorpay() {
         if (window.Razorpay) { return Promise.resolve(true); }

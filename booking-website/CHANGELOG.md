@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.3.3] — 2026-12-21
+
+### Fixed — booking with children
+
+- **Families can now book with children.** The guest count check counted
+  adults and children together against the adult bed count, so 2 adults and
+  1 child were rejected in a standard 2-adult + 1-child room and the checkout
+  stopped with an error. The check now uses the room's adult capacity,
+  child capacity and total sleeping capacity separately, in both the room
+  search and the booking save. A clear message is shown when a category is
+  too small for the chosen guests.
+
+### Added — guest details at checkout
+
+- **Address, adults and children at checkout.** The checkout page now asks
+  for full name, email, mobile number, address and city, and shows an adult /
+  child / room selector in the summary card. Changing the guest count
+  recalculates availability and the total before the guest confirms.
+- **Booking progress steps.** The checkout shows a simple three-step bar:
+  choose stay, guest details and confirm booking.
+- **Address on the booking page.** The guest's address and city now appear
+  on the booking details page.
+- **Double-submit guard.** The confirm button disables after it is pressed so
+  a slow connection cannot create two bookings.
+
+### Added — custom CSS design from the admin panel
+
+- **Admin → Settings → Custom CSS.** Administrators can add their own CSS to
+  restyle the public website (colours, fonts, spacing, layout) without editing
+  files. The CSS is added after the hotel theme on every public page. Closing
+  style tags, PHP tags, `@import`, `expression()` and `javascript:` links are
+  removed, and the field is limited to 30,000 characters.
+
+### Improved — mobile and design
+
+- **Better phone and tablet layout.** Fixed the header, hero, search form,
+  summary card, tables, buttons, footer, support chat and booking pages on
+  small screens. Inputs use a larger text size on phones so the browser does
+  not zoom when a guest types, and tap targets are bigger.
+- **Design polish.** Refined cards, shadows, badges, focus rings, spacing and
+  motion for a cleaner look in every theme.
+
+### Tests
+
+- Added tests for the child capacity check, the checkout guest fields, the
+  booking step bar and the custom CSS setting and sanitizer.
+
 ## [1.3.2] — 2026-12-18
 
 ### Fixed — Public pages crash without the PHP DOM extension

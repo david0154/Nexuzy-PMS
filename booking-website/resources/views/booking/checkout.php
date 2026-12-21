@@ -14,8 +14,12 @@
  * @var int $roomCount
  * @var array<string, mixed> $old
  * @var string $csrf
+ * @var array<string, mixed>|null $occupancy
  */
 $selectedMethod = $old['booking_method'] ?? ($methods[0] ?? 'reserve');
+$occupancy = $occupancy ?? ['fits' => true, 'message' => ''];
+$fitsGuests = !empty($occupancy['fits']);
+$step = (!$fitsGuests || $availabilityMode === 'none') ? 1 : 2;
 $ac = room_ac($room);
 $selectedAc = (string) ($old['ac_preference'] ?? ($ac['options'][0] ?? ''));
 $methodCopy = [
@@ -36,6 +40,14 @@ $methodCopy = [
     </div>
 </section>
 
+<div class="container">
+    <ol class="checkout-steps" aria-label="Booking steps">
+        <li class="is-done"><span>1</span><div><strong>Choose stay</strong><small>Room, dates and guests</small></div></li>
+        <li class="<?= $step === 2 ? 'is-current' : '' ?>"><span>2</span><div><strong>Guest details</strong><small>Name, contact and address</small></div></li>
+        <li><span>3</span><div><strong>Confirm booking</strong><small>Payment or request</small></div></li>
+    </ol>
+</div>
+
 <div class="container booking-layout">
     <form method="post" action="<?= e(url('book')) ?>" class="form-card" data-checkout-form>
         <input type="hidden" name="_token" value="<?= e($csrf) ?>">
@@ -45,6 +57,13 @@ $methodCopy = [
         <input type="hidden" name="adults" value="<?= (int) $adults ?>">
         <input type="hidden" name="children" value="<?= (int) $children ?>">
         <input type="hidden" name="rooms" value="<?= (int) $roomCount ?>">
+
+        <?php if (!$fitsGuests): ?>
+            <div class="alert alert--warning" style="margin-bottom:1.2rem">
+                <?= e((string) ($occupancy['message'] ?? 'Too many guests for this room category.')) ?>
+                Change the number of adults, children or rooms in the <strong>Guest count</strong> box on the right.
+            </div>
+        <?php endif; ?>
 
         <h2>Guest details</h2>
         <?php if (!empty($user)): ?>
@@ -62,8 +81,17 @@ $methodCopy = [
             </div>
             <div class="field">
                 <label for="guest_phone">Mobile number</label>
-                <input type="tel" id="guest_phone" name="guest_phone" value="<?= e($old['guest_phone'] ?? ($user['phone'] ?? '')) ?>" required autocomplete="tel">
+                <input type="tel" id="guest_phone" name="guest_phone" value="<?= e($old['guest_phone'] ?? ($user['phone'] ?? '')) ?>" required autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
                 <span class="hint">Include the country code, e.g. +91.</span>
+            </div>
+            <div class="field field--full">
+                <label for="guest_address">Address</label>
+                <textarea id="guest_address" name="guest_address" rows="2" required maxlength="255" autocomplete="street-address" placeholder="House / flat, street, area, city, state, PIN code"><?= e($old['guest_address'] ?? '') ?></textarea>
+                <span class="hint">Used on your booking record and tax invoice.</span>
+            </div>
+            <div class="field field--full">
+                <label for="guest_city">City <span class="muted">(optional)</span></label>
+                <input type="text" id="guest_city" name="guest_city" value="<?= e($old['guest_city'] ?? '') ?>" maxlength="120" autocomplete="address-level2" placeholder="City">
             </div>
             <div class="field field--full">
                 <label for="special_requests">Special requests <span class="muted">(optional)</span></label>
@@ -154,6 +182,39 @@ $methodCopy = [
     <aside class="summary-card">
         <img src="<?= e(media_url($room['cover_image'] ?? null)) ?>" alt="<?= e($room['name']) ?>" style="border-radius:12px;aspect-ratio:16/10;object-fit:cover;width:100%;margin-bottom:1rem">
         <h2><?= e($room['name']) ?></h2>
+        <form method="get" action="<?= e(url('book')) ?>" class="guest-count-form" data-guest-count-form>
+            <input type="hidden" name="room_type" value="<?= (int) $room['id'] ?>">
+            <input type="hidden" name="check_in" value="<?= e($checkIn) ?>">
+            <input type="hidden" name="check_out" value="<?= e($checkOut) ?>">
+            <p class="hint"><strong>Guest count</strong> — change it to update the rooms and total.</p>
+            <div class="guest-count-grid">
+                <div class="field">
+                    <label for="co_adults">Adults</label>
+                    <select id="co_adults" name="adults" data-guest-count>
+                        <?php for ($i = 1; $i <= 12; $i++): ?>
+                            <option value="<?= $i ?>" <?= $i === (int) $adults ? 'selected' : '' ?>><?= $i ?></option>
+                        <?php endfor; ?>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="co_children">Children</label>
+                    <select id="co_children" name="children" data-guest-count>
+                        <?php for ($i = 0; $i <= 8; $i++): ?>
+                            <option value="<?= $i ?>" <?= $i === (int) $children ? 'selected' : '' ?>><?= $i ?></option>
+                        <?php endfor; ?>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="co_rooms">Rooms</label>
+                    <select id="co_rooms" name="rooms" data-guest-count>
+                        <?php for ($i = 1; $i <= 5; $i++): ?>
+                            <option value="<?= $i ?>" <?= $i === (int) $roomCount ? 'selected' : '' ?>><?= $i ?></option>
+                        <?php endfor; ?>
+                    </select>
+                </div>
+            </div>
+            <button class="btn btn--outline btn--sm btn--full" type="submit">Update guests &amp; total</button>
+        </form>
         <ul class="summary-list">
             <li><span>Check-in</span><span><?= e(date('D, d M Y', strtotime($checkIn))) ?></span></li>
             <li><span>Check-out</span><span><?= e(date('D, d M Y', strtotime($checkOut))) ?></span></li>

@@ -160,7 +160,7 @@ final class GoogleReviewsService
                 'X-Goog-FieldMask: id,displayName,rating,userRatingCount,reviews,googleMapsUri',
                 'Accept: application/json',
             ],
-            CURLOPT_USERAGENT => 'NexuzyBooking/1.3.2',
+            CURLOPT_USERAGENT => 'NexuzyBooking/1.3.3',
         ]);
         $body = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);

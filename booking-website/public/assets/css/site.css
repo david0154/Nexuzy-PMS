@@ -814,3 +814,134 @@ html[data-ui-theme="glass"]:not([data-theme="dark"]) .site-footer { background: 
 html[data-theme="dark"] .unconfirmed-panel { background: #3a2f14; color: #fef3c7; border-color: #d9a406; }
 html[data-theme="dark"] .unconfirmed-panel h2 { color: #fde68a; }
 
+/* ==========================================================================
+   v1.3.3 — checkout steps, guest count and mobile polish
+   ========================================================================== */
+.checkout-steps {
+    list-style: none; margin: 2rem 0 0; padding: 0;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem;
+}
+.checkout-steps li {
+    display: flex; align-items: center; gap: .75rem; padding: .85rem 1rem;
+    border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+    box-shadow: var(--shadow-sm); color: var(--muted);
+}
+.checkout-steps li > span {
+    width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    background: var(--surface-2); color: var(--muted); font-weight: 700; font-size: .84rem;
+}
+.checkout-steps li strong { display: block; font-size: .9rem; color: var(--ink-soft); }
+.checkout-steps li small { display: block; font-size: .74rem; color: var(--muted); }
+.checkout-steps li.is-done > span { background: var(--success); color: #fff; }
+.checkout-steps li.is-current { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 6%, var(--surface)); }
+.checkout-steps li.is-current > span { background: var(--teal); color: #fff; }
+.checkout-steps li.is-current strong { color: var(--ink); }
+.guest-count-form {
+    display: grid; gap: .6rem; padding: .9rem; margin: 0 0 1rem;
+    border: 1px dashed var(--line); border-radius: 12px; background: var(--surface-2);
+}
+.guest-count-form .hint { margin: 0; font-size: .78rem; color: var(--muted); }
+.guest-count-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }
+.guest-count-grid .field label { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.guest-count-grid select { padding: .5rem .55rem; font-size: .9rem; }
+
+/* Design polish for every theme */
+.room-card, .form-card, .summary-card, .testimonial, .offer-card { transition: box-shadow .2s ease, transform .2s ease, border-color .2s ease; }
+.form-card, .summary-card { border-radius: calc(var(--radius) + 2px); }
+.field input, .field select, .field textarea, .search-form input, .search-form select { transition: border-color .15s ease, box-shadow .15s ease; }
+.field input:hover, .field select:hover, .field textarea:hover { border-color: color-mix(in srgb, var(--teal) 45%, var(--line)); }
+.summary-card .summary-list li { padding-bottom: .4rem; border-bottom: 1px dashed color-mix(in srgb, var(--line) 65%, transparent); }
+.summary-card .summary-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.summary-card .summary-list .total { border-bottom: 0; }
+.btn:active { transform: translateY(1px); }
+.btn.is-loading { opacity: .7; pointer-events: none; }
+.badge { backdrop-filter: blur(6px); }
+.page-head { background: linear-gradient(180deg, var(--surface-2), var(--bg)); }
+.site-footer { background: linear-gradient(180deg, var(--teal-deep), color-mix(in srgb, var(--teal-deep) 82%, #000 18%)); }
+.table-simple { display: block; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+img, iframe, video { max-width: 100%; }
+.prose, .room-card__desc, .page-head p, .summary-list li span:last-child { overflow-wrap: anywhere; }
+.support-widget { bottom: max(18px, env(safe-area-inset-bottom)); right: max(18px, env(safe-area-inset-right)); }
+.support-panel { max-height: min(560px, calc(100dvh - 90px)); }
+
+@media (max-width: 760px) {
+    :root { --header-h: 66px; }
+    .container { width: min(100% - 1.6rem, var(--wrap)); }
+    .container.narrow { width: min(100% - 1.6rem, 820px); }
+    .site-header__inner { gap: .75rem; }
+    .brand__logo { max-height: 38px; }
+    .brand__name { font-size: 1.12rem; }
+    .brand__tag { font-size: .6rem; letter-spacing: .12em; }
+    .primary-nav { max-height: calc(100dvh - var(--header-h)); overflow-y: auto; padding: 1rem 1rem 1.4rem; }
+    .primary-nav__actions .btn { flex: 1 1 auto; }
+    .hero { padding-top: 3rem; }
+    .hero h1 { font-size: clamp(2rem, 9vw, 2.8rem); }
+    .hero__lead { font-size: 1rem; }
+    .hero__actions .btn { flex: 1 1 auto; }
+    .search-form { gap: .6rem; padding: .9rem; border-radius: var(--radius); }
+    .search-form input, .search-form select { min-height: 44px; font-size: 16px; }
+    .search-form__submit { width: 100%; }
+    .btn { min-height: 44px; }
+    .btn--sm { min-height: 38px; }
+    .section { padding: clamp(2.6rem, 9vw, 4rem) 0; }
+    .section-head { margin-bottom: 1.6rem; }
+    .stat-row { gap: 1.2rem; }
+    .intro-media__quote { position: static; margin-top: .8rem; max-width: none; }
+    .checkout-steps { grid-template-columns: 1fr; gap: .5rem; margin-top: 1.2rem; }
+    .checkout-steps li { padding: .65rem .8rem; }
+    .checkout-steps li small { display: none; }
+    .booking-layout { padding: 1.4rem 0 2.4rem; gap: 1.2rem; }
+    .form-card, .summary-card { padding: 1.1rem; border-radius: var(--radius); }
+    .form-grid { gap: .9rem; }
+    .form-actions { flex-direction: column; align-items: stretch; }
+    .form-actions .btn { width: 100%; }
+    .summary-list li { font-size: .9rem; gap: .6rem; }
+    .method { padding: .85rem .9rem; }
+    .testimonial { padding: 1.3rem; }
+    .gallery-mosaic { grid-auto-rows: 130px; gap: .55rem; }
+    .gallery-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .7rem; }
+    .amenity-grid { grid-template-columns: 1fr; }
+    .map-frame, .map-frame iframe, .map-placeholder { min-height: 260px; }
+    .doc-list .btn { flex: 1 1 auto; }
+    .unconfirmed-panel { padding: 1.1rem; }
+    .unconfirmed-panel__actions .btn { flex: 1 1 auto; }
+    .support-widget { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); }
+    .support-widget__toggle { padding: .7rem .95rem; }
+    .site-footer { padding: 2.4rem 0 1.2rem; }
+    .site-footer__grid { gap: 1.4rem; }
+    .site-footer__bottom { flex-direction: column; gap: .4rem; }
+    .lightbox { padding: 1rem; }
+    .lightbox__close { top: .6rem; right: .6rem; }
+}
+
+@media (max-width: 480px) {
+    /* 16px inputs stop phone browsers from zooming the page when a guest types. */
+    input[type="text"], input[type="email"], input[type="password"], input[type="tel"],
+    input[type="date"], input[type="number"], input[type="url"], input[type="search"],
+    select, textarea { font-size: 16px; min-height: 44px; }
+    textarea { min-height: 96px; }
+    .search-form { grid-template-columns: 1fr; }
+    .search-form__field:first-child, .search-form__field:nth-child(2) { grid-column: auto; }
+    .checkout-steps li { border-radius: 12px; }
+    .guest-count-form { padding: .7rem; }
+    .offer-grid { grid-template-columns: 1fr; }
+    .testimonial-grid { grid-template-columns: 1fr; }
+    .review-summary { padding: 1rem; }
+    .review-summary h2 { font-size: 1.5rem; }
+    h1 { font-size: clamp(1.9rem, 10vw, 2.5rem); }
+    h2 { font-size: clamp(1.55rem, 7.5vw, 2rem); }
+    .site-footer__grid { grid-template-columns: 1fr; }
+    .field--full { grid-column: auto; }
+    .chip { font-size: .74rem; }
+    .breadcrumbs { font-size: .74rem; }
+}
+
+@media (hover: none) {
+    .room-card:hover { transform: none; }
+    .btn:hover { transform: none; }
+}
+
+@media print {
+    .checkout-steps, .guest-count-form, .support-widget { display: none !important; }
+}
+

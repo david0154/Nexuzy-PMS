@@ -130,7 +130,6 @@ final class AvailabilityService
      */
     public static function search(string $checkIn, string $checkOut, int $adults, int $children, int $rooms = 1): array
     {
-        $guests = max(1, $adults + $children);
         // Keep one public category per PMS room-type ID. Reconnects or older
         // imports can leave historical duplicate rows in the catalogue.
         $roomTypes = DB::fetchAll(
@@ -146,7 +145,7 @@ final class AvailabilityService
         $online = self::pmsOnline();
 
         foreach ($roomTypes as $roomType) {
-            $capacity = (int) ($roomType['max_occupancy'] ?: $roomType['adult_capacity'] ?: 2) * max(1, $rooms);
+            $occupancy = BookingService::occupancyCheck($roomType, $rooms, $adults, $children);
             $availability = self::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
             $acInfo = self::acInfo($roomType);
             $acQuotes = [];
@@ -160,7 +159,7 @@ final class AvailabilityService
             $roomType['quote'] = $quote;
             $roomType['from_price'] = PricingService::fromPrice($roomType);
             $roomType['availability'] = $availability;
-            $roomType['fits_guests'] = $capacity >= $guests;
+            $roomType['fits_guests'] = $occupancy['fits'];
             // The last published snapshot is enough to keep taking bookings;
             // the PMS confirms (or the payment is refunded) when it reconnects.
             $roomType['bookable'] = $availability['known']

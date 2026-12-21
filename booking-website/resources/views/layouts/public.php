@@ -180,6 +180,10 @@ try {
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@300;400;500;600;700&display=swap">
     <link rel="stylesheet" href="<?= e(asset('css/site.css')) ?>">
+    <?php $customCss = \App\Controllers\Admin\SettingController::cleanCustomCss((string) setting('custom_css', '')); ?>
+    <?php if ($customCss !== ''): ?>
+    <style id="nxb-custom-css"><?= $customCss ?></style>
+    <?php endif; ?>
     <script type="application/ld+json"><?= json_encode($hotelJson, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?></script>
     <?php if (trim((string) setting('search_console_verification', '')) !== ''): ?>
         <meta name="google-site-verification" content="<?= e(setting('search_console_verification')) ?>">

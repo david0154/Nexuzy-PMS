@@ -135,6 +135,9 @@ $waLink = $waNumber !== '' ? 'https://wa.me/' . $waNumber . '?text=' . $waText :
                     <li><span>Guest</span><span><?= e($booking['guest_name']) ?></span></li>
                     <li><span>Email</span><span><?= e($booking['guest_email']) ?></span></li>
                     <li><span>Phone</span><span><?= e($booking['guest_phone']) ?></span></li>
+                    <?php if (!empty($booking['guest_address'])): ?>
+                        <li><span>Address</span><span><?= e((string) $booking['guest_address']) ?><?= !empty($booking['guest_city']) ? ', ' . e((string) $booking['guest_city']) : '' ?></span></li>
+                    <?php endif; ?>
                     <li><span>Booked</span><span><?= e(dt_local((string) $booking['created_at'])) ?></span></li>
                     <?php if (show_room_numbers() && !empty($booking['pms_assigned_room'])): ?>
                         <li><span>Room number</span><span><?= e((string) $booking['pms_assigned_room']) ?></span></li>

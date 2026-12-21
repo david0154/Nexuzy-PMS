@@ -22,6 +22,7 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
 <nav class="tabs settings-tabs" data-settings-tabs role="tablist" aria-label="Settings sections">
     <a href="#hotel" role="tab">Hotel</a>
     <a href="#branding" role="tab">Branding</a>
+    <a href="#custom-css" role="tab">Custom CSS</a>
     <a href="#booking" role="tab">Booking rules</a>
     <a href="#payments" role="tab">Payments</a>
     <a href="#email" role="tab">Email</a>
@@ -203,6 +204,28 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
             </div>
         </div>
         <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save branding</button></div>
+    </form>
+</div>
+
+<!-- ---------------------------------------------------------- custom css -->
+<div class="a-card" id="custom-css">
+    <div class="a-card__head"><h2>Custom CSS design</h2><span class="badge badge--outline">Extra styles for the public website</span></div>
+    <form method="post" action="<?= e(url('admin/settings/css')) ?>">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <div class="a-card__body">
+            <div class="field">
+                <label for="custom_css">Your CSS</label>
+                <textarea id="custom_css" name="custom_css" rows="12" maxlength="30000" spellcheck="false" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86rem" placeholder="/* Example */\n:root { --teal: #8a1c1c; --gold: #c9a227; }\n.btn--primary { border-radius: 6px; }"><?= e((string) $val('custom_css', '')) ?></textarea>
+                <span class="hint">This CSS is added to every public website page after the theme, so it can change colours, fonts, spacing and layout. Use the theme variables such as <span class="inline-code">--teal</span>, <span class="inline-code">--gold</span>, <span class="inline-code">--bg</span> and <span class="inline-code">--radius</span>, or target classes such as <span class="inline-code">.btn--primary</span>, <span class="inline-code">.room-card</span>, <span class="inline-code">.search-form</span> and <span class="inline-code">.site-footer</span>. Closing style tags, PHP tags, <span class="inline-code">@import</span> and script links are removed for safety. Maximum 30,000 characters.</span>
+            </div>
+            <div class="alert alert--info" style="margin-top:1rem">
+                Leave this box empty to remove the custom design. The normal hotel theme still works underneath.
+            </div>
+        </div>
+        <div class="a-card__foot">
+            <button class="btn btn--primary" type="submit">Save custom CSS</button>
+            <a class="btn btn--outline" href="<?= e(url('/')) ?>" target="_blank" rel="noopener">Open website</a>
+        </div>
     </form>
 </div>
 

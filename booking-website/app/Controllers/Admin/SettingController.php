@@ -613,6 +613,44 @@ final class SettingController extends Controller
         return Response::redirect('/admin/settings#website');
     }
 
+    /**
+     * Custom CSS the hotel adds to its public website. The value is cleaned
+     * so it cannot close the style tag or inject script, and it is printed
+     * only inside a <style> element in the public layout.
+     */
+    public static function cleanCustomCss(string $css): string
+    {
+        $css = str_replace(["\r\n", "\r"], "\n", $css);
+        // A closing style tag, PHP tags and script URLs are never valid CSS
+        // for this field and could break out of the style element.
+        $css = preg_replace('#</?\s*(style|script)#i', '', $css) ?? '';
+        $css = str_replace('<!--', '', $css);
+        $css = preg_replace('/<\?.*?(\?>|$)/s', '', $css) ?? '';
+        $css = str_replace(['<?', '?>'], '', $css);
+        $css = preg_replace('/expression\s*\(/i', '', $css) ?? '';
+        $css = preg_replace('/javascript\s*:/i', '', $css) ?? '';
+        $css = preg_replace('/@import[^;]+;/i', '', $css) ?? '';
+        // Drop control characters except tab and newline.
+        $css = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $css) ?? '';
+        if (mb_strlen($css) > 30000) {
+            $css = mb_substr($css, 0, 30000);
+        }
+        return trim($css);
+    }
+
+    public function customCss(Request $request): Response
+    {
+        if (!Auth::isAdmin()) {
+            Session::flash('error', 'Only an administrator can change the website design.');
+            return Response::redirect('/admin/settings');
+        }
+        $css = self::cleanCustomCss((string) $request->input('custom_css', ''));
+        Settings::set('custom_css', $css);
+        Logger::activity('settings.custom_css', 'settings', null, ['bytes' => strlen($css)]);
+        Session::flash('success', $css === '' ? 'Custom CSS removed. The website uses its normal theme again.' : 'Custom CSS saved. Open the website to see the new design.');
+        return Response::redirect('/admin/settings#custom-css');
+    }
+
     public function documents(Request $request): Response
     {
         $current = (string) Settings::get('signature_image', '');

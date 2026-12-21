@@ -119,6 +119,7 @@ return static function (Router $router): void {
     $router->post('/admin/settings/pms/generate', [SettingController::class, 'generatePmsCredentials'], ['csrf', 'admin']);
     $router->post('/admin/settings/pms/revoke', [SettingController::class, 'revokePms'], ['csrf', 'admin']);
     $router->post('/admin/settings/branding', [SettingController::class, 'branding'], ['csrf', 'admin']);
+    $router->post('/admin/settings/css', [SettingController::class, 'customCss'], ['csrf', 'admin']);
     $router->post('/admin/settings/policies', [SettingController::class, 'policies'], ['csrf', 'admin']);
     $router->post('/admin/settings/policies/generate', [SettingController::class, 'generatePolicies'], ['csrf', 'admin']);
     $router->post('/admin/settings/website', [SettingController::class, 'website'], ['csrf', 'admin']);

@@ -49,6 +49,7 @@ final class BookingController extends Controller
         $rooms = max(1, min(5, (int) $request->query('rooms', 1)));
 
         $availability = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
+        $occupancy = BookingService::occupancyCheck($roomType, $rooms, $adults, $children);
         $acInfo = AvailabilityService::acInfo($roomType);
         // A signed-in customer is a verified repeat guest candidate. Their
         // loyalty tier and discount are shown before checkout.
@@ -71,7 +72,7 @@ final class BookingController extends Controller
         // Availability from the last PMS sync still counts: the website keeps
         // taking full/advance payments while the hotel system is offline and
         // the PMS confirms (or the payment is refunded) once it reconnects.
-        $sellable = $availability['known'] && $availability['available'] >= $rooms;
+        $sellable = $availability['known'] && $availability['available'] >= $rooms && !empty($occupancy['fits']);
         if ($sellable && RazorpayService::enabled()) {
             $methods = ['full', 'advance', 'reserve'];
         }
@@ -103,6 +104,7 @@ final class BookingController extends Controller
             'children' => $children,
             'roomCount' => $rooms,
             'availability' => $availability,
+            'occupancy' => $occupancy,
             'quote' => $quote,
             'acQuotes' => $acQuotes,
             'selectedAc' => $selectedAc,
@@ -134,6 +136,8 @@ final class BookingController extends Controller
             'guest_name' => 'required|min:2|max:160',
             'guest_email' => 'required|email|max:190',
             'guest_phone' => 'required|phone',
+            'guest_address' => 'required|min:5|max:255',
+            'guest_city' => 'nullable|max:120',
             'check_in' => 'required|date',
             'check_out' => 'required|date|after:check_in',
             'adults' => 'required|integer|min:1|max:12',
@@ -146,6 +150,8 @@ final class BookingController extends Controller
             'guest_name' => 'guest name',
             'guest_email' => 'email address',
             'guest_phone' => 'mobile number',
+            'guest_address' => 'address',
+            'guest_city' => 'city',
             'check_in' => 'check-in date',
             'check_out' => 'check-out date',
             'terms' => 'booking terms',

@@ -542,6 +542,78 @@ test('Admin settings tabs show one section and section images are editable', sta
     ok(str_contains($homeController, 'GoogleReviewsService::reviews'), 'homepage includes Google reviews');
 });
 
+test('Children are checked against child capacity, not adult beds', static function (): void {
+    $room = ['max_occupancy' => 2, 'adult_capacity' => 2, 'child_capacity' => 1];
+    $ok = App\Services\BookingService::occupancyCheck($room, 1, 2, 1);
+    ok($ok['fits'] === true, '2 adults and 1 child must fit a 2 adult + 1 child room');
+    same(2, $ok['adults_capacity'], 'adult capacity');
+    same(1, $ok['children_capacity'], 'child capacity');
+    same(3, $ok['total_capacity'], 'total sleeping capacity');
+    ok(App\Services\BookingService::occupancyCheck($room, 1, 3, 0)['fits'] === false, '3 adults must not fit');
+    ok(App\Services\BookingService::occupancyCheck($room, 1, 2, 2)['fits'] === false, '2 adults and 2 children must not fit');
+    ok(App\Services\BookingService::occupancyCheck($room, 2, 4, 2)['fits'] === true, 'two rooms double the capacity');
+    ok(App\Services\BookingService::occupancyCheck($room, 1, 1, 0)['fits'] === true, '1 adult fits');
+    $noChildren = ['max_occupancy' => 2, 'adult_capacity' => 2, 'child_capacity' => 0];
+    ok(App\Services\BookingService::occupancyCheck($noChildren, 1, 2, 1)['fits'] === false, 'a room with no child beds rejects a child');
+    $large = ['max_occupancy' => 4, 'adult_capacity' => 2, 'child_capacity' => 1];
+    ok(App\Services\BookingService::occupancyCheck($large, 1, 2, 2)['fits'] === true, 'max_occupancy above adult count allows more children');
+    $service = (string) file_get_contents(NXB_ROOT . '/app/Services/BookingService.php');
+    ok(str_contains($service, 'occupancyCheck($roomType, $rooms, $adults, $children)'), 'booking create uses the shared occupancy check');
+    $availability = (string) file_get_contents(NXB_ROOT . '/app/Services/AvailabilityService.php');
+    ok(str_contains($availability, 'BookingService::occupancyCheck($roomType, $rooms, $adults, $children)'), 'room search uses the shared occupancy check');
+});
+
+test('Checkout asks for address and shows adults and children', static function (): void {
+    $view = (string) file_get_contents(NXB_ROOT . '/resources/views/booking/checkout.php');
+    ok(str_contains($view, 'name="guest_address"'), 'checkout asks for the guest address');
+    ok(str_contains($view, 'name="guest_city"'), 'checkout asks for the guest city');
+    ok(str_contains($view, 'name="guest_email"') && str_contains($view, 'name="guest_phone"') && str_contains($view, 'name="guest_name"'), 'checkout asks for name, email and mobile');
+    ok(str_contains($view, 'data-guest-count-form') && str_contains($view, 'name="adults"') && str_contains($view, 'name="children"') && str_contains($view, 'name="rooms"'), 'checkout shows adults, children and rooms');
+    ok(str_contains($view, 'checkout-steps'), 'checkout shows the booking steps');
+    ok(str_contains($view, 'guest_address') && str_contains($view, 'required'), 'address is required');
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/BookingController.php');
+    ok(str_contains($controller, "'guest_address' => 'required|min:5|max:255'"), 'address is validated on save');
+    ok(str_contains($controller, 'BookingService::occupancyCheck'), 'checkout checks guest capacity');
+    $service = (string) file_get_contents(NXB_ROOT . '/app/Services/BookingService.php');
+    ok(str_contains($service, "\$errors['guest_address']"), 'booking service also validates the address');
+    $show = (string) file_get_contents(NXB_ROOT . '/resources/views/booking/show.php');
+    ok(str_contains($show, "guest_address"), 'booking page shows the address');
+    $js = (string) file_get_contents(NXB_ROOT . '/public/assets/js/site.js');
+    ok(str_contains($js, 'data-guest-count-form'), 'guest count change refreshes the checkout');
+    ok(str_contains($js, 'data-book-submit'), 'submit button is guarded against double clicks');
+    $css = (string) file_get_contents(NXB_ROOT . '/public/assets/css/site.css');
+    ok(str_contains($css, '.checkout-steps'), 'booking steps have styles');
+    ok(str_contains($css, '.guest-count-form'), 'guest count box has styles');
+    ok(str_contains($css, 'min-height: 44px') && str_contains($css, 'font-size: 16px'), 'mobile tap targets and input zoom fix are present');
+    ok(str_contains($css, '@media (max-width: 480px)'), 'small phone layout is present');
+});
+
+test('Admin can add custom CSS design for the public website', static function (): void {
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/Admin/SettingController.php');
+    ok(str_contains($controller, 'function customCss'), 'custom CSS action exists');
+    ok(str_contains($controller, 'function cleanCustomCss'), 'custom CSS sanitizer exists');
+    ok(str_contains($controller, "Settings::set('custom_css'"), 'custom CSS setting is saved');
+    ok(str_contains($controller, 'Auth::isAdmin()'), 'only an administrator can save custom CSS');
+    $clean = App\Controllers\Admin\SettingController::cleanCustomCss(":root{--teal:red}</style><script>alert(1)</script>\n@import url(evil.css);\nbody{background:url(javascript:alert(1))}");
+    ok(stripos($clean, '</style') === false, 'closing style tag is removed');
+    ok(stripos($clean, '<script') === false, 'script tag is removed');
+    ok(stripos($clean, '@import') === false, '@import is removed');
+    ok(stripos($clean, 'javascript:') === false, 'javascript URL is removed');
+    ok(str_contains($clean, ':root{--teal:red}'), 'normal CSS is kept');
+    same('', App\Controllers\Admin\SettingController::cleanCustomCss("<?php echo 1; ?>" . "\0"), 'PHP tags and control characters are removed');
+    $layout = (string) file_get_contents(NXB_ROOT . '/resources/views/layouts/public.php');
+    ok(str_contains($layout, "setting('custom_css'") && str_contains($layout, 'id="nxb-custom-css"'), 'public layout prints the saved custom CSS');
+    ok(strpos($layout, 'css/site.css') < strpos($layout, 'nxb-custom-css'), 'custom CSS comes after the theme stylesheet');
+    $view = (string) file_get_contents(NXB_ROOT . '/resources/views/admin/settings/index.php');
+    ok(str_contains($view, 'id="custom-css"') && str_contains($view, 'name="custom_css"'), 'admin settings has a custom CSS box');
+    ok(str_contains($view, 'admin/settings/css'), 'custom CSS form posts to the save route');
+    $routes = (string) file_get_contents(NXB_ROOT . '/routes/admin.php');
+    ok(str_contains($routes, "/admin/settings/css") && str_contains($routes, "'customCss'"), 'custom CSS route is admin and CSRF protected');
+    ok(str_contains($routes, "[SettingController::class, 'customCss'], ['csrf', 'admin']"), 'custom CSS route requires CSRF and admin role');
+    $manifest = App\Core\Version::all();
+    ok(version_compare((string) $manifest['version'], '1.3.3', '>='), 'version is 1.3.3 or newer');
+});
+
 echo "Nexuzy Booking test suite\n";
 echo "=========================\n";
 

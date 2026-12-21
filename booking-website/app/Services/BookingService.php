@@ -86,9 +86,16 @@ final class BookingService
             $errors['terms'] = 'Please accept the booking terms and cancellation policy.';
         }
 
-        $capacity = (int) ($roomType['max_occupancy'] ?: $roomType['adult_capacity'] ?: 2) * $rooms;
-        if ($adults + $children > $capacity) {
-            $errors['guests'] = 'This room category allows up to ' . $capacity . ' guests for ' . $rooms . ' room(s).';
+        $occupancy = self::occupancyCheck($roomType, $rooms, $adults, $children);
+        if (!$occupancy['fits']) {
+            $errors['guests'] = $occupancy['message'];
+        }
+        $address = trim((string) ($input['guest_address'] ?? ''));
+        if (mb_strlen($address) < 5) {
+            $errors['guest_address'] = 'Enter the guest address.';
+        }
+        if (mb_strlen($address) > 255) {
+            $errors['guest_address'] = 'The guest address must not exceed 255 characters.';
         }
         if ($errors) {
             throw new ValidationException(reset($errors), $errors);
@@ -162,8 +169,8 @@ final class BookingService
                 'guest_name' => $name,
                 'guest_email' => $email,
                 'guest_phone' => $phone,
-                'guest_address' => trim((string) ($input['guest_address'] ?? '')) ?: null,
-                'guest_city' => trim((string) ($input['guest_city'] ?? '')) ?: null,
+                'guest_address' => mb_substr($address, 0, 255) ?: null,
+                'guest_city' => mb_substr(trim((string) ($input['guest_city'] ?? '')), 0, 120) ?: null,
                 'guest_country' => trim((string) ($input['guest_country'] ?? '')) ?: null,
                 'guest_gstin' => strtoupper(trim((string) ($input['guest_gstin'] ?? ''))) ?: null,
                 'room_type_id' => (int) $roomType['id'],
@@ -255,6 +262,51 @@ final class BookingService
         }
 
         return ['booking' => $booking, 'quote' => $quote, 'room_type' => $roomType];
+    }
+
+    /**
+     * Checks adults and children against the room category capacity.
+     *
+     * Children have their own beds (child_capacity) and must not be counted
+     * against the adult capacity, so a family of 2 adults and 1 child fits a
+     * standard room that sleeps 2 adults plus 1 child.
+     *
+     * @return array{fits: bool, message: string, adults_capacity: int, children_capacity: int, total_capacity: int}
+     */
+    public static function occupancyCheck(array $roomType, int $rooms, int $adults, int $children): array
+    {
+        $rooms = max(1, $rooms);
+        $adults = max(1, $adults);
+        $children = max(0, $children);
+        $adultPerRoom = max(1, (int) ($roomType['adult_capacity'] ?? 0) ?: (int) ($roomType['max_occupancy'] ?? 0) ?: 2);
+        $childPerRoom = max(0, isset($roomType['child_capacity']) ? (int) $roomType['child_capacity'] : 1);
+        $maxPerRoom = max(1, (int) ($roomType['max_occupancy'] ?? 0) ?: $adultPerRoom);
+        $adultsCapacity = $adultPerRoom * $rooms;
+        $totalCapacity = max($maxPerRoom, $adultPerRoom + $childPerRoom) * $rooms;
+        // When max_occupancy is larger than the adult beds, the extra sleeping
+        // places can be used by children as well as by the child beds.
+        $childrenCapacity = max($childPerRoom * $rooms, max(0, $totalCapacity - $adults));
+        if ($childPerRoom === 0 && $totalCapacity <= $adultsCapacity) {
+            $childrenCapacity = 0;
+        }
+
+        $message = '';
+        if ($adults > $adultsCapacity) {
+            $message = 'This room category allows up to ' . $adultsCapacity . ' adult(s) for ' . $rooms . ' room(s).';
+        } elseif ($children > $childrenCapacity) {
+            $message = $childPerRoom === 0 && $totalCapacity <= $adultsCapacity
+                ? 'This room category does not allow children.'
+                : 'This room category allows up to ' . $childrenCapacity . ' child(ren) for ' . $rooms . ' room(s).';
+        } elseif ($adults + $children > $totalCapacity) {
+            $message = 'This room category allows up to ' . $totalCapacity . ' guests for ' . $rooms . ' room(s).';
+        }
+        return [
+            'fits' => $message === '',
+            'message' => $message,
+            'adults_capacity' => $adultsCapacity,
+            'children_capacity' => $childrenCapacity,
+            'total_capacity' => $totalCapacity,
+        ];
     }
 
     public static function advanceRuleLabel(): string
