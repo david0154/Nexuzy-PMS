@@ -614,6 +614,27 @@ test('Admin can add custom CSS design for the public website', static function (
     ok(version_compare((string) $manifest['version'], '1.3.4', '>='), 'version is 1.3.4 or newer');
 });
 
+test('PDF shows guest address and checkout has room cooling choice', static function (): void {
+    $docs = (string) file_get_contents(NXB_ROOT . '/app/Services/DocumentService.php');
+    ok(str_contains($docs, "\$booking['guest_address']"), 'PDF documents read the guest address');
+    ok(str_contains($docs, "\$booking['guest_city']"), 'PDF documents read the guest city');
+    ok(str_contains($docs, "'Address: ' . \$guestAddress"), 'PDF documents print the guest address');
+    ok(str_contains($docs, 'wrap(' . "'Address: ' . \$guestAddress"), 'long guest addresses wrap inside the guest column');
+    $search = (string) file_get_contents(NXB_ROOT . '/resources/views/partials/search-form.php');
+    ok(str_contains($search, 'name="ac_preference"') && str_contains($search, 'value="non_ac"'), 'search form has AC and Non-AC choice');
+    $room = (string) file_get_contents(NXB_ROOT . '/resources/views/rooms/show.php');
+    ok(str_contains($room, 'name="ac_preference"') && str_contains($room, 'room_ac_preference'), 'room page has cooling choice before booking');
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/BookingController.php');
+    ok(str_contains($controller, "query('ac_preference'"), 'checkout reads the cooling choice from the first step');
+    $roomController = (string) file_get_contents(NXB_ROOT . '/app/Controllers/RoomController.php');
+    ok(str_contains($roomController, "query('ac_preference'") && str_contains($roomController, 'ac_quotes'), 'room search and room page use the cooling choice');
+    $checkout = (string) file_get_contents(NXB_ROOT . '/resources/views/booking/checkout.php');
+    ok(str_contains($checkout, 'name="ac_preference"') && str_contains($checkout, 'data-guest-count'), 'checkout step 1 has the cooling selector');
+    ok(str_contains($checkout, 'co_ac_preference') && str_contains($checkout, 'acQuotes'), 'cooling selector shows each rate');
+    $card = (string) file_get_contents(NXB_ROOT . '/resources/views/partials/room-card.php');
+    ok(str_contains($card, "'ac_preference'") && str_contains($card, 'ac_quotes'), 'room cards keep the cooling choice');
+});
+
 test('Booking create transaction captures every variable it uses', static function (): void {
     $source = (string) file_get_contents(NXB_ROOT . '/app/Services/BookingService.php');
     $start = strpos($source, '$booking = DB::transaction(function () use (');

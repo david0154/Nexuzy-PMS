@@ -8,7 +8,9 @@
  * @var int $roomCount
  * @var int $nights
  * @var bool $pmsOnline
+ * @var string $acPreference
  */
+$acPreference = $acPreference ?? '';
 ?>
 <section class="page-head">
     <div class="container">
@@ -27,7 +29,7 @@
                 <p class="eyebrow"><?= e(date('d M', strtotime($checkIn))) ?> — <?= e(date('d M Y', strtotime($checkOut))) ?></p>
                 <h2><?= count($rooms) ?> categor<?= count($rooms) === 1 ? 'y' : 'ies' ?> for <?= (int) $nights ?> night<?= (int) $nights === 1 ? '' : 's' ?></h2>
             </div>
-            <span class="chip"><?= (int) $adults ?> adult<?= (int) $adults === 1 ? '' : 's' ?><?= (int) $children > 0 ? ', ' . (int) $children . ' child' : '' ?> · <?= (int) $roomCount ?> room<?= (int) $roomCount === 1 ? '' : 's' ?></span>
+            <span class="chip"><?= (int) $adults ?> adult<?= (int) $adults === 1 ? '' : 's' ?><?= (int) $children > 0 ? ', ' . (int) $children . ' child' : '' ?> · <?= (int) $roomCount ?> room<?= (int) $roomCount === 1 ? '' : 's' ?><?= $acPreference !== '' ? ' · ' . e(ac_option_label($acPreference)) : '' ?></span>
         </div>
 
         <?php if (!$rooms): ?>

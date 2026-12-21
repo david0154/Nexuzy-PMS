@@ -6,13 +6,16 @@
  * @var int|null $adults
  * @var int|null $children
  * @var int|null $roomCount
+ * @var string|null $acPreference
  */
+$acPreference = $acPreference ?? '';
 $query = array_filter([
     'check_in' => $checkIn ?? null,
     'check_out' => $checkOut ?? null,
     'adults' => $adults ?? null,
     'children' => ($children ?? 0) ?: null,
     'rooms' => ($roomCount ?? 1) > 1 ? $roomCount : null,
+    'ac_preference' => in_array($acPreference, ['ac', 'non_ac'], true) ? $acPreference : null,
 ], static fn ($value) => $value !== null && $value !== '');
 $href = url('rooms/' . $room['slug']) . ($query ? '?' . http_build_query($query) : '');
 // Availability comes from the PMS snapshot. A room the PMS has no snapshot for
@@ -51,6 +54,9 @@ $ac = room_ac($room);
             // Prefer the live rate for the searched dates (PMS snapshot and
             // seasonal rules); fall back to the category's base rate.
             $nightlyRate = (float) ($room['from_price'] ?? 0);
+            if (in_array($acPreference, ['ac', 'non_ac'], true) && isset($room['ac_quotes'][$acPreference]['average_rate'])) {
+                $nightlyRate = (float) $room['ac_quotes'][$acPreference]['average_rate'];
+            }
             if ($nightlyRate <= 0) {
                 $nightlyRate = (float) ($room['quote']['average_rate'] ?? $room['base_rate'] ?? 0);
             }

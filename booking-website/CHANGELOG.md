@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.3.5] — 2026-12-21
+
+### Fixed — guest address on PDF documents
+
+- **Guest address now prints on every PDF.** The booking request, voucher,
+  invoice, payment receipt, cancellation and refund documents now show the
+  guest's address and city in the guest block. Long addresses wrap inside the
+  guest column so they do not overlap the stay details.
+
+### Added — AC / Non-AC choice at the first step
+
+- **Room cooling choice in the search form.** The home and rooms search form
+  now has an "AC or Non-AC" selector. Choose AC or Non-AC to see only the
+  room categories that sell that type (categories without cooling data stay
+  visible) and to show that type's rate on the room cards.
+- **Room cooling choice on the room page.** When a category has AC and
+  Non-AC rooms, the booking box now shows a cooling selector with the nightly
+  rate for each type. The choice carries into checkout.
+- **Room cooling choice on checkout step 1.** The guest count box now also has
+  the room cooling selector with rates. Changing it reloads the checkout and
+  recalculates the total. The chosen value is kept if the form shows a
+  validation error.
+
 ## [1.3.4] — 2026-12-21
 
 ### Fixed — booking save error

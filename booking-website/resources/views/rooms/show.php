@@ -8,18 +8,27 @@
  * @var int $children
  * @var int $roomCount
  * @var bool $pmsOnline
+ * @var string|null $selectedAc
  */
 $media = $room['media'] ?? [];
 $amenities = $room['amenity_list'] ?? [];
 $ac = room_ac($room);
-$bookUrl = url('book') . '?' . http_build_query([
+$selectedAc = (string) ($selectedAc ?? ($ac['options'][0] ?? ''));
+if (!in_array($selectedAc, $ac['options'], true)) {
+    $selectedAc = (string) ($ac['options'][0] ?? '');
+}
+$bookQuery = [
     'room_type' => (int) $room['id'],
     'check_in' => $checkIn,
     'check_out' => $checkOut,
     'adults' => $adults,
     'children' => $children,
     'rooms' => $roomCount,
-]);
+];
+if ($selectedAc !== '') {
+    $bookQuery['ac_preference'] = $selectedAc;
+}
+$bookUrl = url('book') . '?' . http_build_query($bookQuery);
 ?>
 <section class="page-head">
     <div class="container">
@@ -67,13 +76,29 @@ $bookUrl = url('book') . '?' . http_build_query([
         <aside class="summary-card">
             <p class="muted" style="margin:0">From</p>
             <p style="font-family:var(--font-display);font-size:2.2rem;margin:.2rem 0 .8rem"><?= e(money($room['from_price'] ?? $room['base_rate'])) ?> <span class="muted" style="font-size:.9rem;font-family:var(--font-body)">/ night</span></p>
-            <?php if (count($room['ac_quotes'] ?? []) > 1): ?>
-                <ul class="summary-list" style="margin-bottom:.8rem">
-                    <?php foreach ($room['ac_quotes'] as $option => $optionQuote): ?>
-                        <li><span><?= e(ac_option_label((string) $option)) ?></span><span><?= e(money($optionQuote['average_rate'])) ?> / night</span></li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php endif; ?>
+            <form method="get" action="<?= e(url('book')) ?>" class="cooling-form" style="margin-bottom:1rem">
+                <input type="hidden" name="room_type" value="<?= (int) $room['id'] ?>">
+                <input type="hidden" name="check_in" value="<?= e($checkIn) ?>">
+                <input type="hidden" name="check_out" value="<?= e($checkOut) ?>">
+                <input type="hidden" name="adults" value="<?= (int) $adults ?>">
+                <input type="hidden" name="children" value="<?= (int) $children ?>">
+                <input type="hidden" name="rooms" value="<?= (int) $roomCount ?>">
+                <?php if (count($ac['options']) > 1): ?>
+                    <div class="field">
+                        <label for="room_ac_preference">Room cooling</label>
+                        <select id="room_ac_preference" name="ac_preference" required>
+                            <?php foreach ($ac['options'] as $option): ?>
+                                <option value="<?= e($option) ?>" <?= $selectedAc === $option ? 'selected' : '' ?>>
+                                    <?= e(ac_option_label($option)) ?><?php if (isset($room['ac_quotes'][$option])): ?> — <?= e(money($room['ac_quotes'][$option]['average_rate'])) ?> / night<?php endif; ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                <?php elseif ($selectedAc !== ''): ?>
+                    <input type="hidden" name="ac_preference" value="<?= e($selectedAc) ?>">
+                <?php endif; ?>
+                <button class="btn btn--primary btn--full btn--lg" type="submit">Continue to booking</button>
+            </form>
             <ul class="summary-list">
                 <li><span>Check-in</span><span><?= e($checkIn) ?></span></li>
                 <li><span>Check-out</span><span><?= e($checkOut) ?></span></li>
@@ -83,7 +108,6 @@ $bookUrl = url('book') . '?' . http_build_query([
                 <?php if ($ac['label'] !== ''): ?><li><span>Air conditioning</span><span><?= e($ac['label']) ?></span></li><?php endif; ?>
                 <?php if (!empty($room['quote']['ac_label'])): ?><li><span>Rate shown for</span><span><?= e($room['quote']['ac_label']) ?></span></li><?php endif; ?>
             </ul>
-            <a class="btn btn--primary btn--full btn--lg" href="<?= e($bookUrl) ?>">Continue to booking</a>
             <p class="muted" style="font-size:.78rem;margin:.8rem 0 0;text-align:center">No payment is taken until you choose to pay.</p>
         </aside>
     </div>

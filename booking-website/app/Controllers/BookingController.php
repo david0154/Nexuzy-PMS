@@ -62,7 +62,10 @@ final class BookingController extends Controller
         foreach (($acInfo['options'] ?: ['ac']) as $option) {
             $acQuotes[$option] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, $option, $loyaltyProfile);
         }
-        $selectedAc = $acInfo['options'][0] ?? 'ac';
+        $requestedAc = strtolower(trim((string) $request->query('ac_preference', '')));
+        $selectedAc = in_array($requestedAc, $acInfo['options'], true)
+            ? $requestedAc
+            : ($acInfo['options'][0] ?? 'ac');
         $quote = $acQuotes[$selectedAc] ?? PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, null, $loyaltyProfile);
         $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
         $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
@@ -160,14 +163,15 @@ final class BookingController extends Controller
         if ($validator->fails()) {
             Session::setOld($request->all());
             Session::flash('error', $validator->firstError() ?? 'Please check the booking details.');
-            return Response::redirect('/book?' . http_build_query([
+            return Response::redirect('/book?' . http_build_query(array_filter([
                 'room_type' => (int) $request->input('room_type_id'),
                 'check_in' => (string) $request->input('check_in'),
                 'check_out' => (string) $request->input('check_out'),
                 'adults' => (int) $request->input('adults'),
                 'children' => (int) $request->input('children'),
                 'rooms' => (int) $request->input('rooms'),
-            ]));
+                'ac_preference' => (string) $request->input('ac_preference', ''),
+            ], static fn ($value) => $value !== '')));
         }
 
         try {
@@ -175,14 +179,15 @@ final class BookingController extends Controller
         } catch (ValidationException $e) {
             Session::setOld($request->all());
             Session::flash('error', $e->getMessage());
-            return Response::redirect('/book?' . http_build_query([
+            return Response::redirect('/book?' . http_build_query(array_filter([
                 'room_type' => (int) $request->input('room_type_id'),
                 'check_in' => (string) $request->input('check_in'),
                 'check_out' => (string) $request->input('check_out'),
                 'adults' => (int) $request->input('adults'),
                 'children' => (int) $request->input('children'),
                 'rooms' => (int) $request->input('rooms'),
-            ]));
+                'ac_preference' => (string) $request->input('ac_preference', ''),
+            ], static fn ($value) => $value !== '')));
         }
 
         $booking = $result['booking'];
@@ -424,6 +429,7 @@ final class BookingController extends Controller
             'adults' => (int) $request->query('adults', (int) $request->input('adults', 0)) ?: null,
             'children' => (int) $request->query('children', (int) $request->input('children', 0)) ?: null,
             'rooms' => (int) $request->query('rooms', (int) $request->input('rooms', 0)) ?: null,
+            'ac_preference' => (string) $request->query('ac_preference', (string) $request->input('ac_preference', '')) ?: null,
         ], static fn ($value) => $value !== null && $value !== '');
         return '/book' . ($query ? '?' . http_build_query($query) : '');
     }

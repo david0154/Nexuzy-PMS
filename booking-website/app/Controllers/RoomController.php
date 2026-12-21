@@ -20,8 +20,24 @@ final class RoomController extends Controller
         $adults = max(1, min(12, (int) $request->query('adults', 2)));
         $children = max(0, min(8, (int) $request->query('children', 0)));
         $rooms = max(1, min(5, (int) $request->query('rooms', 1)));
+        $acPreference = strtolower(trim((string) $request->query('ac_preference', '')));
+        if (!in_array($acPreference, ['ac', 'non_ac'], true)) {
+            $acPreference = '';
+        }
 
         $search = AvailabilityService::search($checkIn, $checkOut, $adults, $children, $rooms);
+        if ($acPreference !== '') {
+            // Keep categories that sell the requested cooling type. Categories
+            // with no cooling data yet stay visible so older inventory is not
+            // hidden from guests.
+            $search['rooms'] = array_values(array_filter(
+                $search['rooms'],
+                static function (array $room) use ($acPreference): bool {
+                    $quotes = $room['ac_quotes'] ?? [];
+                    return $quotes === [] || isset($quotes[$acPreference]);
+                }
+            ));
+        }
 
         return $this->view('rooms/index', [
             'title' => 'Rooms & suites — ' . App::hotel()['name'],
@@ -32,6 +48,7 @@ final class RoomController extends Controller
             'adults' => $adults,
             'children' => $children,
             'roomCount' => $rooms,
+            'acPreference' => $acPreference,
             'rooms' => $search['rooms'],
             'nights' => $search['nights'],
             'pmsOnline' => $search['pms_online'],
@@ -62,8 +79,12 @@ final class RoomController extends Controller
         foreach (($acInfo['options'] ?: ['ac']) as $option) {
             $acQuotes[$option] = PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children, null, $option);
         }
+        $requestedAc = strtolower(trim((string) $request->query('ac_preference', '')));
+        $selectedAc = in_array($requestedAc, $acInfo['options'], true)
+            ? $requestedAc
+            : ($acInfo['options'][0] ?? 'ac');
         $roomType['ac_quotes'] = $acQuotes;
-        $roomType['quote'] = $acQuotes[$acInfo['options'][0] ?? 'ac'] ?? PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
+        $roomType['quote'] = $acQuotes[$selectedAc] ?? PricingService::quote($roomType, $checkIn, $checkOut, $rooms, $adults, $children);
         $roomType['from_price'] = PricingService::fromPrice($roomType);
         $roomType['accent'] = AvailabilityService::accent((int) $roomType['id']);
 
@@ -94,6 +115,8 @@ final class RoomController extends Controller
             'adults' => $adults,
             'children' => $children,
             'roomCount' => $rooms,
+            'acPreference' => $selectedAc,
+            'selectedAc' => $selectedAc,
             'pmsOnline' => AvailabilityService::pmsOnline(),
             'bodyClass' => 'page-room',
         ]);

@@ -221,7 +221,7 @@ p { margin: 0 0 1rem; }
 
 /* ---------- search form ---------- */
 .search-form {
-    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
     gap: .9rem; align-items: end; padding: 1.25rem 1.35rem;
     background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-md);
     border: 1px solid var(--line); color: var(--ink);
@@ -815,7 +815,7 @@ html[data-theme="dark"] .unconfirmed-panel { background: #3a2f14; color: #fef3c7
 html[data-theme="dark"] .unconfirmed-panel h2 { color: #fde68a; }
 
 /* ==========================================================================
-   v1.3.4 — checkout steps, guest count and mobile polish
+   v1.3.5 — room cooling choice and PDF guest address
    ========================================================================== */
 .checkout-steps {
     list-style: none; margin: 2rem 0 0; padding: 0;
@@ -844,6 +844,10 @@ html[data-theme="dark"] .unconfirmed-panel h2 { color: #fde68a; }
 .guest-count-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }
 .guest-count-grid .field label { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .guest-count-grid select { padding: .5rem .55rem; font-size: .9rem; }
+.guest-count-form .field { margin: 0; }
+.guest-count-form .field select { width: 100%; padding: .5rem .55rem; font-size: .9rem; }
+.cooling-form { display: grid; gap: .6rem; }
+.cooling-form .field { margin: 0; }
 
 /* Design polish for every theme */
 .room-card, .form-card, .summary-card, .testimonial, .offer-card { transition: box-shadow .2s ease, transform .2s ease, border-color .2s ease; }

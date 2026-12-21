@@ -255,12 +255,24 @@ final class DocumentService
         $y += 15;
 
         $guestLines = [
-            $booking['guest_name'],
-            $booking['guest_phone'],
-            $booking['guest_email'],
+            ['text' => (string) $booking['guest_name'], 'bold' => true],
+            ['text' => (string) $booking['guest_phone'], 'bold' => false],
+            ['text' => (string) $booking['guest_email'], 'bold' => false],
         ];
+        // Guest address is printed on every document (bill, voucher, receipt)
+        // and wrapped inside the guest column so it never runs into the stay
+        // column on the right.
+        $guestAddress = trim(implode(', ', array_filter([
+            trim((string) ($booking['guest_address'] ?? '')),
+            trim((string) ($booking['guest_city'] ?? '')),
+        ])));
+        if ($guestAddress !== '') {
+            foreach ($pdf->wrap('Address: ' . $guestAddress, $half - 10, 9) as $addressLine) {
+                $guestLines[] = ['text' => $addressLine, 'bold' => false];
+            }
+        }
         if (!empty($booking['guest_gstin'])) {
-            $guestLines[] = 'GSTIN: ' . $booking['guest_gstin'];
+            $guestLines[] = ['text' => 'GSTIN: ' . $booking['guest_gstin'], 'bold' => false];
         }
         $stayLines = [
             (string) $booking['room_type_name'] . ' × ' . (int) $booking['rooms'] . ' room(s)',
@@ -273,8 +285,9 @@ final class DocumentService
             $stayLines[] = 'Room: ' . $booking['pms_assigned_room'];
         }
         $lineY = $y;
-        foreach ($guestLines as $i => $line) {
-            $pdf->text($colLeft, $lineY, (string) $line, $i === 0 ? 10 : 9, $i === 0 ? 'bold' : 'regular', [0.16, 0.20, 0.23]);
+        foreach ($guestLines as $line) {
+            $isName = !empty($line['bold']);
+            $pdf->text($colLeft, $lineY, (string) $line['text'], $isName ? 10 : 9, $isName ? 'bold' : 'regular', [0.16, 0.20, 0.23]);
             $lineY += 13;
         }
         $lineY = $y;

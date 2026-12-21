@@ -21,7 +21,10 @@ $occupancy = $occupancy ?? ['fits' => true, 'message' => ''];
 $fitsGuests = !empty($occupancy['fits']);
 $step = (!$fitsGuests || $availabilityMode === 'none') ? 1 : 2;
 $ac = room_ac($room);
-$selectedAc = (string) ($old['ac_preference'] ?? ($ac['options'][0] ?? ''));
+$selectedAc = (string) ($old['ac_preference'] ?? ($selectedAc ?? ($ac['options'][0] ?? '')));
+if (!in_array($selectedAc, $ac['options'], true)) {
+    $selectedAc = (string) ($ac['options'][0] ?? '');
+}
 $methodCopy = [
     'full' => ['Pay in full now', 'Pay the full ' . money($quote['total']) . ' securely online. Your booking is confirmed as soon as the hotel system validates the room.'],
     'advance' => ['Pay ' . money($quote['advance']) . ' advance', 'Reserve with an advance and pay the remaining ' . money($quote['balance']) . ' at the hotel.'],
@@ -57,6 +60,9 @@ $methodCopy = [
         <input type="hidden" name="adults" value="<?= (int) $adults ?>">
         <input type="hidden" name="children" value="<?= (int) $children ?>">
         <input type="hidden" name="rooms" value="<?= (int) $roomCount ?>">
+        <?php if ($selectedAc !== ''): ?>
+            <input type="hidden" name="ac_preference" value="<?= e($selectedAc) ?>">
+        <?php endif; ?>
 
         <?php if (!$fitsGuests): ?>
             <div class="alert alert--warning" style="margin-bottom:1.2rem">
@@ -100,18 +106,7 @@ $methodCopy = [
             </div>
             <?php if ($ac['options']): ?>
                 <div class="field field--full">
-                    <label for="ac_preference">Room cooling</label>
-                    <?php if (count($ac['options']) > 1): ?>
-                        <select id="ac_preference" name="ac_preference" required>
-                            <?php foreach ($ac['options'] as $option): ?>
-                                <option value="<?= e($option) ?>" <?= $selectedAc === $option ? 'selected' : '' ?>><?= e(ac_option_label($option)) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                        <span class="hint">This category has both AC and Non-AC rooms at different rates. The total is recalculated with your choice.</span>
-                    <?php else: ?>
-                        <input type="hidden" name="ac_preference" value="<?= e($ac['options'][0]) ?>">
-                        <p class="hint" style="margin:0">This category is sold as <?= e($ac['label']) ?> rooms.</p>
-                    <?php endif; ?>
+                    <p class="hint" style="margin:0"><strong>Room cooling:</strong> <?= e(ac_option_label($selectedAc)) ?>. Change it in the <strong>Guest count</strong> box on the right (step 1) before you confirm.</p>
                 </div>
             <?php endif; ?>
             <div class="field field--full">
@@ -186,7 +181,7 @@ $methodCopy = [
             <input type="hidden" name="room_type" value="<?= (int) $room['id'] ?>">
             <input type="hidden" name="check_in" value="<?= e($checkIn) ?>">
             <input type="hidden" name="check_out" value="<?= e($checkOut) ?>">
-            <p class="hint"><strong>Guest count</strong> — change it to update the rooms and total.</p>
+            <p class="hint"><strong>Guest count</strong> — change it to update the rooms, cooling and total.</p>
             <div class="guest-count-grid">
                 <div class="field">
                     <label for="co_adults">Adults</label>
@@ -213,6 +208,20 @@ $methodCopy = [
                     </select>
                 </div>
             </div>
+            <?php if (count($ac['options']) > 1): ?>
+                <div class="field">
+                    <label for="co_ac_preference">Room cooling</label>
+                    <select id="co_ac_preference" name="ac_preference" data-guest-count>
+                        <?php foreach ($ac['options'] as $option): ?>
+                            <option value="<?= e($option) ?>" <?= $selectedAc === $option ? 'selected' : '' ?>>
+                                <?= e(ac_option_label($option)) ?><?php if (isset($acQuotes[$option])): ?> — <?= e(money($acQuotes[$option]['average_rate'])) ?> / night<?php endif; ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            <?php elseif ($selectedAc !== ''): ?>
+                <input type="hidden" name="ac_preference" value="<?= e($selectedAc) ?>">
+            <?php endif; ?>
             <button class="btn btn--outline btn--sm btn--full" type="submit">Update guests &amp; total</button>
         </form>
         <ul class="summary-list">
