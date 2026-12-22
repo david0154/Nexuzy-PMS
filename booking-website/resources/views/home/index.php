@@ -185,7 +185,7 @@ $googleReviews = $googleReviews ?? null;
             <?php foreach (array_slice($testimonials, 0, 3) as $testimonial): ?>
                 <figure class="testimonial">
                     <div class="stars" aria-label="<?= (int) ($testimonial['rating'] ?? 5) ?> out of 5 stars"><?= str_repeat('★', (int) ($testimonial['rating'] ?? 5)) ?></div>
-                    <blockquote><?= e($testimonial['body']) ?></blockquote>
+                    <blockquote><?= e($testimonial['body'] ?? $testimonial['message'] ?? '') ?></blockquote>
                     <figcaption>
                         <strong><?= e($testimonial['guest_name']) ?><?php if (($testimonial['source'] ?? '') === 'Google'): ?> <span class="review-source">Google</span><?php endif; ?></strong>
                         <?php if (!empty($testimonial['guest_location'])): ?><span><?= e($testimonial['guest_location']) ?></span><?php endif; ?>

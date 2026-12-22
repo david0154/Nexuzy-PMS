@@ -28,10 +28,10 @@ if ($availability !== null && !empty($availability['known'])) {
     $available = (int) $room['available'];
 }
 $unconfirmed = $availability !== null && empty($availability['known']);
-$amenities = [];
+$roomAmenities = [];
 if (!empty($room['amenities'])) {
     $decoded = json_decode((string) $room['amenities'], true);
-    $amenities = is_array($decoded) ? array_slice($decoded, 0, 3) : [];
+    $roomAmenities = is_array($decoded) ? array_slice($decoded, 0, 3) : [];
 }
 $ac = room_ac($room);
 ?>
@@ -74,8 +74,8 @@ $ac = room_ac($room);
             <?php if (!empty($room['room_size'])): ?><li><?= e($room['room_size']) ?></li><?php endif; ?>
             <?php if ($ac['label'] !== ''): ?><li><?= e($ac['label']) ?></li><?php endif; ?>
         </ul>
-        <?php if ($amenities): ?>
-            <p class="room-card__amenities"><?= e(implode(' · ', array_map('strval', $amenities))) ?></p>
+        <?php if ($roomAmenities): ?>
+            <p class="room-card__amenities"><?= e(implode(' · ', array_map('strval', $roomAmenities))) ?></p>
         <?php endif; ?>
         <a class="btn btn--outline btn--full" href="<?= e($href) ?>">View room &amp; book</a>
     </div>
