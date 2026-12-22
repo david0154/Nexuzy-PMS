@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.3.8] — 2026-12-22
+
+### Added — Dining details controlled from admin
+
+- **The “Dining details” section on the public Restaurant page is editable.**
+  Open Admin → Pages → Restaurant & Bar. A new **Dining details section**
+  block controls the small label, the section heading, the four detail items
+  (icon, title and text) and a switch to show or hide the whole section.
+- **Defaults are kept for existing sites.** Until the page is saved, the
+  section shows the same four items as before: Breakfast, Hours, Dietary needs
+  and Room service. A blank item is skipped on the website.
+- **Safe input.** Values are trimmed, length-limited and escaped on output.
+
+### Fixed — Nexuzy v2.0 contrast and phone layout
+
+- **Readable colours in Nexuzy v2.0.** Primary buttons use blue `#2563eb`
+  with white text, status colours are darker (`#047857`, `#92400e`,
+  `#b91c1c`, `#1d4ed8`) and the dark-mode primary button has enough contrast.
+- **Phone layout fixes.** Booking cards, the account bookings list and the
+  profile page now stack cleanly on phones, and long words no longer push
+  cards wider than the screen.
+- **SCSS source updated** to match the runtime CSS.
+
+### Tests
+
+- Added a test for the admin dining detail fields, controller save, input
+  cleaning and restaurant page rendering. Updated the version check to 1.3.8.
+
 ## [1.3.7] — 2026-12-22
 
 ### Added — new website theme "Nexuzy v2.0"

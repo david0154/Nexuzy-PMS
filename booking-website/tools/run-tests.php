@@ -704,6 +704,32 @@ test('Every website response sends security headers', static function (): void {
     ok(str_contains($response, 'Strict-Transport-Security'), 'HSTS is sent on HTTPS requests');
 });
 
+test('Restaurant dining details are controlled from admin', static function (): void {
+    same(4, count(App\Support\DiningDetails::defaults()), 'four default dining items');
+    $clean = App\Support\DiningDetails::clean([
+        ['icon' => '🍽', 'title' => ' Breakfast ', 'text' => ' Served daily '],
+        ['icon' => '', 'title' => '', 'text' => ''],
+        ['icon' => '', 'title' => 'No text', 'text' => ''],
+        ['title' => str_repeat('x', 130), 'text' => 'ok'],
+        ['title' => 'fifth', 'text' => 'item'],
+        ['title' => 'sixth', 'text' => 'item'],
+    ]);
+    same(4, count($clean), 'blank item is skipped and list is capped at four');
+    same('fifth', $clean[3]['title'], 'items after the fourth are dropped');
+    same('Breakfast', $clean[0]['title'], 'title is trimmed');
+    same('Served daily', $clean[0]['text'], 'text is trimmed');
+    same(120, strlen($clean[2]['title']), 'long title is limited');
+    same([], App\Support\DiningDetails::clean('not-an-array'), 'non-array input is rejected');
+    $adminView = (string) file_get_contents(NXB_ROOT . '/resources/views/admin/content/page-edit.php');
+    ok(str_contains($adminView, 'dining_details_heading') && str_contains($adminView, 'dining_items['), 'restaurant page editor has dining detail fields');
+    ok(str_contains($adminView, 'dining_details_enabled'), 'dining section can be hidden from admin');
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/Admin/ContentController.php');
+    ok(str_contains($controller, "'dining_details_enabled'") && str_contains($controller, 'DiningDetails::clean'), 'controller saves dining settings for the restaurant page');
+    $view = (string) file_get_contents(NXB_ROOT . '/resources/views/content/restaurant.php');
+    ok(str_contains($view, 'DiningDetails::items()') && str_contains($view, 'DiningDetails::enabled()'), 'restaurant page reads admin dining details');
+    ok(!str_contains($view, '07:00 – 23:00 daily') && !str_contains($view, 'Included with every room'), 'restaurant page has no hardcoded dining text');
+});
+
 test('Nexuzy v2.0 theme is selectable, styled and responsive', static function (): void {
     $view = (string) file_get_contents(NXB_ROOT . '/resources/views/admin/settings/index.php');
     ok(str_contains($view, "'v2' => 'Nexuzy v2.0'"), 'website theme list has the Nexuzy v2.0 option');
@@ -722,13 +748,13 @@ test('Nexuzy v2.0 theme is selectable, styled and responsive', static function (
     ok(str_contains($css, '@media (max-width: 480px)'), 'v2 has small phone layout rules');
     ok(is_file(NXB_ROOT . '/resources/scss/nexuzy-v2.scss'), 'SCSS source for the v2 theme exists');
     $scss = (string) file_get_contents(NXB_ROOT . '/resources/scss/nexuzy-v2.scss');
-    ok(str_contains($scss, '$blue: #3b82f6') && str_contains($scss, '@media (max-width: 640px)'), 'SCSS source has palette and responsive rules');
+    ok(str_contains($scss, '$blue: #2563eb') && str_contains($scss, '--warning: #92400e') && str_contains($scss, '@media (max-width: 640px)'), 'SCSS source has the accessible palette and responsive rules');
     $admin = (string) file_get_contents(NXB_ROOT . '/resources/views/layouts/admin.php');
     ok(str_contains($admin, "'glass', 'v2'"), 'admin layout accepts the v2 theme');
     $adminCss = (string) file_get_contents(NXB_ROOT . '/public/assets/css/admin.css');
     ok(str_contains($adminCss, 'html[data-theme="v2"]'), 'admin panel has v2 theme tokens');
     $manifest = App\Core\Version::all();
-    ok(version_compare((string) $manifest['version'], '1.3.7', '>='), 'version is 1.3.7 or newer');
+    ok(version_compare((string) $manifest['version'], '1.3.8', '>='), 'version is 1.3.8 or newer');
 });
 
 echo "Nexuzy Booking test suite\n";

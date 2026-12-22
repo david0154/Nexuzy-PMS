@@ -5,6 +5,13 @@
  * @var array<string, mixed> $page
  * @var string $csrf
  */
+use App\Support\DiningDetails;
+
+$isRestaurant = (string) $page['slug'] === 'restaurant';
+$diningRows = $isRestaurant ? DiningDetails::items() : [];
+while (count($diningRows) < DiningDetails::MAX_ITEMS) {
+    $diningRows[] = ['icon' => '', 'title' => '', 'text' => ''];
+}
 ?>
 <form method="post" action="<?= e(url('admin/pages/' . $page['id'])) ?>">
     <input type="hidden" name="_token" value="<?= e($csrf) ?>">
@@ -47,6 +54,45 @@
                     </div>
                 </div>
             </div>
+
+            <?php if ($isRestaurant): ?>
+                <div class="form-section" id="dining-details">
+                    <h3>Dining details section</h3>
+                    <p class="hint">Controls the “Dining details” block on the public restaurant page.</p>
+                    <label class="checkbox">
+                        <input type="checkbox" name="dining_details_enabled" value="1" <?= DiningDetails::enabled() ? 'checked' : '' ?>>
+                        <span>Show the Dining details section</span>
+                    </label>
+                    <div class="form-grid" style="margin-top:1rem">
+                        <div class="field">
+                            <label for="dining_details_eyebrow">Small label</label>
+                            <input type="text" id="dining_details_eyebrow" name="dining_details_eyebrow" value="<?= e(DiningDetails::eyebrow()) ?>" maxlength="60">
+                        </div>
+                        <div class="field">
+                            <label for="dining_details_heading">Section heading</label>
+                            <input type="text" id="dining_details_heading" name="dining_details_heading" value="<?= e(DiningDetails::heading()) ?>" maxlength="120">
+                        </div>
+                    </div>
+                    <h3 style="margin-top:1.2rem">Detail items</h3>
+                    <?php foreach ($diningRows as $i => $item): ?>
+                        <div class="form-grid" style="margin-top:.6rem">
+                            <div class="field" style="max-width:120px">
+                                <label for="dining_item_<?= $i ?>_icon">Icon <?= $i + 1 ?></label>
+                                <input type="text" id="dining_item_<?= $i ?>_icon" name="dining_items[<?= $i ?>][icon]" value="<?= e($item['icon']) ?>" maxlength="8">
+                            </div>
+                            <div class="field">
+                                <label for="dining_item_<?= $i ?>_title">Title <?= $i + 1 ?></label>
+                                <input type="text" id="dining_item_<?= $i ?>_title" name="dining_items[<?= $i ?>][title]" value="<?= e($item['title']) ?>" maxlength="120">
+                            </div>
+                            <div class="field field--full">
+                                <label for="dining_item_<?= $i ?>_text">Text <?= $i + 1 ?></label>
+                                <input type="text" id="dining_item_<?= $i ?>_text" name="dining_items[<?= $i ?>][text]" value="<?= e($item['text']) ?>" maxlength="240">
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                    <span class="hint">Up to 4 items are shown. Leave both title and text blank to hide an item.</span>
+                </div>
+            <?php endif; ?>
 
             <label class="checkbox" style="margin-top:1rem">
                 <input type="checkbox" name="is_published" value="1" <?= (int) $page['is_published'] === 1 ? 'checked' : '' ?>>

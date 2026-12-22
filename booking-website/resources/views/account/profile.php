@@ -18,7 +18,7 @@
 </section>
 
 <section class="section" style="padding-top:2.5rem">
-    <div class="container" style="display:grid;grid-template-columns:1fr 1fr;gap:1.5rem;align-items:start">
+    <div class="container profile-grid">
         <form class="form-card" method="post" action="<?= e(url('my-bookings/profile')) ?>">
             <input type="hidden" name="_token" value="<?= e($csrf) ?>">
             <h2>Personal details</h2>

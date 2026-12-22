@@ -15,8 +15,8 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) {
     --ink: #111827;
     --ink-soft: #374151;
     --muted: #6b7280;
-    --teal: #3b82f6;
-    --teal-deep: #2563eb;
+    --teal: #2563eb;
+    --teal-deep: #1d4ed8;
     --teal-soft: #dbeafe;
     --gold: #3b82f6;
     --gold-soft: #dbeafe;
@@ -24,10 +24,10 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) {
     --on-gold: #ffffff;
     --footer-ink: #ffffff;
     --footer-soft: #cbd5e1;
-    --success: #10b981;
-    --warning: #f59e0b;
-    --danger: #ef4444;
-    --info: #3b82f6;
+    --success: #047857;
+    --warning: #92400e;
+    --danger: #b91c1c;
+    --info: #1d4ed8;
     --radius: 12px;
     --radius-sm: 8px;
     --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
@@ -70,7 +70,7 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) .site-header.is-scrolled {
     box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 6px 16px -8px rgba(16, 24, 40, .12);
 }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .brand__mark {
-    background: #3b82f6;
+    background: #2563eb;
     border-radius: 10px;
     font-family: var(--font-display);
     font-weight: 700;
@@ -109,18 +109,18 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn {
     transition: background .2s ease, color .2s ease, border-color .2s ease, box-shadow .2s ease, transform .1s ease;
 }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--primary {
-    background: #3b82f6;
+    background: #2563eb;
     color: #ffffff;
     box-shadow: 0 1px 2px rgba(37, 99, 235, .25);
 }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--primary:hover {
-    background: #2563eb;
+    background: #1d4ed8;
     color: #ffffff;
     transform: translateY(-1px);
     box-shadow: 0 6px 16px -6px rgba(37, 99, 235, .55);
 }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--primary:active {
-    background: #1d4ed8;
+    background: #1e40af;
     transform: translateY(0);
 }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--outline {
@@ -136,7 +136,7 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--outline:hover {
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--ghost { color: #4b5563; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--ghost:hover { color: #2563eb; background: #eff6ff; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--gold {
-    background: #3b82f6;
+    background: #2563eb;
     color: #ffffff;
 }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .btn--ghost-light {
@@ -244,7 +244,7 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) .intro-media__quote {
     border-radius: 12px;
     box-shadow: 0 12px 32px -12px rgba(16, 24, 40, .22);
 }
-html[data-ui-theme="v2"]:not([data-theme="dark"]) .intro-media__quote span { color: #3b82f6; }
+html[data-ui-theme="v2"]:not([data-theme="dark"]) .intro-media__quote span { color: #2563eb; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .amenity {
     border-bottom-color: #e5e7eb;
     padding: 1rem .9rem;
@@ -277,10 +277,10 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) .gallery-grid figure { border-
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .badge { border-radius: 999px; font-weight: 600; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .badge--gold { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .chip { border-radius: 999px; border-color: #e5e7eb; background: #ffffff; color: #374151; }
-html[data-ui-theme="v2"]:not([data-theme="dark"]) .chip.is-active { background: #3b82f6; border-color: #3b82f6; color: #ffffff; }
+html[data-ui-theme="v2"]:not([data-theme="dark"]) .chip.is-active { background: #2563eb; border-color: #2563eb; color: #ffffff; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .pagination a,
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .pagination span { border-radius: 8px; border-color: #e5e7eb; }
-html[data-ui-theme="v2"]:not([data-theme="dark"]) .pagination .is-active { background: #3b82f6; border-color: #3b82f6; }
+html[data-ui-theme="v2"]:not([data-theme="dark"]) .pagination .is-active { background: #2563eb; border-color: #2563eb; }
 
 /* ---------- forms ---------- */
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .field label { color: #374151; font-weight: 500; }
@@ -327,7 +327,7 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) .checkout-steps li.is-current 
     background: #eff6ff;
 }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .checkout-steps li.is-current > span,
-html[data-ui-theme="v2"]:not([data-theme="dark"]) .checkout-steps li.is-done > span { background: #3b82f6; }
+html[data-ui-theme="v2"]:not([data-theme="dark"]) .checkout-steps li.is-done > span { background: #2563eb; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .guest-count-form {
     border-color: #d1d5db;
     border-radius: 12px;
@@ -351,7 +351,7 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) .table-simple td { border-bott
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .alert { border-radius: 10px; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .unconfirmed-panel { border-radius: 12px; }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .support-widget__toggle {
-    background: #3b82f6;
+    background: #2563eb;
     border-radius: 12px;
     box-shadow: 0 10px 24px -8px rgba(37, 99, 235, .55);
 }
@@ -368,7 +368,7 @@ html[data-ui-theme="v2"]:not([data-theme="dark"]) .support-panel__form input {
 
 /* ---------- CTA band and footer ---------- */
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .cta-band {
-    background: linear-gradient(115deg, #1d4ed8, #3b82f6);
+    background: linear-gradient(115deg, #1e40af, #2563eb);
     color: #ffffff;
 }
 html[data-ui-theme="v2"]:not([data-theme="dark"]) .cta-band h2 { color: #ffffff; }

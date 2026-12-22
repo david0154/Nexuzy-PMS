@@ -3,6 +3,12 @@
  * @var array<string, mixed>|null $page
  * @var array<int, array<string, mixed>> $images
  */
+use App\Support\DiningDetails;
+
+$diningEnabled = DiningDetails::enabled();
+$diningEyebrow = DiningDetails::eyebrow();
+$diningHeading = DiningDetails::heading();
+$diningItems = DiningDetails::items();
 ?>
 <section class="page-head">
     <div class="container">
@@ -32,14 +38,30 @@
     </div>
 </section>
 
-<section class="section section--rooms">
+<?php if ($diningEnabled && ($diningHeading !== '' || $diningEyebrow !== '' || $diningItems)): ?>
+<section class="section section--rooms" id="dining-details">
     <div class="container">
-        <div class="section-head section-head--center"><div><p class="eyebrow">Practical</p><h2>Dining details</h2></div></div>
-        <div class="amenity-grid">
-            <div class="amenity"><span class="amenity__icon">🍽</span><div><strong>Breakfast</strong><span>Included with every room</span></div></div>
-            <div class="amenity"><span class="amenity__icon">🕗</span><div><strong>Hours</strong><span>07:00 – 23:00 daily</span></div></div>
-            <div class="amenity"><span class="amenity__icon">🌱</span><div><strong>Dietary needs</strong><span>Vegetarian, vegan and gluten-free on request</span></div></div>
-            <div class="amenity"><span class="amenity__icon">🛎</span><div><strong>Room service</strong><span>Available during kitchen hours</span></div></div>
-        </div>
+        <?php if ($diningHeading !== '' || $diningEyebrow !== ''): ?>
+            <div class="section-head section-head--center">
+                <div>
+                    <?php if ($diningEyebrow !== ''): ?><p class="eyebrow"><?= e($diningEyebrow) ?></p><?php endif; ?>
+                    <?php if ($diningHeading !== ''): ?><h2><?= e($diningHeading) ?></h2><?php endif; ?>
+                </div>
+            </div>
+        <?php endif; ?>
+        <?php if ($diningItems): ?>
+            <div class="amenity-grid">
+                <?php foreach ($diningItems as $item): ?>
+                    <div class="amenity">
+                        <span class="amenity__icon"><?= e($item['icon']) ?></span>
+                        <div>
+                            <?php if ($item['title'] !== ''): ?><strong><?= e($item['title']) ?></strong><?php endif; ?>
+                            <?php if ($item['text'] !== ''): ?><span><?= e($item['text']) ?></span><?php endif; ?>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
     </div>
 </section>
+<?php endif; ?>

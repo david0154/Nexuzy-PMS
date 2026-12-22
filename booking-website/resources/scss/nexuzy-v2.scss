@@ -8,9 +8,9 @@
 // selects "Nexuzy v2.0" under Admin -> Settings -> Branding.
 // ==========================================================================
 
-$blue: #3b82f6;
-$blue-dark: #2563eb;
-$blue-deep: #1d4ed8;
+$blue: #2563eb;
+$blue-dark: #1d4ed8;
+$blue-deep: #1e40af;
 $blue-soft: #dbeafe;
 $blue-tint: #eff6ff;
 $ink: #111827;
@@ -43,10 +43,10 @@ $scope: 'html[data-ui-theme="v2"]:not([data-theme="dark"])';
     --on-gold: #ffffff;
     --footer-ink: #ffffff;
     --footer-soft: #cbd5e1;
-    --success: #10b981;
-    --warning: #f59e0b;
-    --danger: #ef4444;
-    --info: #{$blue};
+    --success: #047857;
+    --warning: #92400e;
+    --danger: #b91c1c;
+    --info: #1d4ed8;
     --radius: #{$radius};
     --radius-sm: #{$radius-sm};
     --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
@@ -75,6 +75,7 @@ $scope: 'html[data-ui-theme="v2"]:not([data-theme="dark"])';
         &.is-scrolled { box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 6px 16px -8px rgba(16, 24, 40, .12); }
     }
     .brand__mark { background: $blue; border-radius: 10px; font-weight: 700; }
+    // $blue is #2563eb so white text on buttons and pills keeps AA contrast.
     .brand__name { font-weight: 700; letter-spacing: -.02em; color: $ink; }
     .primary-nav ul a {
         color: #4b5563;

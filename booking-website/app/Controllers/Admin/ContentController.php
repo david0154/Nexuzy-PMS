@@ -11,9 +11,11 @@ use App\Core\Logger;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
+use App\Core\Settings;
 use App\Services\HtmlSanitizer;
 use App\Services\SupportInbox;
 use App\Services\UploadService;
+use App\Support\DiningDetails;
 
 final class ContentController extends Controller
 {
@@ -82,6 +84,15 @@ final class ContentController extends Controller
             'is_published' => $request->boolean('is_published') ? 1 : 0,
             'updated_at' => gmdate('Y-m-d H:i:s'),
         ], 'id = ?', [(int) $id]);
+        if ((string) $page['slug'] === 'restaurant') {
+            Settings::setMany([
+                'dining_details_enabled' => $request->boolean('dining_details_enabled') ? '1' : '0',
+                'dining_details_eyebrow' => mb_substr(trim((string) $request->input('dining_details_eyebrow', '')), 0, 60),
+                'dining_details_heading' => mb_substr(trim((string) $request->input('dining_details_heading', '')), 0, 120),
+                'dining_details_items' => DiningDetails::clean($request->input('dining_items', [])),
+            ]);
+            Logger::activity('page.restaurant_dining', 'page', (int) $id);
+        }
         Logger::activity('page.updated', 'page', (int) $id);
         Session::flash('success', 'Page saved.');
         return Response::redirect('/admin/pages/' . $id);

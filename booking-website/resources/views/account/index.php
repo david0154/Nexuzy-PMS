@@ -39,8 +39,8 @@
         <?php else: ?>
             <div style="display:grid;gap:1rem">
                 <?php foreach ($bookings as $booking): ?>
-                    <article class="form-card" style="display:grid;grid-template-columns:120px 1fr auto;gap:1.2rem;align-items:center">
-                        <img src="<?= e(media_url($booking['cover_image'] ?? null)) ?>" alt="<?= e($booking['room_type_name']) ?>" style="width:120px;height:96px;object-fit:cover;border-radius:10px">
+                    <article class="form-card booking-row">
+                        <img class="booking-row__img" src="<?= e(media_url($booking['cover_image'] ?? null)) ?>" alt="<?= e($booking['room_type_name']) ?>">
                         <div>
                             <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
                                 <span class="status-pill status-pill--<?= e(status_tone((string) $booking['status'])) ?>"><?= e(status_label((string) $booking['status'])) ?></span>
