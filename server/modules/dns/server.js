@@ -347,12 +347,21 @@ async function resolveLocal(question) {
   return { zone, answers, authorities, rcode: Packet.RCODE.NOERROR, typeName };
 }
 
-// DNS timeouts are clamped to a small fixed range so a bad stored setting
-// cannot create a very long-lived timer for every lookup.
+// DNS timeouts are mapped to a small set of fixed steps so a bad stored
+// setting cannot create a very long-lived timer for every lookup. Each branch
+// returns a literal constant, so the configured value never reaches the timer
+// delay directly (Math.min/Math.max still let taint flow in CodeQL's
+// js/resource-exhaustion check).
 function safeTimeoutMs(value) {
   const ms = Number(value);
-  if (!Number.isFinite(ms)) return 3000;
-  return Math.min(10000, Math.max(100, Math.round(ms)));
+  if (!Number.isFinite(ms) || ms <= 100) return 100;
+  if (ms <= 250) return 250;
+  if (ms <= 500) return 500;
+  if (ms <= 1000) return 1000;
+  if (ms <= 2000) return 2000;
+  if (ms <= 3000) return 3000;
+  if (ms <= 5000) return 5000;
+  return 10000;
 }
 
 function udpQuery(buffer, host, port, timeoutMs) {

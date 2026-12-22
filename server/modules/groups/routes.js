@@ -94,6 +94,34 @@ async function buildGroupBill(conn, groupId, propertyId, userId) {
   );
   if (!group) return null;
 
+  // Once the group is checked out and fully settled, every bill or reprint is
+  // the final group checkout invoice. Never print the planned advance bill with
+  // a wrong Remaining Due after checkout, even after a GSTIN update.
+  let finalStatement = null;
+  try {
+    const statement = await groupBilling.buildGroupSettlement(conn, groupId, propertyId);
+    if (group.status === 'completed' || statementReadyToFinish(group, statement)) finalStatement = statement;
+  } catch (err) {
+    finalStatement = null;
+  }
+  if (finalStatement) {
+    const doc = await groupBilling.ensureSettlementDocument(conn, {
+      propertyId, groupId, userId: userId || null, statement: finalStatement
+    });
+    if (group.status !== 'completed') {
+      await groupBilling.updateDepositAllocated(conn, groupId);
+      await conn.run("UPDATE group_reservations SET status = 'completed' WHERE id = ? AND property_id = ?", [groupId, propertyId]);
+    }
+    const payload = groupBilling.buildSettlementPayload(finalStatement, doc.document_number);
+    const activeRooms = (finalStatement.rooms || []).filter(room => room.status !== 'cancelled');
+    payload.room_number = activeRooms.map(room => (room.room_number ? `#${room.room_number}` : null)).filter(Boolean).join(', ');
+    payload.room_category = `${activeRooms.length} room(s) · ${group.group_name || ''}`.trim();
+    payload.guest_count = `${Math.max(1, Number(group.adult_count) || activeRooms.length || 1)} adult(s)`
+      + (Number(group.child_count) > 0 ? `, ${Number(group.child_count)} child(ren)` : '')
+      + ` · ${activeRooms.length} room(s)`;
+    return payload;
+  }
+
   const property = await conn.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
   const rooms = await conn.all(
     `SELECT gr.*, rt.name AS room_type_name, rt.tax_rate AS room_tax_rate, r.room_number
@@ -104,10 +132,28 @@ async function buildGroupBill(conn, groupId, propertyId, userId) {
      ORDER BY r.room_number ASC, gr.planned_check_in ASC`,
     [groupId]
   );
+  // Count every payment that belongs to this group: payments tagged with the
+  // group id and payments on the master or room folios (for example a room
+  // payment recorded from the folio screen before it carried the group id).
+  const folioScope = `SELECT f.id FROM folios f
+    WHERE f.property_id = ? AND (
+      f.id = ? OR f.group_reservation_id = ?
+      OR f.stay_id IN (SELECT s.id FROM stays s JOIN group_room_reservations gr2 ON gr2.stay_id = s.id WHERE gr2.group_id = ?)
+    )`;
+  const scopeParams = [propertyId, group.master_folio_id || '', groupId, groupId];
   const payments = await conn.all(
-    `SELECT * FROM payments WHERE group_id = ? AND COALESCE(status, 'posted') = 'posted' ORDER BY rowid ASC`,
-    [groupId]
+    `SELECT p.* FROM payments p
+     WHERE p.property_id = ? AND COALESCE(p.status, 'posted') = 'posted'
+       AND (p.group_id = ? OR p.folio_id IN (${folioScope}))
+     ORDER BY p.rowid ASC`,
+    [propertyId, groupId, ...scopeParams]
   );
+  const refunds = await conn.all(
+    `SELECT r.* FROM payment_refunds r
+     WHERE r.property_id = ? AND (r.group_id = ? OR r.folio_id IN (${folioScope}))
+     ORDER BY r.created_at ASC`,
+    [propertyId, groupId, ...scopeParams]
+  ).catch(() => []);
 
   let subtotal = 0;
   let totalTax = 0;
@@ -134,7 +180,10 @@ async function buildGroupBill(conn, groupId, propertyId, userId) {
     };
   });
 
-  const paidAmount = round2(payments.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
+  const paidAmount = round2(
+    payments.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+    - refunds.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+  );
   const grandTotal = round2(subtotal + totalTax);
   const balanceDue = round2(grandTotal - paidAmount);
   const billNumber = await ensureGroupBillNumber(group, propertyId, userId);
@@ -2447,6 +2496,18 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
   }
 });
 
+// A group is finished when every active room is checked out and nothing is
+// due or refundable. A PDF download at that point issues the final invoice
+// instead of another preview.
+function statementReadyToFinish(group, statement) {
+  if (!group || group.status === 'cancelled') return false;
+  const totals = (statement && statement.totals) || {};
+  if (Number(totals.outstanding || 0) > 0.004 || Number(totals.refund_due || 0) > 0.004) return false;
+  const rooms = ((statement && statement.rooms) || []).filter(room => room.status !== 'cancelled');
+  if (!rooms.length) return false;
+  return rooms.every(room => room.status === 'checked_out');
+}
+
 async function sendGroupSettlementPdf(req, res) {
   try {
     const group = await db.get(
@@ -2466,8 +2527,29 @@ async function sendGroupSettlementPdf(req, res) {
       });
     } else {
       // Before checkout this is only a preview. Never lock a settlement snapshot early.
-      const statement = await groupBilling.buildGroupSettlement(db, req.params.id, req.user.property_id);
-      result = { statement, document_number: null, preview: true };
+      result = await db.transaction(async (conn) => {
+        const statement = await groupBilling.buildGroupSettlement(conn, req.params.id, req.user.property_id);
+        if (!statementReadyToFinish(group, statement)) {
+          return { statement, document_number: null, preview: true, finalized: false };
+        }
+        // All rooms are checked out and fully settled: issue the final group
+        // checkout invoice and close the group, like Complete Checkout does.
+        await groupBilling.updateDepositAllocated(conn, group.id);
+        const doc = await groupBilling.ensureSettlementDocument(conn, {
+          propertyId: req.user.property_id, groupId: req.params.id, userId: req.user.id, statement
+        });
+        await conn.run("UPDATE group_reservations SET status = 'completed' WHERE id = ? AND property_id = ?", [group.id, req.user.property_id]);
+        return { statement, document_number: doc.document_number, preview: false, finalized: true };
+      });
+      if (result.finalized) {
+        await logAudit({
+          propertyId: req.user.property_id, userId: req.user.id,
+          action: 'GROUP_CHECKOUT_COMPLETED', entityType: 'group_reservation', entityId: req.params.id,
+          details: { group_id: req.params.id, document_number: result.document_number,
+            total_charges: result.statement.totals.total_charges, total_payments: result.statement.totals.total_payments,
+            outstanding: result.statement.totals.outstanding, issued_on_reprint: true }, req
+        });
+      }
     }
     const payload = groupBilling.buildSettlementPayload(
       result.statement,

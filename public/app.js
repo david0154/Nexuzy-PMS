@@ -1741,6 +1741,12 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
   // Once a room is in house, those rooms must be checked out or cancelled one
   // by one, so an occupied room is never released by mistake.
   const liveRooms = rooms.filter(room => room.status !== 'cancelled');
+  // Every active room is checked out and the balance is settled: the next PDF
+  // is the final checkout invoice, not a preview.
+  const checkoutReady = group.status === 'completed' || (group.status !== 'cancelled'
+    && liveRooms.length > 0
+    && liveRooms.every(room => room.status === 'checked_out')
+    && Number(st.outstanding || 0) <= 0.004 && Number(st.refund_due || 0) <= 0.004);
   const inHouseRooms = liveRooms.filter(room => ['checked_in', 'checked_out'].includes(room.status));
   const reservedRooms = liveRooms.filter(room => room.status === 'reserved');
   const canCancelGroup = !['cancelled', 'completed'].includes(group.status)
@@ -1797,7 +1803,7 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
             ? `<button onclick="completeGroupCheckout('${group.id}')" class="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-200 border border-indigo-500/30 rounded-lg text-xs font-bold transition">Group Checkout</button>`
             : ''}
           ${group.status !== 'cancelled'
-            ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-xs">${group.status === 'completed' ? 'Checkout PDF' : 'Preview PDF'}</button>`
+            ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-xs">${checkoutReady ? 'Checkout PDF' : 'Preview PDF'}</button>`
             : ''}
           ${canEditGroup
             ? `<button onclick="openEditGroupModal('${group.id}')" class="btn-secondary text-xs">Edit / Rooms</button>`
@@ -1855,7 +1861,9 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
     <div id="group-gst-panel-${group.id}" class="hidden mt-4 p-3 bg-slate-800/40 border border-slate-700 rounded-xl">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Group Billing GST Information (Consolidated Invoice / Settlement)</div>
-        <button onclick="downloadAuthorizedFile('/groups/${group.id}/bill/pdf', 'group-bill-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Consolidated Bill PDF</button>
+        ${checkoutReady
+          ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Group Checkout Invoice PDF</button>`
+          : `<button onclick="downloadAuthorizedFile('/groups/${group.id}/bill/pdf', 'group-bill-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Consolidated Bill PDF</button>`}
       </div>
       <div class="flex flex-wrap items-end gap-2 mt-2">
         <div class="min-w-[220px] flex-1"><label class="input-label">Group GSTIN</label><input id="group-gstin-${group.id}" maxlength="20" value="${escapeHtml(group.billing_gstin || '')}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>

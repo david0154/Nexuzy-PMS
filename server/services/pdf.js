@@ -321,7 +321,7 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     Number(invoice.discount || 0)
   ) * 100) / 100;
   if (roomRent > 0 && totalDiscount > 0.004) {
-    totalLine('Room Rent', roomRent);
+    totalLine(invoice.room_rent_label || 'Room Rent', roomRent);
     totalLine('Discount', -totalDiscount);
   }
   totalLine('Taxable Value', invoice.taxable_value !== undefined ? invoice.taxable_value : subtotal);

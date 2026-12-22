@@ -543,6 +543,21 @@ async function main() {
     assert.strictEqual(discInvoices.length, 2, 'Each checked-in room gets an invoice');
     const discInvTotal = money(discInvoices.reduce((sum, i) => sum + Number(i.grand_total || 0), 0));
     assert.ok(Math.abs(discInvTotal - money(discDone.body.statement.totals.total_charges)) < 0.05, 'Room invoices add up to group invoice total after discount');
+    // The group invoice prints the discount as one summary line, not inside
+    // the room line, and the room lines print the full rent before discount.
+    const discDocRow = await db.get(
+      "SELECT payload FROM booking_documents WHERE group_id = ? AND document_type = 'group_settlement' ORDER BY created_at DESC LIMIT 1",
+      [discGroupId]
+    );
+    const discPayload = JSON.parse(discDocRow.payload);
+    assert.strictEqual(money(discPayload.discount), 500, 'Group invoice carries the total discount for the summary line');
+    assert.strictEqual(money(discPayload.room_rent), money(discPayload.taxable_value) + 500, 'Summary charges are shown before discount');
+    assert.ok((discPayload.items || []).every(item => !/discount/i.test(String(item.description || ''))), 'Room line text does not include the discount');
+    const discItemSum = money((discPayload.items || []).reduce((sum, item) => sum + Number(item.total_amount || 0), 0));
+    assert.ok(Math.abs((discItemSum - 500) - money(discPayload.grand_total)) < 0.05, 'Room line amounts minus the Discount line equal the grand total');
+    for (const item of discPayload.items || []) {
+      assert.ok(Math.abs(money(Number(item.unit_price) + Number(item.tax_amount)) - money(item.total_amount)) < 0.05, 'Group line rate plus GST equals line amount after discount move');
+    }
     // A retry after completion returns the same invoice and creates nothing new.
     const payCountBefore = (await db.get('SELECT COUNT(*) AS n FROM payments WHERE group_id = ?', [discGroupId])).n;
     const discRetry = await request('POST', `/api/v1/groups/${discGroupId}/checkout`, {
@@ -583,6 +598,71 @@ async function main() {
     assert.ok(Math.abs(pctDiscountTotal - money(pctRentTotal * 0.10)) < 0.05, `Percent discount is 10% of room rent (${pctDiscountTotal} of ${pctRentTotal})`);
     assert.strictEqual(money(pctDone.body.statement.totals.outstanding), 0);
     pass('Scenario 10: one-call group checkout applies group discount (amount and percent), rolls back on error and is retry-safe');
+
+    // -----------------------------------------------------------------
+    // Scenario 11: room-row payments (folio screen) count for the group, and a
+    // fully paid checked-out group prints the final invoice on PDF/reprint.
+    // -----------------------------------------------------------------
+    const payRooms = await freeRooms(day(0), day(1), 2);
+    assert.ok(payRooms.length === 2, 'Two free rooms for folio payment test');
+    const payGroupId = await createGroup(day(0), day(1), payRooms, [2000, 2000], { deposit: 1000 });
+    const payDetail = await groupDetail(payGroupId);
+    const payCheckIn = await request('POST', `/api/v1/groups/${payGroupId}/check-in-selected`, {
+      room_reservation_ids: payDetail.rooms.map(r => r.id)
+    });
+    assert.strictEqual(payCheckIn.status, 200, JSON.stringify(payCheckIn.body));
+    const payRoomsNow = (await groupDetail(payGroupId)).rooms;
+    for (const room of payRoomsNow) {
+      const pv = await request('GET', `/api/v1/groups/${payGroupId}/rooms/${room.id}/checkout-preview`);
+      const due = money(pv.body.preview.totals.balance_due);
+      const paid = await request('POST', `/api/v1/folios/${room.folio_id}/payments`, {
+        amount: due, payment_method: 'cash', idempotency_key: `sc11-pay-${room.id}`
+      });
+      assert.strictEqual(paid.status, 200, JSON.stringify(paid.body));
+    }
+    const linkedGroupPayments = await db.all('SELECT id FROM payments WHERE group_id = ?', [payGroupId]);
+    assert.ok(linkedGroupPayments.length >= 3, 'Room folio payments carry the group id');
+    const billAfterPay = await request('GET', `/api/v1/groups/${payGroupId}/bill`);
+    assert.strictEqual(billAfterPay.status, 200, JSON.stringify(billAfterPay.body));
+    assert.strictEqual(money(billAfterPay.body.invoice.balance_due), 0, 'Group bill shows no balance after room folio payments');
+    assert.strictEqual(money(billAfterPay.body.invoice.paid_amount), money(billAfterPay.body.invoice.grand_total));
+    for (const room of payRoomsNow) {
+      const outRoom = await request('POST', `/api/v1/groups/${payGroupId}/rooms/${room.id}/checkout`, {
+        payment_method: 'cash', idempotency_key: `sc11-out-${room.id}`
+      });
+      assert.strictEqual(outRoom.status, 200, JSON.stringify(outRoom.body));
+      assert.strictEqual(money(outRoom.body.transferred || 0), 0);
+    }
+    const beforeFinal = await request('GET', `/api/v1/groups/${payGroupId}`);
+    assert.strictEqual(beforeFinal.body.group.status, 'partially_checked_out');
+    const finalPdf = await request('GET', `/api/v1/groups/${payGroupId}/checkout-pdf`);
+    assert.strictEqual(finalPdf.status, 200);
+    assert.ok(/settlement/i.test(String(finalPdf.headers['content-disposition'] || '')), 'Fully paid checked-out group prints the final invoice, not a preview');
+    const afterFinal = await request('GET', `/api/v1/groups/${payGroupId}`);
+    assert.strictEqual(afterFinal.body.group.status, 'completed', 'Final invoice closes the group');
+    assert.strictEqual(money(afterFinal.body.settlement.totals.outstanding), 0);
+    const paySnap = await db.get('SELECT document_number FROM group_settlement_snapshots WHERE group_id = ?', [payGroupId]);
+    assert.ok(paySnap && paySnap.document_number, 'Final invoice gets a settlement document number');
+    const payGst = await request('PATCH', `/api/v1/groups/${payGroupId}/billing`, {
+      gstin: '27AAPFU0939F1ZV', reason: 'Reprint with group GSTIN'
+    });
+    assert.strictEqual(payGst.status, 200, JSON.stringify(payGst.body));
+    const reprintPdf = await request('GET', `/api/v1/groups/${payGroupId}/checkout-pdf`);
+    assert.strictEqual(reprintPdf.status, 200);
+    assert.ok(/settlement/i.test(String(reprintPdf.headers['content-disposition'] || '')), 'GST reprint keeps the final invoice');
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM group_settlement_snapshots WHERE group_id = ?', [payGroupId])).n, 1, 'GST reprint keeps one settlement document');
+    const reprintCheck = await request('GET', `/api/v1/groups/${payGroupId}/settlement-preview`);
+    assert.strictEqual(money(reprintCheck.body.totals.outstanding), 0, 'GST reprint still shows no remaining due');
+    const billReprintAfterGst = await request('GET', `/api/v1/groups/${payGroupId}/bill`);
+    assert.strictEqual(billReprintAfterGst.status, 200, JSON.stringify(billReprintAfterGst.body));
+    assert.strictEqual(billReprintAfterGst.body.invoice.document_label, 'GROUP CHECKOUT INVOICE', 'Bill reprint after GST shows the final checkout invoice');
+    assert.strictEqual(billReprintAfterGst.body.invoice.customer.gstin, '27AAPFU0939F1ZV');
+    assert.strictEqual(money(billReprintAfterGst.body.invoice.balance_due), 0, 'Bill reprint after GST shows zero remaining due');
+    assert.strictEqual(money(billReprintAfterGst.body.invoice.paid_amount), money(billReprintAfterGst.body.invoice.grand_total));
+    const billPdfAfterGst = await request('GET', `/api/v1/groups/${payGroupId}/bill/pdf`);
+    assert.strictEqual(billPdfAfterGst.status, 200);
+    assert.strictEqual(billPdfAfterGst.raw.slice(0, 4).toString(), '%PDF');
+    pass('Scenario 11: room folio payments count for the group, final invoice prints when fully paid, GST reprint keeps zero balance');
 
     console.log(`\nALL ${passCount} GROUP CHECKOUT v1.3.9 TESTS PASSED\n`);
   } finally {

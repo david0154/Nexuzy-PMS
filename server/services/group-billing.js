@@ -968,6 +968,10 @@ function buildSettlementPayload(statement, documentNumber) {
       total_amount: grossAmount
     };
   };
+  // The discount prints once in the bill summary, never inside a room line.
+  // Each room line shows the full rent before discount, so the GST rate on the
+  // line is the rate on the full rent.
+  let totalDiscount = 0;
   for (const room of statement.rooms || []) {
     if (room.status === 'cancelled') continue;
     const bd = room.breakdown || {};
@@ -976,8 +980,10 @@ function buildSettlementPayload(statement, documentNumber) {
     if (bd.laundry) pieces.push(`Laundry ${round2(bd.laundry)}`);
     if (bd.room_service) pieces.push(`Room service ${round2(bd.room_service)}`);
     if (bd.other) pieces.push(`Other ${round2(bd.other)}`);
-    if (bd.discounts) pieces.push(`Discount -${round2(bd.discounts)}`);
-    const gross = room.charges !== undefined ? room.charges : room.total_charges;
+    const discount = round2(bd.discounts || 0);
+    totalDiscount = round2(totalDiscount + discount);
+    const netGross = room.charges !== undefined ? room.charges : room.total_charges;
+    const gross = round2(Number(netGross || 0) + discount);
     items.push(statementItem(
       `Room ${room.room_number || 'Unassigned'} - ${room.guest_name || 'Guest'} (${String(room.status || '').replace(/_/g, ' ')})${pieces.length ? `: ${pieces.join(', ')}` : ''}`,
       gross,
@@ -987,10 +993,12 @@ function buildSettlementPayload(statement, documentNumber) {
   // Extra charges posted directly on the group master folio (for example a
   // restaurant bill). Internal balance transfers are not sale lines.
   const masterBreakdown = (statement.master_folio && statement.master_folio.breakdown) || {};
+  const masterDiscount = round2(Number(masterBreakdown.discounts) || 0);
+  totalDiscount = round2(totalDiscount + masterDiscount);
   const masterGross = round2(
     (Number(masterBreakdown.room) || 0) + (Number(masterBreakdown.restaurant) || 0)
     + (Number(masterBreakdown.laundry) || 0) + (Number(masterBreakdown.room_service) || 0)
-    + (Number(masterBreakdown.other) || 0) - (Number(masterBreakdown.discounts) || 0)
+    + (Number(masterBreakdown.other) || 0)
   );
   if (masterGross > 0.004) {
     items.push(statementItem('Group master folio charges', masterGross, masterBreakdown.tax));
@@ -1049,6 +1057,10 @@ function buildSettlementPayload(statement, documentNumber) {
     payment_summary: {},
     totals,
     items,
+    // Pre-discount taxable charges, printed before the Discount summary line.
+    room_rent: round2(Math.max(0, Number(totals.total_charges || 0) - settlementTax(statement) + totalDiscount)),
+    room_rent_label: 'Total Charges',
+    discount: totalDiscount,
     subtotal: round2(Math.max(0, Number(totals.total_charges || 0) - settlementTax(statement))),
     taxable_value: round2(Math.max(0, Number(totals.total_charges || 0) - settlementTax(statement))),
     total_tax: settlementTax(statement),

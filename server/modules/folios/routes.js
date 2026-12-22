@@ -288,9 +288,20 @@ router.post('/:id/payments', authenticateToken, requireRoles(...POSTING_ROLES), 
     }
 
     const result = await db.transaction(async (conn) => {
+      // A payment on a group master or group room folio belongs to that group,
+      // so group bills and reports count it from every screen.
+      const groupRow = await conn.get(
+        `SELECT COALESCE(f.group_reservation_id,
+           (SELECT gr.group_id FROM stays s JOIN group_room_reservations gr ON gr.stay_id = s.id WHERE s.id = f.stay_id LIMIT 1),
+           (SELECT g2.id FROM group_reservations g2 WHERE g2.master_folio_id = f.id LIMIT 1)) AS group_id
+         FROM folios f WHERE f.id = ? AND f.property_id = ?`,
+        [req.params.id, req.user.property_id]
+      );
+      const groupId = groupRow && groupRow.group_id ? groupRow.group_id : null;
       const receipt = await recordPayment(conn, {
         propertyId: req.user.property_id,
         folioId: req.params.id,
+        groupId,
         amount: payAmt,
         paymentMethod: payment_method,
         paymentType: 'settlement',
