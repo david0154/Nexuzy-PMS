@@ -636,9 +636,24 @@ final class PmsService
                     return false;
                 }
                 $booking = Booking::find($bookingId);
-                if ($booking && !in_array($booking['status'], [BookingStatus::CANCELLED, BookingStatus::EXPIRED], true)) {
+                $alreadyCancelled = $booking && in_array($booking['status'], [BookingStatus::CANCELLED, BookingStatus::EXPIRED], true);
+                if ($booking && !$alreadyCancelled) {
                     BookingService::cancel($bookingId, (string) ($payload['reason'] ?? 'Cancelled in Nexuzy PMS'), 'pms', $payload['pms_reservation_id'] ?? null, false);
                 }
+                // The hotel may cancel and refund in the same PMS action. Record
+                // the refund even when the booking was cancelled in an earlier
+                // event, so the guest always sees the money returned.
+                if ((float) ($payload['refund_amount'] ?? 0) > 0) {
+                    RefundService::recordPmsRefund($bookingId, $payload);
+                }
+                return true;
+
+            case 'payment.refunded':
+                $bookingId = self::resolveBooking($payload, $connection);
+                if ($bookingId === null) {
+                    return false;
+                }
+                RefundService::recordPmsRefund($bookingId, $payload);
                 return true;
 
             case 'payment.recorded':

@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.3.6] — 2026-12-22
+
+### Fixed — booking invoice PDF
+
+- **Booking invoice is one page and has no QR code.** The invoice no longer
+  prints the verification QR. The cancellation policy and the hotel signature
+  share one row, so the signature and the Nexuzy PMS footer always stay on
+  page 1.
+- **Cancellation and refund from Nexuzy PMS show on the website.** When the
+  hotel cancels a website booking and records a refund in Nexuzy PMS, the
+  website now receives the refund, marks the booking refunded or partially
+  refunded, and shows the refunded amount and refund row on the guest booking
+  page and status feed. The old cancel event still works without a refund.
+
+### Improved — security
+
+- **Security headers on every response.** The website now sends frame,
+  referrer, permissions, content-type, opener and frame-ancestors headers on
+  every response, including hosts that do not read `.htaccess`. HTTPS replies
+  also send HSTS.
+
 ## [1.3.5] — 2026-12-21
 
 ### Fixed — guest address on PDF documents

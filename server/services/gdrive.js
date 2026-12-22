@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const db = require('../config/database');
+const secretBox = require('./secret-box');
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -58,6 +59,7 @@ async function getConfig() {
   const mode = config.mode === 'api'
     ? 'api'
     : (config.desktop_folder && !config.client_email ? 'desktop' : (config.mode === 'desktop' || !config.client_email ? 'desktop' : 'api'));
+  const privateKey = secretBox.open(String(config.private_key || '')) || '';
   return {
     mode,
     enabled: Boolean(config.enabled),
@@ -65,7 +67,7 @@ async function getConfig() {
     desktop_folder: String(config.desktop_folder || '').trim(),
     auto_every_entry: config.auto_every_entry !== false,
     client_email: String(config.client_email || '').trim(),
-    private_key: String(config.private_key || ''),
+    private_key: privateKey,
     last_sync: config.last_sync || null,
     last_file: config.last_file || null,
     last_file_size: config.last_file_size || null,
@@ -82,7 +84,7 @@ async function saveConfig(config) {
     desktop_folder: String(config.desktop_folder || '').trim(),
     auto_every_entry: config.auto_every_entry !== false,
     client_email: String(config.client_email || '').trim(),
-    private_key: String(config.private_key || ''),
+    private_key: secretBox.seal(String(config.private_key || '')),
     last_sync: config.last_sync || null,
     last_file: config.last_file || null,
     last_file_size: config.last_file_size || null,

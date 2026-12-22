@@ -3,6 +3,7 @@
  * @var array<string, mixed> $booking
  * @var array<int, array<string, mixed>> $payments
  * @var array<int, array<string, mixed>> $history
+ * @var array<int, array<string, mixed>> $refunds
  * @var string $token
  * @var bool $canCancel
  * @var array<string, mixed> $documents
@@ -11,6 +12,15 @@
 use App\Support\BookingStatus;
 
 $isConfirmed = BookingStatus::isConfirmed((string) $booking['status']);
+$refunds = $refunds ?? [];
+$refundedTotal = (float) ($booking['refunded_amount'] ?? 0);
+if ($refundedTotal <= 0 && $refunds) {
+    foreach ($refunds as $refundRow) {
+        if (($refundRow['status'] ?? '') === 'processed') {
+            $refundedTotal += (float) $refundRow['amount'];
+        }
+    }
+}
 $reference = $booking['booking_number'] ?: $booking['request_reference'];
 $tokenQuery = '?t=' . urlencode($token);
 $balance = (float) $booking['balance_amount'];
@@ -54,6 +64,12 @@ $waLink = $waNumber !== '' ? 'https://wa.me/' . $waNumber . '?text=' . $waText :
                         This request expired because it was not confirmed in time. You can start a new booking at any time.
                     <?php elseif ($booking['status'] === BookingStatus::RECONCILIATION_REQUIRED): ?>
                         A payment was received but the room could not be confirmed automatically. Our team is resolving it and will contact you.
+                    <?php elseif ($booking['status'] === BookingStatus::REFUNDED || ($booking['status'] === BookingStatus::CANCELLED && $refundedTotal > 0)): ?>
+                        This booking is cancelled and the hotel has recorded your refund of <strong><?= e(money($refundedTotal)) ?></strong>. The refund is sent back through the original payment method; your bank may take a few working days to show it.
+                    <?php elseif ($booking['status'] === BookingStatus::PARTIALLY_REFUNDED): ?>
+                        This booking is cancelled and a partial refund of <strong><?= e(money($refundedTotal)) ?></strong> has been recorded by the hotel.
+                    <?php elseif ($booking['status'] === BookingStatus::REFUND_PENDING): ?>
+                        This booking is cancelled. The hotel is processing your refund of <strong><?= e(money($refundedTotal > 0 ? $refundedTotal : (float) $booking['paid_amount'])) ?></strong>.
                     <?php else: ?>
                         Keep this page for your records. We will email you at <?= e($booking['guest_email']) ?> with every update.
                     <?php endif; ?>
@@ -185,12 +201,30 @@ $waLink = $waNumber !== '' ? 'https://wa.me/' . $waNumber . '?text=' . $waText :
                 </tbody>
             </table>
 
+            <?php if ($refunds): ?>
+                <h3 style="margin-top:1.4rem">Refunds</h3>
+                <table class="table-simple">
+                    <thead><tr><th>Date</th><th>Reference</th><th>Status</th><th style="text-align:right">Amount</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($refunds as $refund): ?>
+                        <tr>
+                            <td><?= e(dt_local((string) ($refund['processed_at'] ?? $refund['created_at']), 'd M Y')) ?></td>
+                            <td><?= e((string) ($refund['gateway_refund_id'] ?: '—')) ?></td>
+                            <td><?= e(ucfirst((string) $refund['status'])) ?></td>
+                            <td style="text-align:right"><?= e(money($refund['amount'])) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            <?php endif; ?>
+
             <ul class="summary-list" style="margin-top:1.2rem">
                 <li><span>Room charges</span><span><?= e(money($booking['room_total'])) ?></span></li>
                 <?php if ((float) $booking['discount_total'] > 0): ?><li><span>Discount</span><span>− <?= e(money($booking['discount_total'])) ?></span></li><?php endif; ?>
                 <li><span>GST</span><span><?= e(money($booking['tax_total'])) ?></span></li>
                 <li class="total"><span>Total</span><span><?= e(money($booking['total_amount'])) ?></span></li>
                 <li><span>Paid</span><span><?= e(money($booking['paid_amount'])) ?></span></li>
+                <?php if ($refundedTotal > 0): ?><li><span>Refunded</span><span>− <?= e(money($refundedTotal)) ?></span></li><?php endif; ?>
                 <li><span>Balance</span><span><?= e(money($booking['balance_amount'])) ?></span></li>
             </ul>
 

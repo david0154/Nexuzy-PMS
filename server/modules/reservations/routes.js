@@ -70,6 +70,26 @@ function queueWebsitePush(propertyId, reservation, type, reason = null, assigned
   pushNow();
 }
 
+// Refund details sent to the hotel website so the guest's booking page shows
+// the cancellation and refund recorded in Nexuzy PMS (not just "cancelled").
+async function websiteRefundExtra(reservation, refund, reason) {
+  const amount = round2(refund && refund.amount);
+  const refunded = await db.get(
+    'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_refunds WHERE reservation_id = ?',
+    [reservation.id]
+  );
+  return {
+    refund_amount: amount,
+    refund_method: (refund && (refund.method || refund.refund_method)) || 'cash',
+    refund_reference: (refund && (refund.receipt_number || refund.id)) || null,
+    refund_reason: reason || (refund && refund.reason) || null,
+    refund_status: 'processed',
+    refunded_amount: round2(refunded ? refunded.total : amount),
+    paid_amount: Number(reservation.deposit_paid) || 0,
+    total_amount: Number(reservation.total_amount) || 0
+  };
+}
+
 function escapeHtml(value) {
   return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
@@ -261,7 +281,15 @@ async function refundReservation(conn, { reservation, amount, method, reason, us
     [round2(refunded.total), paymentStatus, reservation.id]
   );
 
-  return { id: refundId, receipt_number: refundNo, amount: refundAmount };
+  return {
+    id: refundId,
+    receipt_number: refundNo,
+    amount: refundAmount,
+    method: method || 'cash',
+    reason,
+    transaction_ref: transactionRef,
+    status: 'processed'
+  };
 }
 
 function shiftDate(date, days) {
@@ -2190,6 +2218,17 @@ router.post('/:id/refunds', authenticateToken, requireRoles(...APPROVER_ROLES), 
       req
     });
 
+    if (reservation.booking_source === 'website') {
+      queueWebsitePush(
+        req.user.property_id,
+        reservation,
+        'payment.refunded',
+        req.body.reason || 'Refund recorded in Nexuzy PMS',
+        null,
+        await websiteRefundExtra(reservation, refund, req.body.reason)
+      );
+    }
+
     res.json({ success: true, message: 'Refund recorded', refund });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
@@ -2251,11 +2290,16 @@ router.post('/:id/cancel', authenticateToken, requireRoles(...BOOKING_ROLES), as
     });
 
     if (result.updated.booking_source === 'website') {
+      const refundExtra = result.refund
+        ? await websiteRefundExtra(result.updated, result.refund, reason)
+        : {};
       queueWebsitePush(
         req.user.property_id,
         result.updated,
         'booking.cancelled',
-        reason || 'Cancelled by the hotel'
+        reason || 'Cancelled by the hotel',
+        null,
+        refundExtra
       );
     }
 

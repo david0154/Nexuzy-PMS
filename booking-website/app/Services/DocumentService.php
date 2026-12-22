@@ -346,16 +346,23 @@ final class DocumentService
         }
 
         // ---------- QR and verification ----------
+        // The booking invoice is a one-page tax document: it never prints the
+        // verification QR, and the policy and signature share one row so the
+        // signature and Nexuzy PMS footer always stay on page 1.
         $y += 16;
-        if ($y > 660) {
+        $isInvoice = $type === self::TYPE_INVOICE;
+        if ($y > 660 && !$isInvoice) {
             $pdf->addPage();
             $y = 70;
         }
         $qrSize = 78;
-        $verifyUrl = self::elinkForBooking($booking, $type);
-        $drawn = $pdf->qr($verifyUrl, $left, $y, $qrSize);
-        if ($drawn) {
-            $pdf->text($left, $y + $qrSize + 14, 'Scan to verify this booking', 8, 'regular', [0.40, 0.44, 0.48]);
+        $drawn = false;
+        if (!$isInvoice) {
+            $verifyUrl = self::elinkForBooking($booking, $type);
+            $drawn = $pdf->qr($verifyUrl, $left, $y, $qrSize);
+            if ($drawn) {
+                $pdf->text($left, $y + $qrSize + 14, 'Scan to verify this booking', 8, 'regular', [0.40, 0.44, 0.48]);
+            }
         }
         $infoX = $left + ($drawn ? $qrSize + 18 : 0);
         $infoWidth = $right - $infoX;
@@ -364,50 +371,37 @@ final class DocumentService
         $pdf->text($infoX, $infoY + 14, strtoupper(substr(hash('sha256', $reference . '|' . $booking['request_reference']), 0, 16)), 10, 'bold', [0.10, 0.14, 0.17]);
         $infoY += 32;
         $instructions = (string) (Settings::get('checkin_instructions', '') ?: 'Please carry a government-issued photo ID for every adult guest. Check-in opens at ' . ($hotel['checkin_time'] ?? '14:00') . '.');
-        $pdf->paragraph($infoX, $infoY, 'Check-in instructions: ' . $instructions, 8.5, 12, 'regular', $infoWidth, [0.35, 0.39, 0.43]);
+        $afterInfo = $pdf->paragraph($infoX, $infoY, 'Check-in instructions: ' . $instructions, 8.5, 12, 'regular', $infoWidth, [0.35, 0.39, 0.43]);
+        $y = $drawn ? $y + $qrSize + 34 : max($y + 8, $afterInfo + 6);
 
-        // ---------- Policy ----------
+        // ---------- Policy and authorised signature ----------
         $policy = (string) Settings::get('cancellation_policy_summary', 'Cancellations more than 72 hours before check-in are refundable as per the hotel refund policy. No-shows may be charged the first night.');
-        $y = $y + $qrSize + 34;
-        $pdf->line($left, $y, $right, $y, 0.5, [0.88, 0.90, 0.92]);
-        $y += 14;
-        $pdf->text($left, $y, 'CANCELLATION POLICY', 8.5, 'bold', [0.45, 0.49, 0.53]);
-        $y = $pdf->paragraph($left, $y + 13, $policy, 8.5, 12, 'regular', $width, [0.35, 0.39, 0.43]);
-
-        // ---------- Authorised signature ----------
         $signaturePath = trim((string) Settings::get('signature_image', ''));
         $signatureName = trim((string) Settings::get('signature_name', ''));
         $signatureTitle = trim((string) Settings::get('signature_title', ''));
-        if ($signaturePath !== '' || $signatureName !== '' || $signatureTitle !== '') {
-            $signatureJpeg = $signaturePath !== '' ? self::signatureJpeg($signaturePath) : null;
-            $signatureTop = $y + 22;
-            $signatureHeight = ($signatureJpeg !== null ? 54 : 0) + ($signatureName !== '' ? 20 : 0) + ($signatureTitle !== '' ? 14 : 0) + 18;
-            if ($signatureTop + $signatureHeight > 750) {
-                $pdf->addPage();
-                $signatureTop = 70;
+        $hasSignature = $signaturePath !== '' || $signatureName !== '' || $signatureTitle !== '';
+
+        if ($isInvoice) {
+            $pdf->line($left, $y, $right, $y, 0.5, [0.88, 0.90, 0.92]);
+            $y += 14;
+            $policyWidth = $hasSignature ? $width - 176.0 : $width;
+            $pdf->text($left, $y, 'CANCELLATION POLICY', 8.5, 'bold', [0.45, 0.49, 0.53]);
+            $policyEnd = $pdf->paragraph($left, $y + 13, $policy, 8, 11, 'regular', $policyWidth, [0.35, 0.39, 0.43]);
+            $signatureEnd = $hasSignature ? self::drawSignature($pdf, $right, $y - 4, true) : $y;
+            $y = max($policyEnd, $signatureEnd);
+        } else {
+            $pdf->line($left, $y, $right, $y, 0.5, [0.88, 0.90, 0.92]);
+            $y += 14;
+            $pdf->text($left, $y, 'CANCELLATION POLICY', 8.5, 'bold', [0.45, 0.49, 0.53]);
+            $y = $pdf->paragraph($left, $y + 13, $policy, 8.5, 12, 'regular', $width, [0.35, 0.39, 0.43]);
+            if ($hasSignature) {
+                $signatureTop = $y + 22;
+                if ($signatureTop + 106 > 746) {
+                    $pdf->addPage();
+                    $signatureTop = 70;
+                }
+                $y = self::drawSignature($pdf, $right, $signatureTop, false);
             }
-            $sigWidth = 120.0;
-            $sigLeft = $right - $sigWidth;
-            $cursor = $signatureTop;
-            if ($signatureJpeg !== null) {
-                $size = @getimagesizefromstring($signatureJpeg);
-                $naturalW = $size ? max(1, (int) $size[0]) : 240;
-                $naturalH = $size ? max(1, (int) $size[1]) : 80;
-                $drawW = min($sigWidth, 120.0);
-                $drawH = max(18.0, min(48.0, $drawW * ($naturalH / $naturalW)));
-                $pdf->imageJpeg($signatureJpeg, $sigLeft + ($sigWidth - $drawW) / 2, $cursor, $drawW, $drawH);
-                $cursor += $drawH + 4;
-            }
-            $pdf->line($sigLeft, $cursor, $right, $cursor, 0.5, [0.55, 0.58, 0.62]);
-            $cursor += 13;
-            if ($signatureName !== '') {
-                $pdf->textRight($right, $cursor, $signatureName, 9.5, 'bold', [0.10, 0.14, 0.17]);
-                $cursor += 12;
-            }
-            if ($signatureTitle !== '') {
-                $pdf->textRight($right, $cursor, $signatureTitle, 8.5, 'regular', [0.38, 0.42, 0.46]);
-            }
-            $y = $cursor + 12;
         }
 
         // ---------- Footer ----------
@@ -494,6 +488,41 @@ final class DocumentService
             'info' => [0.09, 0.36, 0.62],
             default => [0.35, 0.38, 0.42],
         };
+    }
+
+    /**
+     * Draws the hotel signature block ending at $right and returns the next
+     * baseline y. The compact form fits beside the policy on a one-page invoice.
+     */
+    private static function drawSignature(PdfBuilder $pdf, float $right, float $top, bool $compact): float
+    {
+        $signaturePath = trim((string) Settings::get('signature_image', ''));
+        $signatureName = trim((string) Settings::get('signature_name', ''));
+        $signatureTitle = trim((string) Settings::get('signature_title', ''));
+        $signatureJpeg = $signaturePath !== '' ? self::signatureJpeg($signaturePath) : null;
+        $sigWidth = $compact ? 160.0 : 120.0;
+        $sigLeft = $right - $sigWidth;
+        $cursor = $top;
+        if ($signatureJpeg !== null) {
+            $size = @getimagesizefromstring($signatureJpeg);
+            $naturalW = $size ? max(1, (int) $size[0]) : 240;
+            $naturalH = $size ? max(1, (int) $size[1]) : 80;
+            $drawW = min($sigWidth, $compact ? 110.0 : 120.0);
+            $drawH = max(16.0, min($compact ? 36.0 : 48.0, $drawW * ($naturalH / $naturalW)));
+            $pdf->imageJpeg($signatureJpeg, $sigLeft + ($sigWidth - $drawW) / 2, $cursor, $drawW, $drawH);
+            $cursor += $drawH + ($compact ? 3 : 4);
+        }
+        $pdf->line($sigLeft, $cursor, $right, $cursor, 0.5, [0.55, 0.58, 0.62]);
+        $cursor += $compact ? 11 : 13;
+        if ($signatureName !== '') {
+            $pdf->textRight($right, $cursor, $signatureName, $compact ? 9 : 9.5, 'bold', [0.10, 0.14, 0.17]);
+            $cursor += $compact ? 10 : 12;
+        }
+        if ($signatureTitle !== '') {
+            $pdf->textRight($right, $cursor, $signatureTitle, $compact ? 8 : 8.5, 'regular', [0.38, 0.42, 0.46]);
+            $cursor += $compact ? 8 : 10;
+        }
+        return $cursor;
     }
 
     private static function signatureJpeg(string $path): ?string

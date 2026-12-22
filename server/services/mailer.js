@@ -2,6 +2,7 @@
 // credentials are never passed through the client on a resend.
 const nodemailer = require('nodemailer');
 const db = require('../config/database');
+const secretBox = require('./secret-box');
 
 function trim(value) {
   return String(value === undefined || value === null ? '' : value).trim();
@@ -116,12 +117,23 @@ async function getSmtpConfig() {
   const row = await db.get("SELECT setting_value FROM system_settings WHERE setting_key = 'smtp_config'");
   if (!row) return null;
   try {
-    const config = normalizeSmtpConfig(JSON.parse(row.setting_value));
+    const raw = JSON.parse(row.setting_value);
+    // Passwords are stored sealed (AES-256-GCM); legacy plaintext rows still
+    // open unchanged and are sealed on the next save.
+    if (raw && raw.pass !== undefined) raw.pass = secretBox.open(raw.pass);
+    const config = normalizeSmtpConfig(raw);
     if (!config.host || !config.user) return null;
     return config;
   } catch (err) {
     return null;
   }
+}
+
+// Serialises an SMTP config for system_settings with the password sealed.
+function serializeSmtpConfig(config) {
+  const clean = normalizeSmtpConfig(config);
+  clean.pass = clean.pass ? secretBox.seal(clean.pass) : '';
+  return JSON.stringify(clean);
 }
 
 function createTransport(config) {
@@ -278,6 +290,7 @@ async function sendDocumentEmail({ to, subject, html, text, attachments = [] }) 
 
 module.exports = {
   getSmtpConfig,
+  serializeSmtpConfig,
   createTransport,
   isConnectionFailure,
   normalizeSmtpConfig,

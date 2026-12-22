@@ -220,6 +220,7 @@ final class BookingController extends Controller
 
         $accessToken = $token !== '' ? $token : $this->bookingToken($booking);
         $payments = Booking::payments((int) $booking['id']);
+        $refunds = Booking::refunds((int) $booking['id']);
         $history = Booking::history((int) $booking['id']);
 
         return $this->view('booking/show', [
@@ -228,6 +229,7 @@ final class BookingController extends Controller
             'robots' => 'noindex, nofollow',
             'booking' => $booking,
             'payments' => $payments,
+            'refunds' => $refunds,
             'history' => $history,
             'token' => $accessToken,
             'canCancel' => $this->cancellable($booking),
@@ -254,6 +256,7 @@ final class BookingController extends Controller
             'booking_number' => $booking['booking_number'],
             'pms_sync_status' => $booking['pms_sync_status'],
             'paid_amount' => (float) $booking['paid_amount'],
+            'refunded_amount' => (float) ($booking['refunded_amount'] ?? 0),
             'balance_amount' => (float) $booking['balance_amount'],
             'confirmed' => BookingStatus::isConfirmed((string) $booking['status']),
             'final' => BookingStatus::isFinal((string) $booking['status']),

@@ -4,10 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const {
   normalizeSmtpConfig,
+  serializeSmtpConfig,
   describeSmtpError,
   verifySmtp,
   sendMail
 } = require('../../services/mailer');
+const secretBox = require('../../services/secret-box');
 const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
@@ -539,7 +541,8 @@ router.post('/smtp', authenticateToken, requireRoles('admin'), async (req, res) 
       const existing = await db.get("SELECT setting_value FROM system_settings WHERE setting_key = 'smtp_config'");
       if (existing) {
         try {
-          finalPass = JSON.parse(existing.setting_value).pass || '';
+          const stored = JSON.parse(existing.setting_value);
+          finalPass = secretBox.open(stored.pass || '') || '';
         } catch (err) { /* a corrupt row must not block saving */ }
       }
     }
@@ -555,7 +558,7 @@ router.post('/smtp', authenticateToken, requireRoles('admin'), async (req, res) 
 
     await db.run(
       `INSERT OR REPLACE INTO system_settings (setting_key, setting_value, updated_at) VALUES ('smtp_config', ?, CURRENT_TIMESTAMP)`,
-      [JSON.stringify(config)]
+      [serializeSmtpConfig(config)]
     );
 
     await logAudit({
@@ -587,7 +590,9 @@ router.post('/test-email', authenticateToken, requireRoles('admin'), async (req,
       return res.status(400).json({ success: false, error: 'Please configure SMTP settings first.' });
     }
 
-    const stored = normalizeSmtpConfig(JSON.parse(smtpRow.setting_value));
+    const rawSmtp = JSON.parse(smtpRow.setting_value);
+    if (rawSmtp && rawSmtp.pass !== undefined) rawSmtp.pass = secretBox.open(rawSmtp.pass);
+    const stored = normalizeSmtpConfig(rawSmtp);
     if (!stored.host || !stored.user) {
       return res.status(400).json({ success: false, error: 'SMTP host and username are missing.' });
     }
@@ -614,7 +619,7 @@ router.post('/test-email', authenticateToken, requireRoles('admin'), async (req,
     if (config.port !== stored.port || config.secure !== stored.secure) {
       await db.run(
         "INSERT OR REPLACE INTO system_settings (setting_key, setting_value, updated_at) VALUES ('smtp_config', ?, CURRENT_TIMESTAMP)",
-        [JSON.stringify(config)]
+        [serializeSmtpConfig(config)]
       );
     }
 

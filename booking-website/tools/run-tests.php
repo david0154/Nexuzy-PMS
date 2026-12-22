@@ -666,6 +666,44 @@ test('Booking create transaction captures every variable it uses', static functi
     same([], array_keys($bodyVars), 'every variable used in the create transaction is captured or local');
 });
 
+test('Booking invoice PDF has no QR and keeps signature and footer on one page', static function (): void {
+    $docs = (string) file_get_contents(NXB_ROOT . '/app/Services/DocumentService.php');
+    ok(str_contains($docs, '$isInvoice = $type === self::TYPE_INVOICE'), 'invoice type is detected for the one-page layout');
+    ok(str_contains($docs, 'if (!$isInvoice) {'), 'the verification QR is skipped for the invoice');
+    $guard = strpos($docs, 'if (!$isInvoice) {');
+    $qr = strpos($docs, '->qr($verifyUrl');
+    ok($guard !== false && $qr !== false && $guard < $qr, 'QR drawing sits inside the non-invoice branch');
+    ok(str_contains($docs, '$policyWidth = $hasSignature ? $width - 176.0 : $width;'), 'invoice policy leaves room for the signature on the same row');
+    ok(str_contains($docs, 'self::drawSignature($pdf, $right, $y - 4, true)'), 'invoice signature is drawn in compact form beside the policy');
+    ok(str_contains($docs, '$pdf->line($left, 770, $right, 770'), 'footer line stays at the bottom of the first page');
+});
+
+test('PMS cancellation and refund show on the website booking page', static function (): void {
+    $pms = (string) file_get_contents(NXB_ROOT . '/app/Services/PmsService.php');
+    ok(str_contains($pms, "case 'payment.refunded':"), 'website accepts payment.refunded events from PMS');
+    ok(str_contains($pms, "\$payload['refund_amount']"), 'booking.cancelled events can carry the refund amount');
+    ok(str_contains($pms, 'RefundService::recordPmsRefund'), 'PMS refunds are recorded on the website');
+    $refund = (string) file_get_contents(NXB_ROOT . '/app/Services/RefundService.php');
+    ok(str_contains($refund, 'public static function recordPmsRefund'), 'refund service has an idempotent PMS refund method');
+    ok(str_contains($refund, 'gateway_refund_id'), 'PMS refund reference is stored for duplicate protection');
+    ok(str_contains($refund, "'status' => 'processed'"), 'PMS refunds are marked processed immediately');
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/BookingController.php');
+    ok(str_contains($controller, "'refunds' => \$refunds"), 'booking page receives refund records');
+    ok(str_contains($controller, "'refunded_amount'"), 'status feed reports the refunded amount');
+    $view = (string) file_get_contents(NXB_ROOT . '/resources/views/booking/show.php');
+    ok(str_contains($view, '<h3 style="margin-top:1.4rem">Refunds</h3>'), 'booking page lists refunds');
+    ok(str_contains($view, '<span>Refunded</span>'), 'booking summary shows the refunded total');
+});
+
+test('Every website response sends security headers', static function (): void {
+    $response = (string) file_get_contents(NXB_ROOT . '/app/Core/Response.php');
+    ok(str_contains($response, "'X-Content-Type-Options' => 'nosniff'"), 'nosniff header is sent');
+    ok(str_contains($response, "'X-Frame-Options' => 'SAMEORIGIN'"), 'clickjacking protection is sent');
+    ok(str_contains($response, "'Referrer-Policy' => 'no-referrer'"), 'referrer policy is sent');
+    ok(str_contains($response, "'Content-Security-Policy' => \"frame-ancestors 'self'\""), 'frame-ancestors policy is sent');
+    ok(str_contains($response, 'Strict-Transport-Security'), 'HSTS is sent on HTTPS requests');
+});
+
 echo "Nexuzy Booking test suite\n";
 echo "=========================\n";
 

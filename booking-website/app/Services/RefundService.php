@@ -66,6 +66,91 @@ final class RefundService
         return $refundId;
     }
 
+    /**
+     * Records a refund that the hotel already paid out in Nexuzy PMS.
+     * Idempotent: repeated PMS events with the same refund reference are ignored.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function recordPmsRefund(int $bookingId, array $payload): ?array
+    {
+        $amount = round((float) ($payload['refund_amount'] ?? $payload['amount'] ?? 0), 2);
+        if ($amount <= 0) {
+            return null;
+        }
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            return null;
+        }
+        $reference = trim((string) ($payload['refund_reference'] ?? $payload['reference'] ?? $payload['receipt_number'] ?? ''));
+        if ($reference === '') {
+            $reference = 'PMS-REFUND:' . $bookingId . ':' . number_format($amount, 2, '.', '');
+        }
+        $gatewayId = mb_substr('pms:' . $reference, 0, 120);
+        $existing = DB::fetch('SELECT * FROM refunds WHERE booking_id = ? AND gateway_refund_id = ?', [$bookingId, $gatewayId]);
+        if ($existing) {
+            return $existing;
+        }
+        $payment = DB::fetch(
+            "SELECT * FROM payments WHERE booking_id = ? AND status IN ('paid','partially_refunded') ORDER BY id ASC LIMIT 1",
+            [$bookingId]
+        );
+        $reason = mb_substr((string) ($payload['refund_reason'] ?? $payload['reason'] ?? 'Refunded by the hotel in Nexuzy PMS.'), 0, 500);
+        $refundId = DB::insert('refunds', [
+            'booking_id' => $bookingId,
+            'payment_id' => $payment['id'] ?? null,
+            'amount' => $amount,
+            'status' => 'processed',
+            'gateway_refund_id' => $gatewayId,
+            'reason' => $reason,
+            'created_by' => 'nexuzy-pms',
+            'processed_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+
+        // Keep the payment row in step with its refunded total.
+        $refundedTotal = (float) DB::value(
+            "SELECT COALESCE(SUM(amount),0) FROM refunds WHERE booking_id = ? AND status = 'processed'",
+            [$bookingId]
+        );
+        $paidPayments = DB::fetchAll("SELECT id, amount FROM payments WHERE booking_id = ? AND status IN ('paid','partially_refunded','refunded')", [$bookingId]);
+        $run = 0.0;
+        foreach ($paidPayments as $row) {
+            $run += (float) $row['amount'];
+            $rowStatus = $refundedTotal + 0.009 >= $run ? 'refunded' : ($refundedTotal > 0 ? 'partially_refunded' : 'paid');
+            DB::run('UPDATE payments SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [$rowStatus, (int) $row['id']]);
+        }
+
+        self::applyTotals($bookingId);
+
+        // Bridge statuses that cannot jump straight to a refund state (for
+        // example CANCEL_REQUESTED or PENDING_PMS).
+        $after = Booking::find($bookingId);
+        $paid = (float) ($after['paid_amount'] ?? 0);
+        $desired = $refundedTotal + 0.009 >= $paid ? BookingStatus::REFUNDED : BookingStatus::PARTIALLY_REFUNDED;
+        $current = (string) ($after['status'] ?? '');
+        if ($current !== $desired) {
+            if (!BookingStatus::canTransition($current, $desired) && BookingStatus::canTransition($current, BookingStatus::REFUND_PENDING)) {
+                $after = BookingService::transition($after, BookingStatus::REFUND_PENDING, 'pms', $reference, 'Refund recorded in Nexuzy PMS.');
+                $current = (string) $after['status'];
+            }
+            if (BookingStatus::canTransition($current, $desired)) {
+                BookingService::transition($after, $desired, 'pms', $reference, 'Refund recorded in Nexuzy PMS: ' . $reason);
+            }
+        }
+
+        MailService::queue('refund_update', (string) $booking['guest_email'], [
+            'booking_id' => $bookingId,
+            'refund_id' => $refundId,
+        ]);
+        Logger::activity('refund.pms_recorded', 'booking', $bookingId, [
+            'amount' => $amount,
+            'refund' => $refundId,
+            'reference' => $reference,
+        ]);
+
+        return DB::fetch('SELECT * FROM refunds WHERE id = ?', [$refundId]);
+    }
+
     public static function markProcessed(int $refundId, string $actor): void
     {
         $refund = DB::fetch('SELECT * FROM refunds WHERE id = ?', [$refundId]);

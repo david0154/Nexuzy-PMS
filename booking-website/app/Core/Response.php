@@ -84,6 +84,28 @@ final class Response
     {
         if (!headers_sent()) {
             http_response_code($this->status);
+            // Security headers for every response, including hosts where
+            // .htaccess is not read (nginx, PHP built-in server). Values set by
+            // the caller win; these only fill what is missing.
+            $defaults = [
+                'X-Content-Type-Options' => 'nosniff',
+                'X-Frame-Options' => 'SAMEORIGIN',
+                'Referrer-Policy' => 'no-referrer',
+                'Permissions-Policy' => 'geolocation=(), microphone=(), camera=()',
+                'Cross-Origin-Opener-Policy' => 'same-origin',
+                'Content-Security-Policy' => "frame-ancestors 'self'",
+            ];
+            $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+                || (($_SERVER['SERVER_PORT'] ?? null) === '443')
+                || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+            if ($https) {
+                $defaults['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+            }
+            foreach ($defaults as $name => $value) {
+                if ($this->header($name) === null) {
+                    header($name . ': ' . $value, true);
+                }
+            }
             foreach ($this->headers as $name => $value) {
                 header($name . ': ' . $value, true);
             }

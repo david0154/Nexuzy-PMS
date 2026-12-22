@@ -4,6 +4,21 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.4.0] — 2026-12-22
+
+### Website cancellations and refunds
+
+- Cancelling a website booking in Nexuzy PMS with a refund now sends the refund amount, method, reference and cumulative refunded total to the booking website. A separate PMS refund on a website reservation also sends a `payment.refunded` event. The website marks the booking refunded or partially refunded, keeps the refund idempotent and shows it on the guest booking page.
+- Booking website invoice PDF now prints without the verification QR code, and the cancellation policy and hotel signature share one row so the signature and Nexuzy PMS footer stay on page 1.
+- Booking website sends security headers on every response, including frame protection, frame-ancestors policy, referrer policy, permissions policy and HSTS on HTTPS.
+
+### Encryption at rest and CodeQL fixes
+
+- SMTP password and Google Drive service-account private key are now encrypted at rest with AES-256-GCM using the installation secret. Existing plaintext rows still read and are encrypted on the next save.
+- DNS timeout mapping uses fixed literal steps instead of `Math.min`/`Math.max`, clearing CodeQL resource-exhaustion alerts #344 and #345.
+- Webhook and event signing secrets continue to be stored AES-256-GCM encrypted on both applications.
+- Booking website version updated to 1.3.6; PMS version updated to 1.4.0.
+
 ## [1.3.9] — 2026-12-19
 
 ### Optional Guest GSTIN, post-checkout update and invoice reprint
