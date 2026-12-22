@@ -195,7 +195,7 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                 <div class="field">
                     <label for="theme_style">Website theme</label>
                     <select id="theme_style" name="theme_style">
-                        <?php foreach (['house' => 'House style (default)', 'classic' => 'Classic', 'flat' => '2D Flat', 'professional' => 'Professional', '3d' => '3D', 'glass' => 'Glass'] as $value => $label): ?>
+                        <?php foreach (['house' => 'House style (default)', 'classic' => 'Classic', 'flat' => '2D Flat', 'professional' => 'Professional', '3d' => '3D', 'glass' => 'Glass', 'v2' => 'Nexuzy v2.0'] as $value => $label): ?>
                             <option value="<?= e($value) ?>" <?= (string) $val('theme_style', 'house') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
                         <?php endforeach; ?>
                     </select>

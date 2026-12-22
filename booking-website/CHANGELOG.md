@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.3.7] — 2026-12-22
+
+### Added — new website theme "Nexuzy v2.0"
+
+- **A clean, modern SaaS theme for the public website.** The design takes
+  inspiration from the Aether room-booking dashboard: blue accents (#3B82F6 /
+  #2563EB), white cards on a soft grey page, rounded 12px corners, the Inter
+  typeface, a blue-gradient hero, pill labels and a dark navy footer. It is
+  built with plain PHP, CSS and vanilla JavaScript — no framework.
+- **Choose it in Admin → Settings → Branding → Website theme.** The new option
+  *Nexuzy v2.0* sits beside House style, Classic, 2D Flat, Professional, 3D
+  and Glass. The chosen theme applies to the public website and the admin
+  panel.
+- **Works on every screen.** The theme has phone, tablet and desktop layouts
+  for the header menu, hero, search form, cards, booking steps, forms and
+  footer, including 16px inputs and 44px tap targets on small phones.
+- **Separate stylesheet and SCSS source.** The runtime styles are in
+  `public/assets/css/theme-v2.css` (loaded only when Nexuzy v2.0 is chosen)
+  and the `resources/scss/nexuzy-v2.scss` file keeps the editable SCSS source.
+
+### Tests
+
+- Added a theme test that checks the option, controller allow-list, stylesheet
+  load, SCSS source, admin support and responsive rules.
+
 ## [1.3.6] — 2026-12-22
 
 ### Fixed — booking invoice PDF

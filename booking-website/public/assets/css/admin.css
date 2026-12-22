@@ -512,6 +512,38 @@ table.table td .sub { display: block; font-size: .74rem; color: var(--muted); }
     border-radius: var(--radius-sm); padding: .38rem .5rem; cursor: pointer;
 }
 
+/* --- Nexuzy v2.0: clean blue SaaS, white cards, soft grey --- */
+html[data-theme="v2"] {
+    --bg: #f9fafb; --surface: #ffffff; --surface-2: #f3f4f6;
+    --line: #e5e7eb; --line-strong: #d1d5db;
+    --ink: #111827; --ink-soft: #374151; --muted: #6b7280;
+    --teal: #3b82f6; --teal-dark: #2563eb; --teal-soft: #dbeafe;
+    --gold: #3b82f6; --gold-soft: #eff6ff;
+    --info: #3b82f6; --info-soft: #eff6ff;
+    --sidebar: #111827; --sidebar-2: #1f2937; --sidebar-ink: #e5e7eb;
+    --radius: 12px; --radius-sm: 8px;
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
+    --shadow-md: 0 12px 32px -12px rgba(16, 24, 40, .18);
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    --font-serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+}
+html[data-theme="v2"] .a-card,
+html[data-theme="v2"] .stat,
+html[data-theme="v2"] .admin__user-chip,
+html[data-theme="v2"] .admin__theme select { border-color: #e5e7eb; }
+html[data-theme="v2"] .btn { border-radius: 10px; }
+html[data-theme="v2"] .btn--primary {
+    background: #3b82f6;
+    box-shadow: 0 1px 2px rgba(37, 99, 235, .25);
+}
+html[data-theme="v2"] .btn--primary:hover { background: #2563eb; }
+html[data-theme="v2"] .admin__nav a.is-active {
+    background: #1d4ed8;
+    color: #ffffff;
+}
+html[data-theme="v2"] .admin__brand-text small,
+html[data-theme="v2"] .admin__nav-title { color: #9ca3af; }
+
 /* --- Classic: blue on soft grey --- */
 html[data-theme="classic"] {
     --bg: #f6f8fb; --surface: #ffffff; --surface-2: #f1f5fa;

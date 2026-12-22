@@ -1,6 +1,6 @@
 {
     "product": "Nexuzy Booking",
-    "version": "1.3.6",
+    "version": "1.3.7",
     "channel": "stable",
     "commit": "dev",
     "minimum_php": "8.2",

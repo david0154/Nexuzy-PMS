@@ -155,7 +155,7 @@ final class SettingController extends Controller
         }
         // Website theme shown to every visitor until they pick one themselves.
         $themeStyle = (string) $request->input('theme_style', 'house');
-        if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass'], true)) {
+        if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass', 'v2'], true)) {
             $themeStyle = 'house';
         }
         $brandingSettings = ['theme_style' => $themeStyle];

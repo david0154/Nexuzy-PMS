@@ -60,7 +60,7 @@ if ($isAdmin) {
 // One theme for the hotel. The administrator saves it under
 // Admin → Settings → Branding; every staff member sees the same look.
 $adminTheme = (string) setting('theme_style', 'house');
-if (!in_array($adminTheme, ['classic', 'flat', 'professional', '3d', 'glass'], true)) {
+if (!in_array($adminTheme, ['classic', 'flat', 'professional', '3d', 'glass', 'v2'], true)) {
     $adminTheme = 'light';
 }
 ?>

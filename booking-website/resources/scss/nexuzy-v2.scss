@@ -1,0 +1,315 @@
+// ==========================================================================
+// Nexuzy Booking — theme "Nexuzy v2.0" (SCSS source)
+// Clean SaaS look: blue accents, white cards, soft grey page, 12px corners,
+// Inter typeface. Inspired by the Aether room-booking dashboard design.
+//
+// Runtime stylesheet: public/assets/css/theme-v2.css
+// The CSS is the compiled form of this file. It is loaded only when the hotel
+// selects "Nexuzy v2.0" under Admin -> Settings -> Branding.
+// ==========================================================================
+
+$blue: #3b82f6;
+$blue-dark: #2563eb;
+$blue-deep: #1d4ed8;
+$blue-soft: #dbeafe;
+$blue-tint: #eff6ff;
+$ink: #111827;
+$ink-soft: #374151;
+$muted: #6b7280;
+$line: #e5e7eb;
+$line-strong: #d1d5db;
+$surface: #ffffff;
+$surface-2: #f3f4f6;
+$bg: #f9fafb;
+$radius: 12px;
+$radius-sm: 8px;
+$font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+$scope: 'html[data-ui-theme="v2"]:not([data-theme="dark"])';
+
+#{$scope} {
+    --bg: #{$bg};
+    --surface: #{$surface};
+    --surface-2: #{$surface-2};
+    --line: #{$line};
+    --ink: #{$ink};
+    --ink-soft: #{$ink-soft};
+    --muted: #{$muted};
+    --teal: #{$blue};
+    --teal-deep: #{$blue-dark};
+    --teal-soft: #{$blue-soft};
+    --gold: #{$blue};
+    --gold-soft: #{$blue-soft};
+    --gold-strong: #{$blue-deep};
+    --on-gold: #ffffff;
+    --footer-ink: #ffffff;
+    --footer-soft: #cbd5e1;
+    --success: #10b981;
+    --warning: #f59e0b;
+    --danger: #ef4444;
+    --info: #{$blue};
+    --radius: #{$radius};
+    --radius-sm: #{$radius-sm};
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
+    --shadow-md: 0 12px 32px -12px rgba(16, 24, 40, .18);
+    --font-body: #{$font};
+    --font-display: #{$font};
+
+    body { background: $bg; color: $ink; }
+
+    h1, h2, h3, h4 {
+        font-family: $font;
+        font-weight: 700;
+        letter-spacing: -.025em;
+        color: $ink;
+    }
+
+    .eyebrow { color: $blue-dark; letter-spacing: .14em; }
+    a:hover { color: $blue-dark; }
+    :focus-visible { outline: 3px solid rgba(59, 130, 246, .55); outline-offset: 2px; }
+
+    // Header
+    .site-header {
+        background: rgba(255, 255, 255, .94);
+        border-bottom: 1px solid $line;
+        backdrop-filter: blur(12px);
+        &.is-scrolled { box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 6px 16px -8px rgba(16, 24, 40, .12); }
+    }
+    .brand__mark { background: $blue; border-radius: 10px; font-weight: 700; }
+    .brand__name { font-weight: 700; letter-spacing: -.02em; color: $ink; }
+    .primary-nav ul a {
+        color: #4b5563;
+        font-weight: 500;
+        border-bottom-color: transparent;
+        &:hover, &[aria-current="page"] { color: $blue-dark; border-bottom-color: $blue; }
+    }
+    .theme-toggle, .nav-toggle { border-color: $line; border-radius: 10px; }
+
+    // Buttons
+    .btn {
+        border-radius: 10px;
+        font-weight: 600;
+        letter-spacing: -.005em;
+    }
+    .btn--primary {
+        background: $blue;
+        color: #ffffff;
+        box-shadow: 0 1px 2px rgba(37, 99, 235, .25);
+        &:hover { background: $blue-dark; color: #ffffff; transform: translateY(-1px); box-shadow: 0 6px 16px -6px rgba(37, 99, 235, .55); }
+        &:active { background: $blue-deep; transform: translateY(0); }
+    }
+    .btn--outline {
+        border-color: $line-strong;
+        color: $ink-soft;
+        background: $surface;
+        &:hover { border-color: $blue; color: $blue-dark; background: $blue-tint; }
+    }
+    .btn--ghost { color: #4b5563; &:hover { color: $blue-dark; background: $blue-tint; } }
+    .btn--gold { background: $blue; color: #ffffff; }
+    .btn--ghost-light {
+        border-color: rgba(255, 255, 255, .55);
+        color: #ffffff;
+        background: rgba(255, 255, 255, .12);
+        backdrop-filter: blur(6px);
+        &:hover { background: rgba(255, 255, 255, .22); color: #ffffff; }
+    }
+
+    // Hero
+    .hero {
+        min-height: 560px;
+        background: #0f172a;
+    }
+    .hero__overlay {
+        background: linear-gradient(115deg, rgba(15, 23, 42, .86) 0%, rgba(30, 64, 175, .62) 55%, rgba(59, 130, 246, .42) 100%);
+    }
+    .hero .eyebrow { color: #bfdbfe; letter-spacing: .16em; }
+    .hero h1 { color: #ffffff; font-weight: 700; letter-spacing: -.03em; }
+    .hero__lead { color: rgba(255, 255, 255, .9); }
+    .hero__content { padding-bottom: 5rem; }
+    .hero__search { transform: translateY(28%); }
+    .search-form__note { color: rgba(255, 255, 255, .85); }
+
+    // Search form
+    .search-form {
+        background: $surface;
+        border: 1px solid $line;
+        border-radius: $radius;
+        padding: 1.2rem 1.35rem;
+        box-shadow: 0 12px 32px -12px rgba(16, 24, 40, .22);
+    }
+    .search-form__field label { color: $muted; letter-spacing: .1em; }
+    .search-form input, .search-form select {
+        background: $bg;
+        border: 1px solid $line-strong;
+        border-radius: 10px;
+        color: $ink;
+        &:focus { border-color: $blue; box-shadow: 0 0 0 3px rgba(59, 130, 246, .18); outline: none; }
+    }
+
+    // Sections and cards
+    .section { padding: clamp(3.4rem, 7vw, 5.5rem) 0; }
+    .section--rooms, .section--testimonials { background: $surface-2; }
+    .room-card, .form-card, .summary-card, .testimonial, .offer-card,
+    .auth-card, .stat, .review-summary {
+        background: $surface;
+        border: 1px solid $line;
+        border-radius: $radius;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
+    }
+    .room-card:hover {
+        transform: translateY(-3px);
+        border-color: #bfdbfe;
+        box-shadow: 0 14px 30px -14px rgba(16, 24, 40, .22);
+    }
+    .room-card__price strong { color: $blue-dark; }
+    .stat { padding: 1rem 1.1rem; min-width: 120px; }
+    .stat strong { font-weight: 700; color: $blue-dark; }
+    .stat span { color: $muted; }
+    .intro-media img, .dining-media img { border-radius: 16px; box-shadow: 0 18px 40px -22px rgba(16, 24, 40, .35); }
+    .intro-media__quote {
+        background: $surface;
+        border: 1px solid $line;
+        border-radius: $radius;
+        box-shadow: 0 12px 32px -12px rgba(16, 24, 40, .22);
+        span { color: $blue; }
+    }
+    .amenity {
+        border-bottom-color: $line;
+        padding: 1rem .9rem;
+        border-radius: 10px;
+        &:hover { background: $surface-2; }
+        strong { color: $ink; }
+        span { color: $muted; }
+    }
+    .amenity__icon {
+        display: grid;
+        place-items: center;
+        width: 36px;
+        height: 36px;
+        flex: none;
+        border-radius: 10px;
+        background: $blue-soft;
+        color: $blue-dark;
+    }
+    .testimonial blockquote { font-family: $font; font-size: 1.02rem; line-height: 1.65; color: $ink-soft; }
+    .stars { color: #f59e0b; }
+    .gallery-mosaic__item, .gallery-grid figure { border-radius: $radius; }
+    .gallery-grid figure { border-color: $line; background: $surface; }
+    .badge { border-radius: 999px; font-weight: 600; }
+    .badge--gold { background: $blue-tint; color: $blue-deep; border: 1px solid #bfdbfe; }
+    .chip { border-radius: 999px; border-color: $line; background: $surface; color: $ink-soft; }
+    .chip.is-active { background: $blue; border-color: $blue; color: #ffffff; }
+    .pagination a, .pagination span { border-radius: 8px; border-color: $line; }
+    .pagination .is-active { background: $blue; border-color: $blue; }
+
+    // Forms
+    .field label { color: $ink-soft; font-weight: 500; }
+    .field .hint { color: $muted; }
+    input[type="text"], input[type="email"], input[type="password"], input[type="tel"],
+    input[type="date"], input[type="number"], input[type="url"], input[type="search"],
+    select, textarea {
+        background: $surface;
+        border: 1px solid $line-strong;
+        border-radius: 10px;
+        color: $ink;
+    }
+    input:focus, select:focus, textarea:focus {
+        border-color: $blue;
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(59, 130, 246, .18);
+    }
+    .method {
+        border-color: $line;
+        border-radius: $radius;
+        background: $surface;
+        &:has(input:checked) { border-color: $blue; background: $blue-tint; box-shadow: 0 0 0 1px $blue inset; }
+    }
+    .checkout-steps li {
+        border-radius: $radius;
+        border-color: $line;
+        background: $surface;
+        &.is-current { border-color: $blue; background: $blue-tint; }
+        &.is-current > span, &.is-done > span { background: $blue; }
+    }
+    .guest-count-form { border-color: $line-strong; border-radius: $radius; background: $bg; }
+    .summary-card .summary-list .total { color: $ink; border-top-color: $line; }
+    .page-head { background: linear-gradient(180deg, $surface, $surface-2); border-bottom-color: $line; }
+    .page-head p, .breadcrumbs { color: $muted; }
+    .accordion { border-top-color: $line; }
+    .accordion__item { border-bottom-color: $line; }
+    .accordion__item summary::after { color: $blue; }
+    .map-frame { border-radius: $radius; border-color: $line; background: $surface-2; }
+    .contact-list span { color: $muted; }
+    .contact-list li { border-bottom-color: $line; }
+    .table-simple th { color: $muted; border-bottom-color: $line; }
+    .table-simple td { border-bottom-color: $line; }
+    .alert { border-radius: 10px; }
+    .unconfirmed-panel { border-radius: $radius; }
+    .support-widget__toggle {
+        background: $blue;
+        border-radius: $radius;
+        box-shadow: 0 10px 24px -8px rgba(37, 99, 235, .55);
+    }
+    .support-panel { border-radius: 14px; border-color: $line; }
+    .support-panel__head { background: $blue-dark; }
+    .support-msg--bot { background: $surface-2; color: $ink; }
+    .support-msg--user { background: $blue-dark; color: #ffffff; }
+    .support-panel__form input { border-color: $line-strong; border-radius: 8px; background: $surface; color: $ink; }
+
+    // CTA band and footer
+    .cta-band {
+        background: linear-gradient(115deg, $blue-deep, $blue);
+        color: #ffffff;
+        h2 { color: #ffffff; }
+        p { color: rgba(255, 255, 255, .88); }
+        .btn--primary {
+            background: #ffffff;
+            color: $blue-deep;
+            box-shadow: 0 6px 18px -8px rgba(15, 23, 42, .45);
+            &:hover { background: $blue-tint; color: $blue-deep; }
+        }
+    }
+    .site-footer {
+        background: $ink;
+        color: #e5e7eb;
+        h3 { color: #ffffff; letter-spacing: .12em; }
+        a:hover { color: #93c5fd; }
+        .muted { color: #9ca3af; }
+    }
+    .site-footer__brand .brand__name { color: #ffffff; }
+    .site-footer__bottom { border-top-color: rgba(255, 255, 255, .12); color: #9ca3af; }
+    .flash { border-radius: 10px; border-color: $line; }
+
+    // Responsive
+    @media (max-width: 1080px) {
+        .search-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 900px) {
+        .primary-nav {
+            background: $surface;
+            border-bottom: 1px solid $line;
+            box-shadow: 0 16px 32px -18px rgba(16, 24, 40, .3);
+        }
+        .hero { min-height: 0; padding-top: 4rem; }
+        .hero__content { padding-bottom: 5.5rem; }
+        .hero__search { transform: translateY(18%); }
+    }
+    @media (max-width: 640px) {
+        .section { padding: 2.6rem 0; }
+        .hero { padding-top: 2.6rem; }
+        .hero__content { padding-bottom: 2rem; }
+        .hero__search { transform: none; margin-top: -1.6rem; }
+        .search-form { grid-template-columns: 1fr 1fr; padding: .9rem; }
+        .search-form__field:first-child, .search-form__field:nth-child(2) { grid-column: 1 / -1; }
+        .stat { flex: 1 1 120px; }
+    }
+    @media (max-width: 480px) {
+        .search-form { grid-template-columns: 1fr; }
+        .search-form__field:first-child, .search-form__field:nth-child(2) { grid-column: auto; }
+        .hero__actions .btn { width: 100%; }
+        .site-footer__grid { grid-template-columns: 1fr; }
+    }
+    @media (hover: none) {
+        .room-card:hover { transform: none; }
+        .btn--primary:hover { transform: none; }
+    }
+}

@@ -43,7 +43,7 @@ $themeDefault = (string) setting('theme_default', 'light');
 $themeStyle = (string) setting('theme_style', 'house');
 // The hotel saves one theme for the whole website. Guests and staff see it;
 // only an administrator can change it, in Admin → Settings → Branding.
-if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass'], true)) {
+if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass', 'v2'], true)) {
     $themeStyle = 'house';
 }
 $gaId = trim((string) setting('google_analytics_id', ''));
@@ -180,6 +180,9 @@ try {
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@300;400;500;600;700&display=swap">
     <link rel="stylesheet" href="<?= e(asset('css/site.css')) ?>">
+    <?php if ($themeStyle === 'v2'): ?>
+    <link rel="stylesheet" href="<?= e(asset('css/theme-v2.css')) ?>">
+    <?php endif; ?>
     <?php $customCss = \App\Controllers\Admin\SettingController::cleanCustomCss((string) setting('custom_css', '')); ?>
     <?php if ($customCss !== ''): ?>
     <style id="nxb-custom-css"><?= $customCss ?></style>

@@ -704,6 +704,33 @@ test('Every website response sends security headers', static function (): void {
     ok(str_contains($response, 'Strict-Transport-Security'), 'HSTS is sent on HTTPS requests');
 });
 
+test('Nexuzy v2.0 theme is selectable, styled and responsive', static function (): void {
+    $view = (string) file_get_contents(NXB_ROOT . '/resources/views/admin/settings/index.php');
+    ok(str_contains($view, "'v2' => 'Nexuzy v2.0'"), 'website theme list has the Nexuzy v2.0 option');
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/Admin/SettingController.php');
+    ok(str_contains($controller, "'glass', 'v2'"), 'branding save accepts the v2 theme');
+    $layout = (string) file_get_contents(NXB_ROOT . '/resources/views/layouts/public.php');
+    ok(str_contains($layout, "'glass', 'v2'"), 'public layout accepts the v2 theme');
+    ok(str_contains($layout, "\$themeStyle === 'v2'"), 'v2 theme stylesheet is loaded conditionally');
+    ok(str_contains($layout, "css/theme-v2.css"), 'v2 theme stylesheet link is present');
+    ok(strpos($layout, 'css/site.css') < strpos($layout, 'css/theme-v2.css'), 'v2 stylesheet loads after the base stylesheet');
+    $css = (string) file_get_contents(NXB_ROOT . '/public/assets/css/theme-v2.css');
+    ok(str_contains($css, 'html[data-ui-theme="v2"]'), 'v2 styles are scoped to the v2 theme');
+    ok(stripos($css, '#3b82f6') !== false && stripos($css, '#2563eb') !== false, 'v2 uses the blue palette');
+    ok(str_contains($css, '@media (max-width: 640px)'), 'v2 has phone layout rules');
+    ok(str_contains($css, '@media (max-width: 900px)'), 'v2 has tablet layout rules');
+    ok(str_contains($css, '@media (max-width: 480px)'), 'v2 has small phone layout rules');
+    ok(is_file(NXB_ROOT . '/resources/scss/nexuzy-v2.scss'), 'SCSS source for the v2 theme exists');
+    $scss = (string) file_get_contents(NXB_ROOT . '/resources/scss/nexuzy-v2.scss');
+    ok(str_contains($scss, '$blue: #3b82f6') && str_contains($scss, '@media (max-width: 640px)'), 'SCSS source has palette and responsive rules');
+    $admin = (string) file_get_contents(NXB_ROOT . '/resources/views/layouts/admin.php');
+    ok(str_contains($admin, "'glass', 'v2'"), 'admin layout accepts the v2 theme');
+    $adminCss = (string) file_get_contents(NXB_ROOT . '/public/assets/css/admin.css');
+    ok(str_contains($adminCss, 'html[data-theme="v2"]'), 'admin panel has v2 theme tokens');
+    $manifest = App\Core\Version::all();
+    ok(version_compare((string) $manifest['version'], '1.3.7', '>='), 'version is 1.3.7 or newer');
+});
+
 echo "Nexuzy Booking test suite\n";
 echo "=========================\n";
 
