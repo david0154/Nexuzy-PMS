@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.3.9
+**Current documented release:** Nexuzy PMS 1.4.1
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.3.9 |
+| Current Documented Release | 1.4.1 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |
@@ -805,7 +805,7 @@ No separate website build step is required.
 | Illustrated Field Guide | [https://pms.nexuzy.in/docs.html](https://pms.nexuzy.in/docs.html) |
 | GitHub Repository | [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) |
 
-The website and the field guide show version 1.3.9.
+The website and the field guide show version 1.4.1.
 
 Central diagnostics deployment guide: `docs/CENTRAL_DIAGNOSTICS.md`
 (public URL `https://central.example.com`).

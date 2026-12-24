@@ -26,6 +26,9 @@ const BATCH = { events: 50, crashes: 50, security: 50, health: 20, findings: 100
 
 let started = false;
 let flushing = false;
+let consoleCaptureInstalled = false;
+let consoleCaptureBusy = false;
+const recentConsoleErrors = new Map();
 let timers = [];
 let lastHealthProbe = null;
 let contactProbe = null;
@@ -530,6 +533,56 @@ function captureSecurity(item) {
   } catch (err) { /* never throw */ }
 }
 
+// Route every console.error call to central as a diagnostic event. Many PMS
+// routes catch an error, log it, and keep the request alive. Without this hook
+// those caught errors never reach central.
+function installConsoleCapture() {
+  try {
+    if (consoleCaptureInstalled) return;
+    consoleCaptureInstalled = true;
+    const original = console.error.bind(console);
+    console.error = function (...args) {
+      try { original(...args); } catch (e) { /* ignore */ }
+      try {
+        if (process.env.NEXUZY_DIAGNOSTICS_DISABLE === '1' || consoleCaptureBusy) return;
+        consoleCaptureBusy = true;
+        try {
+          const parts = args.map(a => {
+            if (a instanceof Error) return a.message || String(a);
+            if (typeof a === 'string') return a;
+            try { return JSON.stringify(a); } catch (e) { return String(a); }
+          });
+          const text = sanitizeText(parts.join(' '), 1000);
+          if (!text) return;
+          const errorArg = args.find(a => a instanceof Error);
+          const info = errorArg
+            ? describeError(errorArg)
+            : { title: text.split('\n')[0].slice(0, 200), stack: null, code: null };
+          const now = Date.now();
+          const key = `${info.title}|${text.slice(0, 200)}`;
+          const last = recentConsoleErrors.get(key);
+          if (last && now - last < 60000) return;
+          recentConsoleErrors.set(key, now);
+          if (recentConsoleErrors.size > 200) recentConsoleErrors.clear();
+          captureEvent({
+            eventType: 'application',
+            category: 'error-log',
+            severity: errorArg ? 'high' : 'medium',
+            title: info.title ? `Error log: ${info.title}`.slice(0, 280) : 'Error log',
+            message: text,
+            errorCode: info.code,
+            module: moduleFromStack(info.stack),
+            stackTrace: info.stack,
+            metadata: { source: 'console.error' }
+          });
+        } finally {
+          consoleCaptureBusy = false;
+        }
+      } catch (err) { /* diagnostics are optional */ }
+    };
+  } catch (err) { /* ignore */ }
+}
+
 function reportFindings(list) {
   try {
     for (const finding of list || []) {
@@ -761,7 +814,7 @@ function stop() {
 
 module.exports = {
   PRODUCT, DEFAULT_URL, start, stop, enroll, onHotelSetup, heartbeat, healthSnapshot, flush,
-  captureCrash, captureEvent, captureSecurity, reportFindings, rotateCredentials,
+  captureCrash, captureEvent, captureSecurity, reportFindings, rotateCredentials, installConsoleCapture,
   // exported for tests
   _test: { sanitizeText, sanitizeStack, fingerprint, cleanMetadata, describeError, dataDir, statePath, queuePath, readQueue, enqueue, baseUrl, migrateCentralUrl, cleanContact }
 };

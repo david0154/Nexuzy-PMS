@@ -36,12 +36,12 @@
 
 ---
 
-**Version 1.3.5** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
+**Version 1.4.0** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
 
-- Product: **Nexuzy Booking v1.3.5**
+- Product: **Nexuzy Booking v1.4.0**
 - Source code: **https://github.com/david0154/nexuzy-booking**
-- Release packages: [`Nexuzy-Booking-v1.3.5-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.5/Nexuzy-Booking-v1.3.5-cpanel.zip) · [`Nexuzy-Booking-v1.3.5-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.5/Nexuzy-Booking-v1.3.5-source.zip)
-- Hotel system: **Nexuzy PMS v1.2.3 or newer** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
+- Release packages: [`Nexuzy-Booking-v1.4.0-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.0/Nexuzy-Booking-v1.4.0-cpanel.zip) · [`Nexuzy-Booking-v1.4.0-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.0/Nexuzy-Booking-v1.4.0-source.zip)
+- Hotel system: **Nexuzy PMS v1.4.1 or newer** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
 - Documentation: [`docs/`](docs/INSTALLATION.md) — installation, cPanel, database, API, PMS integration, backup, upgrade
 - Developed by [Nexuzy Lab](https://nexuzy.in) · Powered by Nexuzy PMS · MIT licensed
 - Contact: [info@nexuzy.in](mailto:info@nexuzy.in)
@@ -55,17 +55,15 @@ connects it to its own PMS installation.
 There is **no Nexuzy account, API key, licence server, central database or subscription**. Every hotel owns its
 website, database, customers, reservations, photographs and payment records.
 
-## What's new in v1.3.5
+## What's new in v1.4.0
 
-The v1.3.5 release improves PDF documents and adds the AC / Non-AC choice at the first step:
+The v1.4.0 release adds central diagnostics and keeps the recent website improvements:
 
-- **Guest address on PDF documents** — the booking request, voucher, invoice, payment receipt, cancellation and refund PDFs now show the guest address and city. Long addresses wrap inside the guest column.
-- **AC / Non-AC choice when searching** — the search form now has a Room cooling selector (AC or Non-AC). It filters the room list to categories that sell that type and shows that type's rate.
-- **AC / Non-AC choice on the room page** — when a room category has AC and Non-AC rooms, pick the type (with its nightly rate) before you continue to booking.
-- **AC / Non-AC choice on checkout step 1** — the guest count box also has the cooling selector. Changing it reloads the checkout and recalculates the total.
-- **Includes all v1.3.4 and v1.3.3 fixes** — booking save error fix, booking with children, checkout address and guest count, booking steps, admin custom CSS and mobile polish.
+- **Central diagnostics** — the website sends sanitized error logs, crash reports, security events and health snapshots to the central diagnostics dashboard. Data waits in a local queue when the site is offline. No guest data, passwords or tokens are sent.
+- **Diagnostics cron worker** — new `cron/diagnostics.php` sends the queue from cPanel cron or the site URL.
+- **Includes all v1.3.9, v1.3.8 and v1.3.7 changes** — Nexuzy v2.0 theme, editable dining details, readable colours, phone layout fixes, booking invoice PDF fixes, refunds from Nexuzy PMS and security headers.
 
-Release: [Nexuzy Booking v1.3.5](https://github.com/david0154/nexuzy-booking/releases/tag/v1.3.5)
+Release: [Nexuzy Booking v1.4.0](https://github.com/david0154/nexuzy-booking/releases/tag/v1.4.0)
 
 ---
 
@@ -97,7 +95,7 @@ The README header uses `logo.png` and `logo_txt.png` directly from the repositor
   photographs, seasonal rates, coupons, customers, staff roles, content, backups, security and sync logs.
 * Branded PDFs: booking request (marked *not confirmed — pending hotel confirmation*), confirmed voucher,
   **booking invoice** (full or advance payment, with balance due), payment receipts, cancellation and refund
-  receipts, each with a verification QR code.
+  receipts.
 * Temporary default logo, icon and e-mail header ship with the release; every hotel replaces them under
   **Settings → Branding**. The *Powered by Nexuzy PMS* credit in the website footer and on every PDF is part
   of the licence and cannot be removed.
@@ -118,14 +116,14 @@ The README header uses `logo.png` and `logo_txt.png` directly from the repositor
 | Web server | Apache with `mod_rewrite`, or Nginx with the supplied rules |
 | HTTPS | Required for secure cookies and online payments |
 | Cron | cPanel cron or system cron for the eight workers |
-| PMS | Nexuzy PMS 1.2.3 or newer for the optional integration |
+| PMS | Nexuzy PMS 1.4.1 or newer for the optional integration |
 
-## Download v1.3.5
+## Download v1.4.0
 
-- **cPanel / production package:** [Nexuzy-Booking-v1.3.5-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.5/Nexuzy-Booking-v1.3.5-cpanel.zip)
-- **Source package:** [Nexuzy-Booking-v1.3.5-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.5/Nexuzy-Booking-v1.3.5-source.zip)
-- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.3.5/SHA256SUMS.txt)
-- **All release assets and notes:** [GitHub v1.3.5 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.3.5)
+- **cPanel / production package:** [Nexuzy-Booking-v1.4.0-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.0/Nexuzy-Booking-v1.4.0-cpanel.zip)
+- **Source package:** [Nexuzy-Booking-v1.4.0-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.0/Nexuzy-Booking-v1.4.0-source.zip)
+- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.0/SHA256SUMS.txt)
+- **All release assets and notes:** [GitHub v1.4.0 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.4.0)
 
 ## Installation (cPanel, no SSH)
 
@@ -197,6 +195,7 @@ End-to-end flow, event reference and the setup checklist: [`docs/PMS_INTEGRATION
 | `cron/backup-database.php` | every 6 hours |
 | `cron/backup-files.php` | daily |
 | `cron/cleanup-expired-holds.php` | every 10 minutes |
+| `cron/diagnostics.php` | every 5–15 minutes |
 
 Every worker takes a row lock in `job_locks`, so overlapping runs are skipped instead of duplicating work. From
 the web they require `?token=...` (the token shown in Admin → Settings → Nexuzy PMS).

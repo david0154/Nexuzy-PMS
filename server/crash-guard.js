@@ -66,6 +66,11 @@ function install() {
   if (installed) return;
   installed = true;
 
+  // Send errors that routes log and recover from to central diagnostics too.
+  try {
+    require('./services/diagnostics/agent').installConsoleCapture();
+  } catch (agentErr) { /* diagnostics are optional */ }
+
   // A rejected promise used to end the process on newer Node versions.
   process.on('unhandledRejection', (reason) => {
     writeEntry('unhandled rejection', reason);

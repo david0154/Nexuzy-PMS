@@ -4,6 +4,36 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.4.1] — 2026-12-24
+
+### Central diagnostics
+
+- **Built-in diagnostics agent.** Nexuzy PMS now sends sanitized crash reports, error events, security events and health snapshots to the central diagnostics dashboard. It stays offline-safe: data waits in a local queue and sends when the server is reachable. No guest data, passwords, tokens or raw requests are sent. New `docs/CENTRAL_DIAGNOSTICS.md` and `test/diagnostics-agent-tests.js`.
+- **Crash capture.** The crash guard sends startup errors, uncaught exceptions and unhandled promise rejections to central.
+- **Error events.** Unhandled server errors, staff login errors, guest session errors and every `console.error` error log are sent as diagnostic events. Repeated identical logs within one minute are skipped.
+- **Security events.** Failed staff logins are sent to the Security Centre with a hashed IP address.
+- **Health snapshots.** CPU, memory, disk, database status, app version and runtime are sent every 15 minutes.
+- **Heartbeat and hotel contact.** The installation sends a heartbeat and the hotel contact details every 5 minutes. Central matches the hotel by owner email and name and reuses the existing hotel.
+- **Queue fix.** The agent drops a batch rejected with HTTP 400, so one bad item does not block the rest of the queue.
+- **Kept separate.** The `central-diagnostics` folder is in `.gitignore`, so a PMS or Booking push does not include the central dashboard code.
+
+### Automatic hotel network address and QR
+
+- **One hotel URL.** The app follows the live Wi-Fi or Ethernet address every 30 seconds. It updates the saved server IP, DNS records and guest portal URL by itself when the network changes.
+- **Live adapter first.** The adapter that phones are actually using (seen in the ARP table) is chosen before a faster adapter with no clients. A single Wi-Fi or Ethernet adapter works even without a default gateway.
+- **One QR for the hotel.** Staff and guest panels show one hotel URL and one QR set. Extra adapters show a note to set extra routers to Access Point (bridge) mode with DHCP off.
+- **HTTPS staff links.** Staff QR codes and URLs use `https://` when HTTPS is enabled. The guest portal stays on HTTP.
+- **Room QR** uses the live hotel address instead of a saved address from another adapter.
+
+### Group booking payment buttons
+
+- **Generate Bill on top.** On the group card, Generate Bill stays at the top only when the Generate Bill option is on in Settings. Collect Payment sits under More with the other group actions.
+- **No duplicate payment.** The Collect Payment dialog uses one idempotency key per open dialog and disables the save button while the request runs, so a double click records one payment.
+
+### Version
+
+- PMS version is 1.4.1. Booking website version is 1.4.0.
+
 ## [1.4.0] — 2026-12-22
 
 ### Bill header layout

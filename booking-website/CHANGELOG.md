@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.4.0] — 2026-12-24
+
+### Central diagnostics
+
+- **Built-in diagnostics agent.** Nexuzy Booking sends sanitized error events, crash reports, security events and health snapshots to the central diagnostics dashboard. The site works fully offline: data waits in a local queue and sends when the server is reachable. No guest data, passwords, tokens or raw requests are sent.
+- **Error logs.** Every `Logger::error` call is sent as a diagnostic event, with the module and reference. Security logs from `Logger::security` (failed logins, CSRF rejections, invalid webhook signatures and others) are sent as security events with a hashed IP address.
+- **Crash reports.** Uncaught exceptions are sent as crash reports.
+- **Health snapshots.** PHP version, OS, CPU, memory, disk and database status are sent every 15 minutes.
+- **Heartbeat and hotel contact.** The installation sends a heartbeat and the hotel contact details every 5 minutes. Central matches the hotel by owner email and name and reuses the existing hotel.
+- **Cron worker.** New `cron/diagnostics.php` sends the local queue from cPanel cron or the site URL with the cron token.
+- **Queue fix.** A batch rejected with HTTP 400 is dropped, and a failed queue no longer stops the other queues from sending.
+- **Version.** Booking website version is 1.4.0.
+
+## [1.3.9] — 2026-12-24
+
+### Central diagnostics agent
+
+- **First release of the diagnostics agent.** The website can enroll with the central diagnostics server and keep a local queue of sanitized technical data. New `app/Services/DiagnosticsAgent.php` and the settings to choose the central URL.
+- **Dining details updates.** Small fixes to the editable dining details on the Restaurant page.
+- **Version.** Booking website version is 1.3.9.
+
 ## [1.3.8] — 2026-12-22
 
 ### Added — Dining details controlled from admin
