@@ -96,7 +96,7 @@ async function bootstrap() {
     demandPricing.start();
 
     // 2. Check if property is initialized
-    const prop = await db.get('SELECT name, code FROM properties LIMIT 1');
+    const prop = await db.get('SELECT name, code, email, phone, city, country FROM properties LIMIT 1');
     const lanConfig = await network.getConfig(true);
     const requestedPort = Number(process.env.PORT || lanConfig.staff_port || lanConfig.port || DEFAULT_PORT);
 
@@ -274,6 +274,35 @@ async function bootstrap() {
     }
     console.log('=======================================================');
 
+    // 4b. Pre-integrated technical diagnostics. No hotel setting is needed; the
+    //     agent stays idle and keeps a local queue while offline. Failures here
+    //     must never affect hotel operations.
+    try {
+      const diagnostics = require('./services/diagnostics/agent');
+      diagnostics.start({
+        hotelName: prop ? prop.name : null,
+        hotelCode: prop ? prop.code : null,
+        hotelEmail: prop ? prop.email : null,
+        hotelPhone: prop ? prop.phone : null,
+        hotelCity: prop ? prop.city : null,
+        hotelCountry: prop ? prop.country : null,
+        contactProbe: async () => {
+          try {
+            const row = await db.get('SELECT name, code, email, phone, city, country FROM properties LIMIT 1');
+            return row ? {
+              hotelName: row.name, hotelCode: row.code, hotelEmail: row.email, hotelPhone: row.phone,
+              hotelCity: row.city, hotelCountry: row.country
+            } : null;
+          } catch (err) { return null; }
+        },
+        healthProbe: async () => {
+          try { await db.get('SELECT 1 AS ok'); return true; } catch (err) { return false; }
+        }
+      });
+    } catch (err) {
+      console.warn(`Diagnostics agent did not start: ${err.message}`);
+    }
+
     // 5. Update checks. The screen shows "update available" as soon as GitHub
     //    has a newer release; an update nobody installed for 14 days is then
     //    installed automatically when GitHub can be reached. No failure here
@@ -302,6 +331,7 @@ async function bootstrap() {
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
   } catch (err) {
+    try { require('./services/diagnostics/agent').captureCrash('startup', err); } catch (agentErr) { /* ignore */ }
     if (err.code === 'EADDRINUSE') {
       console.error(`Fatal: port ${process.env.PORT || DEFAULT_PORT} is already in use.`);
       console.error('Close the other program, or set a different port in Settings > Local Network (data is preserved).');

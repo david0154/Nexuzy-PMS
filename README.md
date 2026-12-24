@@ -807,6 +807,9 @@ No separate website build step is required.
 
 The website and the field guide show version 1.3.9.
 
+Central diagnostics deployment guide: `docs/CENTRAL_DIAGNOSTICS.md`
+(public URL `https://central.example.com`).
+
 The field guide has 27 sections:
 
 - Installation and first-time setup.

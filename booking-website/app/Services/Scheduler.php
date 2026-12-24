@@ -144,6 +144,13 @@ final class Scheduler
         }
 
         DB::run('DELETE FROM job_locks WHERE lock_name = ?', [self::LOCK]);
+
+        try {
+            DiagnosticsAgent::tick();
+        } catch (\Throwable $e) {
+            Logger::warning('Diagnostics tick skipped: ' . $e->getMessage());
+        }
+
         return $results;
     }
 

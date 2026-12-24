@@ -222,6 +222,12 @@ final class InstallerService
 
         self::harden();
 
+        try {
+            DiagnosticsAgent::onInstalled($config['app']['url']);
+        } catch (\Throwable $e) {
+            // Diagnostics are optional; installation must still finish.
+        }
+
         if (!is_file(NXB_STORAGE . '/installed.lock')) {
             return ['ok' => false, 'errors' => ['Installation lock verification failed.']];
         }

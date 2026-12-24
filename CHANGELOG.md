@@ -6,6 +6,10 @@ must match `package.json`.
 
 ## [1.4.0] — 2026-12-22
 
+### Bill header layout
+
+- Hotel name, address, phone/email and GSTIN on every PMS bill PDF now wrap and move down by their real text height. Long hotel details no longer overlap each other on guest bills, advance bills, tax invoices, group bills and receipts. New `test/bill-header-tests.js` checks the layout and is part of `npm test`.
+
 ### Website cancellations and refunds
 
 - Cancelling a website booking in Nexuzy PMS with a refund now sends the refund amount, method, reference and cumulative refunded total to the booking website. A separate PMS refund on a website reservation also sends a `payment.refunded` event. The website marks the booking refunded or partially refunded, keeps the refund idempotent and shows it on the guest booking page.

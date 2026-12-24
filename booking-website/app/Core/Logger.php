@@ -13,6 +13,20 @@ final class Logger
     public static function error(string $message, array $context = []): void
     {
         self::write('ERROR', $message, $context);
+        try {
+            \App\Services\DiagnosticsAgent::captureEvent([
+                'eventType' => 'application',
+                'category' => 'log',
+                'severity' => 'high',
+                'title' => mb_substr($message, 0, 240),
+                'message' => $message,
+                'module' => isset($context['exception']) ? (string) $context['exception'] : (isset($context['job']) ? (string) $context['job'] : null),
+                'stackTrace' => isset($context['trace']) ? (string) $context['trace'] : null,
+                'metadata' => array_intersect_key($context, array_flip(['reference', 'file', 'line'])),
+            ]);
+        } catch (\Throwable $e) {
+            // Diagnostics must never block logging.
+        }
     }
 
     public static function info(string $message, array $context = []): void
@@ -73,6 +87,19 @@ final class Logger
             ]);
         } catch (\Throwable $e) {
             self::warning('Unable to write security log: ' . $e->getMessage());
+        }
+        try {
+            \App\Services\DiagnosticsAgent::captureSecurity([
+                'category' => 'security',
+                'severity' => 'medium',
+                'title' => $event,
+                'detail' => $detail,
+                'metadata' => [
+                    'ipHash' => $ip !== '' ? substr(hash('sha256', $ip), 0, 32) : null,
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            // Diagnostics must never block logging.
         }
     }
 

@@ -57,6 +57,7 @@ while (count($diningRows) < DiningDetails::MAX_ITEMS) {
 
             <?php if ($isRestaurant): ?>
                 <div class="form-section" id="dining-details">
+                    <input type="hidden" name="dining_details_form" value="1">
                     <h3>Dining details section</h3>
                     <p class="hint">Controls the “Dining details” block on the public restaurant page.</p>
                     <label class="checkbox">
@@ -66,11 +67,11 @@ while (count($diningRows) < DiningDetails::MAX_ITEMS) {
                     <div class="form-grid" style="margin-top:1rem">
                         <div class="field">
                             <label for="dining_details_eyebrow">Small label</label>
-                            <input type="text" id="dining_details_eyebrow" name="dining_details_eyebrow" value="<?= e(DiningDetails::eyebrow()) ?>" maxlength="60">
+                            <input type="text" id="dining_details_eyebrow" name="dining_details_eyebrow" value="<?= e(DiningDetails::eyebrow()) ?>" maxlength="<?= DiningDetails::MAX_EYEBROW ?>">
                         </div>
                         <div class="field">
                             <label for="dining_details_heading">Section heading</label>
-                            <input type="text" id="dining_details_heading" name="dining_details_heading" value="<?= e(DiningDetails::heading()) ?>" maxlength="120">
+                            <input type="text" id="dining_details_heading" name="dining_details_heading" value="<?= e(DiningDetails::heading()) ?>" maxlength="<?= DiningDetails::MAX_HEADING ?>">
                         </div>
                     </div>
                     <h3 style="margin-top:1.2rem">Detail items</h3>
@@ -78,15 +79,15 @@ while (count($diningRows) < DiningDetails::MAX_ITEMS) {
                         <div class="form-grid" style="margin-top:.6rem">
                             <div class="field" style="max-width:120px">
                                 <label for="dining_item_<?= $i ?>_icon">Icon <?= $i + 1 ?></label>
-                                <input type="text" id="dining_item_<?= $i ?>_icon" name="dining_items[<?= $i ?>][icon]" value="<?= e($item['icon']) ?>" maxlength="8">
+                                <input type="text" id="dining_item_<?= $i ?>_icon" name="dining_items[<?= $i ?>][icon]" value="<?= e($item['icon']) ?>" maxlength="<?= DiningDetails::MAX_ICON ?>">
                             </div>
                             <div class="field">
                                 <label for="dining_item_<?= $i ?>_title">Title <?= $i + 1 ?></label>
-                                <input type="text" id="dining_item_<?= $i ?>_title" name="dining_items[<?= $i ?>][title]" value="<?= e($item['title']) ?>" maxlength="120">
+                                <input type="text" id="dining_item_<?= $i ?>_title" name="dining_items[<?= $i ?>][title]" value="<?= e($item['title']) ?>" maxlength="<?= DiningDetails::MAX_TITLE ?>">
                             </div>
                             <div class="field field--full">
                                 <label for="dining_item_<?= $i ?>_text">Text <?= $i + 1 ?></label>
-                                <input type="text" id="dining_item_<?= $i ?>_text" name="dining_items[<?= $i ?>][text]" value="<?= e($item['text']) ?>" maxlength="240">
+                                <input type="text" id="dining_item_<?= $i ?>_text" name="dining_items[<?= $i ?>][text]" value="<?= e($item['text']) ?>" maxlength="<?= DiningDetails::MAX_TEXT ?>">
                             </div>
                         </div>
                     <?php endforeach; ?>

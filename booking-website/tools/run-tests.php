@@ -720,11 +720,15 @@ test('Restaurant dining details are controlled from admin', static function (): 
     same('Served daily', $clean[0]['text'], 'text is trimmed');
     same(120, strlen($clean[2]['title']), 'long title is limited');
     same([], App\Support\DiningDetails::clean('not-an-array'), 'non-array input is rejected');
+    same('', App\Support\DiningDetails::line(['bad'], 60), 'non-text input becomes blank');
+    same(60, strlen(App\Support\DiningDetails::line(str_repeat('x', 100), 60)), 'line input is limited');
     $adminView = (string) file_get_contents(NXB_ROOT . '/resources/views/admin/content/page-edit.php');
     ok(str_contains($adminView, 'dining_details_heading') && str_contains($adminView, 'dining_items['), 'restaurant page editor has dining detail fields');
     ok(str_contains($adminView, 'dining_details_enabled'), 'dining section can be hidden from admin');
+    ok(str_contains($adminView, 'name="dining_details_form"'), 'restaurant page form marks dining fields as present');
     $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/Admin/ContentController.php');
     ok(str_contains($controller, "'dining_details_enabled'") && str_contains($controller, 'DiningDetails::clean'), 'controller saves dining settings for the restaurant page');
+    ok(str_contains($controller, "boolean('dining_details_form')"), 'dining settings save only when the dining form is posted');
     $view = (string) file_get_contents(NXB_ROOT . '/resources/views/content/restaurant.php');
     ok(str_contains($view, 'DiningDetails::items()') && str_contains($view, 'DiningDetails::enabled()'), 'restaurant page reads admin dining details');
     ok(!str_contains($view, '07:00 – 23:00 daily') && !str_contains($view, 'Included with every room'), 'restaurant page has no hardcoded dining text');

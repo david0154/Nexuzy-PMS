@@ -186,18 +186,26 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   }
   const headerWidth = 310 - (textX - PAGE_MARGIN);
 
-  doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(18)
-    .text(text(property.name || 'Hotel'), textX, y, { width: headerWidth });
-  y += 24;
+  // Every header line can wrap on narrow widths or long hotel details. Move
+  // the next line down by the real text height so address, contact and GSTIN
+  // never print on top of each other when the address has two or more lines.
+  const headerLine = (value, minAdvance) => {
+    if (!value) return;
+    doc.text(value, textX, y, { width: headerWidth });
+    y += Math.max(minAdvance, doc.heightOfString(value, { width: headerWidth }) + 3);
+  };
+  doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(18);
+  headerLine(text(property.name || 'Hotel'), 24);
   doc.font('Helvetica').fontSize(8).fillColor('#475569');
   const address = [property.address, property.city, property.state].filter(Boolean).join(', ');
-  if (address) { doc.text(text(address), textX, y, { width: headerWidth }); y += 12; }
-  if (property.phone || property.email) {
-    doc.text(text([property.phone && `Phone: ${property.phone}`, property.email && `Email: ${property.email}`].filter(Boolean).join('  |  ')), textX, y, { width: headerWidth });
-    y += 12;
-  }
-  doc.font('Helvetica-Bold').fillColor('#334155')
-    .text(`GSTIN: ${text(property.gstin || 'Unregistered / Exempt')}`, textX, y, { width: headerWidth });
+  headerLine(text(address), 12);
+  const contact = [
+    property.phone && `Phone: ${property.phone}`,
+    property.email && `Email: ${property.email}`
+  ].filter(Boolean).join('  |  ');
+  headerLine(text(contact), 12);
+  doc.font('Helvetica-Bold').fillColor('#334155');
+  headerLine(`GSTIN: ${text(property.gstin || 'Unregistered / Exempt')}`, 12);
 
   doc.roundedRect(PAGE_MARGIN + 350, PAGE_MARGIN, 165, 24, 4).fill('#eef2ff');
   doc.fillColor('#4338ca').font('Helvetica-Bold').fontSize(10)
@@ -206,7 +214,7 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     .text(`Number: ${text(invoice.invoice_number || invoice.bill_number || invoice.order_number || '—')}`, PAGE_MARGIN + 350, PAGE_MARGIN + 32, { width: 165, align: 'right' })
     .text(`Date: ${dateOnly(invoice.date || invoice.settled_at)}`, PAGE_MARGIN + 350, PAGE_MARGIN + 44, { width: 165, align: 'right' });
 
-  y = Math.max(y + 24, PAGE_MARGIN + 62);
+  y = Math.max(y + 12, PAGE_MARGIN + 62);
   drawRule(doc, y);
   y += 12;
 

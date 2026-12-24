@@ -50,6 +50,11 @@ function writeEntry(kind, error) {
   } catch (err) {
     // Logging must never be the reason the app stops.
   }
+  // Report the sanitized crash to the central diagnostics agent. It is fully
+  // optional and must never affect recovery or logging.
+  try {
+    require('./services/diagnostics/agent').captureCrash(kind, error);
+  } catch (agentErr) { /* diagnostics are optional */ }
   try {
     process.stderr.write(`Nexuzy PMS recovered from an unexpected error (${kind}). Details: ${logPath()}\n`);
   } catch (err) {

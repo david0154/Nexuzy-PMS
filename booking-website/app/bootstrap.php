@@ -104,6 +104,11 @@ set_exception_handler(static function (Throwable $e): void {
     $reference = 'ERR-' . strtoupper(bin2hex(random_bytes(6)));
     $logDir = NXB_STORAGE . '/logs';
     try {
+        App\Services\DiagnosticsAgent::captureThrowable($e);
+    } catch (\Throwable $diagError) {
+        // Diagnostics must never affect error handling.
+    }
+    try {
         App\Core\Logger::error('Unhandled exception [' . $reference . ']: ' . $e->getMessage(), [
             'reference' => $reference,
             'exception' => get_class($e),
@@ -264,6 +269,14 @@ if (PHP_SAPI !== 'cli') {
             error_log('Nexuzy Booking scheduler: ' . $e->getMessage());
         }
     });
+}
+
+// Central diagnostics agent. It is pre-integrated and fails safely; the site
+// works fully offline when the diagnostics server is unreachable.
+try {
+    App\Services\DiagnosticsAgent::register();
+} catch (Throwable $diagError) {
+    // Diagnostics must never block the application.
 }
 
 function dt_local(?string $utc, string $format = 'd M Y, h:i A'): string

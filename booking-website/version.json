@@ -1,9 +1,9 @@
 {
     "product": "Nexuzy Booking",
-    "version": "1.3.8",
+    "version": "1.3.9",
     "channel": "stable",
     "commit": "dev",
     "minimum_php": "8.2",
     "repository": "david0154/nexuzy-booking",
-    "built_at": "2026-12-22"
+    "built_at": "2026-12-24"
 }

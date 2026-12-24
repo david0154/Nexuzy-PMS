@@ -237,6 +237,20 @@ router.post('/initialize', setupFromThisComputerOnly, async (req, res) => {
       details: { hotel_name, admin_username, logo_url: logoUrl }
     });
 
+    // Automatic diagnostic registration during the normal first-time setup.
+    // It uses an authorised one-time enrollment token if the deployment supplied
+    // one, and fails silently when the computer is offline.
+    try {
+      require('../../services/diagnostics/agent').onHotelSetup({
+        hotelName: hotel_name,
+        hotelCode: propCode,
+        hotelEmail: email || admin_email || null,
+        hotelPhone: phone || null,
+        hotelCity: city || null,
+        hotelCountry: country || null
+      });
+    } catch (agentErr) { /* diagnostics are optional */ }
+
     res.json({
       success: true,
       message: 'Nexuzy PMS initialized successfully! Welcome to your property.',
