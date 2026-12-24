@@ -25,12 +25,28 @@ router.post('/login', async (req, res) => {
       [username]
     );
 
+    const loginIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1').split(',')[0].trim();
+    const reportLoginFailure = (reason) => {
+      try {
+        const crypto = require('crypto');
+        require('../../services/diagnostics/agent').captureSecurity({
+          category: 'auth',
+          severity: 'medium',
+          title: 'Staff login failed',
+          detail: reason,
+          metadata: { ipHash: crypto.createHash('sha256').update(loginIp).digest('hex').slice(0, 32) }
+        });
+      } catch (diagErr) { /* diagnostics are optional */ }
+    };
+
     if (!user || !user.is_active) {
+      reportLoginFailure('Unknown or inactive staff account.');
       return res.status(401).json({ success: false, error: 'Invalid credentials or inactive account' });
     }
 
     const isMatch = await bcrypt.compare(password, user.password_hash);
     if (!isMatch) {
+      reportLoginFailure('Wrong password.');
       return res.status(401).json({ success: false, error: 'Invalid credentials' });
     }
 
@@ -118,6 +134,18 @@ router.post('/login', async (req, res) => {
     });
   } catch (err) {
     console.error('Login error:', err);
+    try {
+      require('../../services/diagnostics/agent').captureEvent({
+        eventType: 'application',
+        category: 'auth',
+        severity: 'high',
+        title: 'Staff login error',
+        message: err && err.message ? err.message : String(err),
+        errorCode: err && err.code ? String(err.code) : null,
+        module: 'auth',
+        stackTrace: err && err.stack ? err.stack : null
+      });
+    } catch (diagErr) { /* diagnostics are optional */ }
     res.status(500).json({ success: false, error: err.message });
   }
 });

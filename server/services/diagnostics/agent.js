@@ -415,7 +415,18 @@ async function flush(force = false) {
         const batch = queue[kind].slice(0, BATCH[kind]);
         const payload = kind === 'health' ? { snapshots: batch } : kind === 'security' ? { events: batch } : { [kind]: batch };
         const result = await request('POST', paths[kind], payload);
-        if (!result.ok) { anyFailure = true; break; }
+        if (!result.ok) {
+          if (result.status === 400) {
+            // A rejected item can never be accepted. Drop it so the queue moves again.
+            queue = readQueue();
+            const badKeys = new Set(batch.map(item => JSON.stringify(item)));
+            queue[kind] = queue[kind].filter(item => !badKeys.has(JSON.stringify(item)));
+            writeJson(queuePath(), queue);
+            continue;
+          }
+          anyFailure = true;
+          break;
+        }
         queue = readQueue();
         const sentKeys = new Set(batch.map(item => JSON.stringify(item)));
         queue[kind] = queue[kind].filter(item => !sentKeys.has(JSON.stringify(item)));

@@ -1142,6 +1142,24 @@ final class DiagnosticsAgent
                         : ($kind === 'security' ? ['events' => $batch] : [$kind => $batch]);
                     $res = self::request('POST', $path, $payload, 8000);
                     if (!$res['ok']) {
+                        if ((int) ($res['status'] ?? 0) === 400) {
+                            // A rejected batch can never succeed. Drop it so later items and other queues send.
+                            $queue = self::readQueue();
+                            $bad = [];
+                            foreach ($slice as $item) {
+                                $bad[serialize($item)] = true;
+                            }
+                            $remaining = [];
+                            foreach ($queue[$kind] as $item) {
+                                if (!isset($bad[serialize($item)])) {
+                                    $remaining[] = $item;
+                                }
+                            }
+                            $queue[$kind] = $remaining;
+                            self::writeJson(self::queuePath(), $queue);
+                            continue;
+                        }
+                        // Network or auth failure: stop this queue, but still try the other ones.
                         $anyFailure = true;
                         break;
                     }
@@ -1158,9 +1176,6 @@ final class DiagnosticsAgent
                     }
                     $queue[$kind] = $remaining;
                     self::writeJson(self::queuePath(), $queue);
-                }
-                if ($anyFailure) {
-                    break;
                 }
             }
             if ($anyFailure) {

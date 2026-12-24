@@ -46,6 +46,10 @@ tmp/
 *.db-wal
 *.db-journal
 
+# Central diagnostics dashboard is a separate repository and must never be
+# pushed with the PMS or booking website code.
+/central-diagnostics/
+
 # OS and editor files
 .DS_Store
 Thumbs.db

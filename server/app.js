@@ -240,6 +240,19 @@ app.use((err, req, res, next) => {
     return res.status(400).json({ success: false, error: 'Invalid request body.' });
   }
   console.error('Unhandled Server Error:', err);
+  try {
+    require('./services/diagnostics/agent').captureEvent({
+      eventType: 'application',
+      category: 'server',
+      severity: 'high',
+      title: `Unhandled server error: ${err && (err.name || 'Error')}`,
+      message: err && err.message ? err.message : String(err),
+      errorCode: err && err.code ? String(err.code) : null,
+      module: 'server',
+      stackTrace: err && err.stack ? err.stack : null,
+      metadata: { method: String(req.method || ''), route: String(req.path || '').slice(0, 120) }
+    });
+  } catch (diagErr) { /* diagnostics are optional */ }
   res.status(500).json({
     success: false,
     error: err.message || 'Internal Server Error'

@@ -334,6 +334,18 @@ async function requireGuest(req, res, next) {
     next();
   } catch (err) {
     console.error('[guest-auth]', err.message);
+    try {
+      require('../../services/diagnostics/agent').captureEvent({
+        eventType: 'application',
+        category: 'guest-auth',
+        severity: 'medium',
+        title: 'Guest session check failed',
+        message: err && err.message ? err.message : String(err),
+        errorCode: err && err.code ? String(err.code) : null,
+        module: 'guest-auth',
+        stackTrace: err && err.stack ? err.stack : null
+      });
+    } catch (diagErr) { /* diagnostics are optional */ }
     res.status(503).json({ success: false, error: 'Guest services are temporarily unavailable. Please contact reception.' });
   }
 }
