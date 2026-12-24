@@ -78,6 +78,7 @@ router.post('/tickets', authenticateToken, requireRoles(...RAISE_ROLES), async (
       req
     });
 
+    try { require('../../services/website-sync').notifyRoomInventory(req.user.property_id); } catch (syncErr) { /* website sync is optional */ }
     res.json({ success: true, message: 'Maintenance ticket created', id });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -140,6 +141,7 @@ router.patch('/tickets/:id', authenticateToken, requireRoles(...RESOLVE_ROLES), 
       req
     });
 
+    try { require('../../services/website-sync').notifyRoomInventory(req.user.property_id); } catch (syncErr) { /* website sync is optional */ }
     res.json({ success: true, message: `Maintenance ticket updated to ${status}` });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

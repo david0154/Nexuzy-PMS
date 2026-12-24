@@ -805,10 +805,15 @@ async function pushRoomTypes(propertyId) {
   // the real choice the hotel sells instead of guessing. A room set to Both is
   // listed in both, but it is one physical room.
   const acCounts = await roomCountsByType(propertyId);
+  // Sellable rooms leave out rooms that are out of order, out of service or
+  // blocked. The website hides a category with zero sellable rooms, so an
+  // out-of-order room never appears as a bookable category online.
+  const sellableCounts = await roomCountsByType(propertyId, db, { sellableOnly: true });
 
   const variantEnabled = pricing.variantPricingEnabled.bind(pricing);
   const roomTypes = types.map((type) => {
-    const ac = acCounts.get(type.id) || { ac: 0, non_ac: 0, both: 0, total: 0, physical: 0 };
+    const allRooms = acCounts.get(type.id) || { ac: 0, non_ac: 0, both: 0, total: 0, physical: 0 };
+    const ac = sellableCounts.get(type.id) || { ac: 0, non_ac: 0, both: 0, total: 0, physical: 0 };
     const acTypes = [];
     if (ac.ac > 0) acTypes.push('ac');
     if (ac.non_ac > 0) acTypes.push('non_ac');
@@ -831,8 +836,11 @@ async function pushRoomTypes(propertyId) {
       extra_adult_rate: Number(type.extra_adult_rate) || 0,
       tax_rate: Number(type.tax_rate) || 0,
       // Physical rooms. Never ac + non_ac: that counts a Both room twice.
-      total_rooms: ac.physical,
-      physical_rooms: ac.physical,
+      total_rooms: allRooms.physical,
+      physical_rooms: allRooms.physical,
+      // Rooms the website may sell now. Zero means every room in this
+      // category is out of order, out of service or blocked.
+      sellable_rooms: ac.physical,
       description: type.description || null,
       amenities: safeJson(type.amenities, []),
       ac_types: acTypes,
@@ -937,6 +945,25 @@ async function pushAvailability(propertyId) {
   }]);
   await logSync(propertyId, 'outbound', 'availability.snapshot', result.ok ? 'ok' : 'failed', `${days} day(s)`);
   return result;
+}
+
+// A room status change must reach the website right away. The polling loop
+// still sends the regular updates, but an out-of-order room cannot stay on
+// sale until the next pass.
+function notifyRoomInventory(propertyId) {
+  try {
+    if (!propertyId) return;
+    setImmediate(() => {
+      (async () => {
+        try {
+          const row = await getConfig(propertyId);
+          if (!row || !row.is_enabled || !row.key_id || !row.secret_enc) return;
+          await pushRoomTypes(propertyId);
+          await pushAvailability(propertyId);
+        } catch (err) { /* website sync is optional */ }
+      })();
+    });
+  } catch (err) { /* ignore */ }
 }
 
 // --------------------------------------------------------------------------
@@ -1899,6 +1926,7 @@ module.exports = {
   pushHotelProfile,
   pushRoomTypes,
   pushAvailability,
+  notifyRoomInventory,
   roomCountsByType,
   pushBookingStatus: (propertyId, reservation, type, reason = null, assignedRoom = null, extra = {}) =>
     pushBookingEvent(propertyId, type, reservation, reason, assignedRoom, extra),

@@ -780,6 +780,8 @@ final class PmsService
             return;
         }
         $connectionId = isset($connection['id']) ? (int) $connection['id'] : null;
+        $autoHidden = self::autoHiddenRoomTypes();
+        $hiddenChanged = false;
         foreach ($rooms as $room) {
             if (empty($room['pms_room_type_id']) || empty($room['name'])) {
                 continue;
@@ -787,6 +789,10 @@ final class PmsService
             $existing = self::findRoomTypeForSync((string) $room['pms_room_type_id'], $connectionId);
             $acTypes = self::acTypes($room);
             $acCounts = self::acRoomCounts($room);
+            // Newer PMS versions send how many rooms are actually sellable.
+            // Zero means every room is out of order, out of service or blocked.
+            $sellable = array_key_exists('sellable_rooms', $room) && $room['sellable_rooms'] !== null
+                ? max(0, (int) $room['sellable_rooms']) : null;
             $data = [
                 'pms_connection_id' => $connectionId,
                 'name' => mb_substr((string) $room['name'], 0, 160),
@@ -815,15 +821,41 @@ final class PmsService
                 // Never overwrite website-managed marketing fields: description,
                 // images, featured flag and SEO stay with the hotel's website.
                 unset($data['description'], $data['amenities']);
-                DB::update('room_types', $data, 'id = ?', [$existing['id']]);
+                $existingId = (int) $existing['id'];
+                if ($sellable !== null) {
+                    if ($sellable === 0) {
+                        // Hide the category while every room is unavailable.
+                        if ((int) $existing['is_active'] === 1) {
+                            $data['is_active'] = 0;
+                        }
+                        if (empty($autoHidden[$existingId])) {
+                            $autoHidden[$existingId] = true;
+                            $hiddenChanged = true;
+                        }
+                    } elseif (!empty($autoHidden[$existingId])) {
+                        // The PMS hid this category earlier. A room is sellable
+                        // again, so show it again.
+                        $data['is_active'] = 1;
+                        unset($autoHidden[$existingId]);
+                        $hiddenChanged = true;
+                    }
+                }
+                DB::update('room_types', $data, 'id = ?', [$existingId]);
             } else {
                 $slug = self::uniqueSlug($data['name']);
                 $data['slug'] = $slug;
                 $data['short_description'] = isset($room['description']) ? mb_substr(strip_tags((string) $room['description']), 0, 380) : null;
-                $data['is_active'] = 1;
+                $data['is_active'] = $sellable === 0 ? 0 : 1;
                 $data['created_at'] = gmdate('Y-m-d H:i:s');
-                DB::insert('room_types', $data);
+                $newId = (int) DB::insert('room_types', $data);
+                if ($sellable === 0 && $newId > 0) {
+                    $autoHidden[$newId] = true;
+                    $hiddenChanged = true;
+                }
             }
+        }
+        if ($hiddenChanged) {
+            self::saveAutoHiddenRoomTypes($autoHidden);
         }
         if ($connectionId !== null) {
             DB::run('UPDATE pms_connections SET last_sync_at = UTC_TIMESTAMP() WHERE id = ?', [$connectionId]);
@@ -891,6 +923,41 @@ final class PmsService
             'non_ac' => max(0, (int) ($counts['non_ac'] ?? 0)),
             'both' => max(0, (int) ($counts['both'] ?? 0)),
         ];
+    }
+
+    /**
+     * Room categories the PMS hid because every room is out of order, out of
+     * service or blocked. Stored in settings so no database migration is needed
+     * when the updated files are uploaded over an older installation.
+     *
+     * @return array<int, bool> room type id => true
+     */
+    private static function autoHiddenRoomTypes(): array
+    {
+        $out = [];
+        try {
+            $raw = (string) Settings::get('pms_auto_hidden_room_types', '');
+            $list = $raw !== '' ? json_decode($raw, true) : [];
+            if (is_array($list)) {
+                foreach ($list as $id) {
+                    $out[(int) $id] = true;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Settings may be unavailable during installation.
+        }
+        return $out;
+    }
+
+    /** @param array<int, bool> $ids */
+    private static function saveAutoHiddenRoomTypes(array $ids): void
+    {
+        try {
+            $list = array_values(array_map('intval', array_keys(array_filter($ids))));
+            Settings::set('pms_auto_hidden_room_types', $list ? (string) json_encode($list) : '');
+        } catch (\Throwable $e) {
+            // Best effort; the availability snapshot still shows zero rooms.
+        }
     }
 
     /**

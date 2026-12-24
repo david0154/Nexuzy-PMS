@@ -11,6 +11,13 @@
 - **Heartbeat and hotel contact.** The installation sends a heartbeat and the hotel contact details every 5 minutes. Central matches the hotel by owner email and name and reuses the existing hotel.
 - **Cron worker.** New `cron/diagnostics.php` sends the local queue from cPanel cron or the site URL with the cron token.
 - **Queue fix.** A batch rejected with HTTP 400 is dropped, and a failed queue no longer stops the other queues from sending.
+- **One installation per host.** When the website enrolls again on the central server, the existing installation row is reused with a new credential. Old duplicate rows for the same host are merged, so the central Installations page shows one row.
+
+### Hide rooms out of order
+
+- **Out-of-order rooms are hidden.** The website reads the new `sellable_rooms` count from the PMS room sync. When every room in a category is out of order, out of service or blocked, the category is hidden from the public site and cannot be booked.
+- **Automatic restore.** When the PMS sends sellable rooms again, the category comes back. A category hidden by the hotel administrator stays hidden.
+- **No database change.** The hidden state is saved in settings, so uploading the new files over an older installation works without running a migration.
 - **Version.** Booking website version is 1.4.0.
 
 ## [1.3.9] — 2026-12-24

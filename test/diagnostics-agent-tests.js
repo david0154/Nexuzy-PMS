@@ -180,7 +180,19 @@ async function main() {
   }), true);
   const movedState = JSON.parse(fs.readFileSync(agent._test.statePath(), 'utf8'));
   assert.strictEqual(movedState.url, base, 'state stores the new central URL');
-  assert.notStrictEqual(movedState.installationId, pmsState.installationId, 'URL change creates a new installation at the new server');
+  assert.strictEqual(movedState.installationId, pmsState.installationId, 're-enrollment of the same host reuses the installation row');
+  // A lost state file must not create a second installation row for the same host.
+  fs.rmSync(agent._test.statePath(), { force: true });
+  assert.strictEqual(await agent.enroll({
+    hotelCode: 'NEX-10001', hotelName: 'Agent Test Hotel', hotelEmail: 'hotel@example.com'
+  }), true);
+  const againState = JSON.parse(fs.readFileSync(agent._test.statePath(), 'utf8'));
+  assert.strictEqual(againState.installationId, pmsState.installationId, 'duplicate enrollment keeps one installation');
+  const sameRows = await db.query(
+    "SELECT i.id FROM installations i JOIN hotels h ON h.id = i.hotel_id WHERE h.hotel_code = 'NEX-10001' AND i.product = 'pms' AND LOWER(i.name) = LOWER(?)",
+    [pmsInstall.name]
+  );
+  assert.strictEqual(sameRows.length, 1, 'only one installation row exists for the host');
   const movedHotel = await db.one('SELECT * FROM hotels WHERE hotel_code = ?', ['NEX-10001']);
   assert.strictEqual(movedHotel.owner_email, 'hotel@example.com');
   assert.strictEqual(movedHotel.phone, '+91 98765 43210');

@@ -15,7 +15,14 @@ must match `package.json`.
 - **Health snapshots.** CPU, memory, disk, database status, app version and runtime are sent every 15 minutes.
 - **Heartbeat and hotel contact.** The installation sends a heartbeat and the hotel contact details every 5 minutes. Central matches the hotel by owner email and name and reuses the existing hotel.
 - **Queue fix.** The agent drops a batch rejected with HTTP 400, so one bad item does not block the rest of the queue.
+- **One installation per host.** The central dashboard reuses the existing installation row when the same website or PMS computer enrolls again. It rotates the credential and merges old duplicate rows for that host into the active row. Opening the Installations page also cleans old duplicates.
 - **Kept separate.** The `central-diagnostics` folder is in `.gitignore`, so a PMS or Booking push does not include the central dashboard code.
+
+### Out-of-order rooms on the booking website
+
+- **Sellable room count.** `roomtype.sync` now sends `sellable_rooms`, the number of rooms that are not out of order, out of service or blocked. The website hides a room category when this number is zero.
+- **Instant website update.** A room status change, room edit, room add, room delete, or maintenance ticket change now pushes the room types and availability to the website at once. The polling loop still sends the regular updates.
+- **Restored automatically.** When a room becomes available again, the category comes back on the website automatically. No manual setting is needed.
 
 ### Automatic hotel network address and QR
 

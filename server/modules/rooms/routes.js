@@ -423,6 +423,7 @@ router.post('/', authenticateToken, requireRoles(...MANAGER_ROLES), async (req, 
       propertyId: req.user.property_id, userId: req.user.id, action: 'CREATE_ROOM',
       entityType: 'room', entityId: id, details: { room_number, room_type: roomType.name, floor }, req
     });
+    try { require('../../services/website-sync').notifyRoomInventory(req.user.property_id); } catch (syncErr) { /* website sync is optional */ }
     res.status(201).json({ success: true, message: 'Room created', id });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -488,6 +489,7 @@ router.patch('/:id/status', authenticateToken, requireRoles(...ROOM_STATUS_ROLES
       req
     });
 
+    try { require('../../services/website-sync').notifyRoomInventory(req.user.property_id); } catch (syncErr) { /* website sync is optional */ }
     const updated = await db.get('SELECT * FROM rooms WHERE id = ?', [id]);
     res.json({ success: true, room: updated });
   } catch (err) {
@@ -558,6 +560,7 @@ router.patch('/:id', authenticateToken, requireRoles(...MANAGER_ROLES), async (r
       beforeValue: { room_number: room.room_number, room_type_id: room.room_type_id, floor: room.floor, cooling_capability: currentCapability },
       afterValue: { room_number: roomNumber, room_type_id: roomType.id, floor: req.body.floor ?? room.floor, cooling_capability: capability }, req
     });
+    try { require('../../services/website-sync').notifyRoomInventory(req.user.property_id); } catch (syncErr) { /* website sync is optional */ }
     res.json({ success: true, message: 'Room updated' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -591,6 +594,7 @@ router.delete('/:id', authenticateToken, requireRoles(...MANAGER_ROLES), async (
       propertyId: req.user.property_id, userId: req.user.id, action: 'DELETE_ROOM',
       entityType: 'room', entityId: room.id, beforeValue: room, req
     });
+    try { require('../../services/website-sync').notifyRoomInventory(req.user.property_id); } catch (syncErr) { /* website sync is optional */ }
     res.json({ success: true, message: 'Room deleted' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
