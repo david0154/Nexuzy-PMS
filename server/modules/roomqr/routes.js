@@ -126,7 +126,7 @@ async function portalAddresses() {
         subnet: item.subnet,
         has_gateway: item.has_gateway !== false,
         guest_url: `http://${item.address}:${status.guest_port_live}`,
-        staff_url: `http://${item.address}:${status.port}`
+        staff_url: `${status.https_active ? 'https' : 'http'}://${item.address}:${status.port}`
       })),
       primary_address: status.primary_address || null
     };

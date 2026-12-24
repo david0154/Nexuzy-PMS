@@ -203,6 +203,31 @@ async function bootstrap() {
       console.warn(`LAN address synchronization skipped: ${err.message}`);
     }
 
+    // Automatic network workflow: the hotel changes nothing by hand. Every half
+    // minute the app follows the live Wi-Fi/Ethernet address. If the computer
+    // moves to Ethernet-only, back to Wi-Fi, or gets a new router lease, the
+    // saved server IP, DNS records and guest QR base follow it by themselves.
+    const lanFollowTimer = setInterval(async () => {
+      try {
+        const config = await network.getConfig(true);
+        if (!config.enabled) return;
+        const live = await network.status();
+        const wanted = live.primary_address;
+        if (!wanted) return;
+        if (config.server_ip !== wanted || config.dns_server_ip !== wanted) {
+          await network.saveConfig({ server_ip: wanted, dns_server_ip: wanted });
+          try {
+            await require('./modules/dns/store').setDefaultARecords(wanted);
+          } catch (dnsErr) { /* DNS may be disabled */ }
+          console.log(`  LAN address followed the live network: ${wanted}`);
+        }
+        await autoConfigureGuestUrl();
+      } catch (err) {
+        // A network check must never stop hotel work.
+      }
+    }, 30000);
+    if (lanFollowTimer.unref) lanFollowTimer.unref();
+
     // A fresh install must never need a manual firewall step. When Windows
     // Firewall has no rule for the node.exe this PMS runs or its ports, ask for
     // Administrator once and create them; a wrong rule for another node.exe is
@@ -318,6 +343,7 @@ async function bootstrap() {
       try {
         // The listeners are owned by the network/guest-service modules; closing
         // the DB after them ensures in-flight writes finish first.
+        clearInterval(lanFollowTimer);
         await dnsServer.stop();
         await guestService.stop();
         await network.stop();

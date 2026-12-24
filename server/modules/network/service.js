@@ -435,11 +435,20 @@ async function status() {
   // devices reach directly over that cable, so hiding it is what made staff and
   // room QR codes fail for every device behind the second router.
   const usablePreferred = preferredAdapter || null;
+  // Automatic workflow: follow the network that real devices are using. The
+  // ARP table shows which adapter phones have actually reached, so an adapter
+  // with live peers wins over a faster-sounding adapter with no clients. When
+  // the hotel has only Ethernet (or only Wi-Fi), that single adapter is used
+  // even without a default gateway.
+  const liveWithPeers = addresses
+    .filter(a => a.has_gateway && (a.peer_count || 0) > 0)
+    .sort((a, b) => (b.peer_count || 0) - (a.peer_count || 0));
   const primary = usablePreferred
+    || liveWithPeers[0]
     || routed
     || addresses.find(a => a.has_gateway && a.score >= 0)
     || configuredPrimary
-    || preferredAdapter
+    || addresses.filter(a => (a.peer_count || 0) > 0).sort((a, b) => (b.peer_count || 0) - (a.peer_count || 0))[0]
     || addresses[0]
     || null;
   const subnets = [...new Set(addresses.map(a => a.subnet))];
@@ -545,8 +554,8 @@ async function status() {
       groups: subnetGroups,
       guidance: subnetGroups.length > 1
         ? [
-          `This computer is on ${subnetGroups.length} networks: ${subnetGroups.map(group => group.subnet).join(', ')}. A phone can only open the address of the network it is connected to.`,
-          'Show or print the QR card for each network, and put the matching card in each area of the hotel.',
+          `This computer is on ${subnetGroups.length} networks: ${subnetGroups.map(group => group.subnet).join(', ')}. Nexuzy PMS follows the live network automatically and refreshes the single hotel URL and QR when the active network changes.`,
+          'A phone can open only the address of the network it is connected to, so one URL cannot serve two separate subnets at the same time.',
           'Best fix: set every extra router to Access Point / bridge mode and switch off its DHCP and NAT, so all devices share one subnet and one address works everywhere.',
           `If the second router must stay a router, allow it to reach ${primary ? primary.address : 'this computer'} (a static route or a LAN-to-LAN forward of the staff and guest ports) — never forward these ports from the internet.`,
           'Turn off AP/client isolation and guest-network isolation on every router and access point; otherwise wireless devices cannot reach the PMS at all.'
@@ -573,7 +582,7 @@ async function status() {
         ? [`${preferredAdapter.interface} (${preferredAdapter.address}) has no default gateway and is used on purpose: it is cabled to a second router or switch, and devices on that network reach it directly. Devices on any other network must scan the QR card for their own address.`]
         : []),
       ...(subnets.length > 1
-        ? [`This computer is on ${subnets.length} private networks (${subnets.join(', ')}). A device can only open the address of the network it is connected to: show each area the QR card for its own address. Putting the second router in Access Point/bridge mode (DHCP and NAT off) makes one address and one QR work everywhere.`]
+        ? [`This computer is on ${subnets.length} private networks (${subnets.join(', ')}). Nexuzy PMS follows the live network automatically. A device can open only the address of the network it is connected to, so putting the second router in Access Point/bridge mode (DHCP and NAT off) makes one address and one QR work everywhere at the same time.`]
         : [])
     ],
     notes: [
@@ -875,7 +884,7 @@ async function diagnostics() {
       subnet: item.subnet,
       has_gateway: item.has_gateway,
       peer_count: ((current.connect_urls || []).find(row => row.address === address) || {}).peer_count || 0,
-      staff_url: `http://${address}:${current.staff_port || current.port}`,
+      staff_url: `${current.https_active ? 'https' : 'http'}://${address}:${current.staff_port || current.port}`,
       guest_url: `http://${address}:${current.guest_port_live}`,
       guest_listener: guestRunning,
       server_listening: item.ok,

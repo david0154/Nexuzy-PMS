@@ -475,6 +475,10 @@ router.get('/qr', authenticateToken, async (req, res) => {
   try {
     const status = await network.status();
     const staffPort = status.staff_port || status.port;
+    // Staff links must follow the live listener. With HTTPS on, an http:// staff
+    // QR or URL lands on the TLS port and fails on every device, while the guest
+    // portal (always http) keeps working.
+    const staffScheme = (status.https_active === true || status.security_mode === 'https') ? 'https' : 'http';
     const guestPort = status.guest_port_live || status.guest_port || 3030;
     const requestedAddress = req.query.address ? String(req.query.address) : privateRequestAddress(req);
     const advertised = requestedAddress
@@ -486,7 +490,7 @@ router.get('/qr', authenticateToken, async (req, res) => {
     const addressOptions = (status.addresses || []).map(item => ({
       interface: item.interface,
       address: item.address,
-      staff_url: `http://${item.address}:${staffPort}`,
+      staff_url: `${staffScheme}://${item.address}:${staffPort}`,
       guest_url: `http://${item.address}:${guestPort}`
     }));
 
@@ -505,9 +509,9 @@ router.get('/qr', authenticateToken, async (req, res) => {
         }
       } else if (kind === 'staff') {
         target = advertised
-          ? `http://${advertised.address}:${staffPort}`
-          : (status.staff_lan_url || status.staff_url || `http://${status.staff_hostname}:${staffPort}`);
-        alternate = `http://${status.staff_hostname}:${staffPort}`;
+          ? `${staffScheme}://${advertised.address}:${staffPort}`
+          : (status.staff_lan_url || status.staff_url || `${staffScheme}://${status.staff_hostname}:${staffPort}`);
+        alternate = `${staffScheme}://${status.staff_hostname}:${staffPort}`;
         if (!status.enabled) {
           warning = 'LAN sharing is off, so other devices will be refused even if the QR opens the sign-in page.';
         }
@@ -515,7 +519,7 @@ router.get('/qr', authenticateToken, async (req, res) => {
         return res.status(400).json({ success: false, error: 'kind must be staff or guest' });
       }
     } else {
-      target = advertised ? `http://${advertised.address}:${staffPort}` : (status.lan_url || status.staff_url);
+      target = advertised ? `${staffScheme}://${advertised.address}:${staffPort}` : (status.lan_url || status.staff_url);
     }
 
     const dataUrl = await QRCode.toDataURL(target, {

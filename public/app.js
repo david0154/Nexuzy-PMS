@@ -1796,8 +1796,8 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2 justify-end">
-          ${!['cancelled', 'completed'].includes(group.status)
-            ? `<button onclick="openGroupCollectPayment('${group.id}')" class="btn-primary text-xs">Collect Payment</button>`
+          ${!['cancelled', 'completed'].includes(group.status) && canGenerateBill()
+            ? `<button onclick="generateBillWithoutCheckout('group','${group.id}')" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-lg text-xs font-bold transition">Generate Bill</button>`
             : ''}
           ${!['cancelled', 'completed'].includes(group.status)
             ? `<button onclick="completeGroupCheckout('${group.id}')" class="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-200 border border-indigo-500/30 rounded-lg text-xs font-bold transition">Group Checkout</button>`
@@ -1817,8 +1817,8 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
       <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">More group actions</div>
       <div class="flex flex-wrap items-center gap-2">
         <button onclick="viewFolio('${group.master_folio_id}')" class="btn-secondary text-xs">Master Folio</button>
-        ${!['cancelled', 'completed'].includes(group.status) && canGenerateBill()
-          ? `<button onclick="generateBillWithoutCheckout('group','${group.id}')" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-lg text-xs font-bold transition">Generate Bill</button>`
+        ${!['cancelled', 'completed'].includes(group.status)
+          ? `<button onclick="openGroupCollectPayment('${group.id}')" class="btn-primary text-xs">Collect Payment</button>`
           : ''}
         ${group.status !== 'cancelled'
           ? `<button onclick="offerGroupAdvanceInvoice('${group.id}')" class="btn-secondary text-xs">Advance Bill</button>`
@@ -2442,6 +2442,9 @@ async function submitGroupRoomPayment(groupId, folioId) {
 
 const groupCollectDoneCallbacks = {};
 const groupRefundDoneCallbacks = {};
+// One idempotency key per open Collect Payment dialog. A double click or a
+// retried request reuses the same key, so the server records the payment once.
+const groupCollectKeys = {};
 
 async function openGroupCollectPayment(groupId, onDone) {
   try {
@@ -2449,6 +2452,7 @@ async function openGroupCollectPayment(groupId, onDone) {
     const outstanding = Number((res.settlement && res.settlement.totals && res.settlement.totals.outstanding) || 0);
     if (!(outstanding > 0.004)) return alert('This group has no outstanding balance to collect.');
     groupCollectDoneCallbacks[groupId] = typeof onDone === 'function' ? onDone : null;
+    groupCollectKeys[groupId] = (crypto.randomUUID ? crypto.randomUUID() : `cp-${Date.now()}-${Math.random().toString(16).slice(2)}`);
     const old = document.getElementById('group-collect-overlay');
     if (old) old.remove();
     const overlay = document.createElement('div');
@@ -2460,7 +2464,7 @@ async function openGroupCollectPayment(groupId, onDone) {
         <div class="text-[11px] text-slate-400">Group outstanding: <b class="text-amber-300 font-mono">₹${outstanding.toFixed(2)}</b>. Split the payment across cash, UPI, card and bank transfer rows. Partial collection is allowed.</div>
         <div id="grp-cp-rows" class="space-y-2"></div>
         <button type="button" onclick="addGroupCollectRow()" class="btn-secondary text-xs">+ Add Split Tender Row</button>
-        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800"><button onclick="closeGroupActionOverlay('group-collect-overlay')" class="btn-secondary text-xs">Cancel</button><button onclick="submitGroupCollectPayment('${groupId}')" class="btn-primary text-xs">Record Group Payment</button></div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800"><button onclick="closeGroupActionOverlay('group-collect-overlay')" class="btn-secondary text-xs">Cancel</button><button id="group-collect-submit" onclick="submitGroupCollectPayment('${groupId}')" class="btn-primary text-xs">Record Group Payment</button></div>
       </div>`;
     document.body.appendChild(overlay);
     addGroupCollectRow(outstanding.toFixed(2));
@@ -2483,22 +2487,28 @@ function addGroupCollectRow(defaultAmount = '') {
 }
 
 async function submitGroupCollectPayment(groupId) {
+  const button = document.getElementById('group-collect-submit');
+  // A second click while the first request is running must do nothing.
+  if (button && button.disabled) return;
   const rows = [...document.querySelectorAll('#grp-cp-rows > div')].map(row => ({
     amount: Number((row.querySelector('[name="cp-amount"]') || {}).value) || 0,
     payment_method: (row.querySelector('[name="cp-method"]') || {}).value || 'cash',
     transaction_ref: ((row.querySelector('[name="cp-ref"]') || {}).value || '').trim() || null
   })).filter(row => row.amount > 0);
   if (!rows.length) return alert('Enter at least one payment amount.');
-  const key = (crypto.randomUUID ? crypto.randomUUID() : `cp-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const key = groupCollectKeys[groupId] || (crypto.randomUUID ? crypto.randomUUID() : `cp-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  groupCollectKeys[groupId] = key;
   const total = rows.reduce((sum, row) => sum + row.amount, 0);
   if (!confirm(`Record group payment of ₹${total.toFixed(2)} across ${rows.length} tender row(s)?`)) return;
+  if (button) { button.disabled = true; button.textContent = 'Recording...'; }
   try {
     const res = await api(`/groups/${groupId}/collect-payment`, {
       method: 'POST',
       headers: { 'Idempotency-Key': key },
       body: JSON.stringify({ payments: rows, idempotency_key: key })
     });
-    alert(res.message || 'Group payment recorded.');
+    alert(res.duplicate ? 'This payment was already recorded. No second entry was made.' : (res.message || 'Group payment recorded.'));
+    delete groupCollectKeys[groupId];
     closeGroupActionOverlay('group-collect-overlay');
     const doneCb = groupCollectDoneCallbacks[groupId];
     delete groupCollectDoneCallbacks[groupId];
@@ -2507,6 +2517,8 @@ async function submitGroupCollectPayment(groupId) {
     if (typeof doneCb === 'function') await doneCb();
   } catch (err) {
     alert(err.message);
+    // Keep the same key so a retry after a network error cannot add a second entry.
+    if (button) { button.disabled = false; button.textContent = 'Record Group Payment'; }
   }
 }
 
@@ -4464,17 +4476,17 @@ function renderFolioDetails(folio, entries, payments, refunds = [], invoice = nu
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        ${!isClosed && canGenerateBill() ? `<button onclick="generateBillWithoutCheckout('folio','${folio.id}')" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white rounded-lg text-xs font-bold border border-emerald-500/30 transition">
+          Generate Bill
+        </button>` : ''}
         ${isClosed
           ? `<span class="text-[11px] text-slate-400 border border-slate-700 rounded-lg px-3 py-1.5">Folio closed — reprint from the invoice PDF</span>`
           : `<button onclick="openAddChargeModal('${folio.id}')" class="btn-secondary text-xs">
                Post Charge
-             </button>
-             <button onclick="openAddPaymentModal('${folio.id}')" class="btn-primary text-xs">
-               Record Payment
              </button>`}
-        ${!isClosed && canGenerateBill() ? `<button onclick="generateBillWithoutCheckout('folio','${folio.id}')" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white rounded-lg text-xs font-bold border border-emerald-500/30 transition">
-          Generate Bill
-        </button>` : ''}
+        ${!isClosed && folio.folio_type !== 'group_master' ? `<button onclick="openAddPaymentModal('${folio.id}')" class="btn-primary text-xs">
+               Record Payment
+             </button>` : ''}
         <button onclick="generateTaxInvoice('${folio.id}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-sm">
           ${invoice ? 'View GST Invoice' : 'GST Tax Invoice'}
         </button>

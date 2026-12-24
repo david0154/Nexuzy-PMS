@@ -215,10 +215,13 @@ async function loadRoomQrManagement() {
 
     const addressSelect = document.getElementById('roomqr-address');
     if (addressSelect) {
-      const choices = data.addresses || [];
-      addressSelect.innerHTML = '<option value="">Detected network</option>' + choices.map(item =>
-        `<option value="${qrEscape(item.address)}" ${item.address === (roomQrState.address || data.primary_address) ? 'selected' : ''}>${qrEscape(item.guest_url)} (${qrEscape(item.interface || 'LAN')}${item.has_gateway === false ? ' · second router (no gateway)' : ''})</option>`
-      ).join('');
+      // One guest URL for the hotel. Do not show separate Wi-Fi and Ethernet
+      // URLs here, so the desk never prints a poster for the wrong adapter.
+      const address = roomQrState.address || data.primary_address || '';
+      const guestUrl = data.portal_base_url || '';
+      addressSelect.innerHTML = guestUrl
+        ? `<option value="${qrEscape(address)}" selected>${qrEscape(guestUrl)} (hotel network)</option>`
+        : '<option value="">No private hotel network found</option>';
     }
 
     const floorSelect = document.getElementById('roomqr-floor-filter');

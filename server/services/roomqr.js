@@ -102,7 +102,12 @@ async function guestPortalInfo(property, options = {}) {
       } else if (isIp && !allowLoopback) {
         const locals = await localAddresses();
         if (locals.length && !locals.includes(host)) {
-          warning = `The saved guest address ${host} is not an address of this computer. The current Wi-Fi/LAN address is used instead. Update Settings to remove this warning.`;
+          warning = `The saved guest address ${host} is not an address of this computer. The current hotel network address is used instead. Update Settings to remove this warning.`;
+        } else if (status.primary_address && host !== status.primary_address) {
+          // Automatic workflow: the saved address belongs to another adapter
+          // (for example old Ethernet while Wi-Fi is now live). Follow the live
+          // hotel network so every printed QR uses one current address.
+          warning = `The saved guest address ${host} is another adapter of this computer. The live hotel address ${status.primary_address} is used instead.`;
         }
       }
       if (!warning && savedPort !== guestPort) {
@@ -188,7 +193,12 @@ async function autoConfigureGuestUrl() {
       } else {
         const host = parsed.hostname;
         const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-        if (isLoopbackHost(saved) || (isIp && locals.length && !locals.includes(host)) || savedPortOf(parsed) !== guestPort) {
+        // Also replace a saved IP of another local adapter, so the one hotel URL
+        // follows the live network when the computer switches Wi-Fi/Ethernet.
+        if (isLoopbackHost(saved)
+          || (isIp && locals.length && !locals.includes(host))
+          || (isIp && status.primary_address && host !== status.primary_address)
+          || savedPortOf(parsed) !== guestPort) {
           next = target;
         }
       }
@@ -274,25 +284,22 @@ function printableNetworkBase(row) {
 // Every live network this computer is attached to, with the guest URL for the
 // running guest port. Used for multi-network posters; the permanent room token
 // is reused, so no second room_qr_codes row is created.
+// One hotel guest address only. Extra adapters (a second router or switch)
+// must be in Access Point / bridge mode so one printed QR works everywhere;
+// a poster never carries a second guest URL for another subnet.
 async function posterNetworkBases() {
   try {
     const status = await network.status();
-    const seen = new Set();
-    return (status.connect_urls || [])
-      .filter(row => printableNetworkBase(row))
-      .map(row => ({
-        address: row.address,
-        interface: row.interface || 'LAN',
-        subnet: row.subnet || '',
-        has_gateway: row.has_gateway !== false,
-        peer_count: row.peer_count || 0,
-        base: trimTrailingSlashes(row.guest_url)
-      }))
-      .filter(row => {
-        if (seen.has(row.base)) return false;
-        seen.add(row.base);
-        return true;
-      });
+    const primary = (status.connect_urls || []).find(row => row.address === status.primary_address);
+    if (!primary || !printableNetworkBase(primary)) return [];
+    return [{
+      address: primary.address,
+      interface: primary.interface || 'LAN',
+      subnet: primary.subnet || '',
+      has_gateway: primary.has_gateway !== false,
+      peer_count: primary.peer_count || 0,
+      base: trimTrailingSlashes(primary.guest_url)
+    }];
   } catch (err) {
     return [];
   }

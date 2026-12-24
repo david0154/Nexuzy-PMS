@@ -10,9 +10,9 @@
   <!-- Tailwind is bundled locally so first-time setup, login and billing work
        on hotel PCs without an internet connection. -->
   <script src="/vendor/tailwind.js"></script>
-  <link rel="stylesheet" href="styles.css?v=1.3.9i">
-  <link rel="stylesheet" href="ncui.css?v=1.3.9i">
-  <link rel="stylesheet" href="themes.css?v=1.3.9i">
+  <link rel="stylesheet" href="styles.css?v=1.4.1">
+  <link rel="stylesheet" href="ncui.css?v=1.4.1">
+  <link rel="stylesheet" href="themes.css?v=1.4.1">
 </head>
 <body class="theme-light bg-slate-900 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 
@@ -803,8 +803,6 @@
             <button onclick="generateSelectedRoomQr()" class="btn-secondary text-xs">Generate Selected</button>
             <button onclick="downloadSelectedRoomQr()" class="btn-secondary text-xs">Download PDF</button>
             <button onclick="printSelectedRoomQr()" class="btn-secondary text-xs">Print Posters</button>
-            <button onclick="printAllNetworkPosters()" class="btn-secondary text-xs" title="One poster per room with a QR code for every detected hotel network">Print All Networks</button>
-            <button onclick="downloadAllNetworkPosters()" class="btn-secondary text-xs" title="Bulk PDF for every room and every detected network">All-Network PDF</button>
             <button onclick="disableSelectedRoomQr()" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Disable Selected</button>
           </div>
         </div>
@@ -812,11 +810,11 @@
         <div id="roomqr-warning" class="hidden bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-xs mb-4"></div>
         <div class="text-[11px] text-slate-400 mb-4">Guest portal base: <span id="roomqr-base-url" class="font-mono text-indigo-300">Loading…</span> · Guest phones must be on the same private network as this server. Guest URLs never use localhost.</div>
         <div class="flex flex-wrap items-center gap-2 mb-4">
-          <label for="roomqr-address" class="text-[11px] font-bold text-slate-300">Guest phones are on</label>
+          <label for="roomqr-address" class="text-[11px] font-bold text-slate-300">Guest portal URL</label>
           <select id="roomqr-address" onchange="setRoomQrAddress(this.value)" class="input-field text-xs max-w-xs">
             <option value="">Detected network</option>
           </select>
-          <span class="text-[10px] text-slate-500">Pick the network the phone's Wi-Fi belongs to, then print. A QR for the other network cannot open.</span>
+          <span class="text-[10px] text-slate-500">One URL and one QR for the whole hotel. Set every extra router to Access Point (bridge) mode with DHCP off so all rooms can scan the same code.</span>
         </div>
 
         <div id="roomqr-summary" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4"></div>
@@ -1914,7 +1912,7 @@
                   </div>
                   <button type="button" onclick="applyLanInterface()" class="btn-secondary text-[11px]">Use this network &amp; update QR</button>
                 </div>
-                <div class="text-[10px] text-slate-500">Sets the staff URL, guest URL, DNS records and new room QR codes to the selected adapter. Detected automatically at startup.</div>
+                <div class="text-[10px] text-slate-500">The app picks the live Wi-Fi or Ethernet network by itself and keeps the staff URL, guest URL, DNS records and room QR codes on it. Choose one here only to override that choice.</div>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2128,7 +2126,7 @@
                   <select id="lan-url" class="input-field font-mono text-xs flex-1"></select>
                   <button type="button" onclick="copyLanUrl()" class="btn-secondary text-xs whitespace-nowrap">Copy URL</button>
                   <button type="button" onclick="showLanQr()" class="btn-secondary text-xs whitespace-nowrap">Show QR</button>
-                  <button type="button" onclick="showAllNetworkQr()" class="btn-secondary text-xs whitespace-nowrap">QR for every network</button>
+                  <button type="button" onclick="showAllNetworkQr()" class="btn-secondary text-xs whitespace-nowrap">Show staff &amp; guest QR</button>
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-900/60 border border-slate-700 rounded-xl">
                   <div class="pr-2">
@@ -2153,7 +2151,7 @@
                 <div id="lan-multi-router" class="hidden text-[11px] text-amber-300 space-y-1 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl"></div>
                 <p class="text-[11px] text-slate-500">
                   Remote devices cannot connect while the host is shut down, asleep, disconnected or the server is stopped.
-                  A device can only open the address of the network it is connected to: with two routers on two subnets, show each area the QR card for its own address.
+                  The app follows the live Wi-Fi or Ethernet address automatically and updates the one staff/guest URL and room QR codes when it changes. With two routers on two subnets, one URL works on one subnet at a time: set the extra router to Access Point (bridge) mode with DHCP off so all devices share one network.
                   Guest Wi-Fi isolation, VLANs or different subnets can also block access. Manual IP:port access always works.
                 </p>
               </div>
@@ -3857,10 +3855,10 @@
     <option value="New Zealand"></option>
   </datalist>
 
-  <script src="app.js?v=1.3.9i"></script>
-  <script src="notifications.js?v=1.3.9i"></script>
+  <script src="app.js?v=1.4.1"></script>
+  <script src="notifications.js?v=1.4.1"></script>
   <script src="connection-monitor.js?v=1.3.0.1"></script>
-  <script src="p0-ui.js?v=1.3.9i"></script>
+  <script src="p0-ui.js?v=1.4.1"></script>
   <!-- Stock item, movement, ledger and purchasing modals -->
   <div id="modal-stock-item" class="modal-backdrop hidden">
     <div class="modal-box max-w-lg">
@@ -4033,12 +4031,12 @@
     </div>
   </div>
 
-  <script src="admin-ui.js?v=1.3.9i"></script>
+  <script src="admin-ui.js?v=1.4.1"></script>
   <script src="roomqr-ui.js?v=1.3.3"></script>
-  <script src="inventory-ui.js?v=1.3.9i"></script>
-  <script src="allocation-ui.js?v=1.3.9i"></script>
-  <script src="accounting-ui.js?v=1.3.9i"></script>
-  <script src="revenue-ui.js?v=1.3.9i"></script>
+  <script src="inventory-ui.js?v=1.4.1"></script>
+  <script src="allocation-ui.js?v=1.4.1"></script>
+  <script src="accounting-ui.js?v=1.4.1"></script>
+  <script src="revenue-ui.js?v=1.4.1"></script>
   <script>
   (function () {
     var termsCache = null;
