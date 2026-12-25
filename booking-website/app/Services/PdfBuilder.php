@@ -226,7 +226,7 @@ final class PdfBuilder
     /**
      * Draws a QR code (vector squares) when the text fits a supported version.
      */
-    public function qr(string $text, float $x, float $y, float $size, array $color = [0.06, 0.09, 0.12]): bool
+    public function qr(string $text, float $x, float $y, float $size, array $color = [0.02, 0.02, 0.02]): bool
     {
         $matrix = QrCode::matrix($text);
         if ($matrix === null) {

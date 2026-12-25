@@ -99,6 +99,7 @@ final class RoomController extends Controller
         foreach ($others as &$other) {
             $other['media'] = AvailabilityService::media((int) $other['id']);
             $other['from_price'] = PricingService::fromPrice($other);
+            $other['quote'] = PricingService::quote($other, $checkIn, $checkOut, $rooms, $adults, $children);
             $other['accent'] = AvailabilityService::accent((int) $other['id']);
             $other['availability'] = AvailabilityService::forRoomType((int) $other['id'], $checkIn, $checkOut);
         }

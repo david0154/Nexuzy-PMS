@@ -70,6 +70,7 @@ return static function (Router $router): void {
     $router->post('/admin/availability/sync', [RoomController::class, 'syncNow'], ['csrf', 'staff']);
     $router->get('/admin/rates', [RateController::class, 'rates'], ['manager']);
     $router->post('/admin/rates', [RateController::class, 'storeRate'], ['csrf', 'manager']);
+    $router->post('/admin/rates/{id}/toggle', [RateController::class, 'toggleRate'], ['csrf', 'manager']);
     $router->post('/admin/rates/{id}/delete', [RateController::class, 'deleteRate'], ['csrf', 'manager']);
     $router->get('/admin/coupons', [RateController::class, 'coupons'], ['manager']);
     $router->post('/admin/coupons', [RateController::class, 'storeCoupon'], ['csrf', 'manager']);

@@ -17,6 +17,13 @@ const pkg = require('../package.json');
 // computer. Register the guard before anything else can throw.
 require('./crash-guard').install();
 
+// Start diagnostics early so startup crashes and early errors can enroll and
+// send before the HTTP listener exists. Later bootstrap calls enrich contact
+// details and probes without starting a second set of timers.
+try {
+  require('./services/diagnostics/agent').start({});
+} catch (err) { /* diagnostics are optional */ }
+
 // One default port everywhere (app, LAN settings, QR URLs, Docker, .env.example).
 // The LAN module stores 5056 as the staff port, so a fallback of 5000 here made
 // a fresh checkout listen somewhere the documentation never mentions.
@@ -357,7 +364,11 @@ async function bootstrap() {
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
   } catch (err) {
-    try { require('./services/diagnostics/agent').captureCrash('startup', err); } catch (agentErr) { /* ignore */ }
+    try {
+      const diagnostics = require('./services/diagnostics/agent');
+      const report = diagnostics.finalReport('startup', err).catch(() => false);
+      await Promise.race([report, new Promise(resolve => setTimeout(resolve, 3500))]);
+    } catch (agentErr) { /* ignore */ }
     if (err.code === 'EADDRINUSE') {
       console.error(`Fatal: port ${process.env.PORT || DEFAULT_PORT} is already in use.`);
       console.error('Close the other program, or set a different port in Settings > Local Network (data is preserved).');

@@ -4,12 +4,37 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.4.2] — 2026-12-25
+
+### Central diagnostics registration, logs and crashes
+
+- **PMS enrolls again by itself.** The diagnostics agent retries enrollment every 60 seconds when the first attempt fails or the central server was offline during install. Setup also sends the hotel profile when enrollment succeeds later. Booking retries enrollment after 60 seconds instead of 300 seconds.
+- **Startup crashes are sent.** The PMS starts the diagnostics agent before database setup, so early errors are queued and enrolled. A fatal startup exit now tries a final enroll and flush before the process ends.
+- **Queued logs flush after enrollment.** Crashes, console errors, security events and health snapshots wait in the local queue and send as soon as a credential exists.
+- **Central status is enforced.** Suspended or revoked installations and suspended hotels are refused on every signed request. Suspended or revoked hosts cannot bypass it by enrolling with a fresh UUID; they must be activated first.
+- **Suspend and revoke can be activated again.** Activate now restores the newest credential and sets both installation and credential status to active. The Installations page shows Activate for suspended and revoked rows and Suspend only for active rows.
+
+### LAN and staff/guest QR on two routers
+
+- **A QR card for every network.** Settings > Local Network now draws a staff and guest QR for every private adapter automatically. Phones on a second router scan the card for their own network.
+- **Live clients win.** Automatic selection prefers an adapter with live ARP clients even when that adapter has no default gateway (second router or switch).
+- **Multi-network room posters fixed.** `posterNetworkBases()` now reads the actual guest URL from `connect_urls`; alternate QR codes on `networks=all` posters are printed again, and multi-network is the default poster mode.
+- **No local hostname QR failure.** Saved `*.nexuzy` / `*.local` guest URLs are replaced automatically with the live private IP so phones using normal router DNS can open the QR. `autoConfigureGuestUrl()` follows the same rule.
+- **Firewall auto-repair after updates.** The startup repair compares the running node.exe path and ports with the saved signature, so a rule for an old runtime is repaired automatically after an update.
+- **HTTPS staff URLs.** `connect_urls` now uses the live HTTPS scheme for staff links.
+
+### Version
+
+- PMS version is 1.4.2. Booking website version is 1.4.1. Central diagnostics version is 1.0.1.
+
 ## [1.4.1] — 2026-12-24
 
 ### Central diagnostics
 
 - **Built-in diagnostics agent.** Nexuzy PMS now sends sanitized crash reports, error events, security events and health snapshots to the central diagnostics dashboard. It stays offline-safe: data waits in a local queue and sends when the server is reachable. No guest data, passwords, tokens or raw requests are sent. New `docs/CENTRAL_DIAGNOSTICS.md` and `test/diagnostics-agent-tests.js`.
 - **Crash capture.** The crash guard sends startup errors, uncaught exceptions and unhandled promise rejections to central.
+- **Warnings with source file.** Node warnings, such as DEP0123 (TLS ServerName with an IP address), now go to the crash log and to central with a stack trace. Central shows the exact file and line under "Where".
+- **No DEP0123 warning.** LAN HTTPS probes and safe outbound fetches no longer set the TLS server name to an IP address, so the DEP0123 warning does not appear.
 - **Error events.** Unhandled server errors, staff login errors, guest session errors and every `console.error` error log are sent as diagnostic events. Repeated identical logs within one minute are skipped.
 - **Security events.** Failed staff logins are sent to the Security Centre with a hashed IP address.
 - **Health snapshots.** CPU, memory, disk, database status, app version and runtime are sent every 15 minutes.

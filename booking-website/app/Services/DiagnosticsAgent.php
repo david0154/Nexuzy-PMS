@@ -637,7 +637,7 @@ final class DiagnosticsAgent
                     // The UUID was already used: try a new one on the next attempt.
                     unset($retry['installUuid']);
                 }
-                $retry['enrollNextAt'] = time() + 300;
+                $retry['enrollNextAt'] = time() + 60;
                 self::writeJson(self::retryPath(), $retry);
                 return false;
             }

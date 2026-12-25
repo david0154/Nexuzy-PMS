@@ -972,14 +972,27 @@ async function loadNetworkSettings() {
     document.getElementById('lan-guest-url').textContent = status.guest_lan_url
       || status.guest_url
       || `http://${status.guest_hostname}:${guestPort} (guest service starting)`;
-    // One hotel URL only. The adapter is chosen in the selector above; the
-    // panel must not offer a separate Wi-Fi and Ethernet URL for the hotel.
+    // Offer one option per private adapter so the desk can copy or show the
+    // URL and QR for the network each phone is connected to.
     const urlSelect = document.getElementById('lan-url');
     const primaryAddress = status.primary_address || '';
-    const hotelUrl = status.lan_url || status.local_url || '';
-    urlSelect.innerHTML = hotelUrl
-      ? `<option value="${lanEscape(hotelUrl)}" data-address="${lanEscape(primaryAddress)}" selected>${lanEscape(hotelUrl)}</option>`
-      : '<option value="">No private LAN address found</option>';
+    const staffScheme = (status.https_active === true || status.security_mode === 'https') ? 'https' : 'http';
+    const staffPort = status.staff_port || status.port;
+    const adapterUrls = (status.addresses || []).map(item => ({
+      address: item.address,
+      interface: item.interface,
+      has_gateway: item.has_gateway !== false,
+      url: `${staffScheme}://${item.address}:${staffPort}`
+    }));
+    if (adapterUrls.length) {
+      const ordered = adapterUrls.slice().sort((a, b) => Number(b.address === primaryAddress) - Number(a.address === primaryAddress));
+      urlSelect.innerHTML = ordered.map(item => `<option value="${lanEscape(item.url)}" data-address="${lanEscape(item.address)}" ${item.address === primaryAddress ? 'selected' : ''}>${lanEscape(item.url)}${item.has_gateway ? '' : ' (second router)'}</option>`).join('');
+    } else {
+      const hotelUrl = status.lan_url || status.local_url || '';
+      urlSelect.innerHTML = hotelUrl
+        ? `<option value="${lanEscape(hotelUrl)}" data-address="" selected>${lanEscape(hotelUrl)}</option>`
+        : '<option value="">No private LAN address found</option>';
+    }
     const interfaceSelect = document.getElementById('lan-interface');
     if (interfaceSelect) {
       const adapters = status.addresses || [];
@@ -1027,9 +1040,9 @@ async function loadNetworkSettings() {
         : '';
       multiBox.classList.toggle('hidden', !(multi.detected && guidance.length));
     }
-    // Two networks means two cards: draw both without hiding them behind a
-    // button, so the desk can scan the one that matches each area.
-    if (multi.detected && typeof showAllNetworkQr === 'function') {
+    // Draw the QR cards automatically for every network so the desk can scan
+    // the card that matches each phone, without digging through a button.
+    if ((status.addresses || []).length && typeof showAllNetworkQr === 'function') {
       const grid = document.getElementById('lan-qr-grid');
       if (grid && !grid.dataset.rendered) {
         grid.dataset.rendered = '1';
@@ -1185,38 +1198,50 @@ async function showAllNetworkQr() {
   grid.innerHTML = '<div class="text-[11px] text-slate-500">Building QR codes…</div>';
   try {
     const status = await api('/network/status', { timeoutMs: 8000 });
-    const address = status.primary_address || ((status.addresses || [])[0] || {}).address || '';
-    if (!address) {
+    const adapters = (status.addresses || []).map(item => ({
+      ...item,
+      has_gateway: item.has_gateway !== false
+    }));
+    if (!adapters.length && status.primary_address) {
+      adapters.push({ interface: 'LAN', address: status.primary_address, has_gateway: true, peer_count: 0 });
+    }
+    if (!adapters.length) {
       grid.innerHTML = '<div class="text-[11px] text-amber-300">No private Wi-Fi/Ethernet address was detected. Connect this computer to the hotel network first.</div>';
       return;
     }
-    // One staff QR and one guest QR for the whole hotel. A separate code per
-    // adapter makes the desk print two posters that each fail on the other
-    // network. All extra routers must be in Access Point (bridge) mode.
-    const query = `&address=${encodeURIComponent(address)}`;
-    const [staff, guest] = await Promise.all([
-      api(`/network/qr?kind=staff${query}`),
-      api(`/network/qr?kind=guest${query}`)
-    ]);
-    const extraAdapters = (status.addresses || []).length > 1;
-    grid.innerHTML = `
-      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl text-center sm:col-span-2">
-        <div class="text-[11px] font-bold text-white">Hotel network · ${lanEscape(address)}</div>
-        <div class="text-[9px] text-slate-500">One URL and one QR for staff and guests in the whole hotel</div>
+    const ordered = adapters.slice().sort((a, b) => Number(b.address === status.primary_address) - Number(a.address === status.primary_address) || (b.peer_count || 0) - (a.peer_count || 0));
+    const cards = await Promise.all(ordered.map(async item => {
+      const query = `&address=${encodeURIComponent(item.address)}`;
+      const [staff, guest] = await Promise.all([
+        api(`/network/qr?kind=staff${query}`),
+        api(`/network/qr?kind=guest${query}`)
+      ]);
+      const primary = item.address === status.primary_address;
+      const hint = primary
+        ? 'Main hotel network — the app follows this network automatically.'
+        : (item.has_gateway
+          ? 'Second network on this computer — scan only if the phone uses this Wi-Fi or cable.'
+          : 'Second router or switch (no gateway) — scan only on this network.');
+      return `<div class="p-3 bg-slate-800/50 border ${primary ? 'border-emerald-500/40' : 'border-slate-700'} rounded-xl text-center">
+        <div class="text-[11px] font-bold text-white">${lanEscape(item.interface || 'Network')} · ${lanEscape(item.address)}${primary ? ' <span class="text-[9px] text-emerald-300">(main)</span>' : ''}</div>
+        <div class="text-[9px] text-slate-400">${lanEscape((item.subnet || '') + ' · ' + hint)}</div>
         <div class="grid grid-cols-2 gap-2 mt-2">
           <div>
-            <img src="${staff.data_url}" alt="Staff QR" width="150" height="150" class="mx-auto rounded bg-white p-1">
+            <img src="${staff.data_url}" alt="Staff QR ${lanEscape(item.address)}" width="132" height="132" class="mx-auto rounded bg-white p-1">
             <div class="text-[9px] uppercase tracking-wider text-slate-400 mt-1">Staff QR</div>
             <div class="text-[9px] font-mono text-emerald-300 break-all">${lanEscape(staff.url)}</div>
           </div>
           <div>
-            <img src="${guest.data_url}" alt="Guest QR" width="150" height="150" class="mx-auto rounded bg-white p-1">
+            <img src="${guest.data_url}" alt="Guest QR ${lanEscape(item.address)}" width="132" height="132" class="mx-auto rounded bg-white p-1">
             <div class="text-[9px] uppercase tracking-wider text-slate-400 mt-1">Guest QR</div>
             <div class="text-[9px] font-mono text-amber-300 break-all">${lanEscape(guest.url)}</div>
           </div>
         </div>
-      </div>
-      ${extraAdapters ? '<div class="text-[11px] text-amber-300 sm:col-span-2">Do not print separate codes for Wi-Fi and Ethernet. Set every extra router to Access Point (bridge) mode with DHCP off so all hotel devices share one network. Then this one QR works in every room and lobby.</div>' : ''}`;
+      </div>`;
+    }));
+    grid.className = cards.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2' : 'grid grid-cols-1 gap-3 pt-2';
+    grid.innerHTML = cards.join('')
+      + (cards.length > 1 ? '<div class="text-[11px] text-amber-300 sm:col-span-2">Use the card for the network the phone is connected to. For one QR and one URL everywhere, set every extra router to Access Point (bridge) mode with DHCP off so all hotel devices share one subnet.</div>' : '');
   } catch (err) {
     grid.innerHTML = `<div class="text-[11px] text-rose-300">${lanEscape(err.message)}</div>`;
   }
@@ -1228,29 +1253,36 @@ async function showAllNetworkQr() {
 function renderLanNetworks(status) {
   const box = document.getElementById('lan-networks');
   if (!box) return;
-  const address = status.primary_address || '';
+  const adapters = status.addresses || [];
   const staffPort = status.staff_port || status.port;
   const guestPort = status.guest_port_live || status.guest_port;
   const staffScheme = (status.https_active === true || status.security_mode === 'https') ? 'https' : 'http';
-  if (!address) { box.innerHTML = ''; return; }
-  const staffUrl = `${staffScheme}://${address}:${staffPort}`;
-  const guestUrl = `http://${address}:${guestPort}`;
+  if (!adapters.length) {
+    const address = status.primary_address || '';
+    if (!address) { box.innerHTML = ''; return; }
+    adapters.push({ interface: 'LAN', address, subnet: '', has_gateway: true, peer_count: 0 });
+  }
   const qrReady = Boolean(status.enabled && status.guest_running);
-  const extraAdapters = (status.addresses || []).length > 1;
-  box.innerHTML = `<div class="p-2 rounded-lg bg-slate-800/40 border border-slate-700 space-y-1">
+  const rows = adapters.slice().sort((a, b) => Number(b.address === status.primary_address) - Number(a.address === status.primary_address) || (b.peer_count || 0) - (a.peer_count || 0)).map(item => {
+    const primary = item.address === status.primary_address;
+    const staffUrl = `${staffScheme}://${item.address}:${staffPort}`;
+    const guestUrl = `http://${item.address}:${guestPort}`;
+    return `<div class="p-2 rounded-lg ${primary ? 'bg-slate-800/60 border-emerald-500/30' : 'bg-slate-800/35 border-slate-700'} border space-y-1">
       <div class="flex flex-wrap items-center gap-2">
-        <span class="text-slate-400">Hotel network</span>
+        <span class="text-slate-300 font-semibold">${lanEscape(item.interface || 'LAN')}${primary ? ' <span class="text-[10px] text-emerald-300">(main)</span>' : ''}</span>
+        <span class="text-slate-500">${lanEscape(item.subnet || '')}</span>
+        <span class="text-slate-500">${item.has_gateway === false ? 'second router / no gateway' : 'gateway present'} · ${Number(item.peer_count || 0)} device(s) seen</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
         <span class="font-mono text-emerald-300 break-all">Staff ${lanEscape(staffUrl)}</span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <span class="font-mono text-amber-300 break-all">Guest ${lanEscape(guestUrl)}</span>
-        <span class="${qrReady ? 'text-emerald-300' : 'text-rose-300'}">${qrReady ? 'Guest listener running' : 'Guest listener stopped'}</span>
+        ${primary ? `<span class="${qrReady ? 'text-emerald-300' : 'text-rose-300'}">${qrReady ? 'Guest listener running' : 'Guest listener stopped'}</span>` : ''}
       </div>
-      <div class="text-slate-500">Use this one URL and one QR for the whole hotel. The app chooses the live Wi-Fi or Ethernet address by itself and updates the URL and QR when the network changes. Guest phone reachability is not tested here.</div>
-    </div>`
-    + (extraAdapters
-      ? '<div class="text-[11px] text-amber-300 pt-1">This computer also sees another adapter or router. Do not print a separate code for it. Set every extra router to Access Point (bridge) mode with DHCP off so all devices share one network and this one QR works everywhere.</div>'
-      : '');
+    </div>`;
+  }).join('');
+  box.innerHTML = rows + `<div class="text-slate-500 pt-1">Each private network has its own staff URL, guest URL and QR card above. The main network follows live devices automatically when Wi-Fi/Ethernet switches. A phone can open only the network it is connected to; use the QR card for that network.</div>`;
 }
 
 async function loadLanDnsStatus() {

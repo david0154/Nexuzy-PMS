@@ -65,11 +65,34 @@ final class RateController extends Controller
 
         $days = array_values(array_filter(array_map('trim', (array) $request->input('days', [])), 'strlen'));
         $price = trim((string) $request->input('price', ''));
+        $amount = trim((string) $request->input('adjustment_amount', ''));
         $percent = trim((string) $request->input('adjustment_percent', ''));
         $acType = strtolower(trim((string) $request->input('ac_type', 'any')));
         if (!in_array($acType, ['any', 'ac', 'non_ac'], true)) {
             $acType = 'any';
         }
+
+        if ($price === '' && $amount === '' && $percent === '') {
+            Session::flash('error', 'Enter a fixed nightly price, a fixed amount adjustment, or a percentage adjustment.');
+            return Response::redirect('/admin/rates');
+        }
+        if ($price !== '' && ($amount !== '' || $percent !== '')) {
+            Session::flash('error', 'Use either a fixed nightly price or an adjustment (fixed amount / percent), not both.');
+            return Response::redirect('/admin/rates');
+        }
+        if ($price !== '' && (!is_numeric($price) || (float) $price < 0 || (float) $price > 1000000)) {
+            Session::flash('error', 'Fixed nightly price must be between 0 and 10,00,000.');
+            return Response::redirect('/admin/rates');
+        }
+        if ($amount !== '' && (!is_numeric($amount) || (float) $amount < -1000000 || (float) $amount > 1000000)) {
+            Session::flash('error', 'Fixed amount adjustment must be between -10,00,000 and 10,00,000.');
+            return Response::redirect('/admin/rates');
+        }
+        if ($percent !== '' && (!is_numeric($percent) || (float) $percent < -90 || (float) $percent > 300)) {
+            Session::flash('error', 'Percentage adjustment must be between -90 and 300.');
+            return Response::redirect('/admin/rates');
+        }
+        $active = (string) $request->input('is_active', '1') === '0' ? 0 : 1;
 
         DB::insert('rate_rules', [
             'room_type_id' => (int) $request->input('room_type_id', 0) ?: null,
@@ -79,14 +102,29 @@ final class RateController extends Controller
             'end_date' => $end ?: null,
             'days_of_week' => $days ? implode(',', array_map('intval', $days)) : null,
             'price' => $price !== '' ? max(0, (float) $price) : null,
+            'adjustment_amount' => $amount !== '' ? (float) $amount : null,
             'adjustment_percent' => $percent !== '' ? (float) $percent : null,
             'min_nights' => max(1, (int) $request->input('min_nights', 1)),
-            'is_active' => 1,
+            'is_active' => $active,
             'priority' => (int) $request->input('priority', 0),
             'ac_type' => $acType,
         ]);
         Logger::activity('rate.created', 'rate_rule', null, ['name' => $name]);
-        Session::flash('success', 'Rate rule added. It applies to the website price immediately.');
+        Session::flash('success', 'Website price rule added. The website price changes now; PMS room rates are not changed.');
+        return Response::redirect('/admin/rates');
+    }
+
+    public function toggleRate(Request $request, string $id): Response
+    {
+        $rule = DB::fetch('SELECT id, name, is_active FROM rate_rules WHERE id = ?', [(int) $id]);
+        if (!$rule) {
+            Session::flash('error', 'Rate rule not found.');
+            return Response::redirect('/admin/rates');
+        }
+        $next = (int) $rule['is_active'] ? 0 : 1;
+        DB::run('UPDATE rate_rules SET is_active = ? WHERE id = ?', [$next, (int) $rule['id']]);
+        Logger::activity($next ? 'rate.enabled' : 'rate.disabled', 'rate_rule', (int) $rule['id'], ['name' => $rule['name']]);
+        Session::flash('success', $next ? 'Rate rule enabled. It applies to the website price now.' : 'Rate rule disabled. The website uses the normal price again.');
         return Response::redirect('/admin/rates');
     }
 

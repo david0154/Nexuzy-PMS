@@ -224,6 +224,10 @@ $methodCopy = [
             <?php endif; ?>
             <button class="btn btn--outline btn--sm btn--full" type="submit">Update guests &amp; total</button>
         </form>
+        <?php
+        $quoteAdjusted = !empty($quote['has_adjustment']) || abs((float) ($quote['website_adjustment'] ?? 0)) >= 0.005;
+        $nightlyAdjustment = (float) $quote['average_rate'] - (float) ($quote['original_average_rate'] ?? $quote['average_rate']);
+        ?>
         <ul class="summary-list">
             <li><span>Check-in</span><span><?= e(date('D, d M Y', strtotime($checkIn))) ?></span></li>
             <li><span>Check-out</span><span><?= e(date('D, d M Y', strtotime($checkOut))) ?></span></li>
@@ -235,6 +239,18 @@ $methodCopy = [
                     <li><span><?= e(ac_option_label((string) $option)) ?> rate</span><span><?= e(money($optionQuote['average_rate'])) ?> / night · <?= e(money($optionQuote['total'])) ?> total</span></li>
                 <?php endforeach; ?>
                 <li><span>Selected total</span><span><?= e(money($quote['total'])) ?></span></li>
+            <?php endif; ?>
+            <?php if ($quoteAdjusted): ?>
+                <li><span>Standard rate</span><span><?= e(money($quote['original_average_rate'] ?? $quote['average_rate'])) ?> / night</span></li>
+                <li><span>Website date adjustment</span><span><?= $nightlyAdjustment >= 0 ? '+' : '−' ?><?= e(money(abs($nightlyAdjustment))) ?> / night</span></li>
+                <li><span>Website rate for your dates</span><span><strong><?= e(money($quote['average_rate'])) ?> / night</strong></span></li>
+                <?php foreach (($quote['nightly_breakdown'] ?? []) as $night): ?>
+                    <?php if (!empty($night['adjusted'])): ?>
+                        <li><span><?= e(date('d M Y', strtotime((string) $night['date']))) ?> rate</span><span><span class="muted" style="text-decoration:line-through"><?= e(money((float) $night['original_rate'])) ?></span> <?= e(money((float) $night['rate'])) ?></span></li>
+                    <?php endif; ?>
+                <?php endforeach; ?>
+                <li><span>Room charges at standard rate</span><span><?= e(money($quote['original_room_total'] ?? $quote['room_total'])) ?></span></li>
+                <li><span>Website date price adjustment</span><span><?= (float) ($quote['website_adjustment'] ?? 0) >= 0 ? '+' : '−' ?><?= e(money(abs((float) ($quote['website_adjustment'] ?? 0)))) ?></span></li>
             <?php endif; ?>
             <li><span>Room charges</span><span><?= e(money($quote['room_total'])) ?></span></li>
             <?php if ((float) $quote['extra_adult_total'] > 0): ?>

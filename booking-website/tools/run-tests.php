@@ -666,16 +666,20 @@ test('Booking create transaction captures every variable it uses', static functi
     same([], array_keys($bodyVars), 'every variable used in the create transaction is captured or local');
 });
 
-test('Booking invoice PDF has no QR and keeps signature and footer on one page', static function (): void {
+test('Booking invoice, voucher and receipt PDFs stay on one page with signature and footer', static function (): void {
     $docs = (string) file_get_contents(NXB_ROOT . '/app/Services/DocumentService.php');
     ok(str_contains($docs, '$isInvoice = $type === self::TYPE_INVOICE'), 'invoice type is detected for the one-page layout');
     ok(str_contains($docs, 'if (!$isInvoice) {'), 'the verification QR is skipped for the invoice');
     $guard = strpos($docs, 'if (!$isInvoice) {');
     $qr = strpos($docs, '->qr($verifyUrl');
     ok($guard !== false && $qr !== false && $guard < $qr, 'QR drawing sits inside the non-invoice branch');
-    ok(str_contains($docs, '$policyWidth = $hasSignature ? $width - 176.0 : $width;'), 'invoice policy leaves room for the signature on the same row');
-    ok(str_contains($docs, 'self::drawSignature($pdf, $right, $y - 4, true)'), 'invoice signature is drawn in compact form beside the policy');
+    ok(!str_contains($docs, '$pdf->addPage()'), 'documents never force a second page');
+    ok(str_contains($docs, '$sigBlock = $hasSignature ? 146.0 : 0.0;'), 'policy and instructions leave a fixed column for the signature on the same row');
+    ok(str_contains($docs, '$infoWidth = max(120.0, ($right - $infoX) - ($sigBlock > 0 ? $sigBlock + 10 : 0));'), 'text width keeps clear of the signature block');
+    ok(str_contains($docs, 'self::drawSignature($pdf, $right, $y, true)'), 'signature is drawn in compact form beside the policy');
     ok(str_contains($docs, '$pdf->line($left, 770, $right, 770'), 'footer line stays at the bottom of the first page');
+    $qrSource = (string) file_get_contents(NXB_ROOT . '/app/Services/QrCode.php');
+    ok(str_contains($qrSource, '9 => [22, [[3, 36], [2, 37]], 182],'), 'QR versions 1-9 support longer signed document links');
 });
 
 test('PMS cancellation and refund show on the website booking page', static function (): void {

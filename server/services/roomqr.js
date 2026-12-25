@@ -96,9 +96,12 @@ async function guestPortalInfo(property, options = {}) {
     } else {
       const host = parsed.hostname;
       const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+      const isLocalName = !isIp && /\.(nexuzy|local|lan|internal)$/i.test(host);
       const savedPort = savedPortOf(parsed);
       if (isLoopbackHost(configured) && !allowLoopback) {
         warning = 'The saved guest address is localhost. Guests cannot scan it; the detected Wi-Fi address is used instead.';
+      } else if (isLocalName && !allowLoopback) {
+        warning = 'The saved guest address uses a local hostname. Phones with normal router DNS cannot open it, so the live hotel IP address is used instead.';
       } else if (isIp && !allowLoopback) {
         const locals = await localAddresses();
         if (locals.length && !locals.includes(host)) {
@@ -193,9 +196,11 @@ async function autoConfigureGuestUrl() {
       } else {
         const host = parsed.hostname;
         const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-        // Also replace a saved IP of another local adapter, so the one hotel URL
+        const isLocalName = !isIp && /\.(nexuzy|local|lan|internal)$/i.test(host);
+        // Also replace a saved IP of another local adapter, so the hotel URL
         // follows the live network when the computer switches Wi-Fi/Ethernet.
         if (isLoopbackHost(saved)
+          || isLocalName
           || (isIp && locals.length && !locals.includes(host))
           || (isIp && status.primary_address && host !== status.primary_address)
           || savedPortOf(parsed) !== guestPort) {
@@ -284,22 +289,35 @@ function printableNetworkBase(row) {
 // Every live network this computer is attached to, with the guest URL for the
 // running guest port. Used for multi-network posters; the permanent room token
 // is reused, so no second room_qr_codes row is created.
-// One hotel guest address only. Extra adapters (a second router or switch)
-// must be in Access Point / bridge mode so one printed QR works everywhere;
-// a poster never carries a second guest URL for another subnet.
+// Every live private network this computer is attached to, with the guest URL
+// for the running guest port. A second router on another subnet gets its own
+// labelled QR on a multi-network poster instead of a dead URL.
 async function posterNetworkBases() {
   try {
     const status = await network.status();
-    const primary = (status.connect_urls || []).find(row => row.address === status.primary_address);
-    if (!primary || !printableNetworkBase(primary)) return [];
-    return [{
-      address: primary.address,
-      interface: primary.interface || 'LAN',
-      subnet: primary.subnet || '',
-      has_gateway: primary.has_gateway !== false,
-      peer_count: primary.peer_count || 0,
-      base: trimTrailingSlashes(primary.guest_url)
-    }];
+    const guestPort = Number(status.guest_port_live) || Number(status.guest_port) || 3030;
+    const rows = (status.connect_urls || []).map(row => ({
+      ...row,
+      base: row.guest_url || `http://${row.address}:${guestPort}`
+    }));
+    const seen = new Set();
+    const bases = [];
+    for (const row of rows) {
+      if (!printableNetworkBase(row)) continue;
+      const base = trimTrailingSlashes(row.base);
+      if (seen.has(base)) continue;
+      seen.add(base);
+      bases.push({
+        address: row.address,
+        interface: row.interface || 'LAN',
+        subnet: row.subnet || '',
+        has_gateway: row.has_gateway !== false,
+        peer_count: row.peer_count || 0,
+        base
+      });
+    }
+    // Put the advertised (primary) network first.
+    return bases.sort((a, b) => Number(b.address === status.primary_address) - Number(a.address === status.primary_address));
   } catch (err) {
     return [];
   }

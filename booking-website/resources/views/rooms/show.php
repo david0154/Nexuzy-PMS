@@ -74,8 +74,20 @@ $bookUrl = url('book') . '?' . http_build_query($bookQuery);
         </div>
 
         <aside class="summary-card">
-            <p class="muted" style="margin:0">From</p>
-            <p style="font-family:var(--font-display);font-size:2.2rem;margin:.2rem 0 .8rem"><?= e(money($room['from_price'] ?? $room['base_rate'])) ?> <span class="muted" style="font-size:.9rem;font-family:var(--font-body)">/ night</span></p>
+            <?php
+            $roomQuote = is_array($room['quote'] ?? null) ? $room['quote'] : null;
+            $roomNightly = (float) ($roomQuote['average_rate'] ?? $room['from_price'] ?? $room['base_rate']);
+            $roomOriginal = (float) ($roomQuote['original_average_rate'] ?? $roomNightly);
+            $roomDateAdjusted = $roomQuote !== null && !empty($roomQuote['has_adjustment']) && abs($roomNightly - $roomOriginal) >= 0.005;
+            ?>
+            <p class="muted" style="margin:0"><?= $roomDateAdjusted ? 'Website price for your dates' : 'From' ?></p>
+            <?php if ($roomDateAdjusted): ?>
+                <p style="margin:.2rem 0 0"><span class="muted" style="text-decoration:line-through"><?= e(money($roomOriginal)) ?></span> <span class="muted" style="font-size:.85rem">/ night standard rate</span></p>
+            <?php endif; ?>
+            <p style="font-family:var(--font-display);font-size:2.2rem;margin:.2rem 0 .8rem"><?= e(money($roomNightly)) ?> <span class="muted" style="font-size:.9rem;font-family:var(--font-body)">/ night</span></p>
+            <?php if ($roomDateAdjusted): ?>
+                <div class="alert alert--info" style="padding:.6rem .8rem;font-size:.8rem">Website date price adjustment for these dates. The hotel PMS room rate is unchanged.</div>
+            <?php endif; ?>
             <form method="get" action="<?= e(url('book')) ?>" class="cooling-form" style="margin-bottom:1rem">
                 <input type="hidden" name="room_type" value="<?= (int) $room['id'] ?>">
                 <input type="hidden" name="check_in" value="<?= e($checkIn) ?>">
@@ -107,6 +119,13 @@ $bookUrl = url('book') . '?' . http_build_query($bookQuery);
                 <li><span>Tax</span><span><?= e((float) ($room['tax_rate'] ?? 0)) ?>% GST</span></li>
                 <?php if ($ac['label'] !== ''): ?><li><span>Air conditioning</span><span><?= e($ac['label']) ?></span></li><?php endif; ?>
                 <?php if (!empty($room['quote']['ac_label'])): ?><li><span>Rate shown for</span><span><?= e($room['quote']['ac_label']) ?></span></li><?php endif; ?>
+                <?php if ($roomDateAdjusted): ?>
+                    <?php foreach (($roomQuote['nightly_breakdown'] ?? []) as $night): ?>
+                        <?php if (!empty($night['adjusted'])): ?>
+                            <li><span><?= e(date('d M Y', strtotime((string) $night['date']))) ?></span><span><span class="muted" style="text-decoration:line-through"><?= e(money((float) $night['original_rate'])) ?></span> <?= e(money((float) $night['rate'])) ?></span></li>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                <?php endif; ?>
             </ul>
             <p class="muted" style="font-size:.78rem;margin:.8rem 0 0;text-align:center">No payment is taken until you choose to pay.</p>
         </aside>

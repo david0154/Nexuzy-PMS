@@ -17,14 +17,17 @@ final class PricingService
 {
     /**
      * Nightly rates for a date range, honouring PMS-synced availability rates,
-     * seasonal rules and weekend rules.
+     * seasonal rules and weekend rules. Website-only date adjustments are
+     * applied here on top of the hotel rate; the PMS record is never changed.
      *
-     * @return array{dates: array<int, string>, rates: array<int, float>}
+     * @return array{dates: array<int, string>, rates: array<int, float>, original_rates: array<int, float>, breakdown: array<int, array<string, mixed>>}
      */
     public static function nightlyRates(array $roomType, string $checkIn, string $checkOut, ?string $acType = null): array
     {
         $nights = App::nights($checkIn, $checkOut);
         $rates = [];
+        $originalRates = [];
+        $breakdown = [];
         $dates = [];
         $acType = self::acType($roomType, $acType);
         $rateColumn = $acType === 'non_ac' ? 'non_ac_rate' : 'ac_rate';
@@ -43,7 +46,7 @@ final class PricingService
 
         $rules = DB::fetchAll(
             'SELECT * FROM rate_rules WHERE is_active = 1 AND (room_type_id = ? OR room_type_id IS NULL)
-             ORDER BY priority DESC, id ASC',
+             ORDER BY priority DESC, id DESC',
             [(int) $roomType['id']]
         );
 
@@ -52,34 +55,76 @@ final class PricingService
             $date = (new \DateTimeImmutable($checkIn))->modify('+' . $i . ' day');
             $dateString = $date->format('Y-m-d');
             $dates[] = $dateString;
-            $rate = $snapshotRates[$dateString] ?? $base;
-
-            $adjustment = 0.0;
-            $override = null;
-            foreach ($rules as $rule) {
-                $ruleAc = strtolower(trim((string) ($rule['ac_type'] ?? 'any')));
-                if ($ruleAc !== '' && $ruleAc !== 'any' && $ruleAc !== $acType) {
-                    continue;
-                }
-                if (!self::ruleMatches($rule, $dateString, $nights)) {
-                    continue;
-                }
-                if ($rule['price'] !== null && $rule['price'] !== '') {
-                    $override = (float) $rule['price'];
-                } elseif ($rule['adjustment_percent'] !== null && $rule['adjustment_percent'] !== '') {
-                    $adjustment += (float) $rule['adjustment_percent'];
-                }
-            }
-            if ($override !== null) {
-                $rate = $override;
-            }
-            if ($adjustment !== 0.0) {
-                $rate = $rate * (1 + $adjustment / 100);
-            }
-            $rates[] = round(max(0, $rate), 2);
+            $original = round(max(0.0, $snapshotRates[$dateString] ?? $base), 2);
+            $applied = self::applyRulesToNight($original, $dateString, $nights, $acType, $rules);
+            $final = (float) $applied['rate'];
+            $rates[] = $final;
+            $originalRates[] = $original;
+            $breakdown[] = [
+                'date' => $dateString,
+                'original_rate' => $original,
+                'rate' => $final,
+                'adjustment' => round($final - $original, 2),
+                'adjusted' => abs($final - $original) >= 0.005,
+                'rules' => $applied['rules'],
+            ];
         }
 
-        return ['dates' => $dates, 'rates' => $rates];
+        return ['dates' => $dates, 'rates' => $rates, 'original_rates' => $originalRates, 'breakdown' => $breakdown];
+    }
+
+    /**
+     * Applies matching website rate rules to one night's original hotel rate.
+     * Fixed price overrides win in priority order. Otherwise fixed amounts add
+     * first, then percentages apply to that value. The result never is negative.
+     *
+     * @return array{rate: float, rules: array<int, string>}
+     */
+    private static function applyRulesToNight(float $original, string $dateString, int $nights, string $acType, array $rules): array
+    {
+        $override = null;
+        $fixedAmount = 0.0;
+        $percent = 0.0;
+        $matchedNames = [];
+        foreach ($rules as $rule) {
+            $ruleAc = strtolower(trim((string) ($rule['ac_type'] ?? 'any')));
+            if ($ruleAc !== '' && $ruleAc !== 'any' && $ruleAc !== $acType) {
+                continue;
+            }
+            if (!self::ruleMatches($rule, $dateString, $nights)) {
+                continue;
+            }
+            if (isset($rule['price']) && $rule['price'] !== null && $rule['price'] !== '') {
+                // Higher priority rules win: the first matching fixed price is kept
+                // and lower priority rules are ignored for this night.
+                if ($override === null) {
+                    $override = (float) $rule['price'];
+                    $matchedNames[] = (string) $rule['name'];
+                }
+                break;
+            }
+            $matched = false;
+            if (isset($rule['adjustment_amount']) && $rule['adjustment_amount'] !== null && $rule['adjustment_amount'] !== '') {
+                $fixedAmount += (float) $rule['adjustment_amount'];
+                $matched = true;
+            }
+            if (isset($rule['adjustment_percent']) && $rule['adjustment_percent'] !== null && $rule['adjustment_percent'] !== '') {
+                $percent += (float) $rule['adjustment_percent'];
+                $matched = true;
+            }
+            if ($matched) {
+                $matchedNames[] = (string) $rule['name'];
+            }
+        }
+        if ($override !== null) {
+            $rate = $override;
+        } else {
+            $rate = $original + $fixedAmount;
+            if ($percent !== 0.0) {
+                $rate = $rate * (1 + $percent / 100);
+            }
+        }
+        return ['rate' => round(max(0.0, $rate), 2), 'rules' => $matchedNames];
     }
 
     private static function ruleMatches(array $rule, string $dateString, int $nights): bool
@@ -115,10 +160,15 @@ final class PricingService
         $selectedAc = self::acType($roomType, $acType);
         $pricing = self::nightlyRates($roomType, $checkIn, $checkOut, $selectedAc);
         $rates = $pricing['rates'] ?: array_fill(0, $nights, self::baseRate($roomType, $selectedAc));
+        $originalRates = $pricing['original_rates'] ?: $rates;
 
         $roomTotal = 0.0;
         foreach ($rates as $rate) {
             $roomTotal += $rate * $rooms;
+        }
+        $originalRoomTotal = 0.0;
+        foreach ($originalRates as $rate) {
+            $originalRoomTotal += $rate * $rooms;
         }
 
         $adultCapacity = (int) ($roomType['adult_capacity'] ?: $roomType['max_occupancy'] ?: 2);
@@ -127,6 +177,7 @@ final class PricingService
         $extraAdultTotal = round($extraAdults * $extraAdultRate * $nights, 2);
 
         $subtotal = round($roomTotal + $extraAdultTotal, 2);
+        $websiteAdjustment = round($roomTotal - $originalRoomTotal, 2);
 
         $coupon = null;
         $discount = 0.0;
@@ -148,6 +199,7 @@ final class PricingService
 
         $advance = self::advanceAmount($rounded, $adults + $children);
         $averageRate = round($roomTotal / $nights, 2);
+        $originalAverageRate = round($originalRoomTotal / $nights, 2);
 
         // Repeat guest loyalty discount. It applies to room rent only and is
         // calculated after GST, exactly like the PMS reservation calculation.
@@ -175,9 +227,16 @@ final class PricingService
             'ac_type' => $selectedAc,
             'ac_label' => $selectedAc === 'non_ac' ? 'Non-AC' : 'AC',
             'rates' => $rates,
+            'original_rates' => $originalRates,
+            'nightly_breakdown' => $pricing['breakdown'] ?? [],
             'average_rate' => $averageRate,
+            'original_average_rate' => $originalAverageRate,
             'rate_per_night' => $rates[0] ?? self::baseRate($roomType, $selectedAc),
+            'original_rate_per_night' => $originalRates[0] ?? self::baseRate($roomType, $selectedAc),
             'room_total' => round($roomTotal, 2),
+            'original_room_total' => round($originalRoomTotal, 2),
+            'website_adjustment' => $websiteAdjustment,
+            'has_adjustment' => abs($websiteAdjustment) >= 0.005,
             'extra_adults' => $extraAdults,
             'extra_adult_total' => $extraAdultTotal,
             'subtotal' => $subtotal,

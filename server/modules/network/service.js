@@ -37,6 +37,7 @@ const DEFAULT_CONFIG = {
   automatic_health_check: true,
   // Set once the installer/startup has opened Windows Firewall for this runtime.
   firewall_auto_repair_done: false,
+  firewall_auto_repair_signature: '',
   monitoring_interval_seconds: 30,
   https_enabled: false,
   allow_http_demo: true
@@ -440,9 +441,12 @@ async function status() {
   // with live peers wins over a faster-sounding adapter with no clients. When
   // the hotel has only Ethernet (or only Wi-Fi), that single adapter is used
   // even without a default gateway.
+  // Phones on a second router may be visible in ARP on an adapter that has no
+  // default gateway. Prefer the adapter with real clients even when the
+  // internet default route stays on the Ethernet adapter.
   const liveWithPeers = addresses
-    .filter(a => a.has_gateway && (a.peer_count || 0) > 0)
-    .sort((a, b) => (b.peer_count || 0) - (a.peer_count || 0));
+    .filter(a => (a.peer_count || 0) > 0)
+    .sort((a, b) => (b.peer_count || 0) - (a.peer_count || 0) || Number(b.has_gateway !== false) - Number(a.has_gateway !== false));
   const primary = usablePreferred
     || liveWithPeers[0]
     || routed
@@ -540,7 +544,7 @@ async function status() {
       address: a.address,
       subnet: a.subnet,
       has_gateway: a.has_gateway !== false,
-      staff_url: `http://${a.address}:${port}`,
+      staff_url: `${scheme}://${a.address}:${port}`,
       guest_url: `http://${a.address}:${guestPort}`,
       peer_count: a.peer_count || 0,
       peers: a.peers || [],
@@ -554,9 +558,8 @@ async function status() {
       groups: subnetGroups,
       guidance: subnetGroups.length > 1
         ? [
-          `This computer is on ${subnetGroups.length} networks: ${subnetGroups.map(group => group.subnet).join(', ')}. Nexuzy PMS follows the live network automatically and refreshes the single hotel URL and QR when the active network changes.`,
-          'A phone can open only the address of the network it is connected to, so one URL cannot serve two separate subnets at the same time.',
-          'Best fix: set every extra router to Access Point / bridge mode and switch off its DHCP and NAT, so all devices share one subnet and one address works everywhere.',
+          `This computer is on ${subnetGroups.length} networks: ${subnetGroups.map(group => group.subnet).join(', ')}. Nexuzy PMS picks the network with live devices automatically and shows a QR card for every network.`,
+          'A phone can open only the address of the network it is connected to. Scan the QR card for the Wi-Fi the phone uses, or set the second router to Access Point / bridge mode with DHCP and NAT off so one network and one QR work everywhere.',
           `If the second router must stay a router, allow it to reach ${primary ? primary.address : 'this computer'} (a static route or a LAN-to-LAN forward of the staff and guest ports) — never forward these ports from the internet.`,
           'Turn off AP/client isolation and guest-network isolation on every router and access point; otherwise wireless devices cannot reach the PMS at all.'
         ]
@@ -635,7 +638,8 @@ async function httpProbe(url, timeoutMs = 1800) {
       headers: { Host: parsed.host },
       timeout: timeoutMs
     };
-    if (parsed.protocol === 'https:') options.servername = rawHost;
+    // SNI (TLS server name) must be a host name, not an IP address.
+    if (parsed.protocol === 'https:' && !net.isIP(rawHost)) options.servername = rawHost;
     const request = transport.request(options, (response) => {
       const status = response.statusCode;
       response.destroy();
@@ -771,12 +775,18 @@ async function ensureFirewall(ports = []) {
   const config = await getConfig(true);
   const firewall = await firewallStatus(ports);
   if (!firewall.supported || firewall.covers_app !== false) return { attempted: false, firewall };
-  if (config.firewall_auto_repair_done) return { attempted: false, firewall, skipped: 'already_attempted' };
+  // Retry automatically after an update when the runtime path or ports change;
+  // a stored rule for an older node.exe silently blocks every phone.
+  const signature = `${process.execPath}|${[...new Set(ports.map(Number).filter(Boolean))].sort((a, b) => a - b).join(',')}`;
+  if (config.firewall_auto_repair_done && config.firewall_auto_repair_signature === signature) {
+    return { attempted: false, firewall, skipped: 'already_attempted' };
+  }
   try {
     const result = await repairFirewall(ports);
-    await saveConfig({ firewall_auto_repair_done: true });
+    await saveConfig({ firewall_auto_repair_done: true, firewall_auto_repair_signature: signature });
     return { attempted: true, firewall, result };
   } catch (err) {
+    await saveConfig({ firewall_auto_repair_done: true, firewall_auto_repair_signature: signature });
     return { attempted: true, firewall, error: err.message };
   }
 }

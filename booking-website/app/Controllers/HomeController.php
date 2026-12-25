@@ -37,6 +37,7 @@ final class HomeController extends Controller
             $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
             $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
             $roomType['from_price'] = PricingService::fromPrice($roomType);
+            $roomType['quote'] = PricingService::quote($roomType, $checkIn, $checkOut, 1, max(1, (int) ($roomType['adult_capacity'] ?? 2)), 0);
             $roomType['availability'] = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
             $roomType['accent'] = AvailabilityService::accent((int) $roomType['id']);
             $rooms[] = $roomType;

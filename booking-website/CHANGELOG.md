@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.4.1] — 2026-12-24
+
+### Website-only date-wise price adjustments
+
+- **Add or subtract a fixed amount per night on selected dates.** In Admin → Rates & seasonal pricing, a rate rule can now use a fixed amount adjustment (for example ₹1,500 standard rate + ₹500 on 24 December 2026 = ₹2,000 on the website). Percentage and fixed nightly price rules still work.
+- **Website only.** The adjustment is applied in the website pricing layer. It does not change the PMS room rate, PMS reservations or any historical invoice. Normal PMS bookings and walk-in bookings keep the hotel rate.
+- **Shown clearly.** Room cards, room details, checkout, booking summary and payment page show the standard rate and the adjusted website price, including a per-night breakdown on adjusted dates.
+- **Server-side price.** The final price is recalculated on the server when the booking is saved, so a browser-supplied amount is never trusted.
+- **Enable or disable.** A rate rule can be switched off and on without deleting it. Duplicate events and rules are handled one per category/date.
+- **Version.** Booking website version is 1.4.1.
+
+### Confirmed voucher and payment receipt PDF
+
+- **One page every time.** The confirmed booking voucher and payment receipt keep the QR code, verification code, check-in instructions, cancellation policy and hotel signature in one compact row. The old forced page breaks are removed, so QR and signature stay on page 1.
+- **QR always prints.** The in-house QR encoder now supports versions 1 to 9 (error correction M), so signed document links longer than the old 106-byte limit still produce a scannable QR. Symbols were checked against the standard `qrcode` encoder for versions 1, 5, 6, 7, 8 and 9.
+- **Receipt QR opens the receipt.** A payment receipt QR encodes a signed `receipt-<id>` link instead of opening the voucher.
+- **Faster auto-registration.** A failed booking enrollment now retries after 60 seconds instead of 300 seconds.
+
 ## [1.4.0] — 2026-12-24
 
 ### Central diagnostics

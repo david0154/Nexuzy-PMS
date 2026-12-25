@@ -171,24 +171,24 @@ final class DocumentService
         $width = $right - $left;
 
         // ---------- Header ----------
-        $pdf->rect(0, 0, $pageWidth, 6, [0.06, 0.36, 0.34]);
+        $pdf->rect(0, 0, $pageWidth, 5, [0.06, 0.36, 0.34]);
         $logoDrawn = false;
         $logoPath = self::logoFile($hotel);
         if ($logoPath !== null) {
-            $logoDrawn = $pdf->imageJpeg($logoPath, $left, 30, 58, 58);
+            $logoDrawn = $pdf->imageJpeg($logoPath, $left, 14, 44, 44);
         }
-        $textX = $logoDrawn ? $left + 70 : $left;
-        $pdf->text($textX, 46, mb_strtoupper((string) ($hotel['name'] ?? 'Hotel')), 18, 'bold', [0.08, 0.16, 0.18]);
-        $pdf->setFont('regular', 9);
+        $textX = $logoDrawn ? $left + 54 : $left;
+        $pdf->text($textX, 28, mb_strtoupper((string) ($hotel['name'] ?? 'Hotel')), 15, 'bold', [0.08, 0.16, 0.18]);
+        $pdf->setFont('regular', 8.5);
         $address = trim(implode(', ', array_filter([
             $hotel['address_line1'] ?? '',
             $hotel['address_line2'] ?? '',
             $hotel['city'] ?? '',
         ])));
-        $y = 62;
+        $y = 42;
         if ($address !== '') {
-            $pdf->text($textX, $y, $address . (($hotel['pincode'] ?? '') ? ' - ' . $hotel['pincode'] : ''), 9, 'regular', [0.36, 0.40, 0.44]);
-            $y += 13;
+            $pdf->text($textX, $y, $address . (($hotel['pincode'] ?? '') ? ' - ' . $hotel['pincode'] : ''), 8.5, 'regular', [0.36, 0.40, 0.44]);
+            $y += 11;
         }
         $contact = trim(implode('  ·  ', array_filter([
             $hotel['phone'] ?? '',
@@ -196,63 +196,65 @@ final class DocumentService
             $hotel['website'] ?? '',
         ])));
         if ($contact !== '') {
-            $pdf->text($textX, $y, $contact, 9, 'regular', [0.36, 0.40, 0.44]);
-            $y += 13;
+            $pdf->text($textX, $y, $contact, 8.5, 'regular', [0.36, 0.40, 0.44]);
+            $y += 11;
         }
         if (!empty($hotel['gstin'])) {
-            $pdf->text($textX, $y, 'GSTIN: ' . $hotel['gstin'], 9, 'regular', [0.36, 0.40, 0.44]);
+            $pdf->text($textX, $y, 'GSTIN: ' . $hotel['gstin'], 8.5, 'regular', [0.36, 0.40, 0.44]);
+            $y += 11;
         }
+        $headerBottom = max(14 + 44, $y);
 
         // ---------- Document title ----------
         $titles = [
             self::TYPE_REQUEST => ['BOOKING REQUEST', 'Not confirmed — pending hotel confirmation'],
-            self::TYPE_VOUCHER => ['CONFIRMED BOOKING VOUCHER', 'Confirmed by Nexuzy PMS'],
+            self::TYPE_VOUCHER => ['CONFIRMED BOOKING VOUCHER', 'Confirmed booking — present this at check-in'],
             self::TYPE_INVOICE => ['BOOKING INVOICE', 'Verified payment summary'],
-            self::TYPE_RECEIPT => ['PAYMENT RECEIPT', 'Hotel copy and guest copy'],
+            self::TYPE_RECEIPT => ['PAYMENT RECEIPT', 'Payment received — keep this receipt for your records'],
             self::TYPE_CANCELLATION => ['CANCELLATION CONFIRMATION', 'Booking cancelled'],
             self::TYPE_REFUND => ['REFUND RECEIPT', 'Refund processed'],
         ];
         [$title, $subtitle] = $titles[$type] ?? $titles[self::TYPE_REQUEST];
 
-        $pdf->line($left, $y + 16, $right, $y + 16, 0.8, [0.85, 0.87, 0.89]);
-        $titleY = $y + 44;
-        $pdf->text($left, $titleY, $title, 15, 'bold', [0.06, 0.36, 0.34]);
-        $pdf->text($left, $titleY + 16, $subtitle, 9, 'regular', [0.42, 0.46, 0.50]);
+        $pdf->line($left, $headerBottom + 8, $right, $headerBottom + 8, 0.8, [0.85, 0.87, 0.89]);
+        $titleY = $headerBottom + 30;
+        $pdf->text($left, $titleY, $title, 14, 'bold', [0.06, 0.36, 0.34]);
+        $pdf->text($left, $titleY + 14, $subtitle, 8.5, 'regular', [0.42, 0.46, 0.50]);
 
         // Lead with the reference both systems share. The PMS stores the
         // website request reference as its booking reference, so this is the
         // one value a guest, the website and the hotel can all quote.
         $reference = (string) ($booking['request_reference'] ?: $booking['booking_number']);
-        $pdf->textRight($right, $titleY, $reference, 13, 'bold', [0.09, 0.13, 0.16]);
+        $pdf->textRight($right, $titleY, $reference, 12, 'bold', [0.09, 0.13, 0.16]);
         $hotelNumber = (string) ($booking['booking_number'] ?? '');
         $pdf->textRight(
             $right,
-            $titleY + 16,
+            $titleY + 14,
             ($hotelNumber !== '' && $hotelNumber !== $reference ? 'Hotel booking no. ' . $hotelNumber . ' · ' : '')
                 . 'Status: ' . BookingStatus::label((string) $booking['status']),
-            9,
+            8.5,
             'bold',
             self::statusColor((string) $booking['status'])
         );
 
-        $y = $titleY + 42;
+        $y = $titleY + 32;
 
         if ($type === self::TYPE_REQUEST) {
-            $pdf->rect($left, $y, $width, 26, [1.0, 0.96, 0.85]);
-            $pdf->text($left + 10, $y + 17, 'NOT CONFIRMED — the hotel will contact you to confirm availability.', 9.5, 'bold', [0.55, 0.35, 0.02]);
-            $y += 40;
+            $pdf->rect($left, $y, $width, 24, [1.0, 0.96, 0.85]);
+            $pdf->text($left + 10, $y + 16, 'NOT CONFIRMED — the hotel will contact you to confirm availability.', 9, 'bold', [0.55, 0.35, 0.02]);
+            $y += 32;
         }
 
         // ---------- Stay summary ----------
-        $pdf->rect($left, $y, $width, 4, [0.90, 0.94, 0.93]);
-        $y += 20;
+        $pdf->rect($left, $y, $width, 3, [0.90, 0.94, 0.93]);
+        $y += 14;
         $half = $width / 2;
         $colLeft = $left;
         $colRight = $left + $half + 8;
 
         $pdf->text($colLeft, $y, 'GUEST', 8.5, 'bold', [0.45, 0.49, 0.53]);
         $pdf->text($colRight, $y, 'STAY', 8.5, 'bold', [0.45, 0.49, 0.53]);
-        $y += 15;
+        $y += 12;
 
         $guestLines = [
             ['text' => (string) $booking['guest_name'], 'bold' => true],
@@ -287,35 +289,35 @@ final class DocumentService
         $lineY = $y;
         foreach ($guestLines as $line) {
             $isName = !empty($line['bold']);
-            $pdf->text($colLeft, $lineY, (string) $line['text'], $isName ? 10 : 9, $isName ? 'bold' : 'regular', [0.16, 0.20, 0.23]);
-            $lineY += 13;
+            $pdf->text($colLeft, $lineY, (string) $line['text'], $isName ? 9.5 : 8.5, $isName ? 'bold' : 'regular', [0.16, 0.20, 0.23]);
+            $lineY += 11.5;
         }
         $lineY = $y;
         foreach ($stayLines as $i => $line) {
-            $pdf->text($colRight, $lineY, (string) $line, 9, $i === 0 ? 'bold' : 'regular', [0.16, 0.20, 0.23]);
-            $lineY += 13;
+            $pdf->text($colRight, $lineY, (string) $line, 8.5, $i === 0 ? 'bold' : 'regular', [0.16, 0.20, 0.23]);
+            $lineY += 11.5;
         }
-        $y = max($lineY, $y + count($guestLines) * 13) + 14;
+        $y = max($lineY, $y + count($guestLines) * 11.5) + 10;
 
         // ---------- Charges ----------
         $rows = self::chargeRows($booking, $type, $extra);
-        $pdf->rect($left, $y, $width, 20, [0.10, 0.14, 0.17]);
-        $pdf->text($left + 10, $y + 14, 'DESCRIPTION', 8.5, 'bold', [1, 1, 1]);
-        $pdf->textRight($right - 10, $y + 14, 'AMOUNT', 8.5, 'bold', [1, 1, 1]);
-        $y += 20;
+        $pdf->rect($left, $y, $width, 18, [0.10, 0.14, 0.17]);
+        $pdf->text($left + 10, $y + 12.5, 'DESCRIPTION', 8, 'bold', [1, 1, 1]);
+        $pdf->textRight($right - 10, $y + 12.5, 'AMOUNT', 8, 'bold', [1, 1, 1]);
+        $y += 18;
 
         foreach ($rows as $row) {
             [$label, $value, $isTotal] = $row;
             if ($isTotal) {
-                $pdf->rect($left, $y, $width, 22, [0.94, 0.97, 0.96]);
-                $pdf->text($left + 10, $y + 15, $label, 9.5, 'bold', [0.06, 0.30, 0.28]);
-                $pdf->textRight($right - 10, $y + 15, $value, 10.5, 'bold', [0.06, 0.30, 0.28]);
-                $y += 22;
+                $pdf->rect($left, $y, $width, 19, [0.94, 0.97, 0.96]);
+                $pdf->text($left + 10, $y + 13.5, $label, 9, 'bold', [0.06, 0.30, 0.28]);
+                $pdf->textRight($right - 10, $y + 13.5, $value, 9.5, 'bold', [0.06, 0.30, 0.28]);
+                $y += 19;
             } else {
-                $pdf->text($left + 10, $y + 14, $label, 9, 'regular', [0.22, 0.26, 0.30]);
-                $pdf->textRight($right - 10, $y + 14, $value, 9, 'regular', [0.22, 0.26, 0.30]);
-                $pdf->line($left, $y + 20, $right, $y + 20, 0.4, [0.91, 0.93, 0.94]);
-                $y += 20;
+                $pdf->text($left + 10, $y + 12, $label, 8.5, 'regular', [0.22, 0.26, 0.30]);
+                $pdf->textRight($right - 10, $y + 12, $value, 8.5, 'regular', [0.22, 0.26, 0.30]);
+                $pdf->line($left, $y + 16.5, $right, $y + 16.5, 0.4, [0.91, 0.93, 0.94]);
+                $y += 16.5;
             }
         }
 
@@ -326,11 +328,17 @@ final class DocumentService
             $payments = [];
         }
         if ($payments) {
-            $y += 14;
-            $pdf->text($left, $y, 'PAYMENT HISTORY', 8.5, 'bold', [0.45, 0.49, 0.53]);
-            $y += 14;
+            $y += 10;
+            $pdf->text($left, $y, 'PAYMENT HISTORY', 8, 'bold', [0.45, 0.49, 0.53]);
+            $y += 11;
+            $shown = 0;
+            $totalPayments = 0;
             foreach ($payments as $payment) {
                 if ($payment['status'] === 'created') {
+                    continue;
+                }
+                $totalPayments++;
+                if ($shown >= 4) {
                     continue;
                 }
                 $method = ucwords(str_replace('_', ' ', (string) ($payment['method'] ?: $payment['gateway'])));
@@ -339,70 +347,55 @@ final class DocumentService
                     . ' · ' . $method
                     . ($payment['gateway'] === 'manual' ? ' (recorded by hotel)' : ' (online)')
                     . ($reference ? ' · Ref ' . $reference : '');
-                $pdf->text($left + 10, $y + 12, $label, 8.5, 'regular', [0.30, 0.34, 0.38]);
-                $pdf->textRight($right - 10, $y + 12, money((float) $payment['amount']), 9, 'bold', [0.16, 0.20, 0.23]);
-                $y += 18;
+                $pdf->text($left + 10, $y + 11, $label, 8, 'regular', [0.30, 0.34, 0.38]);
+                $pdf->textRight($right - 10, $y + 11, money((float) $payment['amount']), 8.5, 'bold', [0.16, 0.20, 0.23]);
+                $y += 14;
+                $shown++;
+            }
+            if ($totalPayments > $shown) {
+                $pdf->text($left + 10, $y + 10, '… and ' . ($totalPayments - $shown) . ' more payment(s)', 7.5, 'regular', [0.45, 0.49, 0.53]);
+                $y += 13;
             }
         }
 
-        // ---------- QR and verification ----------
-        // The booking invoice is a one-page tax document: it never prints the
-        // verification QR, and the policy and signature share one row so the
-        // signature and Nexuzy PMS footer always stay on page 1.
-        $y += 16;
+        // ---------- Verification QR, policy and signature on one page ----------
+        // Every non-invoice document keeps the QR, verification code, check-in
+        // instructions, cancellation policy and signature in one compact row
+        // so a confirmed voucher or payment receipt is always one page.
+        $y += 12;
         $isInvoice = $type === self::TYPE_INVOICE;
-        if ($y > 660 && !$isInvoice) {
-            $pdf->addPage();
-            $y = 70;
-        }
-        $qrSize = 78;
-        $drawn = false;
-        if (!$isInvoice) {
-            $verifyUrl = self::elinkForBooking($booking, $type);
-            $drawn = $pdf->qr($verifyUrl, $left, $y, $qrSize);
-            if ($drawn) {
-                $pdf->text($left, $y + $qrSize + 14, 'Scan to verify this booking', 8, 'regular', [0.40, 0.44, 0.48]);
-            }
-        }
-        $infoX = $left + ($drawn ? $qrSize + 18 : 0);
-        $infoWidth = $right - $infoX;
-        $infoY = $y + 8;
-        $pdf->text($infoX, $infoY, 'Verification code', 8, 'bold', [0.45, 0.49, 0.53]);
-        $pdf->text($infoX, $infoY + 14, strtoupper(substr(hash('sha256', $reference . '|' . $booking['request_reference']), 0, 16)), 10, 'bold', [0.10, 0.14, 0.17]);
-        $infoY += 32;
-        $instructions = (string) (Settings::get('checkin_instructions', '') ?: 'Please carry a government-issued photo ID for every adult guest. Check-in opens at ' . ($hotel['checkin_time'] ?? '14:00') . '.');
-        $afterInfo = $pdf->paragraph($infoX, $infoY, 'Check-in instructions: ' . $instructions, 8.5, 12, 'regular', $infoWidth, [0.35, 0.39, 0.43]);
-        $y = $drawn ? $y + $qrSize + 34 : max($y + 8, $afterInfo + 6);
-
-        // ---------- Policy and authorised signature ----------
         $policy = (string) Settings::get('cancellation_policy_summary', 'Cancellations more than 72 hours before check-in are refundable as per the hotel refund policy. No-shows may be charged the first night.');
+        $instructions = (string) (Settings::get('checkin_instructions', '') ?: 'Please carry a government-issued photo ID for every adult guest. Check-in opens at ' . ($hotel['checkin_time'] ?? '14:00') . '.');
         $signaturePath = trim((string) Settings::get('signature_image', ''));
         $signatureName = trim((string) Settings::get('signature_name', ''));
         $signatureTitle = trim((string) Settings::get('signature_title', ''));
         $hasSignature = $signaturePath !== '' || $signatureName !== '' || $signatureTitle !== '';
 
-        if ($isInvoice) {
-            $pdf->line($left, $y, $right, $y, 0.5, [0.88, 0.90, 0.92]);
-            $y += 14;
-            $policyWidth = $hasSignature ? $width - 176.0 : $width;
-            $pdf->text($left, $y, 'CANCELLATION POLICY', 8.5, 'bold', [0.45, 0.49, 0.53]);
-            $policyEnd = $pdf->paragraph($left, $y + 13, $policy, 8, 11, 'regular', $policyWidth, [0.35, 0.39, 0.43]);
-            $signatureEnd = $hasSignature ? self::drawSignature($pdf, $right, $y - 4, true) : $y;
-            $y = max($policyEnd, $signatureEnd);
-        } else {
-            $pdf->line($left, $y, $right, $y, 0.5, [0.88, 0.90, 0.92]);
-            $y += 14;
-            $pdf->text($left, $y, 'CANCELLATION POLICY', 8.5, 'bold', [0.45, 0.49, 0.53]);
-            $y = $pdf->paragraph($left, $y + 13, $policy, 8.5, 12, 'regular', $width, [0.35, 0.39, 0.43]);
-            if ($hasSignature) {
-                $signatureTop = $y + 22;
-                if ($signatureTop + 106 > 746) {
-                    $pdf->addPage();
-                    $signatureTop = 70;
-                }
-                $y = self::drawSignature($pdf, $right, $signatureTop, false);
+        $qrSize = 62.0;
+        $drawn = false;
+        if (!$isInvoice) {
+            $verifyUrl = self::elinkForBooking($booking, $type, $extra);
+            $pdf->rect($left - 3, $y - 3, $qrSize + 6, $qrSize + 6, [1, 1, 1], [0.86, 0.89, 0.90]);
+            $drawn = $pdf->qr($verifyUrl, $left, $y, $qrSize);
+            if ($drawn) {
+                $pdf->text($left, $y + $qrSize + 11, 'Scan to verify', 7.5, 'bold', [0.36, 0.40, 0.44]);
             }
         }
+        $sigBlock = $hasSignature ? 146.0 : 0.0;
+        $infoX = $left + ($drawn ? $qrSize + 14 : 0);
+        $infoWidth = max(120.0, ($right - $infoX) - ($sigBlock > 0 ? $sigBlock + 10 : 0));
+        $cursor = $y;
+        $pdf->text($infoX, $cursor + 7, 'VERIFICATION CODE', 7.5, 'bold', [0.45, 0.49, 0.53]);
+        $pdf->text($infoX, $cursor + 20, strtoupper(substr(hash('sha256', $reference . '|' . $booking['request_reference']), 0, 16)), 9.5, 'bold', [0.10, 0.14, 0.17]);
+        $cursor += 30;
+        $pdf->text($infoX, $cursor, 'CHECK-IN INSTRUCTIONS', 7.5, 'bold', [0.45, 0.49, 0.53]);
+        $cursor = $pdf->paragraph($infoX, $cursor + 10, $instructions, 7.8, 9.6, 'regular', $infoWidth, [0.35, 0.39, 0.43]);
+        $cursor += 5;
+        $pdf->text($infoX, $cursor, 'CANCELLATION POLICY', 7.5, 'bold', [0.45, 0.49, 0.53]);
+        $policyEnd = $pdf->paragraph($infoX, $cursor + 10, $policy, 7.8, 9.6, 'regular', $infoWidth, [0.35, 0.39, 0.43]);
+        $signatureEnd = $hasSignature ? self::drawSignature($pdf, $right, $y, true) : $y;
+        $qrBottom = $drawn ? $y + $qrSize + 16 : $y;
+        $y = max($qrBottom, $policyEnd, $signatureEnd) + 6;
 
         // ---------- Footer ----------
         $pdf->line($left, 770, $right, 770, 0.5, [0.88, 0.90, 0.92]);
@@ -422,8 +415,12 @@ final class DocumentService
         return ['filename' => $filename, 'bytes' => $bytes];
     }
 
-    private static function elinkForBooking(array $booking, string $type): string
+    private static function elinkForBooking(array $booking, string $type, array $extra = []): string
     {
+        if ($type === self::TYPE_RECEIPT) {
+            $paymentId = (int) ($extra['payment']['id'] ?? 0);
+            return self::signedLink((int) $booking['id'], $paymentId > 0 ? 'receipt-' . $paymentId : self::TYPE_RECEIPT, 90 * 86400);
+        }
         $allowed = [self::TYPE_REQUEST, self::TYPE_VOUCHER, self::TYPE_CANCELLATION, self::TYPE_REFUND];
         $linkType = in_array($type, $allowed, true) ? $type : self::TYPE_VOUCHER;
         return self::signedLink((int) $booking['id'], $linkType, 90 * 86400);
@@ -500,14 +497,14 @@ final class DocumentService
         $signatureName = trim((string) Settings::get('signature_name', ''));
         $signatureTitle = trim((string) Settings::get('signature_title', ''));
         $signatureJpeg = $signaturePath !== '' ? self::signatureJpeg($signaturePath) : null;
-        $sigWidth = $compact ? 160.0 : 120.0;
+        $sigWidth = $compact ? 146.0 : 120.0;
         $sigLeft = $right - $sigWidth;
         $cursor = $top;
         if ($signatureJpeg !== null) {
             $size = @getimagesizefromstring($signatureJpeg);
             $naturalW = $size ? max(1, (int) $size[0]) : 240;
             $naturalH = $size ? max(1, (int) $size[1]) : 80;
-            $drawW = min($sigWidth, $compact ? 110.0 : 120.0);
+            $drawW = min($sigWidth, $compact ? 104.0 : 120.0);
             $drawH = max(16.0, min($compact ? 36.0 : 48.0, $drawW * ($naturalH / $naturalW)));
             $pdf->imageJpeg($signatureJpeg, $sigLeft + ($sigWidth - $drawW) / 2, $cursor, $drawW, $drawH);
             $cursor += $drawH + ($compact ? 3 : 4);

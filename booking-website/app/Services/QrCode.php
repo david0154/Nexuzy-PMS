@@ -5,21 +5,24 @@ declare(strict_types=1);
 namespace App\Services;
 
 /**
- * Byte-mode QR encoder (versions 1-6, error correction level M).
+ * Byte-mode QR encoder (versions 1-9, error correction level M).
  *
  * Used for the verification QR on booking vouchers and receipts. Keeping this
  * in-house avoids a Composer dependency on shared cPanel hosting.
  */
 final class QrCode
 {
-    /** version => [ec codewords per block, blocks, data codewords] */
+    /** version => [ec codewords per block, [[block count, data codewords each], ...], total data codewords] */
     private const SPEC = [
-        1 => [10, 1, 16],
-        2 => [16, 1, 28],
-        3 => [26, 1, 44],
-        4 => [18, 2, 64],
-        5 => [24, 2, 86],
-        6 => [16, 4, 108],
+        1 => [10, [[1, 16]], 16],
+        2 => [16, [[1, 28]], 28],
+        3 => [26, [[1, 44]], 44],
+        4 => [18, [[2, 32]], 64],
+        5 => [24, [[2, 43]], 86],
+        6 => [16, [[4, 27]], 108],
+        7 => [18, [[4, 31]], 124],
+        8 => [22, [[2, 38], [2, 39]], 154],
+        9 => [22, [[3, 36], [2, 37]], 182],
     ];
 
     private const ALIGNMENT = [
@@ -29,6 +32,9 @@ final class QrCode
         4 => [6, 26],
         5 => [6, 30],
         6 => [6, 34],
+        7 => [6, 22, 38],
+        8 => [6, 24, 42],
+        9 => [6, 26, 46],
     ];
 
     /** @var array<int, int> */
@@ -54,7 +60,7 @@ final class QrCode
             return null;
         }
 
-        [$eccPerBlock, $blocks, $dataCodewords] = self::SPEC[$version];
+        [$eccPerBlock, $blockGroups, $dataCodewords] = self::SPEC[$version];
         $size = 17 + 4 * $version;
 
         // 1. Data bits: mode 0100, 8-bit length, payload, terminator, padding.
@@ -79,19 +85,29 @@ final class QrCode
             $padIndex++;
         }
 
-        // 2. Split into blocks, add Reed-Solomon ECC, interleave.
-        $perBlock = intdiv($dataCodewords, $blocks);
+        // 2. Split into blocks, add Reed-Solomon ECC, interleave. Versions 8
+        // and 9 use two block groups with different data lengths.
         $dataBlocks = [];
         $eccBlocks = [];
-        for ($b = 0; $b < $blocks; $b++) {
-            $chunk = array_slice($dataBytes, $b * $perBlock, $perBlock);
-            $dataBlocks[] = $chunk;
-            $eccBlocks[] = self::reedSolomon($chunk, $eccPerBlock);
+        $offset = 0;
+        foreach ($blockGroups as [$count, $blockDataSize]) {
+            for ($b = 0; $b < $count; $b++) {
+                $chunk = array_slice($dataBytes, $offset, $blockDataSize);
+                $offset += $blockDataSize;
+                $dataBlocks[] = $chunk;
+                $eccBlocks[] = self::reedSolomon($chunk, $eccPerBlock);
+            }
+        }
+        $maxData = 0;
+        foreach ($dataBlocks as $block) {
+            $maxData = max($maxData, count($block));
         }
         $final = [];
-        for ($i = 0; $i < $perBlock; $i++) {
+        for ($i = 0; $i < $maxData; $i++) {
             foreach ($dataBlocks as $block) {
-                $final[] = $block[$i];
+                if (isset($block[$i])) {
+                    $final[] = $block[$i];
+                }
             }
         }
         for ($i = 0; $i < $eccPerBlock; $i++) {
@@ -153,6 +169,26 @@ final class QrCode
         // Dark module.
         $matrix[$size - 8][8] = true;
         $function[$size - 8][8] = true;
+
+        // Versions 7 and above carry an 18-bit version block near the top-right
+        // and bottom-left finders. Reserve and write it so scanners read the
+        // larger symbols correctly.
+        if ($version >= 7) {
+            $rem = $version;
+            for ($i = 0; $i < 12; $i++) {
+                $rem = ($rem << 1) ^ (($rem >> 11) * 0x1F25);
+            }
+            $versionBits = ($version << 12) | $rem;
+            for ($i = 0; $i < 18; $i++) {
+                $bit = (($versionBits >> $i) & 1) === 1;
+                $a = $size - 11 + ($i % 3);
+                $b = intdiv($i, 3);
+                $matrix[$b][$a] = $bit;
+                $function[$b][$a] = true;
+                $matrix[$a][$b] = $bit;
+                $function[$a][$b] = true;
+            }
+        }
 
         // 4. Place the interleaved codewords in the zig-zag pattern.
         $bitIndex = 0;

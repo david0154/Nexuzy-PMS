@@ -189,7 +189,11 @@ function requestOnce(parsed, address, options, method, body, timeoutMs) {
       headers,
       timeout: timeoutMs
     };
-    if (parsed.protocol === 'https:') requestOptions.servername = parsed.hostname;
+    // SNI (TLS server name) must be a host name, not an IP address.
+    if (parsed.protocol === 'https:') {
+      const tlsName = String(parsed.hostname || '').replace(/^\[|\]$/g, '');
+      if (tlsName && !net.isIP(tlsName)) requestOptions.servername = tlsName;
+    }
     let timedOut = false;
     const req = transport.request(requestOptions, (response) => {
       resolve({ status: response.statusCode || 0, headers: response.headers || {}, stream: response });

@@ -51,20 +51,33 @@ $ac = room_ac($room);
         <div class="room-card__head">
             <h3><a href="<?= e($href) ?>"><?= e($room['name']) ?></a></h3>
             <?php
-            // Prefer the live rate for the searched dates (PMS snapshot and
-            // seasonal rules); fall back to the category's base rate.
+            // Use the website quote for the searched dates (PMS snapshot plus
+            // website-only date adjustments). Fall back to the category base rate.
+            $cardQuote = in_array($acPreference, ['ac', 'non_ac'], true) && isset($room['ac_quotes'][$acPreference])
+                ? $room['ac_quotes'][$acPreference]
+                : ($room['quote'] ?? null);
             $nightlyRate = (float) ($room['from_price'] ?? 0);
-            if (in_array($acPreference, ['ac', 'non_ac'], true) && isset($room['ac_quotes'][$acPreference]['average_rate'])) {
-                $nightlyRate = (float) $room['ac_quotes'][$acPreference]['average_rate'];
+            if (is_array($cardQuote) && (float) ($cardQuote['average_rate'] ?? 0) > 0) {
+                $nightlyRate = (float) $cardQuote['average_rate'];
             }
             if ($nightlyRate <= 0) {
-                $nightlyRate = (float) ($room['quote']['average_rate'] ?? $room['base_rate'] ?? 0);
+                $nightlyRate = (float) ($room['base_rate'] ?? 0);
             }
+            $originalNightly = (float) ($cardQuote['original_average_rate'] ?? $nightlyRate);
+            $dateAdjusted = is_array($cardQuote) && !empty($cardQuote['has_adjustment']) && abs($nightlyRate - $originalNightly) >= 0.005;
             ?>
             <p class="room-card__price">
-                <span class="muted">from</span>
-                <strong><?= e(money($nightlyRate)) ?></strong>
-                <span class="muted">/ night</span>
+                <?php if ($dateAdjusted): ?>
+                    <span class="muted" style="text-decoration:line-through"><?= e(money($originalNightly)) ?></span>
+                    <span class="muted">from</span>
+                    <strong><?= e(money($nightlyRate)) ?></strong>
+                    <span class="muted">/ night</span>
+                    <span class="sub" style="display:block;color:#b45309">Website price for your dates</span>
+                <?php else: ?>
+                    <span class="muted">from</span>
+                    <strong><?= e(money($nightlyRate)) ?></strong>
+                    <span class="muted">/ night</span>
+                <?php endif; ?>
             </p>
         </div>
         <p class="room-card__desc"><?= e($room['short_description'] ?? '') ?></p>

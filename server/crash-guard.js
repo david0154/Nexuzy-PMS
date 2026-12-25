@@ -13,6 +13,7 @@ const path = require('path');
 const os = require('os');
 
 const MAX_LOG_BYTES = 512 * 1024;
+const seenWarnings = new Set();
 let installed = false;
 
 function logDir() {
@@ -71,6 +72,10 @@ function install() {
     require('./services/diagnostics/agent').installConsoleCapture();
   } catch (agentErr) { /* diagnostics are optional */ }
 
+  // Add the source file and line to Node deprecation warnings. Without this,
+  // a warning such as DEP0123 shows only its message, not where it started.
+  try { process.traceDeprecation = true; } catch (err) { /* ignore */ }
+
   // A rejected promise used to end the process on newer Node versions.
   process.on('unhandledRejection', (reason) => {
     writeEntry('unhandled rejection', reason);
@@ -88,12 +93,18 @@ function install() {
     writeEntry('uncaught exception', error);
   });
 
-  // A full disk or a closed pipe must not crash the app either.
+  // A full disk or a closed pipe must not crash the app either. Warnings are
+  // logged with their stack trace and sent to central diagnostics once per run.
   process.on('warning', (warning) => {
     if (warning && warning.name === 'MaxListenersExceededWarning') return;
-    try {
-      process.stderr.write(`Warning: ${warning && warning.message ? warning.message : warning}\n`);
-    } catch (err) { /* ignore */ }
+    const name = warning && warning.name ? String(warning.name) : 'Warning';
+    const code = warning && warning.code ? String(warning.code) : '';
+    const message = warning && warning.message ? String(warning.message) : String(warning);
+    const key = `${name}|${code}|${message}`;
+    if (seenWarnings.has(key)) return;
+    if (seenWarnings.size > 100) seenWarnings.clear();
+    seenWarnings.add(key);
+    writeEntry(`warning${code ? ` ${code}` : ''}`, warning);
   });
 }
 

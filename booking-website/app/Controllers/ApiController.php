@@ -49,6 +49,9 @@ final class ApiController extends Controller
                 'bookable' => (bool) $room['bookable'],
                 'fits_guests' => (bool) $room['fits_guests'],
                 'from_price' => PricingService::fromPrice($room),
+                'website_average_rate' => (float) $room['quote']['average_rate'],
+                'standard_average_rate' => (float) ($room['quote']['original_average_rate'] ?? $room['quote']['average_rate']),
+                'website_adjustment' => (float) ($room['quote']['website_adjustment'] ?? 0),
                 'quote_total' => (float) $room['quote']['total'],
                 'currency' => $room['quote']['currency'],
             ];

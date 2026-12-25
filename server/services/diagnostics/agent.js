@@ -230,10 +230,17 @@ function cleanMetadata(metadata) {
   return out;
 }
 
+// Find the first stack frame from this app. Node internal frames (node:) and
+// third-party modules come first for many warnings, so skip them to show the
+// real source file of the problem.
 function moduleFromStack(stack) {
-  const line = String(stack || '').split(/\r?\n/).map(s => s.trim()).find(s => /^\s*at\s/.test(s)) || '';
-  const m = line.match(/([A-Za-z0-9_.-]+)\.(?:js|ts):\d+/);
-  return m ? m[1].slice(0, 60) : 'application';
+  const lines = String(stack || '').split(/\r?\n/).map(s => s.trim()).filter(s => /^at\s/.test(s));
+  for (const line of lines) {
+    if (/node:|node_modules/i.test(line)) continue;
+    const m = line.match(/([A-Za-z0-9_.-]+)\.(?:js|ts|tsx|jsx|php):\d+/);
+    if (m) return m[1].slice(0, 60);
+  }
+  return 'application';
 }
 
 function describeError(error) {
@@ -753,35 +760,56 @@ async function rotateCredentials() {
   } catch (err) { return false; }
 }
 
+function currentHotelInfo() {
+  return {
+    hotelCode: options.hotelCode || process.env.NEXUZY_DIAGNOSTICS_HOTEL_CODE || '',
+    ...cleanContact(options)
+  };
+}
+
+async function enrollAndSync(withHealth = false) {
+  if (!baseUrl()) return false;
+  if (!readState()) {
+    const ok = await enroll(currentHotelInfo());
+    if (!ok || !readState()) return false;
+  }
+  await heartbeat();
+  if (withHealth) await healthSnapshot();
+  await flush(true);
+  return true;
+}
+
 function start(opts = {}) {
   try {
-    if (started || process.env.NEXUZY_DIAGNOSTICS_DISABLE === '1') return;
-    started = true;
-    options = opts || {};
-    contactProbe = typeof opts.contactProbe === 'function' ? opts.contactProbe : null;
+    if (process.env.NEXUZY_DIAGNOSTICS_DISABLE === '1') return;
+    options = { ...(options || {}), ...(opts || {}) };
+    contactProbe = typeof options.contactProbe === 'function' ? options.contactProbe : contactProbe;
+    lastHealthProbe = typeof options.healthProbe === 'function' ? options.healthProbe : lastHealthProbe;
     rememberHotelContact(options);
-    lastHealthProbe = typeof opts.healthProbe === 'function' ? opts.healthProbe : null;
     if (!baseUrl()) return;
     migrateCentralUrl();
-    (async () => {
-      if (!readState()) {
-        await enroll({
-          hotelCode: options.hotelCode, hotelName: options.hotelName,
-          hotelEmail: options.hotelEmail, hotelPhone: options.hotelPhone,
-          hotelCity: options.hotelCity, hotelCountry: options.hotelCountry
-        });
-      }
+    if (started) {
+      // Late configuration (hotel profile after setup) must refresh central
+      // contact and app version without starting a second set of timers.
       if (readState()) {
-        await heartbeat();
-        await healthSnapshot();
-        await flush();
+        heartbeat().then(() => flush(true)).catch(() => {});
       }
-    })().catch(() => {});
+      return;
+    }
+    started = true;
+    enrollAndSync(true).catch(() => {});
+    const retryMs = Math.max(250, Number(options.enrollRetryMs) || 60000);
+    // A hotel that was offline during first start, or a new setup, must enroll
+    // by itself later without waiting for an app restart.
+    const enrollT = setInterval(() => {
+      if (readState()) return;
+      enrollAndSync(false).catch(() => {});
+    }, retryMs);
     const flushT = setInterval(() => { flush().catch(() => {}); }, 30000);
     const beatT = setInterval(() => { heartbeat().catch(() => {}); }, 300000);
     const healthT = setInterval(() => { healthSnapshot().catch(() => {}); }, 900000);
-    for (const t of [flushT, beatT, healthT]) if (t.unref) t.unref();
-    timers = [flushT, beatT, healthT];
+    for (const t of [enrollT, flushT, beatT, healthT]) if (t.unref) t.unref();
+    timers = [enrollT, flushT, beatT, healthT];
   } catch (err) { /* diagnostics must never affect PMS startup */ }
 }
 
@@ -789,6 +817,11 @@ function onHotelSetup(info = {}) {
   try {
     if (process.env.NEXUZY_DIAGNOSTICS_DISABLE === '1') return;
     if (!baseUrl()) return;
+    if (info.hotelCode) options.hotelCode = String(info.hotelCode).slice(0, 40);
+    for (const key of ['hotelName', 'hotelEmail', 'hotelPhone', 'hotelCity', 'hotelCountry']) {
+      if (info[key]) options[key] = info[key];
+    }
+    rememberHotelContact(info);
     (async () => {
       await enroll({
         hotelCode: info.hotelCode, hotelName: info.hotelName,
@@ -798,10 +831,25 @@ function onHotelSetup(info = {}) {
       if (readState()) {
         await heartbeat();
         await healthSnapshot();
-        await flush();
+        await flush(true);
       }
     })().catch(() => {});
   } catch (err) { /* ignore */ }
+}
+
+// Used before a fatal startup exit: send the crash now instead of leaving it
+// in the local queue until a later run that may never happen.
+async function finalReport(kind, error) {
+  try {
+    captureCrash(kind, error);
+    if (!baseUrl()) return false;
+    if (!readState()) await enroll(currentHotelInfo());
+    if (!readState()) return false;
+    await flush(true);
+    return true;
+  } catch (err) {
+    return false;
+  }
 }
 
 function stop() {
@@ -813,7 +861,7 @@ function stop() {
 }
 
 module.exports = {
-  PRODUCT, DEFAULT_URL, start, stop, enroll, onHotelSetup, heartbeat, healthSnapshot, flush,
+  PRODUCT, DEFAULT_URL, start, stop, enroll, onHotelSetup, heartbeat, healthSnapshot, flush, finalReport,
   captureCrash, captureEvent, captureSecurity, reportFindings, rotateCredentials, installConsoleCapture,
   // exported for tests
   _test: { sanitizeText, sanitizeStack, fingerprint, cleanMetadata, describeError, dataDir, statePath, queuePath, readQueue, enqueue, baseUrl, migrateCentralUrl, cleanContact }

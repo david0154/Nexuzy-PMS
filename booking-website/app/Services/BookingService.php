@@ -184,6 +184,8 @@ final class BookingService
                 'ac_preference' => $acPreference,
                 'rate_per_night' => $quote['average_rate'],
                 'room_total' => $quote['room_total'] + $quote['extra_adult_total'],
+                'original_room_total' => round(($quote['original_room_total'] ?? $quote['room_total']) + $quote['extra_adult_total'], 2),
+                'website_price_adjustment' => $quote['website_adjustment'] ?? 0,
                 'discount_total' => round(($quote['discount'] ?? 0) + ($quote['loyalty_discount'] ?? 0), 2),
                 'tax_total' => $quote['tax'],
                 'total_amount' => $quote['total'],
