@@ -666,6 +666,60 @@ test('Booking create transaction captures every variable it uses', static functi
     same([], array_keys($bodyVars), 'every variable used in the create transaction is captured or local');
 });
 
+test('Website date adjustment is applied per night and PDF matches the booking totals', static function (): void {
+    $apply = new ReflectionMethod(App\Services\PricingService::class, 'applyRulesToNight');
+    $apply->setAccessible(true);
+    $rules = [
+        ['name' => 'Hike 26 Dec', 'ac_type' => 'any', 'start_date' => '2026-12-26', 'end_date' => '2026-12-26',
+         'days_of_week' => null, 'min_nights' => 1, 'price' => null, 'adjustment_amount' => 500,
+         'adjustment_percent' => null, 'priority' => 0],
+    ];
+    $hike = $apply->invoke(null, 2000.0, '2026-12-26', 2, 'ac', $rules);
+    $normal = $apply->invoke(null, 2000.0, '2026-12-27', 2, 'ac', $rules);
+    same(2500.0, $hike['rate'], 'the hike date gets the date adjustment');
+    same(2000.0, $normal['rate'], 'the normal date keeps the standard rate');
+    same(4500.0, $hike['rate'] + $normal['rate'], 'room charges are the sum of each night rate');
+
+    $charges = new ReflectionMethod(App\Services\DocumentService::class, 'chargeRows');
+    $charges->setAccessible(true);
+    $booking = [
+        'nights' => 2, 'rooms' => 1, 'rate_per_night' => 2250.0, 'room_type_name' => 'Standard Room',
+        'room_total' => 4500.0, 'original_room_total' => 4000.0, 'website_price_adjustment' => 500.0,
+        'discount_total' => 0.0, 'tax_total' => 180.0, 'tax_rate' => 4.0, 'coupon_code' => null,
+        'total_amount' => 4680.0, 'paid_amount' => 0.0, 'balance_amount' => 4680.0, 'status' => 'CONFIRMED',
+    ];
+    $rows = $charges->invoke(null, $booking, 'voucher', []);
+    $map = [];
+    foreach ($rows as $row) {
+        $map[$row[0]] = $row[1];
+    }
+    ok(isset($map['Room charges at standard rate — Standard Room, 2 night(s) × 1 room(s)']), 'PDF shows standard room charges');
+    same('₹4,000.00', $map['Room charges at standard rate — Standard Room, 2 night(s) × 1 room(s)'], 'standard room total');
+    same('+ ₹500.00', $map['Website date price adjustment'] ?? null, 'PDF shows the date adjustment');
+    same('₹4,500.00', $map['Room charges'] ?? null, 'room charges after adjustment');
+    same('₹180.00', $map['GST on rooms @ 4%'] ?? null, 'GST on room charges');
+    same('₹4,680.00', $map['Total booking value'] ?? null, 'total booking value');
+    same('₹0.00', $map['Paid to date'] ?? null, 'paid to date');
+    same('₹4,680.00', $map['Balance due'] ?? null, 'balance due');
+});
+
+test('Website booking sends the price breakdown to PMS and keeps its own total after confirmation', static function (): void {
+    $pms = (string) file_get_contents(NXB_ROOT . '/app/Services/PmsService.php');
+    foreach (["'room_total' => (float) (\$booking['room_total'] ?? 0)",
+              "'original_room_total' =>",
+              "'website_price_adjustment' =>",
+              "'discount_total' =>",
+              "'tax_total' =>",
+              "'total_amount' => (float) \$booking['total_amount']"] as $needle) {
+        ok(str_contains($pms, $needle), 'PMS reservation payload must include ' . $needle);
+    }
+    $bookingService = (string) file_get_contents(NXB_ROOT . '/app/Services/BookingService.php');
+    ok(str_contains($bookingService, "(float) \$booking['total_amount'] <= 0"), 'PMS confirmation must not replace a stored website total');
+    ok(!str_contains($bookingService, "\$extra['tax_total'] = isset(\$payload['tax_total'])"), 'PMS confirmation must not replace the website tax total');
+    $paymentService = (string) file_get_contents(NXB_ROOT . '/app/Services/PaymentService.php');
+    ok(str_contains($paymentService, "'room_total' => (float) (\$booking['room_total'] ?? 0)"), 'payment events also send the website price breakdown');
+});
+
 test('Booking invoice, voucher and receipt PDFs stay on one page with signature and footer', static function (): void {
     $docs = (string) file_get_contents(NXB_ROOT . '/app/Services/DocumentService.php');
     ok(!str_contains($docs, '->qr('), 'booking documents do not draw a verification QR');

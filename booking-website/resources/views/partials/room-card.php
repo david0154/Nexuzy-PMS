@@ -68,11 +68,10 @@ $ac = room_ac($room);
             ?>
             <p class="room-card__price">
                 <?php if ($dateAdjusted): ?>
-                    <span class="muted" style="text-decoration:line-through"><?= e(money($originalNightly)) ?></span>
-                    <span class="muted">from</span>
+                    <span class="muted">Average for your dates</span>
                     <strong><?= e(money($nightlyRate)) ?></strong>
                     <span class="muted">/ night</span>
-                    <span class="sub" style="display:block;color:#b45309">Website price for your dates</span>
+                    <span class="sub" style="display:block;color:#b45309">Standard <?= e(money($originalNightly)) ?> / night · changes only on selected dates</span>
                 <?php else: ?>
                     <span class="muted">from</span>
                     <strong><?= e(money($nightlyRate)) ?></strong>

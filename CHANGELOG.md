@@ -6,6 +6,13 @@ must match `package.json`.
 
 ## [1.4.2] — 2026-12-25
 
+### Website booking price matches the PMS bill
+
+- **PMS uses the website price breakdown.** A website reservation request now carries the room rent, website date price adjustment, discount, GST and total. The PMS stores that exact breakdown instead of recalculating the standard PMS rate, so the reservation, advance bill and website show the same room rent, GST, total, paid and balance.
+- **PMS confirmation no longer overwrites the website total.** The website keeps its own server-calculated total after PMS confirmation. Only a booking with no stored total takes the PMS amount.
+- **Advance booking bill fixed.** The bill uses the stored room rent and GST for the room line, taxable value, grand total and balance. The grand total is the sum of the bill lines, not a separate saved value that can disagree with them.
+- **Older website reservations are repaired.** When the website re-sends a booking or records a payment, the PMS updates the existing website reservation price instead of keeping the old standard-rate amount. The website admin reservation page has the re-sync action.
+
 ### Central diagnostics registration, logs and crashes
 
 - **PMS enrolls again by itself.** The diagnostics agent retries enrollment every 60 seconds when the first attempt fails or the central server was offline during install. Setup also sends the hotel profile when enrollment succeeds later. Booking retries enrollment after 60 seconds instead of 300 seconds.

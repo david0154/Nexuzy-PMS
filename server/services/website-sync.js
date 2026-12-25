@@ -1071,13 +1071,89 @@ async function nightsBetween(checkIn, checkOut) {
   return Math.round((to - from) / 86400000);
 }
 
+// The website sends the complete price breakdown for its own booking, including
+// any website-only date price adjustment. Use it when present so the PMS
+// reservation and bill show the same room rent, GST and total. Older payloads
+// without a breakdown return null and keep the old PMS re-pricing path.
+function parseWebsitePrice(payload, bookingNights, bookingRooms) {
+  const round2 = pricing.round2;
+  const data = payload || {};
+  const total = round2(Number(data.total_amount) || 0);
+  const roomTotal = round2(Number(data.room_total) || 0);
+  if (!(total > 0 && roomTotal > 0)) return null;
+  const discountRaw = data.discount_total !== undefined ? data.discount_total : data.discount;
+  const discount = Math.max(0, round2(Number(discountRaw) || 0));
+  if (total + 0.004 < round2(roomTotal - discount)) return null;
+  const nights = Math.max(1, Number(bookingNights) || Number(data.nights) || 1);
+  const rooms = Math.max(1, Number(bookingRooms) || Number(data.rooms) || 1);
+  const taxRate = Number.isFinite(Number(data.tax_rate)) ? Number(data.tax_rate) : 0;
+  const hasTax = data.tax_total !== undefined && data.tax_total !== null && Number.isFinite(Number(data.tax_total));
+  const taxTotal = hasTax
+    ? Math.max(0, round2(Number(data.tax_total)))
+    : round2(Math.max(0, roomTotal - discount) * (taxRate / 100));
+  const hasOriginal = data.original_room_total !== undefined && data.original_room_total !== null
+    && Number.isFinite(Number(data.original_room_total));
+  const hasAdjustment = data.website_price_adjustment !== undefined && data.website_price_adjustment !== null
+    && Number.isFinite(Number(data.website_price_adjustment));
+  return {
+    total,
+    room_total: roomTotal,
+    discount,
+    tax_total: taxTotal,
+    tax_rate: taxRate,
+    original_room_total: hasOriginal ? round2(Number(data.original_room_total)) : null,
+    website_price_adjustment: hasAdjustment ? round2(Number(data.website_price_adjustment)) : null,
+    rate_per_night: round2(roomTotal / (nights * rooms))
+  };
+}
+
+// Updates an existing website reservation with the price breakdown that the
+// website now sends. Used when the website re-sends a booking or records a
+// payment, so an older PMS reservation gets the same room rent, GST and total
+// as the website. It never changes checked-out, cancelled or no-show bookings.
+async function applyWebsitePriceUpdate(propertyId, reservation, payload) {
+  if (!reservation || ['cancelled', 'checked_out', 'no_show'].includes(reservation.status)) return reservation;
+  const nights = await nightsBetween(reservation.check_in_date, reservation.check_out_date);
+  const repair = parseWebsitePrice(payload, nights, Math.max(1, Number(reservation.room_count) || 1));
+  if (!repair) return reservation;
+  let oldSnapshot = {};
+  try { oldSnapshot = JSON.parse(reservation.tax_snapshot || '{}') || {}; } catch (err) { oldSnapshot = {}; }
+  const snapshot = {
+    ...oldSnapshot,
+    captured_at: new Date().toISOString(),
+    source: 'website',
+    room_total: repair.room_total,
+    original_room_total: repair.original_room_total,
+    website_price_adjustment: repair.website_price_adjustment,
+    discount: repair.discount,
+    gst_amount: repair.tax_total,
+    gst: repair.tax_total,
+    tax_rate: repair.tax_rate || oldSnapshot.tax_rate || null,
+    base_total: pricing.round2(Math.max(0, repair.room_total - repair.discount) + repair.tax_total),
+    rate_per_night: repair.rate_per_night,
+    loyalty: oldSnapshot.loyalty ? { ...oldSnapshot.loyalty, discount_amount: 0 } : oldSnapshot.loyalty,
+    total: repair.total
+  };
+  delete snapshot.loyalty_discount;
+  delete snapshot.promotion_discount;
+  const paidNow = Number(reservation.deposit_paid) || 0;
+  const payStatus = paidNow <= 0 ? 'unpaid' : (paidNow + 0.009 >= repair.total ? 'fully_prepaid' : 'partially_paid');
+  const advanceRequired = Math.min(repair.total, Math.max(0, Number(payload.advance_amount) || 0));
+  await db.run(
+    `UPDATE reservations SET rate_per_night = ?, total_amount = ?, advance_required = ?, payment_status = ?, tax_snapshot = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND property_id = ?`,
+    [repair.rate_per_night, repair.total, advanceRequired, payStatus, JSON.stringify(snapshot), reservation.id, propertyId]
+  );
+  return db.get('SELECT * FROM reservations WHERE id = ?', [reservation.id]);
+}
+
 async function handleReservationRequest(propertyId, payload) {
   const config = await getConfig(propertyId);
   if (!config || !config.reservation_enabled) {
     return { accepted: false, error: 'reservations_disabled' };
   }
 
-  const existing = await findReservation(propertyId, payload);
+  let existing = await findReservation(propertyId, payload);
   if (existing) {
     // Idempotent: acknowledge the same request without duplicating the stay.
     // The website re-sends a booking on every sync, so this is also the moment
@@ -1100,6 +1176,11 @@ async function handleReservationRequest(propertyId, payload) {
         existing.guest_id = guest.id;
       }
     }
+    // A website re-send carries the current website price breakdown. Repair an
+    // older reservation whose price was recalculated by the PMS from the
+    // standard rate, so the PMS bill matches the website again. Checked-out,
+    // cancelled and no-show bookings keep their historical values.
+    existing = await applyWebsitePriceUpdate(propertyId, existing, payload);
     await pushBookingEvent(propertyId, 'booking.confirmed', existing, 'Already recorded');
     return { accepted: true, duplicate: true, reservationId: existing.id };
   }
@@ -1289,18 +1370,61 @@ async function handleReservationRequest(propertyId, payload) {
     }
   }
 
-  // The PMS prices the stay again. A browser or website total is never used as
-  // the authoritative room price when variant pricing or loyalty applies.
+  // Website date price adjustments (rules, coupons and loyalty) are calculated
+  // on the website and sent with the booking. When the full breakdown is
+  // present, the PMS uses it so the reservation, bill and website show the same
+  // room rent, GST, total, paid and balance. Older payloads without a
+  // breakdown keep the existing PMS re-pricing behaviour.
+  const websitePrice = parseWebsitePrice(payload, bookingNights, bookingRooms);
   const websiteTotal = Number(payload.total_amount) || 0;
-  const serverTotalAfterLoyalty = pricing.round2(Math.max(0, serverQuote.total - websiteLoyaltyDiscount));
-  const total = websiteLoyaltyDiscount > 0
-    ? serverTotalAfterLoyalty
-    : (pricing.variantPricingEnabled(roomType) ? serverQuote.total : (websiteTotal || serverQuote.total));
-  const rate = websiteLoyaltyDiscount > 0
-    ? pricing.round2(Math.max(0, serverQuote.room_total - websiteLoyaltyDiscount) / (bookingNights * bookingRooms))
-    : (pricing.variantPricingEnabled(roomType)
-      ? serverQuote.rate_per_night
-      : (Number(payload.rate_per_night) || serverQuote.rate_per_night));
+  let total;
+  let rate;
+  let taxSnapshot;
+  if (websitePrice) {
+    total = websitePrice.total;
+    rate = websitePrice.rate_per_night;
+    taxSnapshot = {
+      captured_at: new Date().toISOString(),
+      source: 'website',
+      ac_type: effectiveAc,
+      nightly_rates: serverQuote ? serverQuote.nightly_rates : undefined,
+      base_nightly_rate: serverQuote ? serverQuote.base_nightly_rate : undefined,
+      room_total: websitePrice.room_total,
+      original_room_total: websitePrice.original_room_total,
+      website_price_adjustment: websitePrice.website_price_adjustment,
+      discount: websitePrice.discount,
+      gst_amount: websitePrice.tax_total,
+      gst: websitePrice.tax_total,
+      tax_rate: websitePrice.tax_rate,
+      base_total: pricing.round2(Math.max(0, websitePrice.room_total - websitePrice.discount) + websitePrice.tax_total),
+      rate_per_night: rate,
+      loyalty: { ...websiteLoyalty, discount_amount: 0 },
+      total
+    };
+  } else {
+    const serverTotalAfterLoyalty = pricing.round2(Math.max(0, serverQuote.total - websiteLoyaltyDiscount));
+    total = websiteLoyaltyDiscount > 0
+      ? serverTotalAfterLoyalty
+      : (pricing.variantPricingEnabled(roomType) ? serverQuote.total : (websiteTotal || serverQuote.total));
+    rate = websiteLoyaltyDiscount > 0
+      ? pricing.round2(Math.max(0, serverQuote.room_total - websiteLoyaltyDiscount) / (bookingNights * bookingRooms))
+      : (pricing.variantPricingEnabled(roomType)
+        ? serverQuote.rate_per_night
+        : (Number(payload.rate_per_night) || serverQuote.rate_per_night));
+    taxSnapshot = {
+      captured_at: new Date().toISOString(),
+      source: 'website',
+      ac_type: effectiveAc,
+      nightly_rates: serverQuote.nightly_rates,
+      base_nightly_rate: serverQuote.base_nightly_rate,
+      room_total: serverQuote.room_total,
+      gst: serverQuote.gst,
+      base_total: serverQuote.total,
+      loyalty: websiteLoyalty,
+      loyalty_discount: websiteLoyaltyDiscount,
+      total
+    };
+  }
   const advance = Number(payload.advance_amount) || 0;
   const confirmed = mode === 'staff_confirm' || paid > 0;
   const status = confirmed ? 'confirmed' : 'tentative';
@@ -1344,19 +1468,7 @@ async function handleReservationRequest(propertyId, payload) {
       confirmed ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null,
       confirmed ? 'website-sync' : null,
       effectiveAc,
-      JSON.stringify({
-        captured_at: new Date().toISOString(),
-        source: 'website',
-        ac_type: effectiveAc,
-        nightly_rates: serverQuote.nightly_rates,
-        base_nightly_rate: serverQuote.base_nightly_rate,
-        room_total: serverQuote.room_total,
-        gst: serverQuote.gst,
-        base_total: serverQuote.total,
-        loyalty: websiteLoyalty,
-        loyalty_discount: websiteLoyaltyDiscount,
-        total
-      }),
+      JSON.stringify(taxSnapshot),
       payload.website_booking_id ? String(payload.website_booking_id) : null,
       payload.request_reference ? String(payload.request_reference) : null,
       payload.booking_method || 'reserve',
@@ -1573,8 +1685,9 @@ async function handlePaymentRecord(propertyId, payload) {
   }, payload);
 
   if (payment) {
-    const paid = Number(payload.paid_amount) || Number(reservation.deposit_paid) || 0;
-    const total = Number(payload.total_amount) || Number(reservation.total_amount) || 0;
+    const priced = await applyWebsitePriceUpdate(propertyId, reservation, payload);
+    const paid = Number(payload.paid_amount) || Number(priced.deposit_paid) || 0;
+    const total = Number(payload.total_amount) || Number(priced.total_amount) || 0;
     const paymentStatus = total > 0 && paid + 0.009 >= total
       ? 'fully_prepaid'
       : (paid > 0 ? 'partially_paid' : 'unpaid');

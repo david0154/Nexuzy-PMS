@@ -13,6 +13,7 @@ $dayNames = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'S
     <p>
         Rate rules change the <strong>website selling price only</strong> for matching dates. Higher priority rules win.
         Use <strong>Fixed amount adjustment</strong> to add (or subtract) an amount per night, for example +₹500 on 24 Dec 2026.
+        The rule applies only on the matching dates. On other nights of the same stay, the normal price applies.
         The PMS room rate is never changed: normal PMS bookings and walk-in bookings keep the hotel rate.
     </p>
 </div>

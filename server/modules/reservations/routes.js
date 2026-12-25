@@ -310,13 +310,22 @@ function buildBookingBillInvoice(ctx) {
   const r = ctx.reservation;
   const roomCount = Math.max(1, Number(r.room_count) || 1);
   const nights = Math.max(1, Number(ctx.nights) || 1);
-  // rate_per_night is the rate for ONE room. A 2-room booking for one night
-  // costs 2 x rate, so the room total must multiply by the room count.
-  const roomTotal = round2(Number(r.rate_per_night) * nights * roomCount);
-  const taxRate = Number(r.room_tax_rate || 0);
   let snapshot = {};
   try { snapshot = JSON.parse(r.tax_snapshot || '{}') || {}; } catch (err) { snapshot = {}; }
-  const hasDiscountSnapshot = snapshot.loyalty_discount !== undefined || snapshot.discount !== undefined || snapshot.promotion_discount !== undefined;
+  // A website booking stores the exact room rent (with any website date price
+  // adjustment). Use it when present so the bill matches the website. Older
+  // bookings fall back to the saved nightly rate.
+  const snapshotRoomTotal = snapshot.room_total !== undefined && snapshot.room_total !== null
+    ? round2(Number(snapshot.room_total) || 0) : 0;
+  // rate_per_night is the rate for ONE room. A 2-room booking for one night
+  // costs 2 x rate, so the room total must multiply by the room count.
+  const roomTotal = snapshotRoomTotal > 0
+    ? snapshotRoomTotal
+    : round2(Number(r.rate_per_night) * nights * roomCount);
+  const taxRate = Number(r.room_tax_rate || 0);
+  const hasDiscountSnapshot = snapshot.loyalty_discount !== undefined || snapshot.discount !== undefined
+    || snapshot.promotion_discount !== undefined || snapshot.gst_amount !== undefined
+    || snapshot.tax_total !== undefined || snapshotRoomTotal > 0;
   const loyaltyInfo = (snapshot.loyalty && typeof snapshot.loyalty === 'object') ? snapshot.loyalty : {};
   let loyaltyDiscount = 0;
   let otherDiscount = 0;
@@ -333,7 +342,9 @@ function buildBookingBillInvoice(ctx) {
     taxableRoom = round2(Math.max(0, roomTotal - loyaltyDiscount - otherDiscount));
     tax = snapshot.gst_amount !== undefined
       ? Math.max(0, round2(Number(snapshot.gst_amount) || 0))
-      : round2(taxableRoom * (taxRate / 100));
+      : (snapshot.tax_total !== undefined
+        ? Math.max(0, round2(Number(snapshot.tax_total) || 0))
+        : round2(taxableRoom * (taxRate / 100)));
   } else {
     // Older bookings did not store the breakdown: keep their saved total exact.
     const adjustments = round2(Number(ctx.totals.total_amount) - roomTotal - tax);
@@ -367,7 +378,7 @@ function buildBookingBillInvoice(ctx) {
         description: `${r.room_type_name} · ${line.label} — ${nights} night(s), ${stayDates}`,
         hsn_sac: r.hsn_sac || '996311',
         quantity: nights,
-        unit_price: Number(r.rate_per_night),
+        unit_price: round2(lineSubtotal / nights),
         tax_rate: taxRate,
         tax_amount: lineTax,
         total_amount: round2(lineSubtotal + lineTax)
@@ -379,7 +390,7 @@ function buildBookingBillInvoice(ctx) {
       description: `${r.room_type_name}${acLabel} stay: ${nights} night(s), ${stayDates}`,
       hsn_sac: r.hsn_sac || '996311',
       quantity: nights,
-      unit_price: Number(r.rate_per_night),
+      unit_price: round2(roomTotal / nights),
       tax_rate: taxRate,
       tax_amount: tax,
       total_amount: round2(roomTotal + tax)
@@ -452,9 +463,9 @@ function buildBookingBillInvoice(ctx) {
     total_tax: tax,
     cgst: round2(tax / 2),
     sgst: round2(tax - round2(tax / 2)),
-    grand_total: ctx.totals.total_amount,
+    grand_total: round2(taxableRoom + tax + additionalCharges),
     paid_amount: ctx.totals.net_advance,
-    balance_due: ctx.totals.balance_due,
+    balance_due: round2(round2(taxableRoom + tax + additionalCharges) - ctx.totals.net_advance),
     currency_symbol: r.currency_symbol || '₹'
   };
 }

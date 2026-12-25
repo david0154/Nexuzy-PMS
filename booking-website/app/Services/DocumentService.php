@@ -425,11 +425,28 @@ final class DocumentService
         $rate = (float) $booking['rate_per_night'];
         $roomTotal = (float) $booking['room_total'];
 
-        $rows[] = [
-            sprintf('Room charges — %s, %d night(s) × %d room(s)', (string) $booking['room_type_name'], $nights, $rooms),
-            money($roomTotal),
-            false,
-        ];
+        $adjustment = round((float) ($booking['website_price_adjustment'] ?? 0), 2);
+        $originalRoomTotal = $booking['original_room_total'] ?? null;
+        $hasAdjustment = $originalRoomTotal !== null && abs($adjustment) >= 0.005;
+        if ($hasAdjustment) {
+            $rows[] = [
+                sprintf('Room charges at standard rate — %s, %d night(s) × %d room(s)', (string) $booking['room_type_name'], $nights, $rooms),
+                money((float) $originalRoomTotal),
+                false,
+            ];
+            $rows[] = [
+                'Website date price adjustment',
+                ($adjustment >= 0 ? '+ ' : '− ') . money(abs($adjustment)),
+                false,
+            ];
+            $rows[] = ['Room charges', money($roomTotal), false];
+        } else {
+            $rows[] = [
+                sprintf('Room charges — %s, %d night(s) × %d room(s)', (string) $booking['room_type_name'], $nights, $rooms),
+                money($roomTotal),
+                false,
+            ];
+        }
         if ((float) $booking['discount_total'] > 0) {
             $rows[] = ['Discount' . (!empty($booking['coupon_code']) ? ' (' . $booking['coupon_code'] . ')' : ''), '− ' . money((float) $booking['discount_total']), false];
         }

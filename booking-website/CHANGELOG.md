@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.2] — 2026-12-25
+
+### Fixed — website date price adjustment and PDF totals
+
+- **Each night uses its own price.** A stay that covers a hike date and a normal date now shows one row per night: the hike date uses the standard rate plus the date adjustment, and the normal date keeps the standard rate. Room charges are the sum of those nightly rates. The hotel PMS room rate is still unchanged.
+- **Clear price display.** Room cards, room details and checkout no longer show an averaged "+₹250 / night" as if every night changed. They show the average for the stay and list every night with its own rate. Adjusted nights show the standard rate struck through next to the website rate.
+- **PDF totals match the booking page.** Booking request, voucher, invoice and receipt PDFs now show Room charges at standard rate, Website date price adjustment, Room charges, GST, Total booking value, Paid to date and Balance due. The total no longer uses the standard room charges, and Paid to date no longer uses the adjustment amount.
+- **PMS keeps the website price.** The reservation request and payment events now send the room rent, date adjustment, discount, GST and total to Nexuzy PMS. PMS confirms the room but no longer replaces the saved website total with its own standard-rate total. Both sides show the same amount, and a re-sync repairs an older reservation.
+- **Version.** Booking website version is 1.4.2.
+
 ## [1.4.1] — 2026-12-24
 
 ### Website-only date-wise price adjustments

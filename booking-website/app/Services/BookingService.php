@@ -456,6 +456,11 @@ final class BookingService
                 'total_amount' => (float) $booking['total_amount'],
                 'paid_amount' => (float) $booking['paid_amount'],
                 'balance_amount' => (float) $booking['balance_amount'],
+                'room_total' => (float) ($booking['room_total'] ?? 0),
+                'original_room_total' => isset($booking['original_room_total']) && $booking['original_room_total'] !== null ? (float) $booking['original_room_total'] : null,
+                'website_price_adjustment' => (float) ($booking['website_price_adjustment'] ?? 0),
+                'discount_total' => (float) ($booking['discount_total'] ?? 0),
+                'tax_total' => (float) ($booking['tax_total'] ?? 0),
             ], 'booking', (int) $booking['id'], 'payment.record:' . $booking['id'] . ':' . $paymentReference);
             MailService::queue('payment_received_balance', $booking['guest_email'], ['booking_id' => $booking['id']]);
         }
@@ -544,12 +549,16 @@ final class BookingService
                 'expires_at' => null,
                 'hold_until' => null,
             ];
-            if (isset($payload['total_amount']) && is_numeric($payload['total_amount'])) {
+            // The website price is authoritative for website bookings. The PMS
+            // confirms the room, but it must not replace the stored total with
+            // a different amount (the website may have a date price adjustment).
+            // Only a booking with no stored total takes the PMS amount.
+            if (isset($payload['total_amount']) && is_numeric($payload['total_amount'])
+                && (float) $booking['total_amount'] <= 0) {
                 $pmsTotal = (float) $payload['total_amount'];
                 if ($pmsTotal > 0) {
                     $extra['total_amount'] = $pmsTotal;
                     $extra['balance_amount'] = max(0, round($pmsTotal - $paid, 2));
-                    $extra['tax_total'] = isset($payload['tax_total']) ? (float) $payload['tax_total'] : $booking['tax_total'];
                 }
             }
             $reportedRooms = $payload['room_count'] ?? $payload['rooms'] ?? null;

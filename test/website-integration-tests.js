@@ -231,6 +231,57 @@ async function run() {
       'A re-sent booking must point at the guest record for its own name');
     console.log('✔ Test 2c: a shared email keeps each booking\'s own guest name and re-sync repairs it');
 
+    // 1b. A website booking with a date-adjusted price keeps the website room
+    // rent, GST and total in the PMS. A later website re-send repairs the price
+    // of an existing reservation instead of keeping the standard-rate amount.
+    const adjustedDates = { check_in: isoDay(200), check_out: isoDay(202) };
+    const adjustedPayload = {
+      ...payload,
+      ...adjustedDates,
+      website_booking_id: 9005,
+      request_reference: 'NXR-9005',
+      booking_number: 'WB-9005',
+      rate_per_night: 2250,
+      room_total: 4500,
+      original_room_total: 4000,
+      website_price_adjustment: 500,
+      discount_total: 0,
+      tax_total: 180,
+      tax_rate: 4,
+      total_amount: 4680
+    };
+    const adjusted = await sync.handleEvent(propertyId, {
+      event_id: 'evt-website-adjusted',
+      type: 'reservation.request',
+      payload: adjustedPayload
+    });
+    assert.strictEqual(adjusted.accepted, true, JSON.stringify(adjusted));
+    const priced = await db.get('SELECT * FROM reservations WHERE id = ?', [adjusted.reservationId]);
+    assert.strictEqual(Number(priced.total_amount), 4680, 'PMS reservation total must match the website total');
+    assert.strictEqual(Number(priced.rate_per_night), 2250, 'PMS nightly rate must use the website average room rate');
+    const pricedSnapshot = JSON.parse(priced.tax_snapshot || '{}');
+    assert.strictEqual(Number(pricedSnapshot.room_total), 4500, 'PMS snapshot must keep the website room rent');
+    assert.strictEqual(Number(pricedSnapshot.gst_amount), 180, 'PMS snapshot must keep the website GST');
+
+    // Simulate an older reservation with the wrong standard-rate values, then
+    // re-send the website booking: the price must be repaired.
+    await db.run(
+      "UPDATE reservations SET total_amount = 4000, rate_per_night = 2000, tax_snapshot = '{}' WHERE id = ?",
+      [adjusted.reservationId]
+    );
+    const resendAdjusted = await sync.handleEvent(propertyId, {
+      event_id: 'evt-website-adjusted-resend',
+      type: 'reservation.request',
+      payload: adjustedPayload
+    });
+    assert.strictEqual(resendAdjusted.duplicate, true, 'The re-sent booking must not create a second reservation');
+    const repairedPrice = await db.get('SELECT * FROM reservations WHERE id = ?', [adjusted.reservationId]);
+    assert.strictEqual(Number(repairedPrice.total_amount), 4680, 'Re-sync must repair the reservation total');
+    assert.strictEqual(Number(repairedPrice.rate_per_night), 2250, 'Re-sync must repair the reservation nightly rate');
+    const repairedSnapshot = JSON.parse(repairedPrice.tax_snapshot || '{}');
+    assert.strictEqual(Number(repairedSnapshot.gst_amount), 180, 'Re-sync must repair the GST snapshot');
+    console.log('✔ Test 1b: website date-adjusted price is stored in PMS and repaired on re-sync');
+
     // 2. Every website booking raises a staff notification.
     const inbox = await request('GET', '/api/v1/notifications');
     assert.strictEqual(inbox.status, 200, JSON.stringify(inbox.body));

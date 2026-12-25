@@ -305,6 +305,11 @@ final class PaymentService
             'paid_amount' => (float) $booking['paid_amount'],
             'total_amount' => (float) $booking['total_amount'],
             'balance_amount' => (float) $booking['balance_amount'],
+            'room_total' => (float) ($booking['room_total'] ?? 0),
+            'original_room_total' => isset($booking['original_room_total']) && $booking['original_room_total'] !== null ? (float) $booking['original_room_total'] : null,
+            'website_price_adjustment' => (float) ($booking['website_price_adjustment'] ?? 0),
+            'discount_total' => (float) ($booking['discount_total'] ?? 0),
+            'tax_total' => (float) ($booking['tax_total'] ?? 0),
         ], 'booking', $bookingId, 'payment.record:' . $paymentId);
 
         Logger::activity('payment.manual_recorded', 'booking', $bookingId, [

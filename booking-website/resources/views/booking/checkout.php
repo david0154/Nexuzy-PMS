@@ -214,7 +214,7 @@ $methodCopy = [
                     <select id="co_ac_preference" name="ac_preference" data-guest-count>
                         <?php foreach ($ac['options'] as $option): ?>
                             <option value="<?= e($option) ?>" <?= $selectedAc === $option ? 'selected' : '' ?>>
-                                <?= e(ac_option_label($option)) ?><?php if (isset($acQuotes[$option])): ?> — <?= e(money($acQuotes[$option]['average_rate'])) ?> / night<?php endif; ?>
+                                <?= e(ac_option_label($option)) ?><?php if (isset($acQuotes[$option])): ?> — <?= e(money($acQuotes[$option]['total'])) ?> total<?php endif; ?>
                             </option>
                         <?php endforeach; ?>
                     </select>
@@ -226,7 +226,6 @@ $methodCopy = [
         </form>
         <?php
         $quoteAdjusted = !empty($quote['has_adjustment']) || abs((float) ($quote['website_adjustment'] ?? 0)) >= 0.005;
-        $nightlyAdjustment = (float) $quote['average_rate'] - (float) ($quote['original_average_rate'] ?? $quote['average_rate']);
         ?>
         <ul class="summary-list">
             <li><span>Check-in</span><span><?= e(date('D, d M Y', strtotime($checkIn))) ?></span></li>
@@ -236,18 +235,19 @@ $methodCopy = [
             <?php if ($ac['label'] !== ''): ?><li><span>Air conditioning</span><span><?= e($quote['ac_label'] ?? $ac['label']) ?></span></li><?php endif; ?>
             <?php if (count($acQuotes ?? []) > 1): ?>
                 <?php foreach ($acQuotes as $option => $optionQuote): ?>
-                    <li><span><?= e(ac_option_label((string) $option)) ?> rate</span><span><?= e(money($optionQuote['average_rate'])) ?> / night · <?= e(money($optionQuote['total'])) ?> total</span></li>
+                    <li><span><?= e(ac_option_label((string) $option)) ?> total</span><span><?= e(money($optionQuote['total'])) ?> (incl. GST)</span></li>
                 <?php endforeach; ?>
-                <li><span>Selected total</span><span><?= e(money($quote['total'])) ?></span></li>
+                <li><span>Selected total</span><span><strong><?= e(money($quote['total'])) ?></strong></span></li>
             <?php endif; ?>
             <?php if ($quoteAdjusted): ?>
-                <li><span>Standard rate</span><span><?= e(money($quote['original_average_rate'] ?? $quote['average_rate'])) ?> / night</span></li>
-                <li><span>Website date adjustment</span><span><?= $nightlyAdjustment >= 0 ? '+' : '−' ?><?= e(money(abs($nightlyAdjustment))) ?> / night</span></li>
-                <li><span>Website rate for your dates</span><span><strong><?= e(money($quote['average_rate'])) ?> / night</strong></span></li>
                 <?php foreach (($quote['nightly_breakdown'] ?? []) as $night): ?>
-                    <?php if (!empty($night['adjusted'])): ?>
-                        <li><span><?= e(date('d M Y', strtotime((string) $night['date']))) ?> rate</span><span><span class="muted" style="text-decoration:line-through"><?= e(money((float) $night['original_rate'])) ?></span> <?= e(money((float) $night['rate'])) ?></span></li>
-                    <?php endif; ?>
+                    <li>
+                        <span><?= e(date('d M Y', strtotime((string) $night['date']))) ?> rate</span>
+                        <span>
+                            <?php if (!empty($night['adjusted'])): ?><span class="muted" style="text-decoration:line-through"><?= e(money((float) $night['original_rate'])) ?></span> <?php endif; ?>
+                            <?= e(money((float) $night['rate'])) ?>
+                        </span>
+                    </li>
                 <?php endforeach; ?>
                 <li><span>Room charges at standard rate</span><span><?= e(money($quote['original_room_total'] ?? $quote['room_total'])) ?></span></li>
                 <li><span>Website date price adjustment</span><span><?= (float) ($quote['website_adjustment'] ?? 0) >= 0 ? '+' : '−' ?><?= e(money(abs((float) ($quote['website_adjustment'] ?? 0)))) ?></span></li>
