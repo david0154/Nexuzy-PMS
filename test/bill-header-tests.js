@@ -91,7 +91,7 @@ async function run() {
   assert.ok(contactRow.y - gstinRow.y >= 10, 'GSTIN line stays clear of the contact line');
 
   const websiteNameRow = rows.find(row => row.text.includes('Website: Hotel Raj Sonia Official Website'));
-  const websiteUrlRow = rows.find(row => row.text.includes('https://www.hotelrajsonia.example/rooms-and-offers'));
+  const websiteUrlRow = rows.find(row => row.text.trim() === 'https://www.hotelrajsonia.example/rooms-and-offers');
   assert.ok(websiteNameRow, 'website name is printed in the header');
   assert.ok(websiteUrlRow, 'website URL is printed in the header');
   assert.ok(websiteNameRow.y < contactRow.y && websiteNameRow.y > websiteUrlRow.y, 'website name sits below contact and above the URL');

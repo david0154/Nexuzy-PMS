@@ -22,6 +22,8 @@ must match `package.json`.
 - **No local hostname QR failure.** Saved `*.nexuzy` / `*.local` guest URLs are replaced automatically with the live private IP so phones using normal router DNS can open the QR. `autoConfigureGuestUrl()` follows the same rule.
 - **Firewall auto-repair after updates.** The startup repair compares the running node.exe path and ports with the saved signature, so a rule for an old runtime is repaired automatically after an update.
 - **HTTPS staff URLs.** `connect_urls` now uses the live HTTPS scheme for staff links.
+- **HTTPS no longer breaks the desktop app.** `runtime.json` now stores the real local scheme (`https://` when HTTPS is on). The launcher health check trusts the local certificate and also tries the other scheme for old runtime files. Before this fix an HTTPS server looked like "fetch failed", the app window did not open, and every click started another server copy on a new port.
+- **LAN diagnostics probe over HTTPS.** Per-adapter health probes and local HTTPS probes now use the live scheme and trust the local certificate. A probe timeout now stops the spawned server, so no orphan copies stay running.
 
 ### Hotel website name and URL on all PDFs
 
@@ -41,6 +43,9 @@ must match `package.json`.
 - **Ready templates.** Seeded templates include PMS welcome, Booking welcome, critical alert, security advisory, hotel notification, festival wishes, maintenance notice, subscription reminder and password reset.
 - **Automatic welcome mail.** The first PMS or Booking enrollment for a hotel sends the matching welcome mail to the hotel owner email. Re-enrollment does not send it again.
 - **Logos and icon.** Central serves `logo.png` and `icon.ico`, uses the logo on the login page and sidebar, and shows the icon as favicon.
+- **Hotel drop-down and full message before send.** SMTP Manager now has a hotel drop-down that fills the To address, subject and complete ready-to-send message for the chosen hotel. The admin can edit the complete message before sending. Every template shows its full message under "Complete ready-to-send messages".
+- **Hotel drop-down on logs and diagnostics.** Delivery log, Diagnostics, Crash Reports, Security Centre, Security Intelligence and System Health can be filtered by hotel name and code. Delivery log rows also show the hotel name for a known owner email.
+- **CodeQL test guard.** The bill header test now compares the printed website URL as a whole value, not as a URL substring.
 
 ### Version
 

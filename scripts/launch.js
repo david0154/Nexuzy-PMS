@@ -4,6 +4,8 @@
 // default browser when no Chromium-based browser is installed.
 const { spawn } = require('child_process');
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
@@ -141,38 +143,104 @@ function readRuntime() {
   }
 }
 
+// The self-signed certificate this PMS creates for LAN HTTPS. It is used as
+// the trusted CA for the health check, so the certificate and the host name
+// are still verified instead of switching TLS checks off.
+function localCertificate() {
+  try {
+    const dir = process.env.DB_PATH ? path.dirname(process.env.DB_PATH) : path.join(root, 'data');
+    return fs.readFileSync(path.join(dir, 'tls', 'lan-cert.pem'));
+  } catch (err) {
+    return null;
+  }
+}
+
+// One GET /api/health request that understands both http:// and https://
+// local addresses. fetch() could not trust the self-signed local certificate,
+// so an HTTPS server always looked like "fetch failed".
+function probeHealth(baseUrl, timeoutMs) {
+  return new Promise((resolve) => {
+    let parsed;
+    try { parsed = new URL(baseUrl); } catch (err) { resolve({ error: 'invalid-url' }); return; }
+    const transport = parsed.protocol === 'https:' ? https : http;
+    const options = {
+      host: parsed.hostname.replace(/^\[|\]$/g, ''),
+      port: Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80),
+      path: `${parsed.pathname.replace(/\/+$/, '')}/api/health`,
+      method: 'GET',
+      timeout: timeoutMs
+    };
+    if (parsed.protocol === 'https:') {
+      options.servername = options.host;
+      const ca = localCertificate();
+      if (ca) options.ca = ca;
+    }
+    let settled = false;
+    const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
+    const request = transport.request(options, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { if (body.length < 65536) body += chunk; });
+      response.on('end', () => {
+        let data = null;
+        try { data = JSON.parse(body); } catch (err) { data = null; }
+        finish({ status: response.statusCode, data });
+      });
+      response.on('error', (err) => finish({ error: err.code || err.message }));
+    });
+    request.on('timeout', () => {
+      request.destroy();
+      finish({ error: 'timeout' });
+    });
+    request.on('error', (err) => finish({ error: err.code || err.message || 'no answer' }));
+    request.end();
+  });
+}
+
 // A port that answers is not enough. The server must say it is Nexuzy PMS and
 // its database must be reachable before a window is opened.
 // Returns { state: 'ready' | 'unhealthy' | 'none', url, detail }.
 async function healthCheck(runtime, timeoutMs = 2500) {
   if (!runtime || !runtime.local_url) return { state: 'none', detail: 'No runtime address.' };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(`${runtime.local_url}/api/health`, { signal: controller.signal });
-    let data = null;
-    try { data = await response.json(); } catch (err) { data = null; }
-    if (response.ok && data && data.product === 'Nexuzy PMS' && data.database === 'ok') {
-      return { state: 'ready', url: runtime.local_url, detail: `v${data.version || '?'}` };
+  const base = String(runtime.local_url).replace(/\/+$/, '');
+  const targets = [base];
+  // An older build wrote http:// into runtime.json even when the listener was
+  // serving HTTPS. Test the other scheme on this computer before deciding that
+  // no server is running, so an upgrade never starts a second copy.
+  let parsed = null;
+  try { parsed = new URL(base); } catch (err) { parsed = null; }
+  const host = parsed ? parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase() : '';
+  if (parsed && ['localhost', '127.0.0.1', '::1'].includes(host)) {
+    const other = new URL(base);
+    other.protocol = parsed.protocol === 'https:' ? 'http:' : 'https:';
+    targets.push(other.toString().replace(/\/+$/, ''));
+  }
+  let detail = 'no answer';
+  for (const target of targets) {
+    const result = await probeHealth(target, timeoutMs);
+    if (result.status === undefined) {
+      detail = result.error || 'no answer';
+      continue;
+    }
+    const data = result.data;
+    if (result.status === 200 && data && data.product === 'Nexuzy PMS' && data.database === 'ok') {
+      return { state: 'ready', url: target, detail: `v${data.version || '?'}` };
     }
     return {
       state: 'unhealthy',
-      url: runtime.local_url,
-      detail: data ? `HTTP ${response.status}, database ${data.database || 'unknown'}` : `HTTP ${response.status}`
+      url: target,
+      detail: data ? `HTTP ${result.status}, database ${data.database || 'unknown'}` : `HTTP ${result.status}`
     };
-  } catch (err) {
-    return { state: 'none', url: runtime.local_url, detail: err && err.name === 'AbortError' ? 'timeout' : ((err && (err.code || err.message)) || 'no answer') };
-  } finally {
-    clearTimeout(timer);
   }
+  return { state: 'none', url: base, detail };
 }
 
 async function main() {
   const existing = readRuntime();
   const probe = await healthCheck(existing);
   if (probe.state === 'ready') {
-    log(`Nexuzy PMS is already running. Opening ${existing.local_url}`);
-    openAppWindow(existing.local_url);
+    log(`Nexuzy PMS is already running. Opening ${probe.url}`);
+    openAppWindow(probe.url);
     return;
   }
   if (probe.state === 'unhealthy') {
@@ -223,12 +291,14 @@ async function main() {
         opened = true;
         clearInterval(timer);
         log(`Server did not become ready in time (${status.detail}).`);
+        try { if (child) child.kill(); } catch (err) { /* ignore */ }
         showFailure(`Nexuzy PMS did not become ready within 45 seconds (${status.detail}). Details: ${LOG_FILE}`);
         process.exit(1);
       }
     } else if (Date.now() - startedAt > READY_TIMEOUT) {
       clearInterval(timer);
       log('Server did not report a URL in time.');
+      try { if (child) child.kill(); } catch (err) { /* ignore */ }
       showFailure(`Nexuzy PMS could not start within 45 seconds. Details: ${LOG_FILE}`);
       process.exit(1);
     }

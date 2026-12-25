@@ -640,6 +640,11 @@ async function httpProbe(url, timeoutMs = 1800) {
     };
     // SNI (TLS server name) must be a host name, not an IP address.
     if (parsed.protocol === 'https:' && !net.isIP(rawHost)) options.servername = rawHost;
+    // A probe to this computer's own HTTPS listener must trust the generated
+    // local certificate, otherwise every https probe fails as "self-signed".
+    if (parsed.protocol === 'https:') {
+      try { options.ca = fs.readFileSync(tlsCert.CERT_FILE); } catch (err) { /* system store */ }
+    }
     const request = transport.request(options, (response) => {
       const status = response.statusCode;
       response.destroy();
@@ -852,8 +857,9 @@ async function diagnostics() {
   const lanProbe = current.addresses.length ? await httpProbe(`${current.lan_url}/api/health`) : { ok: false, error: 'NO_PRIVATE_ADDRESS' };
   // Probe every adapter, not just the advertised one: this proves the listener
   // also answers on a second router's cable.
+  const probeScheme = current.https_active || current.security_mode === 'https' ? 'https' : 'http';
   const addressProbes = await Promise.all((current.addresses || []).map(async (item) => {
-    const probe = await httpProbe(`http://${item.address}:${current.staff_port || current.port}/api/health`);
+    const probe = await httpProbe(`${probeScheme}://${item.address}:${current.staff_port || current.port}/api/health`);
     return {
       interface: item.interface,
       address: item.address,

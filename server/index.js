@@ -254,9 +254,14 @@ async function bootstrap() {
     }
 
     fs.mkdirSync(path.dirname(RUNTIME_FILE), { recursive: true });
+    // The local address must use the scheme the listener really serves. With
+    // HTTPS on, an http:// local_url made the launcher health check fail (TLS
+    // on an http URL) and every click started another server copy.
+    const localScheme = started.https ? 'https' : 'http';
     fs.writeFileSync(RUNTIME_FILE, JSON.stringify({
       port: started.port,
-      local_url: `http://localhost:${started.port}`,
+      local_url: `${localScheme}://localhost:${started.port}`,
+      https: Boolean(started.https),
       lan_url: status.lan_url,
       lan_enabled: status.enabled,
       staff_hostname: status.staff_hostname,
@@ -276,7 +281,7 @@ async function bootstrap() {
 
     console.log('=======================================================');
     console.log(`  Nexuzy PMS v${pkg.version} is running`);
-    console.log(`  Local:  http://localhost:${started.port}`);
+    console.log(`  Local:  ${localScheme}://localhost:${started.port}`);
     console.log(`  Staff:  ${status.staff_url}`);
     if (status.staff_lan_url) console.log(`  Staff (any router): ${status.staff_lan_url}`);
     if (guestStarted) console.log(`  Guest:  http://${status.guest_hostname}:${guestStarted.port}`);
@@ -297,12 +302,12 @@ async function bootstrap() {
       console.log(`  LAN mode is OFF. Only this computer can connect.`);
       console.log(`  Enable it under Settings > Local Network.`);
     }
-    console.log(`  API Base: http://localhost:${started.port}/api/v1`);
+    console.log(`  API Base: ${localScheme}://localhost:${started.port}/api/v1`);
     if (prop) {
       console.log(`  Active Property: ${prop.name} (${prop.code})`);
     } else {
       console.log(`  Status: FIRST-TIME SETUP REQUIRED`);
-      console.log(`  Open http://localhost:${started.port} to configure your hotel`);
+      console.log(`  Open ${localScheme}://localhost:${started.port} to configure your hotel`);
     }
     console.log('=======================================================');
 
