@@ -58,8 +58,12 @@ const octet = (buffer) => tlv(0x04, buffer);
 const contextTag = (tagNumber, content) => tlv(0xa0 + tagNumber, content);
 
 function integerFromBuffer(buffer) {
-  // A positive INTEGER must not have its top bit set.
-  const body = buffer[0] & 0x80 ? Buffer.concat([Buffer.from([0]), buffer]) : buffer;
+  // DER requires the shortest form: drop leading zero bytes, keep one zero
+  // for the value 0, then add a pad byte only when the top bit is set.
+  let start = 0;
+  while (start < buffer.length - 1 && buffer[start] === 0) start += 1;
+  const trimmed = buffer.subarray(start);
+  const body = trimmed[0] & 0x80 ? Buffer.concat([Buffer.from([0]), trimmed]) : trimmed;
   return tlv(0x02, body);
 }
 
