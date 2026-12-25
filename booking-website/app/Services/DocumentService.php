@@ -430,16 +430,10 @@ final class DocumentService
         $hasAdjustment = $originalRoomTotal !== null && abs($adjustment) >= 0.005;
         if ($hasAdjustment) {
             $rows[] = [
-                sprintf('Room charges at standard rate — %s, %d night(s) × %d room(s)', (string) $booking['room_type_name'], $nights, $rooms),
-                money((float) $originalRoomTotal),
+                sprintf('Room charges — %s, %d night(s) × %d room(s)', (string) $booking['room_type_name'], $nights, $rooms),
+                money($roomTotal),
                 false,
             ];
-            $rows[] = [
-                'Website date price adjustment',
-                ($adjustment >= 0 ? '+ ' : '− ') . money(abs($adjustment)),
-                false,
-            ];
-            $rows[] = ['Room charges', money($roomTotal), false];
         } else {
             $rows[] = [
                 sprintf('Room charges — %s, %d night(s) × %d room(s)', (string) $booking['room_type_name'], $nights, $rooms),

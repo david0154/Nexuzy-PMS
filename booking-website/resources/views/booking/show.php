@@ -219,11 +219,6 @@ $waLink = $waNumber !== '' ? 'https://wa.me/' . $waNumber . '?text=' . $waText :
             <?php endif; ?>
 
             <ul class="summary-list" style="margin-top:1.2rem">
-                <?php $webAdjustment = (float) ($booking['website_price_adjustment'] ?? 0); ?>
-                <?php if ($booking['original_room_total'] !== null && abs($webAdjustment) >= 0.005): ?>
-                    <li><span>Room charges at standard rate</span><span><?= e(money($booking['original_room_total'])) ?></span></li>
-                    <li><span>Website date price adjustment</span><span><?= $webAdjustment >= 0 ? '+' : '−' ?><?= e(money(abs($webAdjustment))) ?></span></li>
-                <?php endif; ?>
                 <li><span>Room charges</span><span><?= e(money($booking['room_total'])) ?></span></li>
                 <?php if ((float) $booking['discount_total'] > 0): ?><li><span>Discount</span><span>− <?= e(money($booking['discount_total'])) ?></span></li><?php endif; ?>
                 <li><span>GST</span><span><?= e(money($booking['tax_total'])) ?></span></li>

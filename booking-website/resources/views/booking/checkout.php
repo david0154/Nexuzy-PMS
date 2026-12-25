@@ -242,15 +242,10 @@ $methodCopy = [
             <?php if ($quoteAdjusted): ?>
                 <?php foreach (($quote['nightly_breakdown'] ?? []) as $night): ?>
                     <li>
-                        <span><?= e(date('d M Y', strtotime((string) $night['date']))) ?> rate</span>
-                        <span>
-                            <?php if (!empty($night['adjusted'])): ?><span class="muted" style="text-decoration:line-through"><?= e(money((float) $night['original_rate'])) ?></span> <?php endif; ?>
-                            <?= e(money((float) $night['rate'])) ?>
-                        </span>
+                        <span><?= e(date('d M Y', strtotime((string) $night['date']))) ?> room rate</span>
+                        <span><?= e(money((float) $night['rate'])) ?></span>
                     </li>
                 <?php endforeach; ?>
-                <li><span>Room charges at standard rate</span><span><?= e(money($quote['original_room_total'] ?? $quote['room_total'])) ?></span></li>
-                <li><span>Website date price adjustment</span><span><?= (float) ($quote['website_adjustment'] ?? 0) >= 0 ? '+' : '−' ?><?= e(money(abs((float) ($quote['website_adjustment'] ?? 0)))) ?></span></li>
             <?php endif; ?>
             <li><span>Room charges</span><span><?= e(money($quote['room_total'])) ?></span></li>
             <?php if ((float) $quote['extra_adult_total'] > 0): ?>

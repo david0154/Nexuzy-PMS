@@ -81,12 +81,9 @@ $bookUrl = url('book') . '?' . http_build_query($bookQuery);
             $roomDateAdjusted = $roomQuote !== null && !empty($roomQuote['has_adjustment']) && abs($roomNightly - $roomOriginal) >= 0.005;
             $roomNights = max(1, (int) ($roomQuote['nights'] ?? 1));
             ?>
-            <p class="muted" style="margin:0"><?= $roomDateAdjusted ? 'Average for your dates · ' . $roomNights . ' night' . ($roomNights === 1 ? '' : 's') : 'From' ?></p>
+            <p class="muted" style="margin:0"><?= $roomDateAdjusted ? 'Price for your dates' : 'From' ?></p>
             <p style="font-family:var(--font-display);font-size:2.2rem;margin:.2rem 0 .4rem"><?= e(money($roomNightly)) ?> <span class="muted" style="font-size:.9rem;font-family:var(--font-body)">/ night</span></p>
-            <?php if ($roomDateAdjusted): ?>
-                <p class="muted" style="margin:0 0 .6rem;font-size:.85rem">Standard rate <?= e(money($roomOriginal)) ?> / night · Room charges <?= e(money($roomQuote['room_total'])) ?></p>
-                <div class="alert alert--info" style="padding:.6rem .8rem;font-size:.8rem">The website price changes only on the dates listed below. Other nights keep the standard rate. The hotel PMS room rate is unchanged.</div>
-            <?php endif; ?>
+
             <form method="get" action="<?= e(url('book')) ?>" class="cooling-form" style="margin-bottom:1rem">
                 <input type="hidden" name="room_type" value="<?= (int) $room['id'] ?>">
                 <input type="hidden" name="check_in" value="<?= e($checkIn) ?>">
@@ -121,11 +118,8 @@ $bookUrl = url('book') . '?' . http_build_query($bookQuery);
                 <?php if ($roomDateAdjusted): ?>
                     <?php foreach (($roomQuote['nightly_breakdown'] ?? []) as $night): ?>
                         <li>
-                            <span><?= e(date('d M Y', strtotime((string) $night['date']))) ?></span>
-                            <span>
-                                <?php if (!empty($night['adjusted'])): ?><span class="muted" style="text-decoration:line-through"><?= e(money((float) $night['original_rate'])) ?></span> <?php endif; ?>
-                                <?= e(money((float) $night['rate'])) ?>
-                            </span>
+                            <span><?= e(date('d M Y', strtotime((string) $night['date']))) ?> room rate</span>
+                            <span><?= e(money((float) $night['rate'])) ?></span>
                         </li>
                     <?php endforeach; ?>
                 <?php endif; ?>

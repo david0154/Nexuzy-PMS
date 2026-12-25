@@ -693,10 +693,9 @@ test('Website date adjustment is applied per night and PDF matches the booking t
     foreach ($rows as $row) {
         $map[$row[0]] = $row[1];
     }
-    ok(isset($map['Room charges at standard rate — Standard Room, 2 night(s) × 1 room(s)']), 'PDF shows standard room charges');
-    same('₹4,000.00', $map['Room charges at standard rate — Standard Room, 2 night(s) × 1 room(s)'], 'standard room total');
-    same('+ ₹500.00', $map['Website date price adjustment'] ?? null, 'PDF shows the date adjustment');
-    same('₹4,500.00', $map['Room charges'] ?? null, 'room charges after adjustment');
+    ok(isset($map['Room charges — Standard Room, 2 night(s) × 1 room(s)']), 'PDF shows the final room charges');
+    same('₹4,500.00', $map['Room charges — Standard Room, 2 night(s) × 1 room(s)'], 'PDF shows the final room total');
+    ok(!isset($map['Website date price adjustment']), 'PDF does not expose the internal date adjustment');
     same('₹180.00', $map['GST on rooms @ 4%'] ?? null, 'GST on room charges');
     same('₹4,680.00', $map['Total booking value'] ?? null, 'total booking value');
     same('₹0.00', $map['Paid to date'] ?? null, 'paid to date');

@@ -26,11 +26,6 @@ $reference = $booking['request_reference'];
         <h2>Amount due</h2>
         <p style="font-family:var(--font-display);font-size:2.6rem;margin:.2rem 0 1rem"><?= e(money($amountDue)) ?></p>
         <ul class="summary-list">
-            <?php $webAdjustment = (float) ($booking['website_price_adjustment'] ?? 0); ?>
-            <?php if (($booking['original_room_total'] ?? null) !== null && abs($webAdjustment) >= 0.005): ?>
-                <li><span>Room charges at standard rate</span><span><?= e(money($booking['original_room_total'])) ?></span></li>
-                <li><span>Website date price adjustment</span><span><?= $webAdjustment >= 0 ? '+' : '−' ?><?= e(money(abs($webAdjustment))) ?></span></li>
-            <?php endif; ?>
             <li><span>Total booking value</span><span><?= e(money($booking['total_amount'])) ?></span></li>
             <li><span>Already paid</span><span><?= e(money($booking['paid_amount'])) ?></span></li>
             <li><span>Balance after this payment</span><span><?= e(money(max(0, (float) $booking['balance_amount'] - $amountDue))) ?></span></li>
