@@ -860,6 +860,8 @@ async function buildGroupSettlement(conn, groupId, propertyId) {
       gstin: property.gstin,
       phone: property.phone,
       email: property.email,
+      website_name: property.website_name || null,
+      website_url: property.website_url || null,
       logo_url: property.logo_url,
       currency_symbol: property.currency_symbol || '₹',
       bank_name: property.bank_name,

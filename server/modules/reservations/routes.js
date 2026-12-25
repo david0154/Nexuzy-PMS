@@ -418,6 +418,8 @@ function buildBookingBillInvoice(ctx) {
       gstin: r.property_gstin,
       phone: r.property_phone,
       email: r.property_email,
+      website_name: r.property_website_name || null,
+      website_url: r.property_website_url || null,
       logo_url: r.logo_url,
       bank_name: r.bank_name,
       bank_account_number: r.bank_account_number,

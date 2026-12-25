@@ -204,6 +204,18 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     property.email && `Email: ${property.email}`
   ].filter(Boolean).join('  |  ');
   headerLine(text(contact), 12);
+  // Optional hotel website name and URL. Each line uses the real wrapped text
+  // height, so a long link or name never overlaps the GSTIN line or the table.
+  const websiteName = text(String(property.website_name || '').trim());
+  const websiteUrl = text(String(property.website_url || '').trim());
+  if (websiteName) {
+    doc.font('Helvetica').fillColor('#475569');
+    headerLine(`Website: ${websiteName}`, 12);
+  }
+  if (websiteUrl) {
+    doc.font('Helvetica').fillColor('#475569');
+    headerLine(websiteUrl, 12);
+  }
   doc.font('Helvetica-Bold').fillColor('#334155');
   headerLine(`GSTIN: ${text(property.gstin || 'Unregistered / Exempt')}`, 12);
 

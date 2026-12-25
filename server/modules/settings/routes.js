@@ -64,6 +64,7 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
   try {
     const {
       name, gstin, address, city, state, country, phone, email,
+      website_name, website_url,
       currency, currency_symbol, checkin_time, checkout_time,
       bank_name, bank_account_number, bank_ifsc, bank_branch,
       upi_id, upi_name, default_room_tax_rate, default_restaurant_tax_rate,
@@ -190,6 +191,26 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         return res.status(400).json({ success: false, error: 'GSTIN must be a valid 15-character Indian GST number, e.g. 29AABCN1234F1Z5.' });
       }
     }
+    // Website URL is optional. When given, accept a plain domain as well as a
+    // full link and store one clean http(s) URL. Empty clears the saved value.
+    let normalizedWebsiteUrl = undefined;
+    if (website_url !== undefined) {
+      const rawWebsite = String(website_url || '').trim();
+      if (!rawWebsite) {
+        normalizedWebsiteUrl = '';
+      } else {
+        const candidate = /^https?:\/\//i.test(rawWebsite) ? rawWebsite : `https://${rawWebsite}`;
+        try {
+          const parsed = new URL(candidate);
+          if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname.includes('.')) {
+            return res.status(400).json({ success: false, error: 'Website URL must be a valid address such as https://www.hotel.com.' });
+          }
+          normalizedWebsiteUrl = parsed.toString().replace(/\/$/, '');
+        } catch (urlErr) {
+          return res.status(400).json({ success: false, error: 'Website URL must be a valid address such as https://www.hotel.com.' });
+        }
+      }
+    }
     if (lan_guest_url) {
       const url = String(lan_guest_url).trim();
       if (!/^https?:\/\/[^\s/]+/i.test(url)) {
@@ -210,6 +231,8 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
            country = COALESCE(?, country),
            phone = COALESCE(?, phone),
            email = COALESCE(?, email),
+           website_name = COALESCE(?, website_name),
+           website_url = COALESCE(?, website_url),
            currency = COALESCE(?, currency),
            currency_symbol = COALESCE(?, currency_symbol),
            checkin_time = COALESCE(?, checkin_time),
@@ -279,6 +302,8 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
        WHERE id = ?`,
       [
         name, normalizedGstin, address, city, state, country, phone, email,
+        website_name === undefined ? null : String(website_name || '').trim().slice(0, 180),
+        normalizedWebsiteUrl === undefined ? null : normalizedWebsiteUrl.slice(0, 300),
         currency, currency_symbol, checkin_time, checkout_time,
         bank_name, bank_account_number, bank_ifsc, bank_branch,
         upi_id, upi_name, default_room_tax_rate, default_restaurant_tax_rate,

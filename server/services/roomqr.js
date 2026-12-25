@@ -381,64 +381,95 @@ async function streamPosterPdf(res, property, rooms, options = {}) {
       } catch (err) { /* A missing or unreadable logo must not block printing. */ }
     }
 
-    doc.fillColor('#000000').font('Helvetica-Bold').fontSize(30)
-      .text(`ROOM ${room.room_number}`, 40, 108, { width: contentWidth, align: 'center' });
+    // Keep the room title inside the centre column so a long room number or
+    // suite name can never run under the logo on the left.
+    const roomTitle = `ROOM ${room.room_number}`;
+    doc.fillColor('#000000').font('Helvetica-Bold').fontSize(30);
+    let titleSize = 30;
+    while (titleSize > 16 && doc.widthOfString(roomTitle) > contentWidth - 140) {
+      titleSize -= 2;
+      doc.fontSize(titleSize);
+    }
+    doc.text(roomTitle, 105, 108, { width: contentWidth - 130, align: 'center' });
     doc.font('Helvetica').fontSize(11).fillColor('#333333')
       .text('WELCOME TO OUR HOTEL', 40, 146, { width: contentWidth, align: 'center' });
 
+    const qrTop = 172;
+    const qrSize = 210;
+    let y = qrTop + qrSize + 12;
     if (qrBuffer) {
-      doc.image(qrBuffer, (pageWidth - 220) / 2, 172, { width: 220, height: 220 });
+      doc.image(qrBuffer, (pageWidth - qrSize) / 2, qrTop, { width: qrSize, height: qrSize });
       if (alternates.length) {
         // One small code per other hotel network, each with its own label so a
         // guest can pick the code for the floor or building they are in.
         doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#333333')
-          .text('OTHER HOTEL NETWORKS — SCAN THE CODE FOR YOUR AREA', 40, 398, { width: contentWidth, align: 'center' });
+          .text('OTHER HOTEL NETWORKS — SCAN THE CODE FOR YOUR AREA', 40, y, { width: contentWidth, align: 'center' });
+        y = doc.y + 6;
         const columns = alternates.length;
         const cellWidth = Math.min(150, (contentWidth - 20) / columns);
         const totalWidth = cellWidth * columns;
         const startX = (pageWidth - totalWidth) / 2;
         alternates.forEach((item, index) => {
           const x = startX + index * cellWidth;
-          doc.image(item.qr, x + (cellWidth - 62) / 2, 412, { width: 62, height: 62 });
-          doc.font('Helvetica-Bold').fontSize(5.8).fillColor('#000000')
-            .text(`${item.interface} · ${item.address}`, x, 476, { width: cellWidth, align: 'center' });
-          doc.font('Helvetica').fontSize(5.4).fillColor('#555555')
-            .text(item.subnet || item.url, x, 484, { width: cellWidth, align: 'center' });
+          doc.image(item.qr, x + (cellWidth - 62) / 2, y, { width: 62, height: 62 });
+          let labelY = y + 66;
+          doc.font('Helvetica-Bold').fontSize(5.8).fillColor('#000000');
+          doc.text(`${item.interface} · ${item.address}`, x, labelY, { width: cellWidth, align: 'center' });
+          labelY = doc.y + 1;
+          doc.font('Helvetica').fontSize(5.4).fillColor('#555555');
+          doc.text(item.subnet || item.url, x, labelY, { width: cellWidth, align: 'center' });
         });
+        y += 66 + 22;
       }
     } else {
-      doc.rect((pageWidth - 220) / 2, 172, 220, 220).strokeColor('#000000').lineWidth(2).stroke();
+      doc.rect((pageWidth - 220) / 2, qrTop, 220, qrSize).strokeColor('#000000').lineWidth(2).stroke();
       doc.fontSize(10).fillColor('#000000')
-        .text('QR unavailable: configure the hotel guest portal LAN address in Settings.', (pageWidth - 220) / 2 + 10, 265, { width: 200, align: 'center' });
+        .text('QR unavailable: configure the hotel guest portal LAN address in Settings.', (pageWidth - 220) / 2 + 10, qrTop + 88, { width: 200, align: 'center' });
+      y = qrTop + qrSize + 12;
     }
 
-    let y = alternates.length ? 500 : 408;
+    const sectionTop = Math.max(y, 420);
+    y = sectionTop;
     doc.font('Helvetica-Bold').fontSize(12).fillColor('#000000')
       .text('RESTAURANT ORDERING', 60, y, { width: contentWidth - 40, align: 'center' });
+    y = doc.y + 2;
     doc.font('Helvetica').fontSize(9.5).fillColor('#222222')
-      .text('Scan here to browse the restaurant menu and order food directly to your room.', 70, y + 17, { width: contentWidth - 60, align: 'center' });
-
-    y += 48;
+      .text('Browse the restaurant menu and order food directly to your room.', 70, y, { width: contentWidth - 60, align: 'center' });
+    y = doc.y + 12;
     doc.font('Helvetica-Bold').fontSize(12)
       .text('HELP & SUPPORT', 60, y, { width: contentWidth - 40, align: 'center' });
+    y = doc.y + 2;
     doc.font('Helvetica').fontSize(9.5)
-      .text('Scan here to request housekeeping, room service, reception assistance or maintenance.', 70, y + 17, { width: contentWidth - 60, align: 'center' });
+      .text('Request housekeeping, room service, reception assistance or maintenance.', 70, y, { width: contentWidth - 60, align: 'center' });
+    y = doc.y + 14;
 
-    y += 48;
-    doc.rect(55, y, contentWidth - 30, 112).strokeColor('#000000').lineWidth(1).stroke();
-    doc.font('Helvetica-Bold').fontSize(10.5)
-      .text('WI-FI ACCESS', 70, y + 11, { width: contentWidth - 60 });
+    // Wi-Fi box height follows the real wrapped text, so long network names or
+    // instructions never spill outside the border.
     const wifiName = String(property.wifi_name || '').trim();
     const wifiPassword = String(property.wifi_password || '').trim();
-    if (wifiName || wifiPassword) {
+    const wifiNote = property.wifi_instructions || (wifiName || wifiPassword
+      ? 'Connect to this Wi-Fi, then scan the QR code above for room service and dining.'
+      : 'Connect to the hotel Wi-Fi, then scan the QR code above for room service and dining.');
+    const wifiInnerWidth = contentWidth - 60;
+    let wifiContentHeight = 0;
+    doc.font('Helvetica').fontSize(9);
+    if (wifiName) wifiContentHeight += doc.heightOfString(`Network: ${wifiName}`, { width: wifiInnerWidth }) + 3;
+    if (wifiPassword) wifiContentHeight += doc.heightOfString(`Password: ${wifiPassword}`, { width: wifiInnerWidth }) + 3;
+    doc.fontSize(8);
+    wifiContentHeight += doc.heightOfString(wifiNote, { width: wifiInnerWidth, lineGap: 1.5 });
+    const wifiHeight = Math.max(70, 11 + 14 + wifiContentHeight + 10);
+    const wifiBottomLimit = 728;
+    if (y + wifiHeight <= wifiBottomLimit) {
+      doc.rect(55, y, contentWidth - 30, wifiHeight).strokeColor('#000000').lineWidth(1).stroke();
+      doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#000000')
+        .text('WI-FI ACCESS', 70, y + 11, { width: wifiInnerWidth });
+      let wy = y + 27;
       doc.font('Helvetica').fontSize(9).fillColor('#222222');
-      if (wifiName) doc.text(`Network: ${wifiName}`, 70, y + 29, { width: contentWidth - 60 });
-      if (wifiPassword) doc.text(`Password: ${wifiPassword}`, 70, y + 43, { width: contentWidth - 60 });
+      if (wifiName) { doc.text(`Network: ${wifiName}`, 70, wy, { width: wifiInnerWidth }); wy = doc.y + 3; }
+      if (wifiPassword) { doc.text(`Password: ${wifiPassword}`, 70, wy, { width: wifiInnerWidth }); wy = doc.y + 3; }
       doc.fontSize(8).fillColor('#555555')
-        .text(property.wifi_instructions || 'Connect to this Wi-Fi, then scan the QR code above for room service and dining.', 70, y + 60, { width: contentWidth - 60, lineGap: 1.5 });
-    } else {
-      doc.font('Helvetica').fontSize(9).fillColor('#222222')
-        .text(property.wifi_instructions || 'Connect to the hotel Wi-Fi, then scan the QR code above for room service and dining.', 70, y + 29, { width: contentWidth - 60, lineGap: 2 });
+        .text(wifiNote, 70, wy, { width: wifiInnerWidth, lineGap: 1.5 });
+      y += wifiHeight + 10;
     }
 
     // What the guest can do from this page, so the poster never promises a
@@ -449,11 +480,11 @@ async function streamPosterPdf(res, property, rooms, options = {}) {
       Number(property.guest_service_enabled) === 1 ? 'Service requests' : null,
       Number(property.guest_help_enabled) === 1 ? 'Help and support' : null
     ].filter(Boolean);
-    if (services.length) {
+    if (services.length && y + 34 <= wifiBottomLimit) {
       doc.font('Helvetica-Bold').fontSize(9).fillColor('#000000')
-        .text('AVAILABLE ON THIS PORTAL', 55, y + 122, { width: contentWidth - 30, align: 'center' });
+        .text('AVAILABLE ON THIS PORTAL', 55, y, { width: contentWidth - 30, align: 'center' });
       doc.font('Helvetica').fontSize(8.5).fillColor('#333333')
-        .text(services.join('  ·  '), 55, y + 136, { width: contentWidth - 30, align: 'center' });
+        .text(services.join('  ·  '), 55, doc.y + 3, { width: contentWidth - 30, align: 'center' });
     }
 
     doc.font('Helvetica').fontSize(7.5).fillColor('#555555')

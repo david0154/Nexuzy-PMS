@@ -178,7 +178,8 @@ async function getBookingContext(conn, reservationId) {
             r.room_number,
             p.name AS property_name, p.address AS property_address, p.city AS property_city,
             p.state AS property_state, p.gstin AS property_gstin, p.phone AS property_phone,
-            p.email AS property_email, p.currency_symbol, p.logo_url,
+            p.email AS property_email, p.website_name AS property_website_name,
+            p.website_url AS property_website_url, p.currency_symbol, p.logo_url,
             p.advance_bill_show_room, p.group_advance_bill_show_room,
             p.bank_name, p.bank_account_number, p.bank_ifsc, p.upi_id, p.phone_country_code
      FROM reservations res
@@ -294,6 +295,8 @@ async function buildBookingDocumentPayload(conn, reservationId, documentType) {
       gstin: r.property_gstin,
       phone: r.property_phone,
       email: r.property_email,
+      website_name: r.property_website_name || null,
+      website_url: r.property_website_url || null,
       logo_url: r.logo_url
     },
     guest: {

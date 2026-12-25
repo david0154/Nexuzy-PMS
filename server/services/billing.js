@@ -305,7 +305,8 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
             f.id AS folio_id, f.folio_number, f.status AS folio_status, f.invoice_id,
             p.name AS property_name, p.address AS property_address, p.city AS property_city,
             p.state AS property_state, p.gstin AS property_gstin, p.phone AS property_phone,
-            p.email AS property_email, p.currency_symbol, p.default_room_tax_rate,
+            p.email AS property_email, p.website_name AS property_website_name,
+            p.website_url AS property_website_url, p.currency_symbol, p.default_room_tax_rate,
             p.default_restaurant_tax_rate, p.restaurant_tax_enabled, p.local_tax_enabled,
             p.local_tax_name, p.local_tax_amount, p.local_tax_max_guests,
             p.local_tax_calculation_type, p.local_tax_rounding_mode, p.rounding_enabled,
@@ -502,6 +503,8 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
       gstin: stay.property_gstin,
       phone: stay.property_phone,
       email: stay.property_email,
+      website_name: stay.property_website_name || null,
+      website_url: stay.property_website_url || null,
       currency_symbol: stay.currency_symbol || '₹',
       logo_url: stay.logo_url,
       upi_id: stay.upi_id,
@@ -759,7 +762,8 @@ async function getInvoiceResponse(conn, invoiceId) {
             g.city AS guest_city, g.state AS guest_state, s.stay_number, r.room_number,
             p.name AS property_name, p.address AS property_address, p.city AS property_city,
             p.state AS property_state, p.gstin AS property_gstin, p.phone AS property_phone,
-            p.email AS property_email, p.currency_symbol, p.logo_url,
+            p.email AS property_email, p.website_name AS property_website_name,
+            p.website_url AS property_website_url, p.currency_symbol, p.logo_url,
             p.bank_name, p.bank_account_number, p.bank_ifsc, p.upi_id
      FROM folios f
      LEFT JOIN stays s ON f.stay_id = s.id
@@ -823,6 +827,8 @@ async function getInvoiceResponse(conn, invoiceId) {
       gstin: context.property_gstin,
       phone: context.property_phone,
       email: context.property_email,
+      website_name: context.property_website_name || null,
+      website_url: context.property_website_url || null,
       currency_symbol: context.currency_symbol,
       logo_url: context.logo_url,
       bank_name: context.bank_name,
@@ -891,6 +897,7 @@ async function createFolioInvoice(conn, {
             g.city AS guest_city, g.state AS guest_state, r.room_number, p.state AS property_state,
             p.gstin AS property_gstin, p.name AS property_name, p.address AS property_address,
             p.city AS property_city, p.phone AS property_phone, p.email AS property_email,
+            p.website_name AS property_website_name, p.website_url AS property_website_url,
             p.currency_symbol, p.logo_url, p.invoice_prefix,
             p.bank_name, p.bank_account_number, p.bank_ifsc, p.upi_id
      FROM folios f
@@ -1004,6 +1011,8 @@ async function createFolioInvoice(conn, {
       gstin: stay.property_gstin,
       phone: stay.property_phone,
       email: stay.property_email,
+      website_name: stay.property_website_name || null,
+      website_url: stay.property_website_url || null,
       currency_symbol: stay.currency_symbol,
       logo_url: stay.logo_url,
       bank_name: stay.bank_name,

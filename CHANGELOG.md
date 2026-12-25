@@ -23,9 +23,28 @@ must match `package.json`.
 - **Firewall auto-repair after updates.** The startup repair compares the running node.exe path and ports with the saved signature, so a rule for an old runtime is repaired automatically after an update.
 - **HTTPS staff URLs.** `connect_urls` now uses the live HTTPS scheme for staff links.
 
+### Hotel website name and URL on all PDFs
+
+- **Website fields in Settings.** Hotel profile now has an optional website name and an optional website URL. A plain domain is saved as a clean `https://` link; an invalid URL is rejected and an empty URL clears the value.
+- **Printed on every PDF.** All PMS bills, invoices, receipts, advances, group bills, restaurant bills and booking documents print the website name and URL below the phone/email line.
+- **No overlap.** Each header line uses its real wrapped height, so a long website name or link never overlaps the contact line, GSTIN or the item table.
+- **Same data everywhere.** Every document builder reads the same hotel profile fields, so all print paths show the same website details.
+
+### LAN firewall and room poster checks
+
+- **Firewall port coverage.** A firewall rule for this PMS `node.exe` now counts as working only when it opens every app port (staff, guest and HTTPS). A partial program rule is reported with the missing ports and triggers repair.
+- **Room poster layout.** Long room numbers shrink to fit the centre column and never run under the logo. Alternate network codes, Wi-Fi details, services and contact lines use real text heights, so they do not overlap or spill off the page.
+
+### Central mail templates and welcome mails
+
+- **Designed mails.** Central now sends every mail in a branded layout with the Nexuzy logo, heading, action button and company footer (`Nexuzy Lab`, Kolkata address, `info@nexuzy.in`, `nexuzy.in`, Udyam and D-U-N-S details).
+- **Ready templates.** Seeded templates include PMS welcome, Booking welcome, critical alert, security advisory, hotel notification, festival wishes, maintenance notice, subscription reminder and password reset.
+- **Automatic welcome mail.** The first PMS or Booking enrollment for a hotel sends the matching welcome mail to the hotel owner email. Re-enrollment does not send it again.
+- **Logos and icon.** Central serves `logo.png` and `icon.ico`, uses the logo on the login page and sidebar, and shows the icon as favicon.
+
 ### Version
 
-- PMS version is 1.4.2. Booking website version is 1.4.1. Central diagnostics version is 1.0.1.
+- PMS version is 1.4.2. Booking website version is 1.4.1. Central diagnostics version is 1.0.2.
 
 ## [1.4.1] — 2026-12-24
 

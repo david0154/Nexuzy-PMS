@@ -11,6 +11,9 @@ const COLUMNS = {
     ['advance_percentage', 'REAL DEFAULT 30.0'],
     ['advance_due_days', 'INTEGER DEFAULT 3'],
     ['invoice_prefix', "TEXT DEFAULT 'INV'"],
+    // Hotel website name and optional URL printed on every PDF bill.
+    ['website_name', 'TEXT'],
+    ['website_url', 'TEXT'],
     // Owner/manager signature image and caption printed on every PDF bill.
     ['signature_url', 'TEXT'],
     ['signatory_name', 'TEXT'],

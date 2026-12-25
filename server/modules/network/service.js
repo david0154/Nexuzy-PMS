@@ -713,7 +713,6 @@ async function firewallStatus(ports = []) {
   // process runs. A rule for another node.exe (the system Node.js install) does
   // NOT open the bundled runtime, which is the most common reason phones fail
   // while the same URL still works on the host computer.
-  const programRule = rules.find(rule => normalizeProgram(rule.program) === execPath) || null;
   const portCovered = (rule) => {
     const covered = String(rule.port || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
     if (!covered.length) return false;
@@ -721,6 +720,12 @@ async function firewallStatus(ports = []) {
     if (!wantedPorts.length) return false;
     return wantedPorts.every(port => covered.includes(String(port)));
   };
+  const runtimeRules = rules.filter(rule => normalizeProgram(rule.program) === execPath);
+  // A program rule for this node.exe only covers the app when it also opens
+  // every port the app listens on. An old rule that opens one port leaves the
+  // guest portal or the TLS port blocked even though a rule exists.
+  const programRule = runtimeRules.find(rule => portCovered(rule)) || null;
+  const partialProgramRule = runtimeRules.find(rule => !portCovered(rule)) || null;
   // A port rule has no program path (Windows stores it as an empty/any program).
   const portRule = rules.find((rule) => {
     const program = normalizeProgram(rule.program);
@@ -735,14 +740,17 @@ async function firewallStatus(ports = []) {
       return value && value !== execPath && value !== 'any' && value !== '*'; // port rules have no program
     }))].slice(0, 10);
   const coveredPorts = wantedPorts.filter(port => {
-    const source = portRule;
-    if (!source) return false;
-    const covered = String(source.port || '').split(',').map(value => value.trim().toLowerCase());
-    return covered.includes('any') || covered.includes(String(port));
+    const sources = [programRule, portRule].filter(Boolean);
+    return sources.some((source) => {
+      const covered = String(source.port || '').split(',').map(value => value.trim().toLowerCase());
+      return covered.includes('any') || covered.includes(String(port));
+    });
   });
   let note;
   if (programRule) {
     note = `Windows Firewall allows ${programRule.displayName} inbound (profiles: ${programRule.profile || 'Any'}), and that rule targets the node.exe this PMS is running. Phones on the private network can connect.`;
+  } else if (partialProgramRule) {
+    note = `Windows Firewall rule "${partialProgramRule.displayName}" targets this PMS node.exe but does not open all app ports (${wantedPorts.length ? wantedPorts.join(', ') : 'app ports'}). Some phones or the guest portal may stay blocked; run the repair (Administrator prompt) or enable-lan-firewall.bat.`;
   } else if (portRule) {
     note = `No rule names this node.exe, but the port rule "${portRule.displayName}" opens ${wantedPorts.length ? wantedPorts.join(', ') : 'the app ports'} for every program. Phones on the private network can connect.`;
   } else if (wrongProgramSignatures.length) {
@@ -755,7 +763,8 @@ async function firewallStatus(ports = []) {
     present: Boolean(programRule) || apps.some(Boolean),
     enabled: Boolean(covering),
     covers_app: Boolean(covering),
-    matches_runtime: Boolean(programRule),
+    matches_runtime: runtimeRules.length > 0,
+    partial_program_rule: partialProgramRule ? { name: partialProgramRule.displayName, ports: String(partialProgramRule.port || '').split(',').map(v => v.trim()).filter(Boolean) } : null,
     port_rule: portRule ? { name: portRule.displayName, ports: String(portRule.port || '').split(',').map(v => v.trim()).filter(Boolean) } : null,
     ports_covered: coveredPorts,
     wrong_program_rules: wrongProgramSignatures,

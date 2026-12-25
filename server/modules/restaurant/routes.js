@@ -1356,7 +1356,8 @@ async function restaurantBillPayload(orderId, propertyId) {
     throw err;
   }
   const property = await db.get(
-    `SELECT name, address, city, state, gstin, phone, email, currency_symbol, logo_url,
+    `SELECT name, address, city, state, gstin, phone, email, website_name, website_url,
+            currency_symbol, logo_url,
             bank_name, bank_account_number, bank_ifsc, upi_id, phone_country_code
      FROM properties WHERE id = ?`,
     [propertyId]
@@ -1629,6 +1630,7 @@ async function loadRestaurantBooking(bookingId, propertyId) {
             p.name AS property_name, p.phone AS property_phone, p.upi_id,
             p.address AS property_address, p.city AS property_city, p.state AS property_state,
             p.gstin AS property_gstin, p.email AS property_email, p.currency_symbol,
+            p.website_name AS property_website_name, p.website_url AS property_website_url,
             p.logo_url, p.phone_country_code
      FROM restaurant_bookings b
      LEFT JOIN restaurant_tables t ON b.table_id = t.id
@@ -2141,6 +2143,8 @@ router.get('/bookings/:id/receipt/pdf', authenticateToken, requireRoles(...SERVI
         gstin: booking.property_gstin,
         phone: booking.property_phone,
         email: booking.property_email,
+        website_name: booking.property_website_name || null,
+        website_url: booking.property_website_url || null,
         logo_url: booking.logo_url,
         upi_id: booking.upi_id
       },

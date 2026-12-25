@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS properties (
     advance_due_days INTEGER DEFAULT 3,
     invoice_prefix TEXT DEFAULT 'INV',
     logo_url TEXT DEFAULT '/logo.png',
+    website_name TEXT,
+    website_url TEXT,
     signature_url TEXT,
     signatory_name TEXT,
     signatory_title TEXT,

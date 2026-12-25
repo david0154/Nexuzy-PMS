@@ -177,7 +177,7 @@ and SQLite database are never exposed to the internet.
 * **Full payment** — after server-side verification the booking is confirmed by the PMS and the confirmed
   voucher plus paid invoice are mailed.
 * If a paid request cannot be confirmed, it becomes `RECONCILIATION_REQUIRED`; nothing is ever deleted.
-* Every invoice is a branded PDF with the hotel logo, GSTIN, QR verification link and the fixed Nexuzy footer.
+* Every invoice is a branded PDF with the hotel logo, GSTIN, verification code and the fixed Nexuzy footer.
 
 Requests are signed with HMAC-SHA256 over `timestamp + nonce + sha256(body)` with a 300-second clock window,
 single-use nonces, idempotent event ids and a durable retry queue. See [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md).

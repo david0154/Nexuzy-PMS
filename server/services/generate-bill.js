@@ -193,6 +193,8 @@ function propertySummary(property) {
     gstin: property.gstin || null,
     phone: property.phone || null,
     email: property.email || null,
+    website_name: property.website_name || null,
+    website_url: property.website_url || null,
     currency_symbol: property.currency_symbol || '₹',
     logo_url: property.logo_url || null,
     bank_name: property.bank_name || null,

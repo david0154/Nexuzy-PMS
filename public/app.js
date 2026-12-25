@@ -5583,6 +5583,10 @@ async function loadSettingsData() {
     if (signatoryTitle) signatoryTitle.value = p.signatory_title || '';
     const billNote = document.getElementById('edit-bill-note');
     if (billNote) billNote.value = p.bill_note || '';
+    const websiteName = document.getElementById('edit-hotel-website-name');
+    if (websiteName) websiteName.value = p.website_name || '';
+    const websiteUrl = document.getElementById('edit-hotel-website-url');
+    if (websiteUrl) websiteUrl.value = p.website_url || '';
 
     // Hotel timings, invoice terms and the invoice reference settings.
     const setValue = (id, value) => { const el = document.getElementById(id); if (el) el.value = value; };
@@ -5654,6 +5658,8 @@ async function handleSaveHotelProfile(e) {
     country: document.getElementById('edit-hotel-country').value.trim(),
     phone: document.getElementById('edit-hotel-phone').value,
     email: document.getElementById('edit-hotel-email').value.trim(),
+    website_name: document.getElementById('edit-hotel-website-name') ? document.getElementById('edit-hotel-website-name').value.trim() : undefined,
+    website_url: document.getElementById('edit-hotel-website-url') ? document.getElementById('edit-hotel-website-url').value.trim() : undefined,
     gstin: document.getElementById('edit-hotel-gstin').value,
     bank_name: document.getElementById('edit-bank-name').value,
     bank_account_number: document.getElementById('edit-bank-acc').value,

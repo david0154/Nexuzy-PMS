@@ -13,9 +13,8 @@
 
 ### Confirmed voucher and payment receipt PDF
 
-- **One page every time.** The confirmed booking voucher and payment receipt keep the QR code, verification code, check-in instructions, cancellation policy and hotel signature in one compact row. The old forced page breaks are removed, so QR and signature stay on page 1.
-- **QR always prints.** The in-house QR encoder now supports versions 1 to 9 (error correction M), so signed document links longer than the old 106-byte limit still produce a scannable QR. Symbols were checked against the standard `qrcode` encoder for versions 1, 5, 6, 7, 8 and 9.
-- **Receipt QR opens the receipt.** A payment receipt QR encodes a signed `receipt-<id>` link instead of opening the voucher.
+- **One page every time.** Every booking document keeps the verification code, check-in instructions, cancellation policy and hotel signature in one compact row. The old forced page breaks are removed, so the signature stays on page 1.
+- **No QR on booking PDFs.** Booking documents no longer print a QR code. The verification code stays on the document. The QR encoder remains for admin login setup.
 - **Faster auto-registration.** A failed booking enrollment now retries after 60 seconds instead of 300 seconds.
 
 ## [1.4.0] — 2026-12-24

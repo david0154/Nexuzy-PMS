@@ -204,6 +204,8 @@ async function buildGroupBill(conn, groupId, propertyId, userId) {
       gstin: property && property.gstin,
       phone: property && property.phone,
       email: property && property.email,
+      website_name: property && property.website_name,
+      website_url: property && property.website_url,
       logo_url: property && property.logo_url,
       bank_name: property && property.bank_name,
       bank_account_number: property && property.bank_account_number,
@@ -2633,6 +2635,7 @@ router.get('/:id/payments/:paymentId/receipt/pdf', authenticateToken, requireRol
       property: property ? {
         name: property.name, address: property.address, city: property.city, state: property.state,
         gstin: property.gstin, phone: property.phone, email: property.email,
+        website_name: property.website_name || null, website_url: property.website_url || null,
         logo_url: property.logo_url, currency_symbol: property.currency_symbol || '₹',
         bank_name: property.bank_name, bank_account_number: property.bank_account_number,
         bank_ifsc: property.bank_ifsc, upi_id: property.upi_id

@@ -358,12 +358,11 @@ final class DocumentService
             }
         }
 
-        // ---------- Verification QR, policy and signature on one page ----------
-        // Every non-invoice document keeps the QR, verification code, check-in
-        // instructions, cancellation policy and signature in one compact row
-        // so a confirmed voucher or payment receipt is always one page.
+        // ---------- Verification code, policy and signature on one page ----------
+        // Every document keeps the verification code, check-in instructions,
+        // cancellation policy and signature in one compact row, so a confirmed
+        // voucher or payment receipt is always one page. No QR is printed.
         $y += 12;
-        $isInvoice = $type === self::TYPE_INVOICE;
         $policy = (string) Settings::get('cancellation_policy_summary', 'Cancellations more than 72 hours before check-in are refundable as per the hotel refund policy. No-shows may be charged the first night.');
         $instructions = (string) (Settings::get('checkin_instructions', '') ?: 'Please carry a government-issued photo ID for every adult guest. Check-in opens at ' . ($hotel['checkin_time'] ?? '14:00') . '.');
         $signaturePath = trim((string) Settings::get('signature_image', ''));
@@ -371,18 +370,8 @@ final class DocumentService
         $signatureTitle = trim((string) Settings::get('signature_title', ''));
         $hasSignature = $signaturePath !== '' || $signatureName !== '' || $signatureTitle !== '';
 
-        $qrSize = 62.0;
-        $drawn = false;
-        if (!$isInvoice) {
-            $verifyUrl = self::elinkForBooking($booking, $type, $extra);
-            $pdf->rect($left - 3, $y - 3, $qrSize + 6, $qrSize + 6, [1, 1, 1], [0.86, 0.89, 0.90]);
-            $drawn = $pdf->qr($verifyUrl, $left, $y, $qrSize);
-            if ($drawn) {
-                $pdf->text($left, $y + $qrSize + 11, 'Scan to verify', 7.5, 'bold', [0.36, 0.40, 0.44]);
-            }
-        }
         $sigBlock = $hasSignature ? 146.0 : 0.0;
-        $infoX = $left + ($drawn ? $qrSize + 14 : 0);
+        $infoX = $left;
         $infoWidth = max(120.0, ($right - $infoX) - ($sigBlock > 0 ? $sigBlock + 10 : 0));
         $cursor = $y;
         $pdf->text($infoX, $cursor + 7, 'VERIFICATION CODE', 7.5, 'bold', [0.45, 0.49, 0.53]);
@@ -394,8 +383,7 @@ final class DocumentService
         $pdf->text($infoX, $cursor, 'CANCELLATION POLICY', 7.5, 'bold', [0.45, 0.49, 0.53]);
         $policyEnd = $pdf->paragraph($infoX, $cursor + 10, $policy, 7.8, 9.6, 'regular', $infoWidth, [0.35, 0.39, 0.43]);
         $signatureEnd = $hasSignature ? self::drawSignature($pdf, $right, $y, true) : $y;
-        $qrBottom = $drawn ? $y + $qrSize + 16 : $y;
-        $y = max($qrBottom, $policyEnd, $signatureEnd) + 6;
+        $y = max($policyEnd, $signatureEnd) + 6;
 
         // ---------- Footer ----------
         $pdf->line($left, 770, $right, 770, 0.5, [0.88, 0.90, 0.92]);

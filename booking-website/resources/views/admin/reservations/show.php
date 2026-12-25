@@ -423,7 +423,7 @@ $whatsapp = preg_replace('/[^0-9]/', '', (string) $booking['guest_phone']);
                         <?php endif; ?>
                     <?php endforeach; ?>
                 </div>
-                <p class="hint" style="margin-top:.7rem">Documents carry the hotel letterhead, booking status and a QR code for verification. Pending requests are clearly marked NOT CONFIRMED.</p>
+                <p class="hint" style="margin-top:.7rem">Documents carry the hotel letterhead, booking status and a verification code. Pending requests are clearly marked NOT CONFIRMED.</p>
             </div>
         </div>
 

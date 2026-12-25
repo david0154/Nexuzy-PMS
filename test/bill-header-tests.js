@@ -57,6 +57,8 @@ async function run() {
       state: 'West Bengal',
       phone: '9831143330/8001132208',
       email: 'reservations@hotelrajsonia.example',
+      website_name: 'Hotel Raj Sonia Official Website',
+      website_url: 'https://www.hotelrajsonia.example/rooms-and-offers',
       gstin: '19BAEPS7949M2ZN'
     },
     customer: { name: 'Header Test Guest' },
@@ -88,7 +90,16 @@ async function run() {
   assert.ok(lastAddressY - contactRow.y >= 10, 'phone/email line stays clear of the wrapped address');
   assert.ok(contactRow.y - gstinRow.y >= 10, 'GSTIN line stays clear of the contact line');
 
-  console.log('✔ Bill PDF hotel header wraps long address without overlapping contact or GSTIN');
+  const websiteNameRow = rows.find(row => row.text.includes('Website: Hotel Raj Sonia Official Website'));
+  const websiteUrlRow = rows.find(row => row.text.includes('https://www.hotelrajsonia.example/rooms-and-offers'));
+  assert.ok(websiteNameRow, 'website name is printed in the header');
+  assert.ok(websiteUrlRow, 'website URL is printed in the header');
+  assert.ok(websiteNameRow.y < contactRow.y && websiteNameRow.y > websiteUrlRow.y, 'website name sits below contact and above the URL');
+  assert.ok(websiteUrlRow.y > gstinRow.y, 'website URL sits above the GSTIN line');
+  assert.ok(websiteNameRow.y - websiteUrlRow.y >= 10, 'website lines stay clear of each other');
+  assert.ok(websiteUrlRow.y - gstinRow.y >= 10, 'GSTIN line stays clear of the website URL');
+
+  console.log('✔ Bill PDF hotel header wraps long address and website lines without overlapping contact or GSTIN');
 }
 
 run().then(() => {
