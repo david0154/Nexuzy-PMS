@@ -1218,10 +1218,10 @@ async function showAllNetworkQr() {
       ]);
       const primary = item.address === status.primary_address;
       const hint = primary
-        ? 'Main hotel network — the app follows this network automatically.'
+        ? 'Auto-detected main hotel network — staff URL, guest URL and room QR use this IP and live port.'
         : (item.has_gateway
-          ? 'Second network on this computer — scan only if the phone uses this Wi-Fi or cable.'
-          : 'Second router or switch (no gateway) — scan only on this network.');
+          ? 'Another network on this computer — use only if the phone uses this Wi-Fi or cable.'
+          : 'Second router or switch (no gateway) — use only on this network.');
       return `<div class="p-3 bg-slate-800/50 border ${primary ? 'border-emerald-500/40' : 'border-slate-700'} rounded-xl text-center">
         <div class="text-[11px] font-bold text-white">${lanEscape(item.interface || 'Network')} · ${lanEscape(item.address)}${primary ? ' <span class="text-[9px] text-emerald-300">(main)</span>' : ''}</div>
         <div class="text-[9px] text-slate-400">${lanEscape((item.subnet || '') + ' · ' + hint)}</div>
@@ -1241,7 +1241,7 @@ async function showAllNetworkQr() {
     }));
     grid.className = cards.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2' : 'grid grid-cols-1 gap-3 pt-2';
     grid.innerHTML = cards.join('')
-      + (cards.length > 1 ? '<div class="text-[11px] text-amber-300 sm:col-span-2">Use the card for the network the phone is connected to. For one QR and one URL everywhere, set every extra router to Access Point (bridge) mode with DHCP off so all hotel devices share one subnet.</div>' : '');
+      + (cards.length > 1 ? '<div class="text-[11px] text-amber-300 sm:col-span-2">The main card uses the auto-detected hotel network. Other cards are only for phones on a different network. For one QR and one URL everywhere, set every extra router to Access Point (bridge) mode with DHCP off so all hotel devices share one subnet.</div>' : '');
   } catch (err) {
     grid.innerHTML = `<div class="text-[11px] text-rose-300">${lanEscape(err.message)}</div>`;
   }
@@ -1293,7 +1293,7 @@ async function loadLanDnsStatus() {
     const data = await api('/network/dns');
     const line = (label, item) => {
       const ok = item && item.ok;
-      return `<div class="${ok ? 'text-emerald-300' : 'text-amber-300'}">${ok ? '' : ''} <strong>${label}</strong> ${item && item.resolved && item.resolved.length ? item.resolved.join(', ') : 'not resolved'}</div>`;
+      return `<div class="${ok ? 'text-emerald-300' : 'text-slate-400'}"> <strong>${label}</strong> ${ok ? (item.resolved || []).join(', ') : 'optional local name — not resolved'}</div>`;
     };
     const guidance = (data.guidance || []).length
       ? `<div class="mt-1 space-y-0.5 text-slate-400">${data.guidance.map(g => `<div>• ${g}</div>`).join('')}</div>`
@@ -1301,7 +1301,7 @@ async function loadLanDnsStatus() {
     box.innerHTML = line(data.hostnames.staff.hostname, data.hostnames.staff)
       + line(data.hostnames.guest.hostname, data.hostnames.guest)
       + `<div class="text-slate-500">Zone ${data.zone} · DNS server ${data.dns_server_ip || 'not set'}${data.dns_server_reachable === false ? ' (not answering)' : ''}</div>`
-      + '<div class="text-slate-500">These names resolve on this computer only. A phone uses the router DNS, so give it the IP URL above unless the router hands out this computer as its DNS server.</div>'
+      + '<div class="text-slate-500">These hotel names are optional. Staff and guest QR codes use the detected LAN IP and live port automatically, so phones do not need local DNS.</div>'
       + guidance;
   } catch (err) {
     box.innerHTML = `<span class="text-rose-300">${err.message}</span>`;

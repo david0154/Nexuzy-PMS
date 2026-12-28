@@ -6911,15 +6911,16 @@ async function openEditBooking(kind, id) {
       document.getElementById('edit-booking-note').textContent = 'Reservation edit works before check-in. A price change asks for confirmation.';
       await refreshBookingEditRooms();
     } else {
-      const info = await api(`/stays/${id}/edit-info`);
+      const [info, typesRes] = await Promise.all([api(`/stays/${id}/edit-info`), api('/rooms/types')]);
       const s = info.stay || {};
       bookingEditState = {
         kind: 'stay', id, stay: s, rooms: info.rooms || [],
-        roomTypes: [], currentRoomId: s.room_id || '', currentRoomNumber: s.room_number || ''
+        roomTypes: typesRes.roomTypes || [], currentRoomId: s.room_id || '', currentRoomNumber: s.room_number || ''
       };
       document.getElementById('edit-booking-title').textContent = `Edit Instant Booking · Room ${s.room_number || ''}`;
       document.getElementById('edit-booking-type-wrap').classList.add('hidden');
-      document.getElementById('edit-booking-ac-wrap').classList.add('hidden');
+      // Instant walk-in stays also show AC / Non-AC, including Both rooms.
+      syncBookingEditAcSelect(false, s.ac_preference || '');
       setValue('edit-booking-first', s.guest_first_name || '');
       setValue('edit-booking-last', s.guest_last_name || '');
       setValue('edit-booking-phone', s.guest_phone || '');
@@ -6928,7 +6929,7 @@ async function openEditBooking(kind, id) {
       setValue('edit-booking-checkout', String(s.expected_check_out || '').slice(0, 10));
       setValue('edit-booking-rate', Number(s.nightly_rate) || '');
       document.getElementById('edit-booking-note').textContent = 'Instant booking edit works after check-in. Room rent for all nights will be recalculated.';
-      refreshBookingEditRooms();
+      await refreshBookingEditRooms();
     }
     document.getElementById('edit-booking-kind').value = kind;
     document.getElementById('edit-booking-id').value = id;
@@ -6938,39 +6939,77 @@ async function openEditBooking(kind, id) {
   }
 }
 
+function bookingEditStayRoom() {
+  if (!bookingEditState || !bookingEditState.stay) return null;
+  const select = document.getElementById('edit-booking-room');
+  const selectedId = (select && select.value) || bookingEditState.currentRoomId;
+  return (bookingEditState.rooms || []).find(room => room.id === selectedId) || null;
+}
+
 function bookingEditRoomType() {
+  if (!bookingEditState) return null;
+  if (bookingEditState.kind === 'stay') {
+    const room = bookingEditStayRoom();
+    const typeId = (room && room.room_type_id) || (bookingEditState.stay && bookingEditState.stay.room_type_id);
+    return (bookingEditState.roomTypes || []).find(rt => rt.id === typeId) || null;
+  }
   const typeSelect = document.getElementById('edit-booking-room-type');
-  if (!bookingEditState || !typeSelect) return null;
+  if (!typeSelect) return null;
   return (bookingEditState.roomTypes || []).find(rt => rt.id === typeSelect.value) || null;
 }
 
-// AC / Non-AC choice in reservation edit. The options follow the selected
-// category, and the rate follows the choice unless the desk edits it later.
+// AC / Non-AC choice in reservation and instant walk-in edit. The options follow
+// the selected category or physical room, and the rate follows the choice
+// unless the desk edits it later.
 function syncBookingEditAcSelect(applyRate = false, preferred = null) {
-  if (!bookingEditState || bookingEditState.kind !== 'reservation') return;
+  if (!bookingEditState) return;
   const wrap = document.getElementById('edit-booking-ac-wrap');
   const select = document.getElementById('edit-booking-ac');
   const type = bookingEditRoomType();
-  if (!wrap || !select || !type) return;
-  const mode = String(type.ac_sale_mode || 'both').toLowerCase();
-  const choices = Array.isArray(type.ac_options) && type.ac_options.length
-    ? type.ac_options.slice()
-    : (mode === 'ac' ? ['ac'] : mode === 'non_ac' ? ['non_ac'] : ['ac', 'non_ac']);
+  if (!wrap || !select) return;
   const label = value => String(value) === 'non_ac' ? 'Non-AC' : 'AC';
+  let choices;
+  if (bookingEditState.kind === 'stay') {
+    const room = bookingEditStayRoom();
+    const capability = String((room && (room.cooling_capability || room.ac_type)) || (bookingEditState.stay && bookingEditState.stay.ac_preference) || 'ac').toLowerCase();
+    choices = capability === 'both' ? ['ac', 'non_ac'] : [capability === 'non_ac' ? 'non_ac' : 'ac'];
+  } else {
+    const mode = String((type && type.ac_sale_mode) || 'both').toLowerCase();
+    choices = type && Array.isArray(type.ac_options) && type.ac_options.length
+      ? type.ac_options.slice()
+      : (mode === 'ac' ? ['ac'] : mode === 'non_ac' ? ['non_ac'] : ['ac', 'non_ac']);
+  }
+  const stored = bookingEditState.kind === 'stay'
+    ? (bookingEditState.stay && bookingEditState.stay.ac_preference)
+    : (bookingEditState.reservation && bookingEditState.reservation.ac_preference);
   const previous = preferred !== null && preferred !== undefined && preferred !== ''
     ? preferred
-    : (select.value || bookingEditState.reservation.ac_preference || '');
+    : (select.value || stored || '');
   select.innerHTML = choices.map(value => `<option value="${escapeHtml(value)}">${label(value)}</option>`).join('');
   select.value = choices.includes(previous) ? previous : (choices.includes('ac') ? 'ac' : choices[0]);
   select.disabled = choices.length <= 1;
   wrap.classList.remove('hidden');
-  if (applyRate) {
+  if (applyRate && type) {
     const ac = select.value;
     const rate = ac === 'non_ac' ? (type.effective_non_ac_rate ?? type.non_ac_base_rate ?? type.base_rate) : (type.effective_ac_rate ?? type.ac_base_rate ?? type.base_rate);
     const rateInput = document.getElementById('edit-booking-rate');
     if (rateInput && Number(rate) > 0) rateInput.value = Number(rate);
   }
   if (applyRate) refreshBookingEditRooms();
+}
+
+// When the room changes during an instant booking edit, show the AC types that
+// room supports and update the room list without losing the chosen room.
+function onBookingEditRoomChange() {
+  if (!bookingEditState) return;
+  if (bookingEditState.kind === 'stay') {
+    const select = document.getElementById('edit-booking-ac');
+    const before = select ? select.value : '';
+    syncBookingEditAcSelect(false);
+    if (select && select.value !== before) syncBookingEditAcSelect(true);
+    return;
+  }
+  refreshBookingEditRooms();
 }
 
 async function refreshBookingEditRooms() {
@@ -6981,13 +7020,18 @@ async function refreshBookingEditRooms() {
   const previous = select.value;
   if (bookingEditState.kind === 'stay') {
     const s = bookingEditState.stay;
+    const acWanted = (document.getElementById('edit-booking-ac') || {}).value || '';
     const rooms = (bookingEditState.rooms || []).filter(room =>
       room.id === s.room_id || (room.operational_status !== 'occupied'
-        && !['out_of_order', 'out_of_service', 'blocked'].includes(room.operational_status))
+        && !['out_of_order', 'out_of_service', 'blocked'].includes(room.operational_status)
+        && (!acWanted || roomSupportsAc(room, acWanted)))
     );
-    select.innerHTML = rooms.map(room => `<option value="${room.id}">Room ${escapeHtml(room.room_number)}${room.room_type_name ? ` · ${escapeHtml(room.room_type_name)}` : ''}${room.id === s.room_id ? ' (current room)' : ''}</option>`).join('');
+    select.innerHTML = rooms.map(room => {
+      const acText = walkInAcLabel(room);
+      return `<option value="${room.id}">Room ${escapeHtml(room.room_number)}${room.room_type_name ? ` · ${escapeHtml(room.room_type_name)}` : ''} · ${escapeHtml(acText)}${room.id === s.room_id ? ' (current room)' : ''}</option>`;
+    }).join('');
     select.value = previous && rooms.some(room => room.id === previous) ? previous : s.room_id;
-    if (note) note.textContent = 'Choose the current room or a free room.';
+    if (note) note.textContent = 'Choose the current room or a free room that matches the AC choice.';
     return;
   }
   const r = bookingEditState.reservation;
@@ -7044,6 +7088,7 @@ async function handleBookingEditSubmit(event) {
   } else {
     payload.room_id = roomId || state.currentRoomId;
     payload.nightly_rate = payload.rate_per_night;
+    payload.ac_preference = document.getElementById('edit-booking-ac').value || null;
   }
   if (!(payload.rate_per_night > 0)) return alert('Enter a valid nightly rate.');
   try {

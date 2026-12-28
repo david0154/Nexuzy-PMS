@@ -6,6 +6,14 @@ must match `package.json`.
 
 ## [1.4.4] — 2026-12-28
 
+### Fixed — instant walk-in AC / Non-AC, single room QR and LAN detection
+
+- **Instant walk-in edit shows AC / Non-AC.** The Edit Instant Booking window now shows the AC / Non-AC choice for the current room, including a room set to AC / Non-AC (Both). The choice is saved on the stay, updates the room rent lines with the correct label, and rejects a type the room cannot provide. The walk-in stay now stores the cooling type chosen at check-in.
+- **One QR per room.** Room QR posters and the Room QR screen now print one QR for the selected auto-detected hotel network and live guest port. The previous multi-code poster is no longer the default, so guests do not scan the wrong small code.
+- **Better automatic network choice.** The app ignores virtual adapters (Hyper-V, WSL, Docker, VPN) when it picks the staff/guest IP automatically, and prefers a real Wi-Fi/Ethernet adapter with a gateway and live devices. Staff URL, guest URL and room QR codes use the detected IP and current ports.
+- **No false DNS failure.** Network diagnostics now show the auto-detected staff URL and room QR base URL as real checks. The optional `pms.hotel.nexuzy` and `guest.hotel.nexuzy` names show as information, not a red failure, when the IP URLs work. Phones on normal router DNS use the IP URL.
+- **Tests.** Added checks for instant walk-in AC / Non-AC edit, single-QR posters and optional hostname diagnostics.
+
 ### Guest review QR and website reviews
 
 - **Review QR generated automatically.** When Nexuzy PMS is connected to the Nexuzy Booking website, one permanent review QR is generated in the PMS and synced to the website. No manual setup is needed. The QR opens the connected website's review form. A new QR can be created by an administrator, and the old token stops working on the website.

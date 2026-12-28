@@ -294,6 +294,32 @@ async function main() {
     assert.strictEqual(Number(editedBooking.total_amount), 3584, 'Total follows the Non-AC rate and GST');
     pass('Reservation edit switches AC / Non-AC and recalculates the total');
 
+    // 13. Instant walk-in edit also shows and saves AC / Non-AC on a Both room.
+    const instantBoth = await request('POST', '/api/v1/rooms', {
+      room_number: `IW${String(stamp).slice(-6)}`,
+      room_type_id: type.body.id,
+      cooling_capability: 'both'
+    });
+    const walkNonAc = await request('POST', '/api/v1/stays/walk-in', {
+      first_name: 'Instant', last_name: 'Edit', phone: '9000012345',
+      room_id: instantBoth.body.id, nights: 1, ac_preference: 'non_ac', rate_per_night: 1600
+    });
+    assert.strictEqual(walkNonAc.status, 200, JSON.stringify(walkNonAc.body));
+    const instantInfo = await request('GET', `/api/v1/stays/${walkNonAc.body.stayId}/edit-info`);
+    assert.strictEqual(instantInfo.body.stay.ac_preference, 'non_ac');
+    const instantEdit = await request('PATCH', `/api/v1/stays/${walkNonAc.body.stayId}/edit`, {
+      ac_preference: 'ac', nightly_rate: 1800,
+      check_in_date: day(0), check_out_date: day(2),
+      guest_data: { first_name: 'Instant', last_name: 'Edit', phone: '9000012345' }
+    });
+    assert.strictEqual(instantEdit.status, 200, JSON.stringify(instantEdit.body));
+    const instantStay = await db.get('SELECT * FROM stays WHERE id = ?', [walkNonAc.body.stayId]);
+    assert.strictEqual(instantStay.ac_preference, 'ac');
+    const instantFolio = await db.get('SELECT id FROM folios WHERE stay_id = ?', [walkNonAc.body.stayId]);
+    const instantRent = await db.all("SELECT description FROM folio_entries WHERE folio_id = ? AND department = 'room_rent'", [instantFolio.id]);
+    assert.ok(instantRent.length === 2 && instantRent.every(row => /\(AC\)/.test(row.description)));
+    pass('Instant walk-in edit shows and saves AC / Non-AC on a Both room');
+
     console.log(`\n  ALL ${passCount} COOLING CAPABILITY TESTS PASSED\n`);
   } finally {
     await new Promise(resolve => server.close(resolve));

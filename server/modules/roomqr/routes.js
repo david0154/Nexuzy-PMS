@@ -101,13 +101,12 @@ function requestAddress(req) {
   return null;
 }
 
-// 'single' prints only the chosen network; 'all' (the default) adds every
-// other detected network as a small labelled code on the same poster so a
-// second router on another subnet still has a working QR.
+// Standard poster has one QR for the auto-detected network. 'all' is kept as
+// an explicit opt-in only; a normal print never puts several codes on a poster.
 function posterNetworkMode(req) {
   const raw = (req.body && req.body.networks) || (req.query && req.query.networks);
-  const value = String(raw == null || raw === '' ? 'all' : raw).toLowerCase();
-  return value === 'single' ? 'single' : 'all';
+  const value = String(raw == null || raw === '' ? 'single' : raw).toLowerCase();
+  return value === 'all' ? 'all' : 'single';
 }
 
 async function posterOptions(req) {

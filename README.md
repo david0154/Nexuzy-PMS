@@ -311,7 +311,9 @@ Kitchen staff do not receive access to the management dashboard, front desk tabl
 
 ### 12. Guest Room QR Portal
 
-- Permanent printable A4 QR poster for each room.
+- Permanent printable A4 QR poster for each room, with one QR per poster.
+- The QR uses the auto-detected hotel LAN IP and current guest port. Virtual adapters are ignored when choosing the QR address.
+- Optional local hostnames (`guest.hotel.nexuzy`) do not block printing or network checks while the IP URL works.
 - Private-network guest portal.
 - Guest restaurant menu.
 - Mobile food ordering.

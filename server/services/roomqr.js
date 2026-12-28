@@ -325,8 +325,9 @@ async function posterNetworkBases() {
 
 /**
  * Streams a print-ready A4 poster (one page per room) to an Express response.
- * options.networks = 'single' prints only the selected address;
- * options.networks = 'all' adds every detected network as a small extra code.
+ * One guest QR per room is the standard poster: it uses the auto-detected
+ * network address and live guest port. options.networks = 'all' is an optional
+ * extra for a hotel that explicitly wants small codes for other networks.
  */
 async function streamPosterPdf(res, property, rooms, options = {}) {
   const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Room QR Posters — ${property.name}` } });
@@ -336,7 +337,7 @@ async function streamPosterPdf(res, property, rooms, options = {}) {
   const contentWidth = pageWidth - 80;
   let first = true;
 
-  const mode = options.networks === 'single' ? 'single' : 'all';
+  const mode = options.networks === 'all' ? 'all' : 'single';
   const networkBases = mode === 'all'
     ? (Array.isArray(options.bases) && options.bases.length ? options.bases : await posterNetworkBases())
     : [];

@@ -88,7 +88,12 @@ async function main() {
   assert.strictEqual(hiddenBackdrops.length, backdrops.length, 'every modal backdrop must start hidden');
   assert.ok(/\.modal-backdrop\.hidden\s*\{[^}]*display:\s*none\s*!important/.test(styles), 'CSS must force a hidden modal closed');
   assert.ok(/\.modal-backdrop:not\(\.hidden\)\s*\{[^}]*display:\s*flex/.test(styles), 'CSS must show only open modals');
-  pass('all modal backdrops start hidden and the shared CSS keeps them hidden');
+  const roomQrUi = fs.readFileSync(path.join(__dirname, '..', 'public', 'roomqr-ui.js'), 'utf8');
+  assert.ok(!indexHtml.includes('Download PDF (all networks)') && !indexHtml.includes('Print Posters (all networks)'), 'room poster buttons print the standard single QR');
+  assert.ok(roomQrUi.includes("fetchPosterPdf(ids, 'single')"), 'download and print use one QR for the auto-detected network');
+  const roomQrService = fs.readFileSync(path.join(__dirname, '..', 'server', 'services', 'roomqr.js'), 'utf8');
+  assert.ok(/options\.networks === 'all' \? 'all' : 'single'/.test(roomQrService), 'poster defaults to one QR, multi-network is explicit only');
+  pass('all modal backdrops start hidden and room posters default to one QR');
 
   await runSeed({ force: true });
   server = app.listen(0);
@@ -119,6 +124,19 @@ async function main() {
     assert.strictEqual(diag.status, 200, `diagnostics: ${JSON.stringify(diag.body)}`);
     assert.ok(Array.isArray(diag.body.checks) && diag.body.checks.length >= 10, 'diagnostics return the full check list');
     pass('diagnostics return actionable checks');
+
+    // Network diagnostics must not mark the optional .nexuzy hostnames as red
+    // failures while the auto-detected LAN IP URLs are available.
+    const netDiag = await request('GET', '/api/v1/network/diagnostics');
+    assert.strictEqual(netDiag.status, 200, JSON.stringify(netDiag.body));
+    const staffUrlCheck = (netDiag.body.checks || []).find(check => check.key === 'staff_url');
+    const guestQrCheck = (netDiag.body.checks || []).find(check => check.key === 'guest_qr_url');
+    const staffHostCheck = (netDiag.body.checks || []).find(check => check.key === 'staff_hostname');
+    const guestHostCheck = (netDiag.body.checks || []).find(check => check.key === 'guest_hostname');
+    assert.ok(staffUrlCheck && guestQrCheck && staffHostCheck && guestHostCheck, 'network diagnostics include IP URL and optional hostname checks');
+    if (staffUrlCheck.ok) assert.notStrictEqual(staffHostCheck.ok, false, 'staff hostname is informational when the LAN IP URL works');
+    if (guestQrCheck.ok) assert.notStrictEqual(guestHostCheck.ok, false, 'guest hostname is informational when the room QR IP URL works');
+    pass('optional .nexuzy hostnames never show a red failure while IP URLs are ready');
 
     // ---- Generate and de-duplicate --------------------------------------
     const roomId = 'room-101';
@@ -241,6 +259,9 @@ async function main() {
       pass('posters refuse a loopback address (no private LAN adapter in this test host)');
     } else {
       await setProperty({ lan_guest_url: `http://${lanAddress.address}:${netStatus.guest_port_live || 3030}` });
+      const defaultPoster = await requestBuffer('GET', `/api/v1/room-qr/${roomId}/poster?format=pdf`);
+      assert.strictEqual(defaultPoster.status, 200, `default poster: ${JSON.stringify(defaultPoster.text)}`);
+      assert.ok(defaultPoster.buffer.slice(0, 5).toString() === '%PDF-', 'default poster is one single-QR PDF');
       const singlePoster = await requestBuffer('GET', `/api/v1/room-qr/${roomId}/poster?format=pdf&networks=single`);
       assert.strictEqual(singlePoster.status, 200, `single-network poster: ${JSON.stringify(singlePoster.text)}`);
       assert.ok(singlePoster.buffer.slice(0, 5).toString() === '%PDF-', 'single poster is a PDF');

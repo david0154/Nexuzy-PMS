@@ -336,13 +336,19 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
         const folioNo = `FOL-${target.room_number}-${Date.now().toString().slice(-4)}`;
 
         const effectiveCheckInTime = isNonOvernight && resv.check_in_at ? resv.check_in_at : checkInTime;
+        // Remember the cooling type the guest booked, so the instant edit
+        // window can show and change AC / Non-AC on a Both room.
+        const bookedAc = pricing.normalizeAcType(resv.ac_preference);
+        const stayAc = bookedAc && pricing.capabilitySupports(pricing.roomCapability(target), bookedAc)
+          ? bookedAc
+          : (pricing.normalizeAcType(target.ac_type) || 'ac');
         await conn.run(
           `INSERT INTO stays (id, stay_number, property_id, reservation_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by,
-                              booking_type, expected_check_out_at, hourly_hours, hourly_rate, same_day_rate)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                              booking_type, expected_check_out_at, hourly_hours, hourly_rate, same_day_rate, ac_preference)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [stayId, stayNo, req.user.property_id, reservation_id, target.id, resv.guest_id, effectiveCheckInTime, resv.check_out_date, stayNightlyRate, adultsPerRoom, childrenPerRoom, req.user.id,
             resvBookingType, isNonOvernight ? resv.check_out_at : null, isNonOvernight ? resv.hourly_hours : null,
-            isNonOvernight ? resv.hourly_rate : null, isNonOvernight ? resv.same_day_rate : null]
+            isNonOvernight ? resv.hourly_rate : null, isNonOvernight ? resv.same_day_rate : null, stayAc]
         );
 
         await conn.run(
@@ -353,12 +359,7 @@ router.post('/check-in-reservation', authenticateToken, requireRoles(...STAY_WRI
 
         const firstNightTax = round2(stayNightlyRate * (taxRate / 100));
         // A Both room prints the cooling type the guest booked and pays for.
-        const bookedAc = pricing.normalizeAcType(resv.ac_preference);
-        const roomAcLabel = pricing.acLabel(
-          bookedAc && pricing.capabilitySupports(pricing.roomCapability(target), bookedAc)
-            ? bookedAc
-            : (pricing.normalizeAcType(target.ac_type) || 'ac')
-        );
+        const roomAcLabel = pricing.acLabel(stayAc);
         const roomChargeDescription = isNonOvernight
           ? (resvBookingType === 'hourly'
             ? `Hourly Stay - ${Number(resv.hourly_hours) || 0} hour(s) (${roomAcLabel})`
@@ -776,12 +777,12 @@ router.post('/walk-in', authenticateToken, requireRoles(...STAY_WRITE_ROLES), as
       // 2. Create Stay
       await conn.run(
         `INSERT INTO stays (id, stay_number, property_id, room_id, primary_guest_id, check_in_time, expected_check_out, status, nightly_rate, adults, children, checked_in_by,
-                            booking_type, expected_check_out_at, hourly_hours, hourly_rate, same_day_rate)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            booking_type, expected_check_out_at, hourly_hours, hourly_rate, same_day_rate, ac_preference)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'occupied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [stayId, stayNo, req.user.property_id, room_id, guestId, checkInTime, expectedCheckOut, rate_per_night, adultCount, childCount, req.user.id,
           requestedBookingType, isNonOvernight ? checkOutAt : null, hourlyHours,
           isNonOvernight && requestedBookingType === 'hourly' && nonOvernight ? nonOvernight.hourly_rate : null,
-          isNonOvernight && requestedBookingType === 'same_day' && nonOvernight ? nonOvernight.same_day_rate : null]
+          isNonOvernight && requestedBookingType === 'same_day' && nonOvernight ? nonOvernight.same_day_rate : null, sellingAc]
       );
 
       // 3. Create Folio & post initial charge
@@ -902,7 +903,7 @@ router.get('/:id/edit-info', authenticateToken, requireRoles(...BOOKING_EDIT_ROL
   try {
     if (!(await instantEditAllowed(req, res))) return;
     const stay = await db.get(
-      `SELECT s.*, r.room_number, r.room_type_id, rt.name AS room_type_name, rt.tax_rate,
+      `SELECT s.*, r.room_number, r.room_type_id, r.ac_type, r.cooling_capability, rt.name AS room_type_name, rt.tax_rate,
               g.first_name AS guest_first_name, g.last_name AS guest_last_name,
               g.phone AS guest_phone, g.email AS guest_email,
               f.id AS folio_id, f.folio_number
@@ -920,8 +921,11 @@ router.get('/:id/edit-info', authenticateToken, requireRoles(...BOOKING_EDIT_ROL
     if (stay.reservation_id || stay.group_room_reservation_id) {
       return res.status(400).json({ success: false, error: 'This is a reservation stay. Edit the reservation before check-in, or use room move / extend after check-in.' });
     }
+    if (!pricing.normalizeAcType(stay.ac_preference)) {
+      stay.ac_preference = pricing.normalizeAcType(stay.ac_type) || 'ac';
+    }
     const rooms = await db.all(
-      `SELECT r.id, r.room_number, r.room_type_id, rt.name AS room_type_name,
+      `SELECT r.id, r.room_number, r.room_type_id, r.ac_type, r.cooling_capability, rt.name AS room_type_name,
               r.operational_status, r.housekeeping_status,
               (SELECT s2.id FROM stays s2 WHERE s2.room_id = r.id AND s2.status = 'occupied' LIMIT 1) AS occupied_stay_id
        FROM rooms r JOIN room_types rt ON rt.id = r.room_type_id
@@ -950,6 +954,32 @@ router.patch('/:id/edit', authenticateToken, requireRoles(...BOOKING_EDIT_ROLES)
       return res.status(400).json({ success: false, error: 'This is a reservation stay. Edit the reservation before check-in, or use room move / extend after check-in.' });
     }
 
+    const targetRoomId = req.body.room_id || stay.room_id;
+    const targetRoom = await db.get(
+      `SELECT r.*, rt.name AS room_type_name FROM rooms r
+       JOIN room_types rt ON rt.id = r.room_type_id
+       WHERE r.id = ? AND r.property_id = ?`,
+      [targetRoomId, req.user.property_id]
+    );
+    if (!targetRoom) return res.status(404).json({ success: false, error: 'Room not found for this property' });
+    let effectiveAc;
+    if (req.body.ac_preference !== undefined && req.body.ac_preference !== null && String(req.body.ac_preference).trim() !== '') {
+      const wantedAc = pricing.normalizeAcType(req.body.ac_preference);
+      if (!wantedAc) return res.status(400).json({ success: false, error: 'AC / Non-AC must be AC or Non-AC' });
+      if (!pricing.capabilitySupports(pricing.roomCapability(targetRoom), wantedAc)) {
+        return res.status(409).json({
+          success: false,
+          error: `Room ${targetRoom.room_number} is ${pricing.capabilityLabel(pricing.roomCapability(targetRoom))}, not ${pricing.acLabel(wantedAc)}. Choose a matching room.`
+        });
+      }
+      effectiveAc = wantedAc;
+    } else {
+      const savedAc = pricing.normalizeAcType(stay.ac_preference);
+      effectiveAc = savedAc && pricing.capabilitySupports(pricing.roomCapability(targetRoom), savedAc)
+        ? savedAc
+        : (pricing.normalizeAcType(targetRoom.ac_type) || 'ac');
+    }
+
     const checkInDate = String(req.body.check_in_date || String(stay.check_in_time).slice(0, 10)).slice(0, 10);
     const checkOutDate = String(req.body.check_out_date || req.body.expected_check_out || stay.expected_check_out).slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInDate) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOutDate) || checkOutDate <= checkInDate) {
@@ -959,7 +989,7 @@ router.patch('/:id/edit', authenticateToken, requireRoles(...BOOKING_EDIT_ROLES)
     if (!(nightlyRate > 0) || nightlyRate > 1000000) {
       return res.status(400).json({ success: false, error: 'Room rate must be greater than zero and 10,00,000 or less' });
     }
-    const roomId = req.body.room_id || stay.room_id;
+    const roomId = targetRoomId;
     const guestData = req.body.guest_data || {};
     if (guestData.first_name !== undefined && !String(guestData.first_name || '').trim()) {
       return res.status(400).json({ success: false, error: 'Guest first name is required' });
@@ -986,8 +1016,8 @@ router.patch('/:id/edit', authenticateToken, requireRoles(...BOOKING_EDIT_ROLES)
 
       const originalTime = String(stay.check_in_time || '').slice(10, 19) || ' 00:00:00';
       await conn.run(
-        `UPDATE stays SET check_in_time = ?, expected_check_out = ?, nightly_rate = ? WHERE id = ? AND property_id = ?`,
-        [`${checkInDate}${originalTime}`, checkOutDate, nightlyRate, stay.id, req.user.property_id]
+        `UPDATE stays SET check_in_time = ?, expected_check_out = ?, nightly_rate = ?, ac_preference = ? WHERE id = ? AND property_id = ?`,
+        [`${checkInDate}${originalTime}`, checkOutDate, nightlyRate, effectiveAc, stay.id, req.user.property_id]
       );
 
       if (roomId !== stay.room_id) {
@@ -1020,7 +1050,7 @@ router.patch('/:id/edit', authenticateToken, requireRoles(...BOOKING_EDIT_ROLES)
             `INSERT INTO folio_entries
              (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount, total_amount, created_by)
              VALUES (?, ?, ?, 'room_rent', ?, 1, ?, ?, ?, ?, ?)`,
-            [uuidv4(), folio.id, nightDate, `Room rent - Night ${index + 1}`, nightlyRate, taxRate, taxAmount, round2(nightlyRate + taxAmount), req.user.id]
+            [uuidv4(), folio.id, nightDate, `Room rent - Night ${index + 1} (${pricing.acLabel(effectiveAc)})`, nightlyRate, taxRate, taxAmount, round2(nightlyRate + taxAmount), req.user.id]
           );
         }
         const freshStay = await conn.get('SELECT * FROM stays WHERE id = ?', [stay.id]);
@@ -1044,12 +1074,13 @@ router.patch('/:id/edit', authenticateToken, requireRoles(...BOOKING_EDIT_ROLES)
       entityId: stay.id,
       beforeValue: {
         check_in_time: stay.check_in_time, expected_check_out: stay.expected_check_out,
-        room_id: stay.room_id, nightly_rate: stay.nightly_rate,
+        room_id: stay.room_id, nightly_rate: stay.nightly_rate, ac_preference: stay.ac_preference,
         guest_first_name: stay.guest_first_name, guest_last_name: stay.guest_last_name
       },
       afterValue: {
         check_in_time: result.check_in_time, expected_check_out: result.expected_check_out,
-        room_id: result.room_id, nightly_rate: result.nightly_rate, guest_name: result.guest_name
+        room_id: result.room_id, nightly_rate: result.nightly_rate, ac_preference: result.ac_preference,
+        guest_name: result.guest_name
       },
       req
     });

@@ -444,15 +444,25 @@ async function status() {
   // Phones on a second router may be visible in ARP on an adapter that has no
   // default gateway. Prefer the adapter with real clients even when the
   // internet default route stays on the Ethernet adapter.
-  const liveWithPeers = addresses
+  // Never let a virtual adapter (Hyper-V, WSL, Docker, VPN) become the staff or
+  // guest QR address just because it has ARP entries. A real Wi-Fi/Ethernet
+  // adapter has score >= 0.
+  const realAdapters = addresses.filter(a => Number(a.score) >= 0);
+  const liveWithPeers = realAdapters
     .filter(a => (a.peer_count || 0) > 0)
-    .sort((a, b) => (b.peer_count || 0) - (a.peer_count || 0) || Number(b.has_gateway !== false) - Number(a.has_gateway !== false));
+    .sort((a, b) => (b.peer_count || 0) - (a.peer_count || 0)
+      || Number(b.has_gateway !== false) - Number(a.has_gateway !== false)
+      || (b.score || 0) - (a.score || 0));
+  const gatewayAdapters = realAdapters
+    .filter(a => a.has_gateway !== false)
+    .sort((a, b) => (b.score || 0) - (a.score || 0));
   const primary = usablePreferred
-    || liveWithPeers[0]
-    || routed
-    || addresses.find(a => a.has_gateway && a.score >= 0)
     || configuredPrimary
-    || addresses.filter(a => (a.peer_count || 0) > 0).sort((a, b) => (b.peer_count || 0) - (a.peer_count || 0))[0]
+    || liveWithPeers[0]
+    || (routed && realAdapters.some(a => a.address === routed.address && a.has_gateway !== false) ? routed : null)
+    || gatewayAdapters[0]
+    || addresses.filter(a => (a.peer_count || 0) > 0).sort((a, b) => (b.peer_count || 0) - (a.peer_count || 0) || (b.score || 0) - (a.score || 0))[0]
+    || addresses.filter(a => a.has_gateway !== false).sort((a, b) => (b.score || 0) - (a.score || 0))[0]
     || addresses[0]
     || null;
   const subnets = [...new Set(addresses.map(a => a.subnet))];
@@ -976,16 +986,36 @@ async function diagnostics() {
         detail: guestProbe.ok ? `HTTP ${guestProbe.status} on port ${current.guest_service.port}` : `Failed: ${guestProbe.error || 'unknown error'}`
       },
       {
+        key: 'staff_url',
+        ok: Boolean(current.staff_lan_url),
+        label: 'Auto-detected staff URL',
+        detail: current.staff_lan_url || 'No private LAN address detected. Connect this computer to the hotel Wi-Fi or Ethernet.'
+      },
+      {
+        key: 'guest_qr_url',
+        ok: Boolean(current.guest_ip_url && current.guest_running),
+        label: 'Auto-detected room QR base URL',
+        detail: current.guest_ip_url
+          ? `${current.guest_ip_url}${current.guest_running ? '' : ' (guest listener is not running)'}`
+          : 'No private LAN address detected. Connect this computer to the hotel Wi-Fi or Ethernet.'
+      },
+      {
         key: 'staff_hostname',
-        ok: staffHost.ok,
-        label: `${current.staff_hostname} resolves`,
-        detail: staffHost.ok ? staffHost.addresses.join(', ') : `DNS did not resolve it (${staffHost.error}). Configure local DNS or use the LAN IP URL.`
+        // Optional local name: do not show a red failure while the LAN IP URL
+        // works. Phones on normal router DNS use the detected IP URL.
+        ok: staffHost.ok ? true : (current.staff_lan_url ? null : false),
+        label: `${current.staff_hostname} (optional local name)`,
+        detail: staffHost.ok
+          ? staffHost.addresses.join(', ')
+          : `Not in router DNS (${staffHost.error}). Optional only; staff QR and URL use the detected LAN IP automatically.`
       },
       {
         key: 'guest_hostname',
-        ok: guestHost.ok,
-        label: `${current.guest_hostname} resolves`,
-        detail: guestHost.ok ? guestHost.addresses.join(', ') : `DNS did not resolve it (${guestHost.error}). Configure local DNS or use the LAN IP URL.`
+        ok: guestHost.ok ? true : (current.guest_ip_url ? null : false),
+        label: `${current.guest_hostname} (optional local name)`,
+        detail: guestHost.ok
+          ? guestHost.addresses.join(', ')
+          : `Not in router DNS (${guestHost.error}). Optional only; room QR codes use the detected LAN IP and guest port automatically.`
       },
       {
         key: 'firewall',

@@ -418,7 +418,7 @@ async function downloadSelectedRoomQr() {
   if (roomQrFeatureOff() || roomQrState.busy) return;
   roomQrState.busy = true;
   try {
-    saveBlob(await fetchPosterPdf(ids, 'all'), 'nexuzy-room-qr-posters-all-networks.pdf');
+    saveBlob(await fetchPosterPdf(ids, 'single'), 'nexuzy-room-qr-posters.pdf');
   } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
@@ -428,7 +428,7 @@ async function printSelectedRoomQr() {
   if (roomQrFeatureOff() || roomQrState.busy) return;
   roomQrState.busy = true;
   try {
-    openBlobForPrint(await fetchPosterPdf(ids, 'all'));
+    openBlobForPrint(await fetchPosterPdf(ids, 'single'));
   } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 

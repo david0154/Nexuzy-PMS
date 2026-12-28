@@ -802,8 +802,8 @@
           <div class="flex flex-wrap gap-2">
             <button onclick="generateAllRoomQr()" class="btn-primary text-xs">Generate All</button>
             <button onclick="generateSelectedRoomQr()" class="btn-secondary text-xs">Generate Selected</button>
-            <button onclick="downloadSelectedRoomQr()" class="btn-secondary text-xs">Download PDF (all networks)</button>
-            <button onclick="printSelectedRoomQr()" class="btn-secondary text-xs">Print Posters (all networks)</button>
+            <button onclick="downloadSelectedRoomQr()" class="btn-secondary text-xs">Download PDF</button>
+            <button onclick="printSelectedRoomQr()" class="btn-secondary text-xs">Print Posters</button>
             <button onclick="disableSelectedRoomQr()" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Disable Selected</button>
           </div>
         </div>
@@ -815,7 +815,7 @@
           <select id="roomqr-address" onchange="setRoomQrAddress(this.value)" class="input-field text-xs max-w-xs">
             <option value="">Detected network</option>
           </select>
-          <span class="text-[10px] text-slate-500">Every detected network is listed here. Posters also carry one small QR for each other network. For one code everywhere, set every extra router to Access Point (bridge) mode with DHCP and NAT off, and turn off AP/client isolation.</span>
+          <span class="text-[10px] text-slate-500">Each room poster has one QR code. The app detects the live hotel IP and guest port automatically. Change this list only when the hotel has more than one network and you want to print for the other network.</span>
         </div>
 
         <div id="roomqr-summary" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4"></div>
@@ -1959,7 +1959,7 @@
                 <input type="checkbox" id="lan-enabled" class="rounded bg-slate-800 border-slate-700 mt-0.5">
                 <label for="lan-enabled" class="text-xs text-slate-300">
                   <strong class="text-white">Enable access on this local network</strong><br>
-                  Staff devices use the staff hostname; guests use the guest hostname. Never forward either port from your router.
+                  Staff and guest QR codes use the detected LAN IP and live port automatically. The hostnames are optional local names. Never forward either port from your router.
                 </label>
               </div>
 
@@ -3121,7 +3121,7 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="input-label">Assign Room</label>
-            <select id="edit-booking-room" class="input-field"></select>
+            <select id="edit-booking-room" class="input-field" onchange="onBookingEditRoomChange()"></select>
             <p id="edit-booking-room-note" class="text-[10px] text-slate-500 mt-1"></p>
           </div>
           <div>

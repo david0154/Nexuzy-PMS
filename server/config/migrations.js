@@ -126,6 +126,7 @@ const COLUMNS = {
     ['checked_in_by', 'TEXT'],
     ['checked_out_by', 'TEXT'],
     ['booking_type', "TEXT DEFAULT 'overnight'"],
+    ['ac_preference', 'TEXT'],
     ['expected_check_out_at', 'TEXT'],
     ['hourly_hours', 'REAL'],
     ['hourly_rate', 'REAL'],

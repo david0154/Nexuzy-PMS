@@ -948,7 +948,7 @@ async function runLanDiagnostics() {
   try {
     const data = await api('/network/diagnostics');
     container.innerHTML = (data.checks || []).map(check => {
-      const icon = check.ok === null ? 'ℹ️' : (check.ok ? '✅' : '❌');
+      const icon = check.ok === null || check.ok === undefined ? 'ℹ️' : (check.ok ? '✅' : '❌');
       const color = check.ok === null ? 'text-slate-400' : (check.ok ? 'text-emerald-300' : 'text-rose-300');
       return `<div class="${color}">${icon} <strong>${adminEscape(check.label)}</strong> — ${adminEscape(check.detail)}</div>`;
     }).join('') + renderLanNetworkTable(data) + (data.firewall && data.firewall.supported && !(data.firewall.present && data.firewall.enabled)
