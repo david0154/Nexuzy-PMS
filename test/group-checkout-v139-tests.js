@@ -244,6 +244,13 @@ async function main() {
     const invoices = await request('GET', `/api/v1/groups/${groupId}/invoices`);
     assert.strictEqual(invoices.status, 200);
     assert.strictEqual(invoices.body.invoices.length, 3, 'Three individual room invoices remain available');
+    const checkoutWhatsApp = await request('GET', `/api/v1/groups/${groupId}/checkout-whatsapp?phone=9876543210`);
+    assert.strictEqual(checkoutWhatsApp.status, 200, JSON.stringify(checkoutWhatsApp.body));
+    assert.ok(checkoutWhatsApp.body.url.startsWith('https://wa.me/'), 'Group checkout WhatsApp link is built');
+    assert.ok(String(checkoutWhatsApp.body.message).includes(statementNumber), 'WhatsApp message carries the final settlement invoice number');
+    assert.strictEqual(checkoutWhatsApp.body.preview, false, 'Completed group bill is not marked as preview');
+    const noGroupPhone = await request('GET', `/api/v1/groups/${groupId}/checkout-whatsapp`);
+    assert.strictEqual(noGroupPhone.status, 400, 'Group checkout WhatsApp share needs a phone number');
     pass(`Scenario 3: complete group checkout, settlement ${statementNumber}, individual invoices and PDF reprints`);
     pass('Scenario 4: split payment (cash, UPI, card, bank transfer), shift totals and duplicate protection');
 
@@ -414,6 +421,11 @@ async function main() {
     assert.strictEqual(flowPreviewPdf.raw.slice(0, 4).toString(), '%PDF');
     assert.ok(/preview/i.test(String(flowPreviewPdf.headers['content-disposition'] || '')), 'Early checkout PDF is marked as preview');
     assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM group_settlement_snapshots WHERE group_id = ?', [flowGroupId])).n, 0, 'Preview PDF does not lock a settlement snapshot');
+    const flowWhatsAppPreview = await request('GET', `/api/v1/groups/${flowGroupId}/checkout-whatsapp?phone=9876543210`);
+    assert.strictEqual(flowWhatsAppPreview.status, 200, JSON.stringify(flowWhatsAppPreview.body));
+    assert.strictEqual(flowWhatsAppPreview.body.preview, true, 'Early group checkout share is marked as preview');
+    assert.ok(/preview/i.test(String(flowWhatsAppPreview.body.message)), 'Preview WhatsApp message says preview');
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM group_settlement_snapshots WHERE group_id = ?', [flowGroupId])).n, 0, 'WhatsApp preview does not lock a settlement snapshot');
     const flowKey = 'group-flow-test';
     for (const roomId of flowCheckInIds) {
       const roomKey = `${flowKey}:room:${roomId}`;

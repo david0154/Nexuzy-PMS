@@ -10,6 +10,7 @@
  * @var string $csrf
  */
 use App\Support\BookingStatus;
+use App\Services\RazorpayService;
 
 $isConfirmed = BookingStatus::isConfirmed((string) $booking['status']);
 $refunds = $refunds ?? [];
@@ -24,7 +25,8 @@ if ($refundedTotal <= 0 && $refunds) {
 $reference = $booking['booking_number'] ?: $booking['request_reference'];
 $tokenQuery = '?t=' . urlencode($token);
 $balance = (float) $booking['balance_amount'];
-$canPay = $balance > 0.009 && in_array($booking['status'], ['AWAITING_ADVANCE_PAYMENT', 'AWAITING_FULL_PAYMENT', 'CONFIRMED', 'PARTIALLY_PAID', 'BALANCE_DUE'], true);
+$razorpayEnabled = !empty($razorpayEnabled);
+$canPay = $razorpayEnabled && $balance > 0.009 && in_array($booking['status'], ['AWAITING_ADVANCE_PAYMENT', 'AWAITING_FULL_PAYMENT', 'CONFIRMED', 'PARTIALLY_PAID', 'BALANCE_DUE'], true);
 $needsConfirmation = !$isConfirmed && !BookingStatus::isFinal((string) $booking['status']);
 $hotelName = trim((string) ($hotel['name'] ?? 'the hotel'));
 $hotelPhone = trim((string) ($hotel['phone'] ?? ''));
@@ -225,8 +227,19 @@ $waLink = $waNumber !== '' ? 'https://wa.me/' . $waNumber . '?text=' . $waText :
                 <li class="total"><span>Total</span><span><?= e(money($booking['total_amount'])) ?></span></li>
                 <li><span>Paid</span><span><?= e(money($booking['paid_amount'])) ?></span></li>
                 <?php if ($refundedTotal > 0): ?><li><span>Refunded</span><span>− <?= e(money($refundedTotal)) ?></span></li><?php endif; ?>
-                <li><span>Balance</span><span><?= e(money($booking['balance_amount'])) ?></span></li>
+                <?php if ($razorpayEnabled): ?>
+                    <li><span>Balance</span><span><?= e(money($booking['balance_amount'])) ?></span></li>
+                <?php else: ?>
+                    <li><span>Online payment required</span><span><?= e(money(0)) ?></span></li>
+                    <li><span>Amount payable at hotel</span><span><?= e(money($booking['total_amount'])) ?></span></li>
+                <?php endif; ?>
             </ul>
+            <?php if (!$razorpayEnabled && !$isConfirmed): ?>
+                <div class="alert alert--info" role="status">
+                    <strong>Reserve Now, Pay at the Hotel</strong><br>
+                    No online payment is required. This is a reservation request until the hotel confirms room availability. The full booking amount is payable at the hotel according to the hotel's confirmation and payment policy.
+                </div>
+            <?php endif; ?>
 
             <div class="form-actions">
                 <?php if ($canPay): ?>

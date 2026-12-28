@@ -132,6 +132,31 @@ can reach the internet but not the PMS, which looks exactly like a broken QR.
 Because Windows Firewall is on for all profiles, no rule change is needed when a
 device arrives through a second router.
 
+### One hotel with several switches and routers
+
+Switches do not create a new network and need no PMS setting. Each extra Wi-Fi
+router that runs its own DHCP creates a new subnet, such as `192.168.1.x` while
+the main network is `192.168.0.x`. A phone on that subnet cannot open the PMS
+address on the main subnet, so staff sign-in and room QR stop working there.
+The PMS computer cannot route between router LANs by itself.
+
+Use this setup for staff and room QR on every access point:
+
+1. Keep the main router as the only router with DHCP on.
+2. Cable every extra router LAN port to the main switch or router LAN port
+   (not to its WAN/Internet port).
+3. Set every extra router to **Access Point / bridge mode**, and switch off its
+   **DHCP** and **NAT**.
+4. Turn off **AP isolation**, **client isolation** and **guest network
+   isolation** on every router and access point.
+5. Open **Settings → Local Network** on the PMS computer. Confirm one main
+   network and scan the staff QR card on each phone. For room posters use
+   **Room QR → Print Posters (all networks)**.
+
+If an extra router must stay in router mode, add a route on it back to the PMS
+computer's subnet, or forward only the staff and guest ports from its LAN side
+to the PMS address. Never forward these ports from the internet.
+
 ## 4. Windows firewall
 
 The app now handles this automatically: the installer creates the program, port

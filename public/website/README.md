@@ -22,11 +22,12 @@ public/website/
 ├── README.md
 └── assets/
     ├── logo.png               Actual Nexuzy PMS logo
+    ├── booking-logo.png       Nexuzy Booking logo
     ├── favicon.png
     ├── css/site.css           Shared visual system + print styles
     ├── js/site.js             Homepage gallery, filters, lightbox, nav
     ├── js/docs.js             Guide search, TOC, progress, copy, lightbox
-    └── screenshots/           All 33 source screenshots
+    └── screenshots/           All 33 PMS screenshots + 4 booking website screenshots
 ```
 
 ## Screenshot inventory
@@ -68,6 +69,19 @@ All 33 images come from the running app with demo data.
 | `settings.png` | Settings, backups and integrations |
 | `setup-step-1.png` | First-run setup: hotel and bank |
 | `setup-step-2.png` | First-run setup: banking, tax and master admin |
+
+### Nexuzy Booking website screenshots
+
+These four screens show the separate Nexuzy Booking website (v1.4.3) with demo
+data. They are rendered from the real booking-site templates. The booking site
+source lives at [github.com/david0154/nexuzy-booking](https://github.com/david0154/nexuzy-booking).
+
+| File | Screen |
+|---|---|
+| `booking-home.png` | Booking website homepage with search and hotel details |
+| `booking-rooms.png` | Rooms page with live availability |
+| `booking-checkout.png` | Reserve-only checkout: room charges, GST, total and full amount payable at hotel |
+| `booking-confirmation.png` | Pending booking request confirmation (not confirmed yet) |
 
 ## Editing notes
 

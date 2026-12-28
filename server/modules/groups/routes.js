@@ -2569,6 +2569,107 @@ async function sendGroupSettlementPdf(req, res) {
 router.get('/:id/checkout-pdf', authenticateToken, requireRoles(...GROUP_ROLES), sendGroupSettlementPdf);
 router.get('/:id/settlement-pdf', authenticateToken, requireRoles(...GROUP_ROLES), sendGroupSettlementPdf);
 
+// GET /api/v1/groups/:id/checkout-whatsapp — pre-filled WhatsApp message for
+// the group checkout bill. Before checkout it describes the preview PDF; after
+// checkout it carries the final settlement invoice number.
+router.get('/:id/checkout-whatsapp', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
+  try {
+    const group = await db.get(
+      'SELECT * FROM group_reservations WHERE id = ? AND property_id = ?',
+      [req.params.id, req.user.property_id]
+    );
+    if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+
+    let statement;
+    let documentNumber = null;
+    let preview = false;
+    let finalized = false;
+    if (group.status === 'completed') {
+      await db.transaction(async (conn) => {
+        statement = await groupBilling.buildGroupSettlement(conn, group.id, req.user.property_id);
+        const doc = await groupBilling.ensureSettlementDocument(conn, {
+          propertyId: req.user.property_id, groupId: group.id, userId: req.user.id, statement
+        });
+        documentNumber = doc.document_number;
+      });
+    } else {
+      statement = await groupBilling.buildGroupSettlement(db, group.id, req.user.property_id);
+      if (!statementReadyToFinish(group, statement)) {
+        preview = true;
+      } else {
+        await db.transaction(async (conn) => {
+          statement = await groupBilling.buildGroupSettlement(conn, group.id, req.user.property_id);
+          await groupBilling.updateDepositAllocated(conn, group.id);
+          const doc = await groupBilling.ensureSettlementDocument(conn, {
+            propertyId: req.user.property_id, groupId: group.id, userId: req.user.id, statement
+          });
+          documentNumber = doc.document_number;
+          await conn.run("UPDATE group_reservations SET status = 'completed' WHERE id = ? AND property_id = ?", [group.id, req.user.property_id]);
+        });
+        finalized = true;
+      }
+    }
+    if (finalized) {
+      await logAudit({
+        propertyId: req.user.property_id, userId: req.user.id,
+        action: 'GROUP_CHECKOUT_COMPLETED', entityType: 'group_reservation', entityId: req.params.id,
+        details: {
+          group_id: req.params.id, document_number: documentNumber,
+          total_charges: statement.totals.total_charges, total_payments: statement.totals.total_payments,
+          outstanding: statement.totals.outstanding, issued_on_whatsapp_share: true
+        }, req
+      });
+    }
+
+    const property = statement.property || await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]) || {};
+    const phone = normalizePhone(
+      req.query.phone || group.contact_phone || group.billing_phone,
+      property.phone_country_code || '91'
+    );
+    if (!phone) {
+      return res.status(400).json({
+        success: false,
+        error: 'Add a contact phone to the group, or pass one, to send this bill on WhatsApp.'
+      });
+    }
+
+    const totals = statement.totals || {};
+    const activeRooms = (statement.rooms || []).filter(room => room.status !== 'cancelled');
+    const lines = [
+      `*${property.name || 'Hotel'}*`,
+      `${preview ? 'Group Checkout Bill Preview' : 'Group Checkout Bill'}${documentNumber ? ` - ${documentNumber}` : ''}`,
+      `Group booking no: ${group.group_booking_number}`,
+      `Group: ${group.group_name}`,
+      `Contact: ${group.contact_name || group.group_name}`,
+      `Check-in: ${billDate(group.planned_start_date)}`,
+      `Check-out: ${billDate(group.planned_end_date)}`,
+      `Rooms: ${activeRooms.length}`,
+      `Total charges: ${formatMoney(totals.total_charges)}`,
+      `Payments received: ${formatMoney(totals.total_payments)}`,
+      `Advance received: ${formatMoney(totals.total_advance)}`,
+      `Balance due: ${formatMoney(totals.outstanding)}`
+    ];
+    if (Number(totals.refund_due || 0) > 0.004) lines.push(`Refund due: ${formatMoney(totals.refund_due)}`);
+    if (property.upi_id) lines.push(`Pay by UPI: ${property.upi_id}`);
+    if (property.phone) lines.push(`Hotel contact: ${property.phone}`);
+    lines.push('', preview
+      ? 'The preview PDF downloads first. The final invoice is issued when group checkout is completed.'
+      : 'Your PDF group checkout bill is attached. Please contact us for any clarification.');
+
+    const message = lines.join('\n');
+    res.json({
+      success: true,
+      phone,
+      message,
+      url: whatsappUrl(phone, message),
+      preview,
+      document_number: documentNumber
+    });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, error: err.message });
+  }
+});
+
 router.get('/:id/invoices', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
     const group = await groupBilling.getGroup(db, req.params.id, req.user.property_id);

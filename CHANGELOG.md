@@ -4,6 +4,26 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.4.3] — 2026-12-28
+
+### Reservation edit: AC / Non-AC
+
+- **AC / Non-AC in Edit Reservation.** The edit window now shows the cooling choice for the selected room category, with AC only, Non-AC only, or both for a mixed category. The choice follows the same manager edit setting as dates, room and rate.
+- **Rate and room list follow the choice.** Changing AC / Non-AC fills that variant's rate and lists only free rooms that match the choice. The server saves the new type and recalculates the booking total with the usual price-confirmation step.
+
+### Group checkout PDF and WhatsApp bill
+
+- **PDF preview in group checkout.** The group checkout window keeps Preview PDF, and the completed checkout dialog now offers Download Checkout PDF directly.
+- **WhatsApp bill for groups.** Group cards, the group checkout window and the completed checkout dialog have a WhatsApp Bill button. It downloads the checkout PDF (preview before completion, final settlement invoice after) and opens the WhatsApp chat with a ready message for the group contact.
+- **WhatsApp preview is truthful.** Before checkout the message says preview; after checkout it carries the final invoice number. The share does not create a duplicate settlement document.
+
+### Staff and room QR on every hotel network
+
+- **Room QR lists every network.** The guest portal URL list shows each private network this computer is attached to, with its interface, address and subnet, so the desk can preview or print the QR for the network each phone uses.
+- **Posters cover all networks.** Download PDF and Print Posters now include one extra labelled QR for every other detected network (up to seven alternates) on the same permanent room token.
+- **Clear multi-router guidance.** Local Network and Room QR explain that switches can stay as they are, while every extra router or Wi-Fi access point must run in Access Point / bridge mode with DHCP and NAT off and AP/client isolation off. A router left in router mode creates a separate subnet, and phones on it cannot reach the PMS computer.
+- **Version.** PMS version is 1.4.3.
+
 ## [1.4.2] — 2026-12-25
 
 ### Website booking price matches the PMS bill

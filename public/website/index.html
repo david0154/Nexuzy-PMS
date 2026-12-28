@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#060a14">
   <title>Nexuzy PMS — Hospitality operations, in one calm view</title>
-  <meta name="description" content="Nexuzy PMS brings front desk, reservations, restaurant POS, GST billing, housekeeping, expenses and night audit into one private, offline-first workspace.">
+  <meta name="description" content="Nexuzy PMS brings front desk, reservations, restaurant POS, GST billing, housekeeping, expenses and night audit into one private, offline-first workspace. Nexuzy Booking adds a self-hosted hotel booking website.">
   <meta property="og:title" content="Nexuzy PMS — Hospitality operations, in one calm view">
   <meta property="og:description" content="An open-source property management system for independent hotels, restaurants and guest houses.">
   <meta property="og:type" content="website">
@@ -56,6 +56,7 @@
       <nav class="site-nav" aria-label="Primary navigation">
         <a class="nav-link" href="#product">Product</a>
         <a class="nav-link" href="#screens">Screens</a>
+        <a class="nav-link" href="#booking">Booking site</a>
         <a class="nav-link" href="#install">Install</a>
         <a class="nav-link" href="docs.html">Field guide</a>
         <a class="nav-link is-accent" href="https://github.com/david0154/Nexuzy-PMS" target="_blank" rel="noopener">GitHub <svg class="icon" aria-hidden="true"><use href="#icon-arrow-up-right"></use></svg></a>
@@ -75,6 +76,7 @@
     <div class="mobile-menu" id="mobile-menu" data-mobile-menu>
       <a class="nav-link" href="#product">Product</a>
       <a class="nav-link" href="#screens">Screens</a>
+      <a class="nav-link" href="#booking">Booking site</a>
       <a class="nav-link" href="#install">Install</a>
       <a class="nav-link" href="docs.html">Field guide</a>
       <a class="nav-link" href="https://github.com/david0154/Nexuzy-PMS" target="_blank" rel="noopener">GitHub</a>
@@ -233,6 +235,130 @@
           </div>
           <span>Made for the whole shift · Admin → front desk → housekeeping → kitchen</span>
         </div>
+      </div>
+    </section>
+
+    <section class="section section-rule booking-section" id="booking">
+      <div class="container">
+        <div class="booking-showcase">
+          <div class="booking-showcase-copy reveal">
+            <div class="booking-brand">
+              <span class="booking-brand-mark"><img src="assets/booking-logo.png" alt="" width="46" height="46"></span>
+              <div>
+                <p class="section-kicker">Companion product · Nexuzy Booking v1.4.3</p>
+                <span class="booking-brand-name">Nexuzy Booking</span>
+              </div>
+            </div>
+            <h2>Your hotel&rsquo;s own booking website.</h2>
+            <p>
+              Nexuzy Booking is a separate, open-source hotel website that connects
+              directly to Nexuzy PMS. Guests see your rooms, photos, live rates and
+              availability, then send a reservation request or pay online &mdash; all
+              on your own domain.
+            </p>
+            <ul class="check-list">
+              <li><span class="check"><svg class="icon" aria-hidden="true"><use href="#icon-check"></use></svg></span><span>Rooms, rates and live availability stay in step with Nexuzy PMS through the website sync.</span></li>
+              <li><span class="check"><svg class="icon" aria-hidden="true"><use href="#icon-check"></use></svg></span><span>Guests can pay in full or pay an advance through Razorpay, or reserve now and pay the full amount at the hotel.</span></li>
+              <li><span class="check"><svg class="icon" aria-hidden="true"><use href="#icon-check"></use></svg></span><span>Install on your own cPanel hosting. Your website, bookings, customers and payment records stay yours.</span></li>
+            </ul>
+            <div class="hero-actions">
+              <a class="btn btn-mint btn-lg" href="https://github.com/david0154/nexuzy-booking" target="_blank" rel="noopener">
+                <svg class="icon" aria-hidden="true"><use href="#icon-github"></use></svg> Booking website on GitHub
+              </a>
+              <a class="btn btn-ghost" href="https://github.com/david0154/nexuzy-booking/releases/latest" target="_blank" rel="noopener">
+                Latest release <svg class="icon" aria-hidden="true"><use href="#icon-arrow-up-right"></use></svg>
+              </a>
+            </div>
+          </div>
+
+          <div class="booking-panel reveal" aria-label="Nexuzy Booking highlights">
+            <div class="booking-fact">
+              <span class="booking-fact-icon"><svg class="icon" aria-hidden="true"><use href="#icon-bed"></use></svg></span>
+              <div>
+                <strong>Rooms and rates from your PMS</strong>
+                <span>Room types, photographs, prices and live availability stay in step with Nexuzy PMS through the website sync.</span>
+              </div>
+            </div>
+            <div class="booking-fact">
+              <span class="booking-fact-icon"><svg class="icon" aria-hidden="true"><use href="#icon-receipt"></use></svg></span>
+              <div>
+                <strong>Razorpay, or pay at the hotel</strong>
+                <span>Take full payment, an advance, or let guests reserve now and pay the full amount at the hotel. Checkout shows the exact amount before they book.</span>
+              </div>
+            </div>
+            <div class="booking-fact">
+              <span class="booking-fact-icon"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg></span>
+              <div>
+                <strong>Self-hosted and open source</strong>
+                <span>No Nexuzy account, licence server or central database. Every hotel owns its website and its guest data.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="booking-shots">
+          <article class="booking-shot-card reveal">
+            <button class="booking-shot-button" type="button" data-booking-shot data-src="assets/screenshots/booking-home.png" data-title="Booking website homepage" aria-label="Open booking website homepage screenshot">
+              <span class="shot-media">
+                <img src="assets/screenshots/booking-home.png" alt="Nexuzy Booking hotel homepage with room search form, hotel hero image and welcome section." loading="lazy" decoding="async">
+              </span>
+            </button>
+            <div class="shot-meta">
+              <div class="shot-title">
+                <strong>Direct booking homepage</strong>
+                <span>Booking website</span>
+              </div>
+              <span class="shot-arrow" aria-hidden="true"><svg class="icon"><use href="#icon-arrow-up-right"></use></svg></span>
+            </div>
+          </article>
+          <article class="booking-shot-card reveal">
+            <button class="booking-shot-button" type="button" data-booking-shot data-src="assets/screenshots/booking-rooms.png" data-title="Rooms and live availability" aria-label="Open rooms and live availability screenshot">
+              <span class="shot-media">
+                <img src="assets/screenshots/booking-rooms.png" alt="Nexuzy Booking rooms page with date and guest search and three room categories with live availability." loading="lazy" decoding="async">
+              </span>
+            </button>
+            <div class="shot-meta">
+              <div class="shot-title">
+                <strong>Rooms and live availability</strong>
+                <span>Rooms</span>
+              </div>
+              <span class="shot-arrow" aria-hidden="true"><svg class="icon"><use href="#icon-arrow-up-right"></use></svg></span>
+            </div>
+          </article>
+          <article class="booking-shot-card reveal">
+            <button class="booking-shot-button" type="button" data-booking-shot data-src="assets/screenshots/booking-checkout.png" data-title="Reserve now, pay at the hotel checkout" aria-label="Open checkout screenshot">
+              <span class="shot-media">
+                <img src="assets/screenshots/booking-checkout.png" alt="Nexuzy Booking checkout showing room charges, GST, total booking amount, zero online payment and full amount payable at the hotel." loading="lazy" decoding="async">
+              </span>
+            </button>
+            <div class="shot-meta">
+              <div class="shot-title">
+                <strong>Reserve now, pay at the hotel</strong>
+                <span>Checkout</span>
+              </div>
+              <span class="shot-arrow" aria-hidden="true"><svg class="icon"><use href="#icon-arrow-up-right"></use></svg></span>
+            </div>
+          </article>
+          <article class="booking-shot-card reveal">
+            <button class="booking-shot-button" type="button" data-booking-shot data-src="assets/screenshots/booking-confirmation.png" data-title="Pending booking request confirmation" aria-label="Open booking request confirmation screenshot">
+              <span class="shot-media">
+                <img src="assets/screenshots/booking-confirmation.png" alt="Nexuzy Booking confirmation page showing a pending hotel confirmation request that is not confirmed yet and has no online payment." loading="lazy" decoding="async">
+              </span>
+            </button>
+            <div class="shot-meta">
+              <div class="shot-title">
+                <strong>Pending booking request</strong>
+                <span>Confirmation</span>
+              </div>
+              <span class="shot-arrow" aria-hidden="true"><svg class="icon"><use href="#icon-arrow-up-right"></use></svg></span>
+            </div>
+          </article>
+        </div>
+        <p class="booking-note">
+          Screens from Nexuzy Booking v1.4.3 with demo data. Code, documentation and
+          release packages live in the
+          <a href="https://github.com/david0154/nexuzy-booking" target="_blank" rel="noopener">david0154/nexuzy-booking repository</a>.
+        </p>
       </div>
     </section>
 
@@ -422,12 +548,14 @@
           <h3>Product</h3>
           <a href="#product">Overview</a>
           <a href="#screens">Screens</a>
+          <a href="#booking">Booking website</a>
           <a href="#install">Install</a>
           <a href="docs.html">Field guide</a>
         </div>
         <div class="footer-col">
           <h3>Project</h3>
           <a href="https://github.com/david0154/Nexuzy-PMS" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/david0154/nexuzy-booking" target="_blank" rel="noopener">Nexuzy Booking on GitHub</a>
           <a href="https://nexuzy.in" target="_blank" rel="noopener">nexuzy.in</a>
           <a href="https://razorpay.me/@nexuzylab" target="_blank" rel="noopener">Donate / support</a>
           <a href="https://github.com/david0154/Nexuzy-PMS/blob/main/LICENSE" target="_blank" rel="noopener">MIT licence</a>

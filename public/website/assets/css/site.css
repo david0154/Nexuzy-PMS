@@ -2782,6 +2782,189 @@ pre code {
 }
 
 /* ---------------------------------------------------------
+   Nexuzy Booking website showcase
+   --------------------------------------------------------- */
+
+.booking-showcase {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  align-items: start;
+  gap: clamp(28px, 5vw, 56px);
+}
+
+.booking-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.booking-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 1px solid rgba(159, 178, 208, 0.22);
+  border-radius: 15px;
+  background: #0a1120;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.booking-brand-mark img {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+}
+
+.booking-brand .section-kicker {
+  margin: 0 0 4px;
+}
+
+.booking-brand-name {
+  display: block;
+  font-size: 15px;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+}
+
+.booking-showcase-copy h2 {
+  margin: 0;
+  font-size: clamp(32px, 4.1vw, 50px);
+  font-weight: 760;
+  line-height: 1.06;
+  letter-spacing: -0.05em;
+}
+
+.booking-showcase-copy > p {
+  max-width: 600px;
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.booking-showcase-copy .check-list {
+  margin-top: 20px;
+}
+
+.booking-panel {
+  display: grid;
+  gap: 11px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(circle at 95% 0%, rgba(52, 214, 195, 0.12), transparent 42%),
+    rgba(13, 23, 41, 0.66);
+}
+
+.booking-fact {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(8, 13, 24, 0.5);
+}
+
+.booking-fact-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(52, 214, 195, 0.24);
+  border-radius: 11px;
+  color: var(--mint);
+  background: var(--mint-soft);
+}
+
+.booking-fact-icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.booking-fact strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.booking-fact span:not(.booking-fact-icon) {
+  display: block;
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.booking-shots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 30px;
+}
+
+.booking-shot-card {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: rgba(13, 23, 41, 0.68);
+  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.booking-shot-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(52, 214, 195, 0.32);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.22);
+}
+
+.booking-shot-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.booking-shot-card .shot-media {
+  aspect-ratio: 16 / 10;
+}
+
+.booking-note {
+  margin: 16px 0 0;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.booking-note a {
+  color: var(--mint);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 1060px) {
+  .booking-showcase {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .booking-shots {
+    grid-template-columns: 1fr;
+  }
+
+  .booking-panel {
+    padding: 12px;
+  }
+}
+
+/* ---------------------------------------------------------
    Print — the guide doubles as a PDF/user manual
    --------------------------------------------------------- */
 

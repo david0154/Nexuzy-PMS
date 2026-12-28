@@ -1692,7 +1692,7 @@ router.patch('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (r
     // Date, room, rate and guest name changes are a manager booking edit.
     // They work only when the hotel turns the edit option on in Settings.
     const coreEditKeys = ['check_in_date', 'check_out_date', 'room_type_id', 'assigned_room_id',
-      'rate_per_night', 'guest_data', 'guest_name', 'guest_phone', 'guest_email'];
+      'rate_per_night', 'ac_preference', 'guest_data', 'guest_name', 'guest_phone', 'guest_email'];
     const isCoreEdit = coreEditKeys.some(key => req.body[key] !== undefined);
     if (isCoreEdit && reservationIsNonOvernight) {
       return res.status(400).json({ success: false, error: 'Use the extension or room change workflow to edit an hourly or same-day booking.' });

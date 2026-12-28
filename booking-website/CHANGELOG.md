@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.3] — 2026-12-26
+
+### Fixed — payment-mode checkout and reserve financial fields
+
+- **Razorpay off means reserve only.** Checkout offers only Reserve now, pay at the hotel when Razorpay is disabled. Full and advance submissions are rejected on the server, even if the POST request is changed.
+- **No misleading advance split.** When Razorpay is disabled, checkout shows total booking amount, online payment required ₹0.00, and amount payable at hotel. It hides the optional advance and balance split and online payment instructions.
+- **Guest notice.** Checkout clearly states that no advance payment is required online and that the hotel will confirm room availability.
+- **Correct reserve booking fields.** New reserve bookings store advance amount 0, paid amount 0, balance equal to total, and payment status UNPAID.
+- **Confirmation page.** Unpaid reserve bookings do not show online payment buttons when Razorpay is disabled, and show the full amount payable at the hotel.
+- **Pricing unchanged.** Room pricing, GST, discounts, date adjustments and PMS accounting are unchanged.
+- **Tests.** The test runner now checks for the `mbstring` and `zip` PHP extensions first and stops with a clear message if either is off. All 53 tests pass.
+- **Version.** Booking website version is 1.4.3.
+
 ## [1.4.2] — 2026-12-25
 
 ### Fixed — website date price adjustment and PDF totals

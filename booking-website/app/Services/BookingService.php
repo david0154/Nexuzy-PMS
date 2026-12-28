@@ -9,6 +9,7 @@ use App\Core\DB;
 use App\Core\Logger;
 use App\Core\Settings;
 use App\Models\Booking;
+use App\Services\RazorpayService;
 use App\Support\BookingStatus;
 use App\Support\ValidationException;
 
@@ -64,8 +65,10 @@ final class BookingService
         if ($checkIn < App::today()) {
             $errors['dates'] = 'Check-in cannot be in the past.';
         }
-        if (!in_array($method, ['full', 'advance', 'reserve'], true)) {
-            $errors['booking_method'] = 'Choose a valid booking method.';
+        if (!self::methodAvailable($method, RazorpayService::enabled())) {
+            $errors['booking_method'] = in_array($method, ['full', 'advance', 'reserve'], true)
+                ? 'Only pay-at-hotel reservations are currently available.'
+                : 'Choose a valid booking method.';
         }
 
         $name = trim((string) ($input['guest_name'] ?? ''));
@@ -112,6 +115,8 @@ final class BookingService
             ]);
         }
 
+        $onlinePaymentsEnabled = RazorpayService::enabled();
+        $paymentFields = self::paymentFields($method, $quote, $onlinePaymentsEnabled);
         $pmsOnline = AvailabilityService::pmsOnline();
         $availability = AvailabilityService::forRoomType($roomTypeId, $checkIn, $checkOut);
 
@@ -149,7 +154,7 @@ final class BookingService
         $booking = DB::transaction(function () use (
             $roomType, $quote, $input, $customerId, $checkIn, $checkOut, $nights, $adults, $children,
             $rooms, $method, $name, $email, $phone, $address, $availability, $expiresAt, $initialStatus,
-            $ip, $userAgent, $connectionId, $acPreference
+            $ip, $userAgent, $connectionId, $acPreference, $paymentFields
         ) {
             // Lock the room category for the rest of this transaction, then
             // re-check availability here so two simultaneous guests cannot both
@@ -188,17 +193,17 @@ final class BookingService
                 'website_price_adjustment' => $quote['website_adjustment'] ?? 0,
                 'discount_total' => round(($quote['discount'] ?? 0) + ($quote['loyalty_discount'] ?? 0), 2),
                 'tax_total' => $quote['tax'],
-                'total_amount' => $quote['total'],
-                'advance_amount' => $method === 'advance' ? $quote['advance'] : ($method === 'full' ? $quote['total'] : 0),
-                'paid_amount' => 0,
-                'balance_amount' => $quote['total'],
-                'booking_method' => $method,
+                'total_amount' => $paymentFields['total_amount'],
+                'advance_amount' => $paymentFields['advance_amount'],
+                'paid_amount' => $paymentFields['paid_amount'],
+                'balance_amount' => $paymentFields['balance_amount'],
+                'booking_method' => $paymentFields['booking_method'],
                 'advance_rule' => $method === 'advance' ? self::advanceRuleLabel() : null,
                 'balance_payment_mode' => $method === 'advance' ? (string) Settings::get('balance_payment_mode', 'at_hotel') : null,
                 'coupon_id' => $quote['coupon']['id'] ?? null,
                 'coupon_code' => $quote['coupon_code'] ?? null,
                 'status' => BookingStatus::DRAFT,
-                'payment_status' => 'UNPAID',
+                'payment_status' => $paymentFields['payment_status'],
                 'pms_sync_status' => 'NOT_SENT',
                 'special_requests' => trim((string) ($input['special_requests'] ?? '')) ?: null,
                 'source' => 'website',
@@ -275,6 +280,56 @@ final class BookingService
      *
      * @return array{fits: bool, message: string, adults_capacity: int, children_capacity: int, total_capacity: int}
      */
+    /**
+     * Booking methods the checkout may offer for the current gateway state.
+     * Online methods need both a sellable stay and working Razorpay keys.
+     *
+     * @return array<int, string>
+     */
+    public static function availableMethods(bool $sellable, bool $onlinePaymentsEnabled): array
+    {
+        return ($sellable && $onlinePaymentsEnabled) ? ['full', 'advance', 'reserve'] : ['reserve'];
+    }
+
+    /** Whether a submitted method is allowed with the current gateway state. */
+    public static function methodAvailable(string $method, bool $onlinePaymentsEnabled): bool
+    {
+        if (!in_array($method, ['full', 'advance', 'reserve'], true)) {
+            return false;
+        }
+        return $method === 'reserve' || $onlinePaymentsEnabled;
+    }
+
+    /**
+     * Financial fields stored for a new booking. A reserve booking never
+     * creates an online payment obligation, even when Razorpay is enabled.
+     *
+     * @return array<string, mixed>
+     */
+    public static function paymentFields(string $method, array $quote, bool $onlinePaymentsEnabled): array
+    {
+        if (!self::methodAvailable($method, $onlinePaymentsEnabled)) {
+            throw new ValidationException(
+                'Online payments are unavailable. Please choose Reserve now, pay at the hotel.',
+                ['booking_method' => 'Only pay-at-hotel reservations are currently available.']
+            );
+        }
+        $total = round((float) ($quote['total'] ?? 0), 2);
+        $advance = match ($method) {
+            'full' => $total,
+            'advance' => round((float) ($quote['advance'] ?? 0), 2),
+            default => 0.0,
+        };
+        return [
+            'booking_method' => $method,
+            'total_amount' => $total,
+            'advance_amount' => $advance,
+            'paid_amount' => 0.0,
+            'balance_amount' => $total,
+            'payment_status' => 'UNPAID',
+        ];
+    }
+
     public static function occupancyCheck(array $roomType, int $rooms, int $adults, int $children): array
     {
         $rooms = max(1, $rooms);

@@ -1803,7 +1803,8 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
             ? `<button onclick="completeGroupCheckout('${group.id}')" class="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-200 border border-indigo-500/30 rounded-lg text-xs font-bold transition">Group Checkout</button>`
             : ''}
           ${group.status !== 'cancelled'
-            ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-xs">${checkoutReady ? 'Checkout PDF' : 'Preview PDF'}</button>`
+            ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-xs">${checkoutReady ? 'Checkout PDF' : 'Preview PDF'}</button>
+               <button onclick="whatsappGroupCheckoutBill('${group.id}', '${escapeHtml(group.group_booking_number || group.id)}')" class="btn-secondary text-xs">WhatsApp Bill</button>`
             : ''}
           ${canEditGroup
             ? `<button onclick="openEditGroupModal('${group.id}')" class="btn-secondary text-xs">Edit / Rooms</button>`
@@ -2786,6 +2787,7 @@ function renderGroupCheckoutModal() {
       <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
         <button type="button" onclick="closeGroupCheckoutModal()" class="btn-secondary text-xs">Close</button>
         <button type="button" onclick="downloadAuthorizedFile('/groups/${state.groupId}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || state.groupId)}.pdf')" class="btn-secondary text-xs">Preview PDF</button>
+        <button type="button" onclick="whatsappGroupCheckoutBill('${state.groupId}', '${escapeHtml(group.group_booking_number || state.groupId)}')" class="btn-secondary text-xs">WhatsApp Bill</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -2876,19 +2878,66 @@ async function runGroupCheckoutFlow(quickMethod) {
     if (Number(done.payment_received) > 0.004) doneLines.push(`Payment collected: ₹${Number(done.payment_received).toFixed(2)} by ${methodLabel}.`);
     if (done.refund && Number(done.refund.amount) > 0.004) doneLines.push(`Refund recorded: ₹${Number(done.refund.amount).toFixed(2)} by ${methodLabel}.`);
     if ((done.rooms_checked_out || []).length) doneLines.push(`Rooms checked out: ${done.rooms_checked_out.length}.`);
-    alert(doneLines.join('\n'));
     await loadGroupsData();
     loadDashboardData();
     if (typeof loadFrontDeskData === 'function') loadFrontDeskData();
-    if (done.document_number) {
-      if (confirm(`Invoice ${done.document_number} created. Download consolidated checkout PDF now?`)) {
-        await downloadAuthorizedFile(`/groups/${groupId}/checkout-pdf`, `group-checkout-${done.document_number}.pdf`);
-      }
-    }
+    offerGroupCheckoutDone(groupId, done, doneLines);
   } catch (err) {
     setGroupCheckoutBusy(false, '');
     alert(err.message);
     await loadGroupsData();
+  }
+}
+
+// After a completed group checkout, offer the same two actions as an individual
+// check-out: download the bill PDF, or share that PDF on WhatsApp.
+function offerGroupCheckoutDone(groupId, done, lines) {
+  const old = document.getElementById('group-checkout-done-overlay');
+  if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'group-checkout-done-overlay';
+  overlay.className = 'fixed inset-0 z-[140] flex items-center justify-center bg-black/70 p-3';
+  overlay.innerHTML = `
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
+      <h3 class="text-lg font-black text-white">Group checkout completed</h3>
+      <p class="text-xs text-slate-300 whitespace-pre-line" data-lines></p>
+      <p class="text-sm text-slate-300">Download the consolidated bill PDF or send it on WhatsApp.</p>
+      <div class="flex flex-col gap-2">
+        <button type="button" class="btn-primary w-full" data-action="pdf">Download Checkout PDF</button>
+        <button type="button" class="btn-secondary w-full" data-action="whatsapp">Share Bill on WhatsApp</button>
+        <button type="button" class="text-xs text-slate-400 hover:text-white" data-action="close">Done</button>
+      </div>
+    </div>`;
+  overlay.querySelector('[data-lines]').textContent = (lines || []).join('\n');
+  overlay.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-action]');
+    const action = button && button.dataset.action;
+    if (!action) return;
+    if (action === 'close') return overlay.remove();
+    if (action === 'pdf') {
+      try {
+        await downloadAuthorizedFile(`/groups/${groupId}/checkout-pdf`, `group-checkout-${done.document_number || groupId}.pdf`);
+      } catch (err) { alert(err.message); }
+      return;
+    }
+    if (action === 'whatsapp') {
+      await whatsappGroupCheckoutBill(groupId, done.document_number || '');
+    }
+  });
+  document.body.appendChild(overlay);
+}
+
+async function whatsappGroupCheckoutBill(groupId, fallbackName) {
+  try {
+    const share = await api(`/groups/${groupId}/checkout-whatsapp`);
+    const kind = share.preview ? 'preview bill' : 'checkout bill';
+    if (!confirm(`Send this group ${kind} to ${share.phone} on WhatsApp?\n\n${share.preview ? 'The preview PDF' : 'The PDF'} downloads first — attach it in the WhatsApp chat that opens.`)) return;
+    const fileBase = share.document_number || fallbackName || groupId;
+    const fileName = share.preview ? `group-checkout-preview-${fileBase}.pdf` : `group-checkout-${fileBase}.pdf`;
+    await downloadAuthorizedFile(`/groups/${groupId}/checkout-pdf`, fileName);
+    window.open(share.url, '_blank', 'noopener');
+  } catch (err) {
+    alert(err.message);
   }
 }
 
@@ -6846,8 +6895,9 @@ async function openEditBooking(kind, id) {
       document.getElementById('edit-booking-title').textContent = `Edit Reservation ${r.booking_reference || ''}`.trim();
       document.getElementById('edit-booking-type-wrap').classList.remove('hidden');
       const typeSelect = document.getElementById('edit-booking-room-type');
-      typeSelect.innerHTML = (typesRes.roomTypes || []).map(rt => `<option value="${rt.id}">${escapeHtml(rt.name)}</option>`).join('');
+      typeSelect.innerHTML = (typesRes.roomTypes || []).map(rt => `<option value="${rt.id}" data-ac-mode="${escapeHtml(rt.ac_sale_mode || 'both')}" data-variant="${rt.ac_pricing_enabled ? '1' : '0'}" data-ac-rate="${rt.effective_ac_rate ?? rt.base_rate ?? ''}" data-non-ac-rate="${rt.effective_non_ac_rate ?? rt.base_rate ?? ''}">${escapeHtml(rt.name)}</option>`).join('');
       typeSelect.value = r.room_type_id || '';
+      syncBookingEditAcSelect(false, r.ac_preference || '');
       setValue('edit-booking-first', r.guest_first_name || String(r.guest_name || '').split(' ')[0] || '');
       setValue('edit-booking-last', r.guest_last_name || String(r.guest_name || '').split(' ').slice(1).join(' ') || '');
       setValue('edit-booking-phone', r.guest_phone || '');
@@ -6855,6 +6905,7 @@ async function openEditBooking(kind, id) {
       setValue('edit-booking-checkin', String(r.check_in_date || '').slice(0, 10));
       setValue('edit-booking-checkout', String(r.check_out_date || '').slice(0, 10));
       setValue('edit-booking-rate', Number(r.rate_per_night) || '');
+      document.getElementById('edit-booking-ac-wrap').classList.remove('hidden');
       document.getElementById('edit-booking-note').textContent = 'Reservation edit works before check-in. A price change asks for confirmation.';
       await refreshBookingEditRooms();
     } else {
@@ -6866,6 +6917,7 @@ async function openEditBooking(kind, id) {
       };
       document.getElementById('edit-booking-title').textContent = `Edit Instant Booking · Room ${s.room_number || ''}`;
       document.getElementById('edit-booking-type-wrap').classList.add('hidden');
+      document.getElementById('edit-booking-ac-wrap').classList.add('hidden');
       setValue('edit-booking-first', s.guest_first_name || '');
       setValue('edit-booking-last', s.guest_last_name || '');
       setValue('edit-booking-phone', s.guest_phone || '');
@@ -6882,6 +6934,41 @@ async function openEditBooking(kind, id) {
   } catch (err) {
     alert(err.message);
   }
+}
+
+function bookingEditRoomType() {
+  const typeSelect = document.getElementById('edit-booking-room-type');
+  if (!bookingEditState || !typeSelect) return null;
+  return (bookingEditState.roomTypes || []).find(rt => rt.id === typeSelect.value) || null;
+}
+
+// AC / Non-AC choice in reservation edit. The options follow the selected
+// category, and the rate follows the choice unless the desk edits it later.
+function syncBookingEditAcSelect(applyRate = false, preferred = null) {
+  if (!bookingEditState || bookingEditState.kind !== 'reservation') return;
+  const wrap = document.getElementById('edit-booking-ac-wrap');
+  const select = document.getElementById('edit-booking-ac');
+  const type = bookingEditRoomType();
+  if (!wrap || !select || !type) return;
+  const mode = String(type.ac_sale_mode || 'both').toLowerCase();
+  const choices = Array.isArray(type.ac_options) && type.ac_options.length
+    ? type.ac_options.slice()
+    : (mode === 'ac' ? ['ac'] : mode === 'non_ac' ? ['non_ac'] : ['ac', 'non_ac']);
+  const label = value => String(value) === 'non_ac' ? 'Non-AC' : 'AC';
+  const previous = preferred !== null && preferred !== undefined && preferred !== ''
+    ? preferred
+    : (select.value || bookingEditState.reservation.ac_preference || '');
+  select.innerHTML = choices.map(value => `<option value="${escapeHtml(value)}">${label(value)}</option>`).join('');
+  select.value = choices.includes(previous) ? previous : (choices.includes('ac') ? 'ac' : choices[0]);
+  select.disabled = choices.length <= 1;
+  wrap.classList.remove('hidden');
+  if (applyRate) {
+    const ac = select.value;
+    const rate = ac === 'non_ac' ? (type.effective_non_ac_rate ?? type.non_ac_base_rate ?? type.base_rate) : (type.effective_ac_rate ?? type.ac_base_rate ?? type.base_rate);
+    const rateInput = document.getElementById('edit-booking-rate');
+    if (rateInput && Number(rate) > 0) rateInput.value = Number(rate);
+  }
+  if (applyRate) refreshBookingEditRooms();
 }
 
 async function refreshBookingEditRooms() {
@@ -6910,7 +6997,8 @@ async function refreshBookingEditRooms() {
     return;
   }
   try {
-    const ac = r.ac_preference && r.ac_preference !== 'any' ? `&ac_type=${encodeURIComponent(r.ac_preference)}` : '';
+    const acValue = (document.getElementById('edit-booking-ac') || {}).value || r.ac_preference || '';
+    const ac = acValue && acValue !== 'any' ? `&ac_type=${encodeURIComponent(acValue)}` : '';
     const avail = await api(`/rooms/availability?check_in=${encodeURIComponent(checkIn)}&check_out=${encodeURIComponent(checkOut)}&room_type_id=${encodeURIComponent(typeId)}${ac}`);
     const rooms = avail.rooms || [];
     const options = ['<option value="">Assign later</option>'];
@@ -6949,6 +7037,7 @@ async function handleBookingEditSubmit(event) {
   const roomId = document.getElementById('edit-booking-room').value || null;
   if (state.kind === 'reservation') {
     payload.room_type_id = document.getElementById('edit-booking-room-type').value;
+    payload.ac_preference = document.getElementById('edit-booking-ac').value || null;
     payload.assigned_room_id = roomId;
   } else {
     payload.room_id = roomId || state.currentRoomId;

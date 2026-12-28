@@ -364,7 +364,9 @@ async function streamPosterPdf(res, property, rooms, options = {}) {
         url: alternateUrl,
         qr: await qrPngBuffer(alternateUrl, 600)
       });
-      if (alternates.length >= 3) break;
+      // Cover every hotel network: main code plus up to seven more routers or
+      // access points, so no area is left without a working room QR.
+      if (alternates.length >= 7) break;
     }
 
     // Header band

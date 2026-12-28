@@ -559,8 +559,8 @@ async function status() {
       guidance: subnetGroups.length > 1
         ? [
           `This computer is on ${subnetGroups.length} networks: ${subnetGroups.map(group => group.subnet).join(', ')}. Nexuzy PMS picks the network with live devices automatically and shows a QR card for every network.`,
-          'A phone can open only the address of the network it is connected to. Scan the QR card for the Wi-Fi the phone uses, or set the second router to Access Point / bridge mode with DHCP and NAT off so one network and one QR work everywhere.',
-          `If the second router must stay a router, allow it to reach ${primary ? primary.address : 'this computer'} (a static route or a LAN-to-LAN forward of the staff and guest ports) — never forward these ports from the internet.`,
+          'A phone can open only the address of the network it is connected to. Scan the QR card for the Wi-Fi the phone uses, or set every extra router to Access Point / bridge mode with DHCP and NAT off so one network and one QR work everywhere. Switches can stay as they are.',
+          `If an extra router must stay a router, allow it to reach ${primary ? primary.address : 'this computer'} (a static route or a LAN-to-LAN forward of the staff and guest ports) — never forward these ports from the internet.`,
           'Turn off AP/client isolation and guest-network isolation on every router and access point; otherwise wireless devices cannot reach the PMS at all.'
         ]
         : []

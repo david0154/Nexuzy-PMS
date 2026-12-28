@@ -263,6 +263,37 @@ async function main() {
     assert.strictEqual(billContext.reservation.room_details[0].ac_label, 'Non-AC');
     pass('A Non-AC booking on a Both room prints Non-AC on the advance bill');
 
+    // 12. Reservation edit can switch AC / Non-AC, with the same manager gate
+    // as dates, room and rate.
+    const editBothRoom = await request('POST', '/api/v1/rooms', {
+      room_number: `E${stamp}`,
+      room_type_id: type.body.id,
+      cooling_capability: 'both'
+    });
+    assert.strictEqual(editBothRoom.status, 201, JSON.stringify(editBothRoom.body));
+    const editBooking = await createReservation({
+      check_in_date: day(170), check_out_date: day(172),
+      room_type_id: type.body.id, ac_preference: 'ac',
+      assigned_room_id: editBothRoom.body.id
+    });
+    assert.strictEqual(editBooking.status, 200, JSON.stringify(editBooking.body));
+    const editId = editBooking.body.reservation.id;
+    await db.run('UPDATE properties SET booking_edit_enabled = 0');
+    const blockedAcEdit = await request('PATCH', `/api/v1/reservations/${editId}`, { ac_preference: 'non_ac' });
+    assert.strictEqual(blockedAcEdit.status, 403, 'AC edit must follow the booking edit setting');
+    await db.run('UPDATE properties SET booking_edit_enabled = 1');
+    const acEdit = await request('PATCH', `/api/v1/reservations/${editId}`, {
+      ac_preference: 'non_ac',
+      rate_per_night: 1600,
+      confirm_change: true
+    });
+    assert.strictEqual(acEdit.status, 200, JSON.stringify(acEdit.body));
+    const editedBooking = await db.get('SELECT * FROM reservations WHERE id = ?', [editId]);
+    assert.strictEqual(editedBooking.ac_preference, 'non_ac', 'Reservation edit saves Non-AC');
+    assert.strictEqual(Number(editedBooking.rate_per_night), 1600, 'Non-AC rate is saved');
+    assert.strictEqual(Number(editedBooking.total_amount), 3584, 'Total follows the Non-AC rate and GST');
+    pass('Reservation edit switches AC / Non-AC and recalculates the total');
+
     console.log(`\n  ALL ${passCount} COOLING CAPABILITY TESTS PASSED\n`);
   } finally {
     await new Promise(resolve => server.close(resolve));

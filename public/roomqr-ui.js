@@ -215,13 +215,24 @@ async function loadRoomQrManagement() {
 
     const addressSelect = document.getElementById('roomqr-address');
     if (addressSelect) {
-      // One guest URL for the hotel. Do not show separate Wi-Fi and Ethernet
-      // URLs here, so the desk never prints a poster for the wrong adapter.
-      const address = roomQrState.address || data.primary_address || '';
-      const guestUrl = data.portal_base_url || '';
-      addressSelect.innerHTML = guestUrl
-        ? `<option value="${qrEscape(address)}" selected>${qrEscape(guestUrl)} (hotel network)</option>`
-        : '<option value="">No private hotel network found</option>';
+      // One option per private network this computer is attached to. A hotel
+      // with several routers or switches can print or preview the QR for the
+      // network each phone uses, while posters carry every other network too.
+      const networks = Array.isArray(data.addresses) ? data.addresses : [];
+      const selectedAddress = roomQrState.address || data.primary_address || '';
+      if (networks.length) {
+        addressSelect.innerHTML = networks.map(item => {
+          const value = item.address || '';
+          const primary = value === data.primary_address;
+          const suffix = primary ? ' (main network)' : (item.has_gateway === false ? ' (second router)' : ' (other network)');
+          const label = `${item.interface || 'Network'} · ${item.guest_url || value}${suffix}`;
+          return `<option value="${qrEscape(value)}" ${value === selectedAddress ? 'selected' : ''}>${qrEscape(label)}</option>`;
+        }).join('');
+      } else {
+        addressSelect.innerHTML = data.portal_base_url
+          ? `<option value="" selected>${qrEscape(data.portal_base_url)}</option>`
+          : '<option value="">No private hotel network found</option>';
+      }
     }
 
     const floorSelect = document.getElementById('roomqr-floor-filter');
@@ -407,7 +418,7 @@ async function downloadSelectedRoomQr() {
   if (roomQrFeatureOff() || roomQrState.busy) return;
   roomQrState.busy = true;
   try {
-    saveBlob(await fetchPosterPdf(ids, 'single'), 'nexuzy-room-qr-posters.pdf');
+    saveBlob(await fetchPosterPdf(ids, 'all'), 'nexuzy-room-qr-posters-all-networks.pdf');
   } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 
@@ -417,7 +428,7 @@ async function printSelectedRoomQr() {
   if (roomQrFeatureOff() || roomQrState.busy) return;
   roomQrState.busy = true;
   try {
-    openBlobForPrint(await fetchPosterPdf(ids, 'single'));
+    openBlobForPrint(await fetchPosterPdf(ids, 'all'));
   } catch (err) { alert(err.message); } finally { roomQrState.busy = false; }
 }
 

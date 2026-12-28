@@ -36,11 +36,11 @@
 
 ---
 
-**Version 1.4.2** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
+**Version 1.4.3** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
 
-- Product: **Nexuzy Booking v1.4.2**
+- Product: **Nexuzy Booking v1.4.3**
 - Source code: **https://github.com/david0154/nexuzy-booking**
-- Release packages: [`Nexuzy-Booking-v1.4.2-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.2/Nexuzy-Booking-v1.4.2-cpanel.zip) · [`Nexuzy-Booking-v1.4.2-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.2/Nexuzy-Booking-v1.4.2-source.zip)
+- Release packages: [`Nexuzy-Booking-v1.4.3-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/Nexuzy-Booking-v1.4.3-cpanel.zip) · [`Nexuzy-Booking-v1.4.3-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/Nexuzy-Booking-v1.4.3-source.zip)
 - Hotel system: **Nexuzy PMS v1.4.1 or newer** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
 - Documentation: [`docs/`](docs/INSTALLATION.md) — installation, cPanel, database, API, PMS integration, backup, upgrade
 - Developed by [Nexuzy Lab](https://nexuzy.in) · Powered by Nexuzy PMS · MIT licensed
@@ -54,6 +54,17 @@ connects it to its own PMS installation.
 
 There is **no Nexuzy account, API key, licence server, central database or subscription**. Every hotel owns its
 website, database, customers, reservations, photographs and payment records.
+
+## What's new in v1.4.3
+
+The v1.4.3 release fixes the payment-mode checkout display and reserve booking fields:
+
+- When Razorpay is disabled, checkout offers only Reserve now, pay at the hotel.
+- The 30% advance and remaining balance split are no longer shown when online payment is unavailable.
+- Checkout shows the full booking total as amount payable at the hotel and states that no online payment is required.
+- The server rejects full and advance booking methods when Razorpay is disabled.
+- New reserve bookings store advance amount 0, paid amount 0 and balance equal to the total.
+- Room pricing, GST and website date adjustments are unchanged.
 
 ## What's new in v1.4.2
 
@@ -137,12 +148,12 @@ The README header uses `logo.png` and `logo_txt.png` directly from the repositor
 | Cron | cPanel cron or system cron for the eight workers |
 | PMS | Nexuzy PMS 1.4.1 or newer for the optional integration |
 
-## Download v1.4.2
+## Download v1.4.3
 
-- **cPanel / production package:** [Nexuzy-Booking-v1.4.2-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.2/Nexuzy-Booking-v1.4.2-cpanel.zip)
-- **Source package:** [Nexuzy-Booking-v1.4.2-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.2/Nexuzy-Booking-v1.4.2-source.zip)
-- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.2/SHA256SUMS.txt)
-- **All release assets and notes:** [GitHub v1.4.2 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.4.2)
+- **cPanel / production package:** [Nexuzy-Booking-v1.4.3-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/Nexuzy-Booking-v1.4.3-cpanel.zip)
+- **Source package:** [Nexuzy-Booking-v1.4.3-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/Nexuzy-Booking-v1.4.3-source.zip)
+- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/SHA256SUMS.txt)
+- **All release assets and notes:** [GitHub v1.4.3 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.4.3)
 
 ## Installation (cPanel, no SSH)
 

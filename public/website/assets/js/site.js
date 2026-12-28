@@ -215,6 +215,18 @@
     openFromGallery(Number(button.dataset.shotIndex), button);
   });
 
+  const bookingShots = [...document.querySelectorAll('[data-booking-shot]')];
+  bookingShots.forEach((button, index) => {
+    button.addEventListener('click', () => {
+      const items = bookingShots.map((item) => ({
+        src: item.dataset.src,
+        title: item.dataset.title || 'Booking website screenshot',
+        alt: item.querySelector('img')?.alt || item.dataset.title || 'Booking website screenshot'
+      }));
+      openLightbox(items, index, button);
+    });
+  });
+
   lightbox?.addEventListener('click', (event) => {
     if (event.target.closest('[data-lightbox-close]') || event.target.closest('[data-lightbox-backdrop]')) {
       closeLightbox();

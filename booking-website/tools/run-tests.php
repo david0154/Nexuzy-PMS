@@ -20,6 +20,20 @@ if (PHP_SAPI !== 'cli') {
 
 require dirname(__DIR__) . '/app/bootstrap.php';
 
+// Fail fast with a clear message when the local PHP is missing an extension the
+// suite needs, instead of showing one cryptic error per affected test.
+$missingExtensions = [];
+foreach (['mbstring' => extension_loaded('mbstring'), 'zip' => class_exists('ZipArchive')] as $ext => $loaded) {
+    if (!$loaded) {
+        $missingExtensions[] = $ext;
+    }
+}
+if ($missingExtensions !== []) {
+    fwrite(STDERR, "Nexuzy Booking test suite cannot run: PHP extension(s) missing: " . implode(', ', $missingExtensions) . "\n");
+    fwrite(STDERR, "Enable them in php.ini (or run: php -d extension=mbstring -d extension=zip tools/run-tests.php).\n");
+    exit(2);
+}
+
 $filter = $argv[1] ?? '';
 $tests = [];
 $failures = 0;
@@ -586,6 +600,150 @@ test('Checkout asks for address and shows adults and children', static function 
     ok(str_contains($css, '.guest-count-form'), 'guest count box has styles');
     ok(str_contains($css, 'min-height: 44px') && str_contains($css, 'font-size: 16px'), 'mobile tap targets and input zoom fix are present');
     ok(str_contains($css, '@media (max-width: 480px)'), 'small phone layout is present');
+});
+
+test('Disabled Razorpay checkout is reserve-only and shows the full hotel amount', static function (): void {
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/BookingController.php');
+    $service = (string) file_get_contents(NXB_ROOT . '/app/Services/BookingService.php');
+    $checkout = (string) file_get_contents(NXB_ROOT . '/resources/views/booking/checkout.php');
+    $show = (string) file_get_contents(NXB_ROOT . '/resources/views/booking/show.php');
+
+    same(['reserve'], App\Services\BookingService::availableMethods(true, false), 'disabled Razorpay offers only reserve');
+    same(['full', 'advance', 'reserve'], App\Services\BookingService::availableMethods(true, true), 'enabled Razorpay offers all three methods');
+    same(['reserve'], App\Services\BookingService::availableMethods(false, true), 'unsellable stay cannot use online payment');
+    ok(!App\Services\BookingService::methodAvailable('full', false), 'full is rejected when Razorpay is disabled');
+    ok(!App\Services\BookingService::methodAvailable('advance', false), 'advance is rejected when Razorpay is disabled');
+    ok(App\Services\BookingService::methodAvailable('reserve', false), 'reserve is accepted when Razorpay is disabled');
+    ok(!App\Services\BookingService::methodAvailable('other', true), 'unknown methods are rejected');
+    ok(App\Services\BookingService::methodAvailable('full', true) && App\Services\BookingService::methodAvailable('advance', true), 'online methods work when Razorpay is enabled');
+
+    $quote = ['total' => 3675.0, 'advance' => 1102.5, 'balance' => 2572.5];
+    $reserve = App\Services\BookingService::paymentFields('reserve', $quote, false);
+    same(3675.0, $reserve['total_amount'], 'reserve total is the full booking total');
+    same(0.0, $reserve['advance_amount'], 'reserve advance amount is zero');
+    same(0.0, $reserve['paid_amount'], 'reserve paid amount is zero');
+    same(3675.0, $reserve['balance_amount'], 'reserve balance equals the full total');
+    same('UNPAID', $reserve['payment_status'], 'reserve booking is UNPAID');
+    same('reserve', $reserve['booking_method'], 'booking method is reserve');
+
+    foreach (['full', 'advance'] as $blocked) {
+        $thrown = false;
+        try {
+            App\Services\BookingService::paymentFields($blocked, $quote, false);
+        } catch (App\Support\ValidationException $e) {
+            $thrown = true;
+            ok(str_contains($e->getMessage(), 'Online payments are unavailable'), 'disabled online method returns a validation error');
+        }
+        ok($thrown, $blocked . ' submission is rejected when Razorpay is disabled');
+    }
+
+    $advance = App\Services\BookingService::paymentFields('advance', $quote, true);
+    same(1102.5, $advance['advance_amount'], 'enabled advance uses the configured advance amount');
+    same(3675.0, $advance['balance_amount'], 'advance booking keeps the full balance until paid');
+    same('UNPAID', $advance['payment_status'], 'new advance booking is UNPAID');
+    $full = App\Services\BookingService::paymentFields('full', $quote, true);
+    same(3675.0, $full['advance_amount'], 'enabled full payment records the full payable amount');
+    same(3675.0, $full['balance_amount'], 'full payment starts with the full balance');
+    $enabledReserve = App\Services\BookingService::paymentFields('reserve', $quote, true);
+    same(0.0, $enabledReserve['advance_amount'], 'reserve stays pay-at-hotel even when Razorpay is enabled');
+    same(3675.0, $enabledReserve['balance_amount'], 'enabled reserve balance is the full total');
+
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/BookingController.php');
+    ok(str_contains($controller, 'BookingService::availableMethods($sellable, RazorpayService::enabled())'), 'checkout reads the live Razorpay setting');
+    ok(str_contains($service, 'self::methodAvailable($method, RazorpayService::enabled())'), 'booking creation validates the method server-side');
+    ok(str_contains($service, 'self::paymentFields($method, $quote, $onlinePaymentsEnabled)'), 'booking creation stores the computed payment fields');
+    ok(!str_contains($service, "\$input['total_amount']") && !str_contains($service, "\$input['paid_amount']"), 'submitted client amounts are never trusted');
+    ok(str_contains($checkout, "if (!\$razorpayEnabled)"), 'checkout has a disabled-gateway branch');
+    ok(str_contains($checkout, 'Online payment required') && str_contains($checkout, 'Amount payable at hotel'), 'checkout shows hotel payment rows');
+    ok(!str_contains($checkout, 'Advance option</span>') || str_contains($checkout, 'if ($razorpayEnabled)'), 'advance row is conditional');
+    ok(str_contains($checkout, 'No advance payment is required through this website'), 'checkout explains reserve payment');
+    ok(str_contains($show, '$canPay = $razorpayEnabled &&'), 'confirmation page hides online payment when disabled');
+    ok(str_contains($show, 'Amount payable at hotel'), 'confirmation page shows the full hotel amount');
+});
+
+test('Checkout UI switches between reserve-only and online payment', static function (): void {
+    $room = ['id' => 1, 'name' => 'Standard Room', 'slug' => 'standard-room', 'cover_image' => null, 'ac_options' => '["ac"]', 'ac_type' => 'ac'];
+    $quote = [
+        'nights' => 2, 'rooms' => 1, 'ac_label' => 'AC', 'rates' => [1750.0, 1750.0], 'nightly_breakdown' => [],
+        'room_total' => 3500.0, 'original_room_total' => 3500.0, 'website_adjustment' => 0.0, 'has_adjustment' => false,
+        'extra_adult_total' => 0.0, 'discount' => 0.0, 'coupon_code' => null, 'tax_rate' => 5.0, 'tax' => 175.0,
+        'rounding' => 0.0, 'total' => 3675.0, 'advance' => 1102.5, 'balance' => 2572.5, 'subtotal' => 3500.0, 'average_rate' => 1750.0,
+    ];
+    $base = [
+        'room' => $room, 'quote' => $quote, 'availability' => ['known' => true, 'available' => 1],
+        'sellable' => true, 'pmsOnline' => true, 'availabilityMode' => 'live', 'checkIn' => '2026-12-26', 'checkOut' => '2026-12-28',
+        'adults' => 2, 'children' => 0, 'roomCount' => 1, 'old' => [], 'csrf' => 'test-token',
+        'occupancy' => ['fits' => true, 'message' => ''], 'acQuotes' => ['ac' => $quote], 'selectedAc' => 'ac',
+        'publicOffers' => [], 'user' => null,
+    ];
+
+    $disabled = App\Core\View::capture('booking/checkout', $base + [
+        'methods' => ['reserve'], 'razorpayEnabled' => false, 'old' => ['booking_method' => 'advance'],
+    ]);
+    same(1, substr_count($disabled, 'name="booking_method"'), 'disabled checkout renders one booking method');
+    ok(str_contains($disabled, 'name="booking_method" value="reserve"'), 'disabled checkout offers reserve');
+    ok(!str_contains($disabled, 'name="booking_method" value="advance"') && !str_contains($disabled, 'name="booking_method" value="full"'), 'disabled checkout hides online methods even with a manipulated old value');
+    ok(str_contains($disabled, 'Room charges</span><span>₹3,500.00'), 'room charges remain unchanged');
+    ok(str_contains($disabled, 'GST 5%</span><span>₹175.00'), 'GST remains unchanged');
+    ok(str_contains($disabled, 'Total booking amount</span><span>₹3,675.00'), 'total booking amount is shown');
+    ok(str_contains($disabled, 'Online payment required</span><span>₹0.00'), 'online payment required is zero');
+    ok(str_contains($disabled, 'Amount payable at hotel</span><span>₹3,675.00'), 'full amount is payable at hotel');
+    ok(str_contains($disabled, 'No advance payment is required through this website'), 'reserve notice is shown');
+    ok(!str_contains($disabled, 'Advance option</span>') && !str_contains($disabled, 'Balance at hotel</span>'), 'advance and balance split are hidden');
+    ok(!str_contains($disabled, '₹1,102.50') && !str_contains($disabled, '₹2,572.50'), 'optional advance amounts are not shown');
+    ok(!str_contains($disabled, "Razorpay's secure checkout") && !str_contains($disabled, 'data-method-note="advance"'), 'online payment instructions are hidden');
+
+    $enabled = App\Core\View::capture('booking/checkout', $base + [
+        'methods' => ['full', 'advance', 'reserve'], 'razorpayEnabled' => true,
+    ]);
+    same(3, substr_count($enabled, 'name="booking_method"'), 'enabled checkout renders all booking methods');
+    ok(str_contains($enabled, 'name="booking_method" value="full"') && str_contains($enabled, 'name="booking_method" value="advance"'), 'enabled checkout offers full and advance');
+    ok(str_contains($enabled, 'Advance option</span><span>₹1,102.50'), 'enabled checkout shows the configured advance');
+    ok(str_contains($enabled, 'Balance at hotel</span><span>₹2,572.50'), 'enabled checkout shows the remaining balance');
+    ok(str_contains($enabled, "Razorpay's secure checkout"), 'enabled checkout explains online payment');
+    ok(!str_contains($enabled, 'No advance payment is required through this website'), 'enabled checkout does not show the disabled notice');
+});
+
+test('Confirmation page shows hotel payment only when Razorpay is disabled', static function (): void {
+    $hotel = ['name' => 'Hotel Raj & Sonia', 'phone' => '', 'alternate_phone' => '', 'email' => '', 'whatsapp_number' => '', 'checkin_time' => '14:00', 'checkout_time' => '11:00'];
+    $booking = [
+        'id' => 1, 'status' => App\Support\BookingStatus::PENDING_HOTEL_CONFIRMATION, 'booking_number' => null,
+        'request_reference' => 'NXB-REQ-TEST', 'pms_booking_reference' => null, 'pms_reservation_id' => null,
+        'guest_name' => 'Test Guest', 'guest_email' => 'guest@example.com', 'guest_phone' => '9876543210',
+        'guest_address' => '123 Main Street', 'guest_city' => 'Pune', 'check_in' => '2026-12-26', 'check_out' => '2026-12-28',
+        'nights' => 2, 'adults' => 2, 'children' => 0, 'rooms' => 1, 'ac_preference' => 'ac',
+        'created_at' => '2026-12-26 10:00:00', 'room_type_name' => 'Standard Room', 'room_total' => 3500.0,
+        'discount_total' => 0.0, 'tax_total' => 175.0, 'total_amount' => 3675.0, 'paid_amount' => 0.0,
+        'balance_amount' => 3675.0, 'refunded_amount' => 0.0, 'expires_at' => null, 'booking_source' => 'Website',
+        'booking_method' => 'reserve', 'payment_status' => 'UNPAID',
+    ];
+    $data = [
+        'hotel' => $hotel, 'booking' => $booking, 'payments' => [], 'refunds' => [], 'history' => [],
+        'documents' => ['request' => 'Booking request'], 'token' => 'test-token', 'canCancel' => true,
+        'csrf' => 'test-token', 'razorpayEnabled' => false,
+    ];
+    $disabled = App\Core\View::capture('booking/show', $data);
+    ok(!str_contains($disabled, '/pay/NXB-REQ-TEST') && !str_contains($disabled, 'Pay ₹3,675.00 now'), 'disabled confirmation page has no online pay button');
+    ok(str_contains($disabled, 'Online payment required</span><span>₹0.00'), 'confirmation page says no online payment is required');
+    ok(str_contains($disabled, 'Amount payable at hotel</span><span>₹3,675.00'), 'confirmation page shows the full hotel amount');
+    ok(str_contains($disabled, 'NOT confirmed yet'), 'pending request is not described as confirmed');
+
+    $confirmed = array_merge($booking, [
+        'status' => App\Support\BookingStatus::CONFIRMED,
+        'booking_number' => 'NXB-2026-000001',
+    ]);
+    $enabled = App\Core\View::capture('booking/show', array_merge($data, [
+        'booking' => $confirmed, 'documents' => ['voucher' => 'Booking voucher'], 'razorpayEnabled' => true,
+    ]));
+    ok(str_contains($enabled, 'Pay ₹3,675.00 now'), 'enabled confirmation page can still offer payment for an eligible booking');
+});
+
+test('Payment endpoints keep Razorpay disabled server-side', static function (): void {
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/PaymentController.php');
+    $service = (string) file_get_contents(NXB_ROOT . '/app/Services/PaymentService.php');
+    ok(str_contains($controller, "if (!RazorpayService::enabled())"), 'payment order endpoint checks Razorpay');
+    ok(str_contains($service, "if (!RazorpayService::enabled())"), 'payment service checks Razorpay');
+    ok(str_contains($service, 'Online payment is not available'), 'disabled order creation returns a validation error');
 });
 
 test('Admin can add custom CSS design for the public website', static function (): void {

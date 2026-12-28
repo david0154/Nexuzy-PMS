@@ -70,15 +70,12 @@ final class BookingController extends Controller
         $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
         $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
 
-        $methods = ['reserve'];
         $pmsOnline = AvailabilityService::pmsOnline();
         // Availability from the last PMS sync still counts: the website keeps
         // taking full/advance payments while the hotel system is offline and
         // the PMS confirms (or the payment is refunded) once it reconnects.
         $sellable = $availability['known'] && $availability['available'] >= $rooms && !empty($occupancy['fits']);
-        if ($sellable && RazorpayService::enabled()) {
-            $methods = ['full', 'advance', 'reserve'];
-        }
+        $methods = BookingService::availableMethods($sellable, RazorpayService::enabled());
         $availabilityMode = !$availability['known']
             ? 'none'
             : (($pmsOnline && !$availability['stale']) ? 'live' : 'cached');
@@ -234,6 +231,7 @@ final class BookingController extends Controller
             'token' => $accessToken,
             'canCancel' => $this->cancellable($booking),
             'documents' => $this->documentTypes($booking),
+            'razorpayEnabled' => RazorpayService::enabled(),
             'bodyClass' => 'page-booking',
         ]);
     }

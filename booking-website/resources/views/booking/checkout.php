@@ -15,8 +15,13 @@
  * @var array<string, mixed> $old
  * @var string $csrf
  * @var array<string, mixed>|null $occupancy
+ * @var bool $razorpayEnabled
  */
-$selectedMethod = $old['booking_method'] ?? ($methods[0] ?? 'reserve');
+$razorpayEnabled = !empty($razorpayEnabled);
+$selectedMethod = (string) ($old['booking_method'] ?? ($methods[0] ?? 'reserve'));
+if (!in_array($selectedMethod, $methods, true)) {
+    $selectedMethod = (string) ($methods[0] ?? 'reserve');
+}
 $occupancy = $occupancy ?? ['fits' => true, 'message' => ''];
 $fitsGuests = !empty($occupancy['fits']);
 $step = (!$fitsGuests || $availabilityMode === 'none') ? 1 : 2;
@@ -162,16 +167,20 @@ $methodCopy = [
 
         <div class="form-actions">
             <button class="btn btn--primary btn--lg" type="submit" data-book-submit
-                data-label-full="Pay <?= e(money($quote['total'])) ?> securely"
-                data-label-advance="Pay <?= e(money($quote['advance'])) ?> advance"
+                <?php if ($razorpayEnabled): ?>
+                    data-label-full="Pay <?= e(money($quote['total'])) ?> securely"
+                    data-label-advance="Pay <?= e(money($quote['advance'])) ?> advance"
+                <?php endif; ?>
                 data-label-reserve="Send reservation request">
                 <?= e($methodCopy[$selectedMethod][0] ?? 'Continue') ?>
             </button>
             <a class="btn btn--ghost" href="<?= e(url('rooms/' . $room['slug'])) ?>">Back to room</a>
         </div>
-        <p class="muted" style="font-size:.78rem;margin-top:.8rem">
-            Card details are entered only on Razorpay's secure checkout. We never see or store them.
-        </p>
+        <?php if ($razorpayEnabled): ?>
+            <p class="muted" style="font-size:.78rem;margin-top:.8rem">
+                Card details are entered only on Razorpay's secure checkout. We never see or store them.
+            </p>
+        <?php endif; ?>
     </form>
 
     <aside class="summary-card">
@@ -258,18 +267,31 @@ $methodCopy = [
             <?php if ((float) $quote['rounding'] !== 0.0): ?>
                 <li><span>Rounding</span><span><?= e(money($quote['rounding'])) ?></span></li>
             <?php endif; ?>
-            <li class="total"><span>Total</span><span><?= e(money($quote['total'])) ?></span></li>
-            <li><span>Advance option</span><span><?= e(money($quote['advance'])) ?></span></li>
-            <li><span>Balance at hotel</span><span><?= e(money($quote['balance'])) ?></span></li>
+            <li class="total"><span>Total booking amount</span><span><?= e(money($quote['total'])) ?></span></li>
+            <?php if (!$razorpayEnabled): ?>
+                <li><span>Online payment required</span><span><?= e(money(0)) ?></span></li>
+                <li><span>Amount payable at hotel</span><span><?= e(money($quote['total'])) ?></span></li>
+            <?php else: ?>
+                <li><span>Advance option</span><span><?= e(money($quote['advance'])) ?></span></li>
+                <li><span>Balance at hotel</span><span><?= e(money($quote['balance'])) ?></span></li>
+            <?php endif; ?>
         </ul>
+        <?php if (!$razorpayEnabled): ?>
+            <div class="alert alert--info" role="status">
+                <strong>Reserve Now, Pay at the Hotel</strong><br>
+                No advance payment is required through this website. Your booking request can be submitted without making an online payment. The hotel will contact you to confirm room availability. The full booking amount is payable at the hotel according to the hotel's confirmation and payment policy.
+            </div>
+        <?php endif; ?>
         <div class="alert alert--info" data-method-note="reserve" <?= $selectedMethod !== 'reserve' ? 'hidden' : '' ?>>
             You are sending a request, not a confirmed booking. No payment is collected now. The hotel will contact you to confirm availability.
         </div>
+        <?php if ($razorpayEnabled): ?>
         <div class="alert alert--info" data-method-note="advance" <?= $selectedMethod !== 'advance' ? 'hidden' : '' ?>>
             You pay <?= e(money($quote['advance'])) ?> now and <?= e(money($quote['balance'])) ?> at the hotel.
         </div>
         <div class="alert alert--info" data-method-note="full" <?= $selectedMethod !== 'full' ? 'hidden' : '' ?>>
             You pay the full amount now. If the hotel cannot confirm the room, the payment is refunded in full.
         </div>
+        <?php endif; ?>
     </aside>
 </div>

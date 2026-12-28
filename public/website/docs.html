@@ -56,6 +56,7 @@
       <nav class="site-nav" aria-label="Documentation navigation">
         <a class="nav-link" href="index.html">Home</a>
         <a class="nav-link" href="index.html#screens">Screens</a>
+        <a class="nav-link" href="index.html#booking">Booking site</a>
         <a class="nav-link" href="index.html#install">Install</a>
         <a class="nav-link" href="https://github.com/david0154/Nexuzy-PMS" target="_blank" rel="noopener">GitHub</a>
       </nav>
@@ -82,8 +83,8 @@
         real teams, with real screens.
       </p>
       <div class="docs-meta">
-        <span><span class="dot"></span> 19 chapters</span>
-        <span><span class="dot"></span> 17 annotated screenshots</span>
+        <span><span class="dot"></span> 20 chapters</span>
+        <span><span class="dot"></span> 32 annotated screenshots</span>
         <span><span class="dot"></span> Version 1.3.7</span>
         <span><span class="dot"></span> Updated November 2026</span>
         <span><span class="dot"></span> MIT licensed</span>
@@ -98,7 +99,7 @@
         <input class="docs-search" type="search" placeholder="Search the guide…" autocomplete="off" data-doc-search aria-label="Search the guide">
         <button class="clear-search" type="button" data-clear-search aria-label="Clear search"><svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg></button>
       </div>
-      <p class="search-status" data-search-status aria-live="polite">27 sections in this guide</p>
+      <p class="search-status" data-search-status aria-live="polite">28 sections in this guide</p>
 
       <nav aria-label="Table of contents">
         <div class="docs-nav-group">
@@ -145,6 +146,10 @@
           <a class="toc-link" href="#lan" data-toc-link><span class="toc-num">25</span> LAN mode</a>
           <a class="toc-link" href="#updates" data-toc-link><span class="toc-num">26</span> Updates &amp; uninstall</a>
           <a class="toc-link" href="#troubleshooting" data-toc-link><span class="toc-num">27</span> Troubleshooting</a>
+        </div>
+        <div class="docs-nav-group">
+          <h3>Companion product</h3>
+          <a class="toc-link" href="#booking-website" data-toc-link><span class="toc-num">28</span> Nexuzy Booking website</a>
         </div>
       </nav>
 
@@ -1037,6 +1042,74 @@ npm start</code></pre>
         </div>
       </section>
 
+      <section class="doc-section" id="booking-website" data-doc-section>
+        <h2><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#icon-bed"></use></svg></span> Nexuzy Booking website</h2>
+        <p class="doc-lede">
+          Nexuzy Booking is a separate, open-source hotel website for hotels that
+          run Nexuzy PMS. Each hotel installs it on its own domain, connects it to
+          its own PMS and keeps its website, bookings, customers and payment
+          records. There is no Nexuzy account, licence server or central database.
+        </p>
+
+        <div class="doc-callout">
+          <strong>Source code and releases</strong>
+          <p>
+            The booking website lives in its own repository:
+            <a href="https://github.com/david0154/nexuzy-booking" target="_blank" rel="noopener">github.com/david0154/nexuzy-booking</a>.
+            Download the latest cPanel package from
+            <a href="https://github.com/david0154/nexuzy-booking/releases/latest" target="_blank" rel="noopener">Nexuzy Booking releases</a>.
+            Current release: <strong>v1.4.3</strong>.
+          </p>
+        </div>
+
+        <h3>What the booking website does</h3>
+        <ul>
+          <li><strong>Rooms, rates and live availability from the PMS.</strong> Room types, photos, prices and availability stay in step through the website sync.</li>
+          <li><strong>Three booking methods.</strong> Guests can pay in full through Razorpay, pay an advance, or choose <strong>Reserve Now, Pay at the Hotel</strong>.</li>
+          <li><strong>Clear checkout.</strong> When Razorpay is disabled, checkout offers only reserve mode and shows the full booking total as the amount payable at the hotel, with no online payment required.</li>
+          <li><strong>Pending requests stay pending.</strong> A reserve request is marked as waiting for hotel confirmation, not as a confirmed booking.</li>
+          <li><strong>Guest pages and admin panel.</strong> The site includes room pages, gallery, restaurant, reviews, policies, customer accounts, PDFs, and an admin panel for reservations, payments and content.</li>
+        </ul>
+
+        <h3>Booking website screens</h3>
+        <div class="figure-pair">
+          <figure class="doc-figure">
+            <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/booking-home.png" data-title="Nexuzy Booking homepage" data-alt="Nexuzy Booking hotel homepage with room search form, hotel hero image and welcome section.">
+              <img src="assets/screenshots/booking-home.png" alt="Nexuzy Booking hotel homepage with room search form, hotel hero image and welcome section." loading="lazy" decoding="async">
+            </button>
+            <figcaption>Guest homepage with room search and hotel details.</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/booking-rooms.png" data-title="Rooms and live availability" data-alt="Nexuzy Booking rooms page with date and guest search and three room categories with live availability.">
+              <img src="assets/screenshots/booking-rooms.png" alt="Nexuzy Booking rooms page with date and guest search and three room categories with live availability." loading="lazy" decoding="async">
+            </button>
+            <figcaption>Rooms page with live availability for the chosen dates.</figcaption>
+          </figure>
+        </div>
+        <div class="figure-pair">
+          <figure class="doc-figure">
+            <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/booking-checkout.png" data-title="Reserve now, pay at the hotel checkout" data-alt="Nexuzy Booking checkout showing room charges, GST, total booking amount, zero online payment and full amount payable at the hotel.">
+              <img src="assets/screenshots/booking-checkout.png" alt="Nexuzy Booking checkout showing room charges, GST, total booking amount, zero online payment and full amount payable at the hotel." loading="lazy" decoding="async">
+            </button>
+            <figcaption>Reserve-only checkout shows the full amount payable at the hotel.</figcaption>
+          </figure>
+          <figure class="doc-figure">
+            <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/booking-confirmation.png" data-title="Pending booking request" data-alt="Nexuzy Booking confirmation page showing a pending hotel confirmation request that is not confirmed yet and has no online payment.">
+              <img src="assets/screenshots/booking-confirmation.png" alt="Nexuzy Booking confirmation page showing a pending hotel confirmation request that is not confirmed yet and has no online payment." loading="lazy" decoding="async">
+            </button>
+            <figcaption>A reserve request is shown as pending, not confirmed.</figcaption>
+          </figure>
+        </div>
+
+        <h3>Connect it to Nexuzy PMS</h3>
+        <ol class="steps">
+          <li><strong>Install the booking website</strong><span>Download the cPanel package or source ZIP from the booking website releases. It needs PHP 8.2 or newer and MySQL 5.7 or newer.</span></li>
+          <li><strong>Connect both systems</strong><span>In Nexuzy PMS open Settings → Integrations → Nexuzy Booking Website, paste the website URL and credentials, save, then run a sync.</span></li>
+          <li><strong>Check payment settings</strong><span>Add the hotel Razorpay keys in the booking website to take online payments. With Razorpay off, guests can still reserve and pay at the hotel.</span></li>
+        </ol>
+        <p>See the <a href="https://github.com/david0154/nexuzy-booking" target="_blank" rel="noopener">booking website repository</a> for installation steps, cPanel notes, updates and the full documentation.</p>
+      </section>
+
       <section class="doc-section" id="troubleshooting" data-doc-section>
         <h2><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg></span> Troubleshooting</h2>
         <p class="doc-lede">Start with the symptom, then check the simplest local cause. Most issues are port conflicts, stale browser pages, firewall rules or a backup that needs restoring.</p>
@@ -1085,7 +1158,7 @@ npm start</code></pre>
       <div class="lightbox-top">
         <div class="lightbox-caption">
           <span class="lightbox-title" id="lightbox-title" data-lightbox-title>Screenshot</span>
-          <span data-lightbox-counter>1 / 17</span>
+          <span data-lightbox-counter>1 / 32</span>
         </div>
         <div class="lightbox-actions">
           <button class="lightbox-btn" type="button" data-lightbox-prev aria-label="Previous screenshot"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-left"></use></svg></button>
