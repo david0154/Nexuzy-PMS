@@ -16,6 +16,12 @@ must match `package.json`.
 
 ### Guest review QR and website reviews
 
+- **Review QR switch in Settings.** Settings → Room QR & Guest Services now has **Enable Review QR (front desk + room QR)**. Turning it off blocks the review poster and sync, deactivates the printed token on the connected website and hides guest review options in the Room QR guest portal. Turning it on syncs the active token again.
+- **Room QR guest rating and review.** When Review QR is enabled, the Room QR guest portal shows a **Rate Your Stay** tile with a 1–5 star rating, optional title and review. The guest uses the existing room QR session, so no guest login, account, OTP or password is needed. Staff see these reviews in the Review QR tab with source **Room QR** and the room number.
+- **No-login wording on the review QR.** The printed review poster and the website review QR page clearly state **No login needed** and that no account, OTP or password is required. The poster also prints **NO LOGIN NEEDED** in bold.
+- **Reservation stay-status tabs.** Reservations now have stay-status tabs next to the source tabs: All, Checked In and Checked Out, with counts. Source and stay-status filters work together.
+- **WhatsApp share on all group checkout bills.** Preview PDF, checkout PDF, room checkout preview, payment history, group invoices and the group GST panel now show a **WhatsApp Bill** button. It downloads the preview or final group checkout PDF and opens WhatsApp with the ready message.
+- **Tests.** Review QR tests now cover the Settings enable/disable switch, poster no-login text, Room QR guest rating and review, and disabled-state enforcement. The full PMS test suite and Booking PHP tests pass.
 - **Review QR generated automatically.** When Nexuzy PMS is connected to the Nexuzy Booking website, one permanent review QR is generated in the PMS and synced to the website. No manual setup is needed. The QR opens the connected website's review form. A new QR can be created by an administrator, and the old token stops working on the website.
 - **Hotel name and email must match.** The website accepts a review QR only when the hotel name and hotel email in the sync match the website's hotel profile. A token from another hotel or a disabled connection is refused.
 - **Review QR tab in the PMS.** Administrators, general managers and front desk staff can open Review QR, view the QR, copy the review link, open a print-ready PDF poster and download the QR PNG. Administrators and general managers can sync the QR again or create a new QR.

@@ -990,12 +990,14 @@ test('Review QR validates hotel name and email and stores guest photos', static 
     $view = (string) file_get_contents(NXB_ROOT . '/resources/views/content/reviews.php');
     ok(str_contains($view, 'enctype="multipart/form-data"') && str_contains($view, 'name="photo"') && str_contains($view, 'name="qr_token"'), 'public review form supports QR token and photo upload');
     ok(str_contains($view, 'No rating') && str_contains($view, 'Front desk QR') && str_contains($view, 'review-photo'), 'public reviews show optional rating, source and photo');
+    ok(str_contains($view, 'No login needed'), 'review QR page clearly says no login is needed');
     $pmsService = (string) file_get_contents(NXB_ROOT . '/app/Services/PmsService.php');
     ok(str_contains($pmsService, "case 'review.qr.sync':") && str_contains($pmsService, 'ReviewQrService::sync'), 'PMS review QR sync event is handled');
     $home = (string) file_get_contents(NXB_ROOT . '/resources/views/home/index.php');
     ok(str_contains($home, 'photo_path') && str_contains($home, 'Front desk QR') && str_contains($home, 'Website booking'), 'homepage testimonials show both website and QR review sources');
     $queue = (string) file_get_contents(NXB_ROOT . '/app/Services/ReviewQrService.php');
     ok(str_contains($queue, "'review.submitted'") && str_contains($queue, 'review.updated'), 'website queues review submissions and status changes for the PMS');
+    ok(str_contains($queue, "array_key_exists('enabled', \$payload)") && str_contains($queue, 'SET is_active = 0'), 'website deactivates the review QR when the PMS disables it in Settings');
 });
 
 echo "Nexuzy Booking test suite\n";

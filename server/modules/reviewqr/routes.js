@@ -25,6 +25,10 @@ router.get('/', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res)
 // POST /api/v1/review-qr/sync — generate if needed and send to the website.
 router.post('/sync', authenticateToken, requireRoles(...MANAGE_ROLES), async (req, res) => {
   try {
+    const current = await reviewQr.status(propertyId(req));
+    if (!current.review_enabled) {
+      return res.status(409).json({ success: false, error: 'Guest Review QR is disabled in Settings. Enable it first.' });
+    }
     const result = await reviewQr.pushReviewQr(propertyId(req));
     if (!result.ok) {
       return res.status(409).json({ success: false, error: result.error, result });
@@ -46,6 +50,10 @@ router.post('/sync', authenticateToken, requireRoles(...MANAGE_ROLES), async (re
 // POST /api/v1/review-qr/regenerate — replace the printed front desk QR.
 router.post('/regenerate', authenticateToken, requireRoles(...MANAGE_ROLES), async (req, res) => {
   try {
+    const current = await reviewQr.status(propertyId(req));
+    if (!current.review_enabled) {
+      return res.status(409).json({ success: false, error: 'Guest Review QR is disabled in Settings. Enable it first.' });
+    }
     const result = await reviewQr.regenerateToken(propertyId(req));
     await logAudit({
       propertyId: propertyId(req),
@@ -71,6 +79,9 @@ router.get('/poster', authenticateToken, requireRoles(...VIEW_ROLES), async (req
   try {
     const id = propertyId(req);
     const status = await reviewQr.status(id);
+    if (!status.review_enabled) {
+      return res.status(409).json({ success: false, error: 'Guest Review QR is disabled in Settings. Enable it first.' });
+    }
     if (!status.review_url) {
       return res.status(409).json({ success: false, error: 'Connect Nexuzy Booking first. The review QR is generated automatically after the connection is active.' });
     }

@@ -39,7 +39,7 @@ ob_start();
             <h2><?= $qr ? 'Write your review' : 'Write a review' ?></h2>
             <p class="muted">
                 <?php if ($qr): ?>
-                    Your review is for <?= e((string) ($hotel['name'] ?? 'the hotel')) ?>. It appears on the website after you submit. The hotel can hide it if it breaks the website rules.
+                    No login needed. No account, OTP or password. Your review is for <?= e((string) ($hotel['name'] ?? 'the hotel')) ?> and appears on the website after you submit. The hotel can hide it if it breaks the website rules.
                 <?php else: ?>
                     Your review is checked by the hotel before it appears on the website.
                 <?php endif; ?>
@@ -121,7 +121,7 @@ $reviewFormHtml = (string) ob_get_clean();
         <div class="form-card review-invite">
             <p class="eyebrow">Guest review</p>
             <h2>How was your stay at <?= e((string) ($hotel['name'] ?? 'our hotel')) ?>?</h2>
-            <p class="muted">Tell other guests about your stay. Add your name and review. Email, rating and a photo are optional.</p>
+            <p class="muted">No login needed. No account, OTP or password. Add your name, rating and review. Email and a photo are optional.</p>
             <a class="btn btn--primary" href="#write-review">Write a review</a>
         </div>
     </div>

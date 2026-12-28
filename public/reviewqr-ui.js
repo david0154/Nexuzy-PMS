@@ -12,6 +12,7 @@ function reviewQrEsc(value) {
 
 function reviewSourceLabel(source) {
   if (source === 'pms_qr') return 'Front desk QR';
+  if (source === 'room_qr') return 'Room QR';
   if (source === 'website_booking') return 'Website booking';
   return 'Website';
 }
@@ -55,6 +56,7 @@ function renderReviewQrReviews(reviews) {
     return `<tr class="hover:bg-slate-800/40 align-top">
       <td class="px-4 py-3">
         <div class="font-bold text-white">${reviewQrEsc(review.guest_name || 'Guest')}</div>
+        ${review.room_number ? `<div class="text-[10px] text-slate-400">Room ${reviewQrEsc(review.room_number)}</div>` : ''}
         ${review.guest_email ? `<div class="text-[10px] text-slate-500">${reviewQrEsc(review.guest_email)}</div>` : ''}
         ${when ? `<div class="text-[10px] text-slate-500">${reviewQrEsc(when)}</div>` : ''}
       </td>
@@ -83,14 +85,20 @@ async function loadReviewQr() {
     reviewQrState.data = data;
 
     const connected = Boolean(data.connected);
+    const reviewEnabled = data.review_enabled !== false;
     const url = data.review_url || '';
-    statusEl.textContent = connected
-      ? (data.synced_at ? 'Connected · review QR generated and synced' : 'Connected · review QR generated, waiting for first sync')
-      : (data.configured ? 'Booking website connection is disabled' : 'Booking website is not connected');
-    statusEl.className = 'text-sm font-bold ' + (connected && url ? 'text-emerald-300' : 'text-amber-300');
+    statusEl.textContent = !reviewEnabled
+      ? 'Disabled in Settings · guest reviews and review QR are off'
+      : (connected
+        ? (data.synced_at ? 'Connected · review QR generated and synced' : 'Connected · review QR generated, waiting for first sync')
+        : (data.configured ? 'Booking website connection is disabled' : 'Booking website is not connected'));
+    statusEl.className = 'text-sm font-bold ' + (!reviewEnabled ? 'text-rose-300' : (connected && url ? 'text-emerald-300' : 'text-amber-300'));
 
     if (warning) {
-      if (!data.configured) {
+      if (!reviewEnabled) {
+        warning.classList.remove('hidden');
+        warning.textContent = 'Guest Review QR is disabled. Enable it in Settings → Room QR & Guest Services to show reviews in the Room QR guest portal and print the poster.';
+      } else if (!data.configured) {
         warning.classList.remove('hidden');
         warning.textContent = 'Connect Nexuzy Booking in Settings → Integrations. The review QR is generated automatically after the connection is active.';
       } else if (!connected) {
@@ -126,9 +134,13 @@ async function loadReviewQr() {
       ].join('');
     }
 
-    if (empty) empty.classList.toggle('hidden', Boolean(url));
+    if (empty) {
+      empty.classList.toggle('hidden', Boolean(url) && reviewEnabled);
+      if (!reviewEnabled) empty.textContent = 'Guest Review QR is disabled in Settings. Enable it to show the QR and poster.';
+      else if (!url) empty.textContent = 'Connect the booking website to generate the review QR.';
+    }
     if (image) {
-      if (url) {
+      if (url && reviewEnabled) {
         try {
           const blob = await reviewQrAuthorizedBlob('/review-qr/poster?format=png');
           if (reviewQrState.imageUrl) URL.revokeObjectURL(reviewQrState.imageUrl);

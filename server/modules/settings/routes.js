@@ -35,6 +35,10 @@ router.get('/', authenticateToken, requireRoles('admin', 'general_manager'), asy
       await require('../../services/roomqr').autoConfigureGuestUrl();
       property = await db.get('SELECT * FROM properties WHERE id = ?', [req.user.property_id]);
     } catch (err) { /* settings must still load without the network */ }
+    try {
+      const wi = await require('../../services/website-sync').getConfig(req.user.property_id);
+      property.review_qr_enabled = !(wi && wi.review_qr_enabled !== undefined && wi.review_qr_enabled !== null && Number(wi.review_qr_enabled) === 0);
+    } catch (err) { property.review_qr_enabled = true; }
 
     const smtpRow = await db.get("SELECT setting_value FROM system_settings WHERE setting_key = 'smtp_config'");
     let smtp = smtpRow ? JSON.parse(smtpRow.setting_value) : { host: '', port: 587, secure: false, user: '', pass: '', from_email: '' };
@@ -75,7 +79,7 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
       restaurant_tax_enabled, local_tax_enabled, local_tax_name, local_tax_amount,
       local_tax_max_guests, local_tax_calculation_type, local_tax_rounding_mode, rounding_enabled,
       room_qr_enabled, guest_portal_enabled, guest_order_enabled, guest_bill_enabled,
-      guest_service_enabled, guest_help_enabled, lan_guest_url, wifi_instructions,
+      guest_service_enabled, guest_help_enabled, review_qr_enabled, lan_guest_url, wifi_instructions,
       wifi_name, wifi_password,
       reception_contact, emergency_contact,
       room_assignment_mode, booking_edit_enabled, generate_bill_enabled, auto_assign_on_booking, auto_assign_on_checkin,
@@ -365,6 +369,18 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
       ]
     );
 
+    // Guest Review QR enable/disable is stored on the website integration row,
+    // where the automatic review QR sync also reads it.
+    if (review_qr_enabled !== undefined) {
+      try {
+        const syncSvc = require('../../services/website-sync');
+        await syncSvc.ensureConfig(prop.id);
+        await syncSvc.saveConfig(prop.id, { review_qr_enabled: review_qr_enabled ? 1 : 0 });
+        const reviewQr = require('../../services/review-qr');
+        await reviewQr.syncEnabledState(prop.id, Boolean(review_qr_enabled)).catch(() => null);
+      } catch (err) { /* the setting must still save when the website is offline */ }
+    }
+
     // A changed address must move the weather marker too. Clear a saved point
     // only when the address or place fields really changed, so saving the same
     // profile does not throw away an exact building location.
@@ -390,6 +406,13 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
     });
 
     const updated = await db.get('SELECT * FROM properties WHERE id = ?', [prop.id]);
+    if (review_qr_enabled !== undefined) updated.review_qr_enabled = Boolean(review_qr_enabled);
+    else {
+      try {
+        const wi = await require('../../services/website-sync').getConfig(prop.id);
+        updated.review_qr_enabled = !(wi && wi.review_qr_enabled !== undefined && wi.review_qr_enabled !== null && Number(wi.review_qr_enabled) === 0);
+      } catch (err) { updated.review_qr_enabled = true; }
+    }
     res.json({ success: true, message: 'Hotel settings updated successfully', property: updated });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

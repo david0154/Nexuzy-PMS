@@ -148,6 +148,7 @@ router.patch('/', authenticateToken, requireRoles('admin'), async (req, res) => 
     if (body.availability_enabled !== undefined) patch.availability_enabled = body.availability_enabled ? 1 : 0;
     if (body.reservation_enabled !== undefined) patch.reservation_enabled = body.reservation_enabled ? 1 : 0;
     if (body.payment_enabled !== undefined) patch.payment_enabled = body.payment_enabled ? 1 : 0;
+    if (body.review_qr_enabled !== undefined) patch.review_qr_enabled = body.review_qr_enabled ? 1 : 0;
     if (body.sync_interval !== undefined) {
       patch.sync_interval = Math.max(5, Math.min(60, Number(body.sync_interval) || 10));
     }

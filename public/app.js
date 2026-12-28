@@ -1864,9 +1864,13 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
     <div id="group-gst-panel-${group.id}" class="hidden mt-4 p-3 bg-slate-800/40 border border-slate-700 rounded-xl">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Group Billing GST Information (Consolidated Invoice / Settlement)</div>
-        ${checkoutReady
-          ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Group Checkout Invoice PDF</button>`
-          : `<button onclick="downloadAuthorizedFile('/groups/${group.id}/bill/pdf', 'group-bill-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Consolidated Bill PDF</button>`}
+        <div class="flex flex-wrap gap-2">
+          ${checkoutReady
+            ? `<button onclick="downloadAuthorizedFile('/groups/${group.id}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Group Checkout Invoice PDF</button>
+               <button onclick="whatsappGroupCheckoutBill('${group.id}', '${escapeHtml(group.group_booking_number || group.id)}')" class="btn-secondary text-[11px] py-1">WhatsApp Bill</button>`
+            : `<button onclick="downloadAuthorizedFile('/groups/${group.id}/bill/pdf', 'group-bill-${escapeHtml(group.group_booking_number || group.id)}.pdf')" class="btn-secondary text-[11px] py-1">Reprint Consolidated Bill PDF</button>
+               <button onclick="whatsappGroupBill('${group.id}')" class="btn-secondary text-[11px] py-1">WhatsApp Bill</button>`}
+        </div>
       </div>
       <div class="flex flex-wrap items-end gap-2 mt-2">
         <div class="min-w-[220px] flex-1"><label class="input-label">Group GSTIN</label><input id="group-gstin-${group.id}" maxlength="20" value="${escapeHtml(group.billing_gstin || '')}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>
@@ -2171,6 +2175,8 @@ function renderGroupRoomCheckout(data) {
       </div>
 
       <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
+        <button type="button" onclick="downloadAuthorizedFile('/groups/${groupRoomCheckoutState.groupId}/checkout-pdf', 'group-checkout-preview.pdf')" class="btn-secondary text-xs">Preview PDF</button>
+        <button type="button" onclick="whatsappGroupCheckoutBill('${groupRoomCheckoutState.groupId}', 'preview')" class="btn-secondary text-xs">WhatsApp Bill</button>
         <button type="button" onclick="closeGroupRoomCheckout()" class="btn-secondary text-xs">Close</button>
         <button type="button" onclick="submitGroupRoomCheckout(false)" class="btn-primary text-xs" id="grp-chk-submit-pay">Collect &amp; Checkout</button>
         <button type="button" onclick="submitGroupRoomCheckout(true)" class="btn-secondary text-xs" id="grp-chk-submit-transfer">Transfer Remaining Balance &amp; Checkout</button>
@@ -2275,7 +2281,7 @@ async function showGroupPaymentHistory(groupId) {
         </div>
         ${refunds.length ? `<div><div class="text-[10px] font-bold uppercase text-rose-300 mb-1">Refunds</div>${refunds.map(r => `<div class="flex justify-between py-1 border-b border-slate-800"><span>${escapeHtml(r.receipt_number || '')} · ${escapeHtml(r.reason || '')}</span><span class="font-mono text-rose-300">₹${Number(r.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>`).join('')}</div>` : ''}
         ${transfers.length ? `<div><div class="text-[10px] font-bold uppercase text-purple-300 mb-1">Balance Transfers</div>${transfers.map(t => `<div class="flex flex-wrap justify-between gap-2 py-1 border-b border-slate-800"><span>${escapeHtml(t.transfer_reference || '')} · ${escapeHtml(t.source_folio_number || '')} → ${escapeHtml(t.destination_folio_number || '')} · ${escapeHtml(t.status)}</span><span class="font-mono text-purple-300">₹${Number(t.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>`).join('')}</div>` : ''}
-        <div class="flex justify-end"><button onclick="downloadAuthorizedFile('/groups/${groupId}/checkout-pdf', 'group-checkout-settlement.pdf')" class="btn-primary text-xs">Download Group Checkout PDF</button></div>
+        <div class="flex flex-wrap justify-end gap-2"><button onclick="downloadAuthorizedFile('/groups/${groupId}/checkout-pdf', 'group-checkout-settlement.pdf')" class="btn-primary text-xs">Download Group Checkout PDF</button><button onclick="whatsappGroupCheckoutBill('${groupId}', 'settlement')" class="btn-secondary text-xs">Share Bill on WhatsApp</button></div>
       </div>`;
     document.body.appendChild(overlay);
   } catch (err) {
@@ -2298,7 +2304,7 @@ async function showGroupInvoices(groupId) {
           <h3 class="text-base font-black text-white">Group Invoices · ${escapeHtml(groupId)}</h3>
           <button onclick="closeGroupActionOverlay('group-invoices-overlay')" class="text-slate-400 text-lg">&times;</button>
         </div>
-        <div class="flex justify-end"><button onclick="downloadAuthorizedFile('/groups/${groupId}/checkout-pdf', 'group-checkout-settlement.pdf')" class="btn-secondary text-xs">Consolidated Group Settlement PDF</button></div>
+        <div class="flex flex-wrap justify-end gap-2"><button onclick="downloadAuthorizedFile('/groups/${groupId}/checkout-pdf', 'group-checkout-settlement.pdf')" class="btn-secondary text-xs">Consolidated Group Settlement PDF</button><button onclick="whatsappGroupCheckoutBill('${groupId}', 'settlement')" class="btn-secondary text-xs">Share Bill on WhatsApp</button></div>
         <div class="overflow-x-auto rounded-xl border border-slate-800">
           <table class="w-full text-left text-xs text-slate-300">
             <thead class="bg-slate-800/80 text-[10px] uppercase text-slate-400"><tr><th class="px-2 py-2">Invoice</th><th class="px-2 py-2">Room / Folio</th><th class="px-2 py-2">Customer</th><th class="px-2 py-2 text-right">Total</th><th class="px-2 py-2 text-right">Paid</th><th class="px-2 py-2 text-right">Due</th><th class="px-2 py-2">Actions</th></tr></thead>
@@ -3091,6 +3097,7 @@ async function submitGroupCancel(groupId) {
 // 4. RESERVATIONS
 // =========================================================
 let reservationSourceTab = 'all';
+let reservationStatusTab = 'all';
 
 function setReservationSourceTab(tab) {
   reservationSourceTab = ['all', 'website', 'otc'].includes(tab) ? tab : 'all';
@@ -3098,6 +3105,16 @@ function setReservationSourceTab(tab) {
     const btn = document.getElementById(`res-tab-${name}`);
     if (!btn) continue;
     btn.className = name === reservationSourceTab ? 'btn-primary text-xs' : 'btn-secondary text-xs';
+  }
+  loadReservationsData();
+}
+
+function setReservationStatusTab(tab) {
+  reservationStatusTab = ['all', 'checked_in', 'checked_out'].includes(tab) ? tab : 'all';
+  for (const name of ['all', 'checked_in', 'checked_out']) {
+    const btn = document.getElementById(`res-status-${name}`);
+    if (!btn) continue;
+    btn.className = name === reservationStatusTab ? 'btn-primary text-xs' : 'btn-secondary text-xs';
   }
   loadReservationsData();
 }
@@ -3111,9 +3128,13 @@ async function loadReservationsData() {
     // OTC is its own explicit booking source. Direct bookings must not appear
     // in the OTC tab or get an OTC badge by default.
     const isOtcBooking = r => !isWebsiteBooking(r) && String(r.booking_source || '').toLowerCase() === 'otc';
+    const isCheckedIn = r => r.status === 'checked_in' || r.stay_status === 'checked_in';
+    const isCheckedOut = r => r.status === 'checked_out' || r.stay_status === 'checked_out';
     const reservations = allReservations.filter(r => {
-      if (reservationSourceTab === 'website') return isWebsiteBooking(r);
-      if (reservationSourceTab === 'otc') return isOtcBooking(r);
+      if (reservationSourceTab === 'website' && !isWebsiteBooking(r)) return false;
+      if (reservationSourceTab === 'otc' && !isOtcBooking(r)) return false;
+      if (reservationStatusTab === 'checked_in') return isCheckedIn(r);
+      if (reservationStatusTab === 'checked_out') return isCheckedOut(r);
       return true;
     });
     const allBtn = document.getElementById('res-tab-all');
@@ -3122,6 +3143,12 @@ async function loadReservationsData() {
     if (allBtn) allBtn.textContent = `All Bookings (${allReservations.length})`;
     if (websiteBtn) websiteBtn.textContent = `Website Bookings (${allReservations.filter(isWebsiteBooking).length})`;
     if (otcBtn) otcBtn.textContent = `OTC Bookings (${allReservations.filter(isOtcBooking).length})`;
+    const statusAllBtn = document.getElementById('res-status-all');
+    const statusInBtn = document.getElementById('res-status-checked_in');
+    const statusOutBtn = document.getElementById('res-status-checked_out');
+    if (statusAllBtn) statusAllBtn.textContent = `All (${allReservations.length})`;
+    if (statusInBtn) statusInBtn.textContent = `Checked In (${allReservations.filter(isCheckedIn).length})`;
+    if (statusOutBtn) statusOutBtn.textContent = `Checked Out (${allReservations.filter(isCheckedOut).length})`;
     const tbody = document.getElementById('tbody-reservations');
     tbody.innerHTML = '';
 

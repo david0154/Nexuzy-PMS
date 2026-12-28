@@ -203,7 +203,31 @@ async function run() {
     assert.ok(!/review\.qr\.sync|review-qr|review-qr\.js/.test(billSources));
     console.log('✔ Test 7: the review QR is not added to bill or invoice output');
 
-    console.log('\nALL 7 REVIEW QR TESTS PASSED');
+    // 8. Settings toggle: disabling Review QR hides the poster, blocks sync
+    //    and deactivates the printed token on the connected website.
+    const offRes = await request('PATCH', '/api/v1/settings/property', { review_qr_enabled: false });
+    assert.strictEqual(offRes.status, 200, JSON.stringify(offRes.body));
+    assert.strictEqual(offRes.body.property.review_qr_enabled, false);
+    const offStatus = await request('GET', '/api/v1/review-qr');
+    assert.strictEqual(offStatus.body.review_enabled, false, 'status reports the Review QR switch is off');
+    const offPoster = await request('GET', '/api/v1/review-qr/poster?format=png');
+    assert.strictEqual(offPoster.status, 409, 'poster download is blocked while Review QR is disabled');
+    const offSync = await request('POST', '/api/v1/review-qr/sync', {});
+    assert.strictEqual(offSync.status, 409, 'sync is blocked while Review QR is disabled');
+    const offRegen = await request('POST', '/api/v1/review-qr/regenerate', {});
+    assert.strictEqual(offRegen.status, 409, 'regenerate is blocked while Review QR is disabled');
+    assert.strictEqual(captured.events[0].payload.enabled, false, 'the website is told to deactivate the review QR token');
+    const onRes = await request('PATCH', '/api/v1/settings/property', { review_qr_enabled: true });
+    assert.strictEqual(onRes.status, 200, JSON.stringify(onRes.body));
+    assert.strictEqual(onRes.body.property.review_qr_enabled, true);
+    const onStatus = await request('GET', '/api/v1/review-qr');
+    assert.strictEqual(onStatus.body.review_enabled, true, 'status reports the Review QR switch is on');
+    assert.ok(captured.events[0].payload.token, 're-enabling syncs the active review QR token to the website');
+    const loginFree = fs.readFileSync(path.join(__dirname, '..', 'server', 'services', 'review-qr.js'), 'utf8');
+    assert.ok(/NO LOGIN NEEDED/.test(loginFree) && /No account, OTP or password/.test(loginFree), 'the printed review poster clearly says no login is needed');
+    console.log('✔ Test 8: Review QR enable/disable in Settings is saved, enforced and the poster says no login needed');
+
+    console.log('\nALL 8 REVIEW QR TESTS PASSED');
   } catch (err) {
     console.error('\n✗ Review QR test failed:', err.message);
     if (err.stack) console.error(err.stack);

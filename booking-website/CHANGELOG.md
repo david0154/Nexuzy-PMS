@@ -4,6 +4,8 @@
 
 ### Added — Review QR from PMS, guest photos and review testimonials
 
+- **No login needed.** The review QR page and poster clearly say no login, account, OTP or password is needed. Guests scan and write their review directly.
+- **PMS Settings can disable the review QR.** When the PMS turns Review QR off in Settings, the website deactivates the printed token. Turning it on in the PMS syncs the active token again.
 - **Review QR landing.** A review QR created by the connected Nexuzy PMS opens this website at `/reviews?qr=TOKEN`. The token works only when the hotel name and hotel email match this website's hotel profile. A disabled, unknown or replaced token shows a clear message and the normal review form.
 - **Automatic review QR sync.** The PMS sends a signed `review.qr.sync` event. The website stores the active token and shows the guest review form first on a QR scan.
 - **Simple guest review form.** Name and review are required. Email, rating, title, city and photo are optional. The photo accepts one JPG, PNG or WebP image up to 4 MB.

@@ -135,6 +135,13 @@
     .loading { text-align: center; padding: 40px 10px; color: var(--muted); }
     .loading .dot { width: 26px; height: 26px; border: 3px solid var(--line); border-top-color: var(--brand); border-radius: 50%; margin: 0 auto 12px; animation: spin .8s linear infinite; }
     a { color: var(--brand-dark); }
+    .stars { display: flex; gap: 8px; justify-content: center; margin: 10px 0 4px; }
+    .star-btn {
+      border: 0; background: none; padding: 2px; font-size: 38px; line-height: 1;
+      color: #d8d2e4; cursor: pointer;
+    }
+    .star-btn.active { color: #f59e0b; }
+    .review-done { background: #ecfdf5; border: 1px solid #a7f3d0; color: #166534; border-radius: 14px; padding: 12px; margin-bottom: 12px; font-size: 13px; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -170,6 +177,7 @@
             <button class="tile" data-action="open-menu"><span class="emoji">🍽️</span>Restaurant Menu<small>Browse food &amp; beverages</small></button>
             <button class="tile" data-action="open-orders"><span class="emoji">📦</span>My Orders<small>Track preparation &amp; delivery</small></button>
             <button class="tile" data-action="open-bill"><span class="emoji">🧾</span>My Room Bill<small>Charges &amp; balance</small></button>
+            <button class="tile" data-action="open-review" id="tile-review"><span class="emoji">⭐</span>Rate Your Stay<small>Star rating &amp; review · No login</small></button>
             <button class="tile" data-action="open-requests"><span class="emoji">🛎️</span>Room Service<small>Housekeeping, towels, help</small></button>
             <button class="tile" data-action="open-requests"><span class="emoji">🧹</span>Housekeeping<small>Request cleaning</small></button>
             <button class="tile" data-action="open-requests"><span class="emoji">🔧</span>Maintenance<small>Report a problem</small></button>
@@ -210,6 +218,32 @@
             <button class="btn ghost small" data-action="refresh-bill">Refresh</button>
           </div>
           <div id="bill-content"></div>
+        </div>
+      </section>
+
+      <!-- REVIEW -->
+      <section id="view-review" class="hidden">
+        <div class="card">
+          <div class="row between">
+            <div><h2>Rate Your Stay</h2><p class="sub">No login needed. Share your rating and review.</p></div>
+            <button class="btn ghost small" data-action="go-home">Back</button>
+          </div>
+          <div id="review-done" class="review-done hidden">Thank you! Your rating and review were saved.</div>
+          <p class="muted" style="margin:0 0 4px;text-align:center">Tap a star to rate your stay</p>
+          <div class="stars" id="review-stars" role="radiogroup" aria-label="Star rating">
+            <button type="button" class="star-btn" data-star="1" aria-label="1 star">★</button>
+            <button type="button" class="star-btn" data-star="2" aria-label="2 stars">★</button>
+            <button type="button" class="star-btn" data-star="3" aria-label="3 stars">★</button>
+            <button type="button" class="star-btn" data-star="4" aria-label="4 stars">★</button>
+            <button type="button" class="star-btn" data-star="5" aria-label="5 stars">★</button>
+          </div>
+          <p class="muted" id="review-rating-label" style="text-align:center;margin:0 0 10px">No rating chosen</p>
+          <label for="review-title">Review title (optional)</label>
+          <input type="text" id="review-title" maxlength="160" placeholder="e.g. Very comfortable stay">
+          <label for="review-message" style="display:block;margin-top:10px">Your review (optional)</label>
+          <textarea id="review-message" rows="4" maxlength="2000" placeholder="Tell us about your room, staff and stay…"></textarea>
+          <p class="muted" style="font-size:11px;margin:6px 0 0">Your name: <strong id="review-guest-name"></strong> · Room <span id="review-room-number"></span></p>
+          <button class="btn" id="review-submit" style="margin-top:12px">Submit rating &amp; review</button>
         </div>
       </section>
 
@@ -305,6 +339,8 @@
       activeCategory: 'all',
       orders: [],
       requests: [],
+      review: null,
+      reviewRating: 0,
       view: 'home',
       pollTimer: null
     };
@@ -360,7 +396,7 @@
 
     function showView(name) {
       state.view = name;
-      ['home', 'menu', 'orders', 'bill', 'requests', 'help'].forEach(v => {
+      ['home', 'menu', 'orders', 'bill', 'review', 'requests', 'help'].forEach(v => {
         const el = $(`view-${v}`);
         if (el) el.classList.toggle('hidden', v !== name);
       });
@@ -370,6 +406,7 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
       if (name === 'orders') loadOrders();
       if (name === 'bill') loadBill();
+      if (name === 'review') loadReview();
       if (name === 'requests') loadRequests();
       if (name !== 'menu') $('cart-bar').classList.remove('show');
       if (name === 'menu' && state.cart.length) $('cart-bar').classList.add('show');
@@ -392,6 +429,9 @@
       });
       document.querySelectorAll('[data-action="open-bill"]').forEach(el => { el.disabled = !features.room_bill; });
       document.querySelectorAll('[data-action="open-help"]').forEach(el => { el.disabled = !features.help_support; });
+      document.querySelectorAll('[data-action="open-review"]').forEach(el => {
+        el.disabled = !(features.guest_reviews !== false);
+      });
       // Reception, general help and problem reports belong to Help & Support;
       // the other request types need the service-requests switch.
       document.querySelectorAll('[data-request]').forEach(el => {
@@ -725,6 +765,68 @@
         <div class="muted" style="margin-top:12px;font-size:11px">This bill is read-only. Please contact reception for any correction.</div>`;
     }
 
+    function paintReviewStars(value) {
+      state.reviewRating = Math.max(0, Math.min(5, Number(value) || 0));
+      const labels = ['No rating chosen', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
+      document.querySelectorAll('#review-stars .star-btn').forEach(btn => {
+        btn.classList.toggle('active', Number(btn.dataset.star) <= state.reviewRating);
+        btn.setAttribute('aria-checked', Number(btn.dataset.star) === state.reviewRating ? 'true' : 'false');
+      });
+      $('review-rating-label').textContent = state.reviewRating ? `${'★'.repeat(state.reviewRating)} ${labels[state.reviewRating]} (${state.reviewRating}/5)` : labels[0];
+    }
+
+    async function loadReview() {
+      const done = $('review-done');
+      try {
+        const data = await guestApi('/review');
+        state.review = data.review || null;
+        $('review-guest-name').textContent = data.guest_name || 'Guest';
+        $('review-room-number').textContent = data.room_number || (state.room ? state.room.number : '—');
+        if (state.review) {
+          paintReviewStars(state.review.rating || 0);
+          $('review-title').value = state.review.title || '';
+          $('review-message').value = state.review.message || '';
+          $('review-submit').textContent = 'Update rating & review';
+          done.classList.remove('hidden');
+        } else {
+          paintReviewStars(0);
+          $('review-title').value = '';
+          $('review-message').value = '';
+          $('review-submit').textContent = 'Submit rating & review';
+          done.classList.add('hidden');
+        }
+      } catch (err) {
+        if (err.status === 401) return toast('Please scan your room QR again.');
+        $('review-done').classList.add('hidden');
+        toast(err.message, 4500);
+      }
+    }
+
+    async function submitReview() {
+      if (!state.reviewRating) return toast('Tap a star to choose your rating first.');
+      const button = $('review-submit');
+      button.disabled = true;
+      button.textContent = 'Sending…';
+      try {
+        const data = await guestApi('/review', {
+          method: 'POST',
+          body: JSON.stringify({
+            rating: state.reviewRating,
+            title: ($('review-title').value || '').trim(),
+            message: ($('review-message').value || '').trim()
+          })
+        });
+        state.review = data.review || state.review;
+        $('review-done').classList.remove('hidden');
+        $('review-submit').textContent = 'Update rating & review';
+        toast(data.message || 'Thank you for your rating and review.', 4200);
+      } catch (err) {
+        toast(err.message, 5000);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
     async function loadRequests() {
       try {
         const data = await guestApi('/requests');
@@ -822,6 +924,7 @@
         if (action === 'open-menu') { state.activeCategory = 'all'; renderMenu(); showView('menu'); }
         if (action === 'open-orders') showView('orders');
         if (action === 'open-bill') showView('bill');
+        if (action === 'open-review') showView('review');
         if (action === 'open-requests') showView('requests');
         if (action === 'open-help') { renderHelp(); showView('help'); }
         if (action === 'refresh-orders') loadOrders();
@@ -831,6 +934,11 @@
       const requestEl = event.target.closest('[data-request]');
       if (requestEl) { openRequest(requestEl.dataset.request); return; }
     });
+
+    document.querySelectorAll('#review-stars .star-btn').forEach(btn => {
+      btn.addEventListener('click', () => paintReviewStars(Number(btn.dataset.star)));
+    });
+    $('review-submit').addEventListener('click', submitReview);
 
     $('cart-open').addEventListener('click', openCart);
     $('cart-close').addEventListener('click', () => $('cart-modal').classList.remove('show'));
@@ -862,6 +970,7 @@
     setInterval(() => {
       if (state.view === 'orders') loadOrders();
       if (state.view === 'bill') loadBill();
+      if (state.view === 'review') loadReview();
       if (state.view === 'requests') loadRequests();
     }, 20000);
   </script>

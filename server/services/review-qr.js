@@ -59,6 +59,9 @@ function ensureSchema() {
       )`);
       await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_website_reviews_website ON website_reviews(property_id, website_review_id)');
       await db.run('CREATE INDEX IF NOT EXISTS idx_website_reviews_property ON website_reviews(property_id, review_created_at)');
+      // Room QR reviews are stored here too, linked to the guest stay and room.
+      await ensureColumn('website_reviews', 'room_number', 'TEXT');
+      await ensureColumn('website_reviews', 'stay_id', 'TEXT');
       await ensureColumn('website_integration', 'review_token', 'TEXT');
       await ensureColumn('website_integration', 'review_token_generated_at', 'DATETIME');
       await ensureColumn('website_integration', 'review_synced_at', 'DATETIME');
@@ -96,7 +99,7 @@ async function listStoredReviews(propertyId, limit = 50) {
   await ensureSchema();
   return db.all(
     `SELECT website_review_id, source, guest_name, guest_email, guest_location,
-            rating, title, message, photo_url, status, review_created_at, synced_at
+            rating, title, message, photo_url, room_number, stay_id, status, review_created_at, synced_at
      FROM website_reviews
      WHERE property_id = ?
      ORDER BY COALESCE(review_created_at, synced_at) DESC
@@ -121,6 +124,7 @@ async function status(propertyId) {
     configured: hasCredentials,
     connected,
     enabled: Boolean(row && Number(row.is_enabled) === 1),
+    review_enabled: !(row && row.review_qr_enabled !== undefined && row.review_qr_enabled !== null && Number(row.review_qr_enabled) === 0),
     auto_generated: Boolean(active && active.review_token),
     token: active && active.review_token ? active.review_token : null,
     review_url: url,
@@ -135,6 +139,10 @@ async function status(propertyId) {
 
 async function pushReviewQr(propertyId) {
   await ensureSchema();
+  const config = await sync.getConfig(propertyId);
+  if (config && config.review_qr_enabled !== undefined && config.review_qr_enabled !== null && Number(config.review_qr_enabled) === 0) {
+    return { ok: false, error: 'Guest Review QR is disabled in Settings.' };
+  }
   const row = await ensureToken(propertyId);
   if (!row || !row.base_url || !row.key_id || !row.secret_enc) {
     return { ok: false, error: 'Connect Nexuzy Booking before syncing the review QR.' };
@@ -180,6 +188,9 @@ async function regenerateToken(propertyId) {
   const row = await sync.getConfig(propertyId);
   if (!row || !row.key_id || !row.secret_enc || !row.base_url) {
     throw new Error('Connect Nexuzy Booking before generating a review QR.');
+  }
+  if (row.review_qr_enabled !== undefined && row.review_qr_enabled !== null && Number(row.review_qr_enabled) === 0) {
+    throw new Error('Guest Review QR is disabled in Settings.');
   }
   const token = newReviewToken();
   await db.run(
@@ -237,10 +248,12 @@ async function streamPosterPdf(res, property, url) {
     .text('SCAN TO LEAVE A REVIEW', 40, qrTop + qrSize + 28, { width: contentWidth, align: 'center' });
   doc.font('Helvetica').fontSize(11).fillColor('#333333')
     .text('Open the camera on your phone and scan this code.', 60, doc.y + 6, { width: contentWidth - 40, align: 'center' });
+  doc.font('Helvetica-Bold').fontSize(15).fillColor('#111111')
+    .text('NO LOGIN NEEDED', 60, doc.y + 12, { width: contentWidth - 40, align: 'center' });
   doc.font('Helvetica').fontSize(9).fillColor('#555555')
-    .text('Name, rating and photo are simple to add. Email is optional.', 60, doc.y + 10, { width: contentWidth - 40, align: 'center' });
+    .text('No account, OTP or password. Add your rating, name and review. Email and photo are optional.', 60, doc.y + 8, { width: contentWidth - 40, align: 'center' });
 
-  const urlY = Math.max(doc.y + 34, 655);
+  const urlY = Math.max(doc.y + 28, 655);
   doc.rect(55, urlY, contentWidth - 30, 58).strokeColor('#cccccc').lineWidth(1).stroke();
   doc.font('Helvetica-Bold').fontSize(8).fillColor('#555555')
     .text('OR OPEN THIS LINK', 70, urlY + 10, { width: contentWidth - 60, align: 'center' });
@@ -248,10 +261,88 @@ async function streamPosterPdf(res, property, url) {
     .text(url, 70, urlY + 24, { width: contentWidth - 60, align: 'center' });
 
   doc.font('Helvetica').fontSize(8).fillColor('#555555')
-    .text('Front desk review poster. This QR is separate and is not printed on any bill or invoice.', 40, 748, { width: contentWidth, align: 'center' });
+    .text('No login needed to write a review. Front desk review poster. This QR is separate and is not printed on any bill or invoice.', 40, 748, { width: contentWidth, align: 'center' });
   doc.fontSize(7.5).fillColor('#777777')
     .text('Powered by Nexuzy PMS', 40, 768, { width: contentWidth, align: 'center' });
   doc.end();
+}
+
+// Keeps the connected website in step when the hotel enables or disables the
+// Guest Review QR in Settings. Disabling deactivates the printed token there;
+// enabling inside pushReviewQr() syncs the active token again.
+async function syncEnabledState(propertyId, enabled) {
+  await ensureSchema();
+  const row = await sync.getConfig(propertyId);
+  if (!row || !row.base_url || !row.key_id || !row.secret_enc) {
+    return { ok: false, error: 'Connect Nexuzy Booking before syncing the review QR.' };
+  }
+  const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+  if (!property) return { ok: false, error: 'Property not found.' };
+  if (enabled) return pushReviewQr(propertyId);
+  const result = await sync.callWebsite(row, 'push', [{
+    event_id: uuidv4(),
+    type: 'review.qr.sync',
+    payload: {
+      enabled: false,
+      pms_property_id: property.id,
+      hotel_name: property.name || '',
+      hotel_email: property.email || ''
+    }
+  }]);
+  if (result.ok) {
+    await sync.logSync(propertyId, 'outbound', 'review.qr.sync', 'ok', 'Guest Review QR disabled on website');
+    return { ok: true, disabled: true };
+  }
+  await sync.logSync(propertyId, 'outbound', 'review.qr.sync', 'failed', result.error || 'Review QR disable sync failed');
+  return { ok: false, error: result.error || 'Review QR disable sync failed' };
+}
+
+async function getRoomQrReview(propertyId, stayId) {
+  await ensureSchema();
+  if (!stayId) return null;
+  return db.get(
+    `SELECT website_review_id, source, guest_name, rating, title, message, room_number, stay_id, status, review_created_at, synced_at
+     FROM website_reviews
+     WHERE property_id = ? AND stay_id = ? AND source = 'room_qr'
+     ORDER BY synced_at DESC LIMIT 1`,
+    [propertyId, stayId]
+  );
+}
+
+async function saveRoomQrReview(propertyId, payload) {
+  await ensureSchema();
+  const stayId = String((payload && payload.stay_id) || '').trim();
+  if (!stayId) throw new Error('A checked-in stay is needed to leave a review.');
+  const rating = Number(payload.rating);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    throw new Error('Choose a rating from 1 to 5 stars.');
+  }
+  const guestName = String(payload.guest_name || '').trim().slice(0, 120) || 'Guest';
+  const message = String(payload.message || '').trim().slice(0, 2000);
+  const title = payload.title ? String(payload.title).trim().slice(0, 160) || null : null;
+  const websiteId = `roomqr:${stayId}`;
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const existing = await db.get(
+    "SELECT id FROM website_reviews WHERE property_id = ? AND (stay_id = ? OR website_review_id = ?) AND source = 'room_qr' LIMIT 1",
+    [propertyId, stayId, websiteId]
+  );
+  if (existing) {
+    await db.run(
+      `UPDATE website_reviews
+       SET guest_name = ?, rating = ?, title = ?, message = ?, room_number = ?, status = 'approved',
+           review_created_at = ?, synced_at = ?
+       WHERE id = ?`,
+      [guestName, rating, title, message, payload.room_number || null, now, now, existing.id]
+    );
+  } else {
+    await db.run(
+      `INSERT INTO website_reviews
+       (id, property_id, website_review_id, source, guest_name, rating, title, message, room_number, stay_id, status, review_created_at, synced_at)
+       VALUES (?, ?, ?, 'room_qr', ?, ?, ?, ?, ?, ?, 'approved', ?, ?)`,
+      [uuidv4(), propertyId, websiteId, guestName, rating, title, message, payload.room_number || null, stayId, now, now]
+    );
+  }
+  return getRoomQrReview(propertyId, stayId);
 }
 
 async function saveIncomingReview(propertyId, payload) {
@@ -310,5 +401,8 @@ module.exports = {
   qrPngBuffer,
   streamPosterPdf,
   listStoredReviews,
-  saveIncomingReview
+  saveIncomingReview,
+  syncEnabledState,
+  getRoomQrReview,
+  saveRoomQrReview
 };

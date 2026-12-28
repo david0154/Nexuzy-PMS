@@ -169,6 +169,43 @@ async function main() {
     assert.strictEqual(bill.status, 200, `bill: ${JSON.stringify(bill.body)}`);
     pass('guest menu and bill work while every service is enabled');
 
+    // ---- Room QR guest rating and review (no login needed) ---------------
+    const reviewInitial = await request('GET', '/api/v1/guest-room/review', null, '', { 'x-guest-session': guestToken });
+    assert.strictEqual(reviewInitial.status, 200, `guest review GET: ${JSON.stringify(reviewInitial.body)}`);
+    assert.strictEqual(reviewInitial.body.review, null, 'no review exists before the guest submits one');
+    const badRating = await request('POST', '/api/v1/guest-room/review', { rating: 0, message: 'Test' }, '', { 'x-guest-session': guestToken });
+    assert.strictEqual(badRating.status, 400, 'a rating outside 1-5 is refused');
+    const reviewPosted = await request('POST', '/api/v1/guest-room/review', {
+      rating: 5,
+      title: 'Great room',
+      message: 'Very clean room and friendly staff.'
+    }, '', { 'x-guest-session': guestToken });
+    assert.strictEqual(reviewPosted.status, 200, `guest review POST: ${JSON.stringify(reviewPosted.body)}`);
+    assert.strictEqual(reviewPosted.body.review.rating, 5, 'the room QR review keeps the star rating');
+    const reviewAgain = await request('GET', '/api/v1/guest-room/review', null, '', { 'x-guest-session': guestToken });
+    assert.strictEqual(reviewAgain.body.review.rating, 5, 'the saved rating is returned to the guest');
+    const staffReviews = await request('GET', '/api/v1/review-qr');
+    assert.strictEqual(staffReviews.status, 200, `review QR list: ${JSON.stringify(staffReviews.body)}`);
+    const roomReview = (staffReviews.body.reviews || []).find(row => row.source === 'room_qr');
+    assert.ok(roomReview, 'the Room QR review appears in the Review QR list');
+    assert.strictEqual(roomReview.rating, 5, 'staff see the guest star rating');
+    assert.ok(roomReview.room_number, 'staff see the room number on the review');
+    pass('Room QR guest review and 1-5 star rating work without guest login');
+
+    // ---- Review QR switch in Settings ------------------------------------
+    await setProperty({ review_qr_enabled: false });
+    const featureOff = await request('POST', '/api/v1/guest-room/resolve', { qr_token: token }, '');
+    assert.strictEqual(featureOff.status, 200, `resolve while review off: ${JSON.stringify(featureOff.body)}`);
+    assert.strictEqual(featureOff.body.hotel.features.guest_reviews, false, 'the guest portal reports reviews off');
+    const reviewGetOff = await request('GET', '/api/v1/guest-room/review', null, '', { 'x-guest-session': guestToken });
+    assert.strictEqual(reviewGetOff.status, 403, 'reviews off blocks the guest review API');
+    const reviewPostOff = await request('POST', '/api/v1/guest-room/review', { rating: 4, message: 'Nice' }, '', { 'x-guest-session': guestToken });
+    assert.strictEqual(reviewPostOff.status, 403, 'reviews off blocks new guest ratings');
+    await setProperty({ review_qr_enabled: true });
+    const reviewBack = await request('GET', '/api/v1/guest-room/review', null, '', { 'x-guest-session': guestToken });
+    assert.strictEqual(reviewBack.status, 200, 're-enabling Review QR restores the guest review form');
+    pass('Review QR enable/disable in Settings is enforced on the Room QR guest portal');
+
     // ---- Individual guest service switches ------------------------------
     await setProperty({ guest_order_enabled: false });
     const menuOff = await request('GET', '/api/v1/guest-room/menu', null, '', { 'x-guest-session': guestToken });

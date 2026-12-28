@@ -597,6 +597,13 @@
           <button type="button" id="res-tab-otc" onclick="setReservationSourceTab('otc')" class="btn-secondary text-xs">OTC Bookings</button>
         </div>
 
+        <div class="flex flex-wrap items-center gap-2 mb-4">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">Stay status</span>
+          <button type="button" id="res-status-all" onclick="setReservationStatusTab('all')" class="btn-primary text-xs">All</button>
+          <button type="button" id="res-status-checked_in" onclick="setReservationStatusTab('checked_in')" class="btn-secondary text-xs">Checked In</button>
+          <button type="button" id="res-status-checked_out" onclick="setReservationStatusTab('checked_out')" class="btn-secondary text-xs">Checked Out</button>
+        </div>
+
         <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs text-slate-300">
@@ -881,7 +888,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h2 class="text-lg font-bold text-white">Guest Review QR</h2>
-            <p class="text-xs text-slate-400">One review QR for the hotel. It opens your connected Nexuzy Booking website where guests leave a review. It is generated and synced automatically when the booking website is connected.</p>
+            <p class="text-xs text-slate-400">One review QR for the hotel. Guests scan it and leave a star rating and review. No guest login is needed. It opens your connected Nexuzy Booking website. Guests can also rate and review from the Room QR guest portal. Enable or disable it in Settings → Room QR &amp; Guest Services.</p>
           </div>
           <div class="flex flex-wrap gap-2">
             <button onclick="openReviewQrPoster()" class="btn-primary text-xs">Print Poster (PDF)</button>
@@ -905,7 +912,7 @@
             <div class="text-xs text-slate-400">Review link: <a id="reviewqr-url" href="#" target="_blank" rel="noopener" class="font-mono text-indigo-300 break-all">Not available</a></div>
             <div id="reviewqr-meta" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-400"></div>
             <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl text-[11px] text-slate-400 leading-relaxed">
-              Print this poster for the front desk or reception. Guests scan it, write a review, and the review appears on the booking website and in the homepage testimonials after the hotel check. Guests can add their name, a review, an optional email, an optional rating and an optional photo. This review QR is separate and is not printed on any bill or invoice.
+              <strong class="text-slate-200">No login needed.</strong> Guests scan this poster and write a review directly. No account, OTP or password is needed. The poster clearly prints “NO LOGIN NEEDED”. Guests add a rating, name and review. Email and photo are optional. Reviews from the poster and from the Room QR guest portal appear here. This review QR is separate and is not printed on any bill or invoice.
             </div>
           </div>
         </div>
@@ -913,8 +920,8 @@
         <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           <div class="p-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 class="text-sm font-bold text-white">Guest reviews from the website</h3>
-              <p class="text-[10px] text-slate-500">Reviews from website bookings and from the front-desk review QR. All reviews are stored on the website and fetched here automatically.</p>
+              <h3 class="text-sm font-bold text-white">Guest reviews</h3>
+              <p class="text-[10px] text-slate-500">Reviews from website bookings, the front-desk review QR and the Room QR guest portal (with star rating). Website reviews are fetched here automatically.</p>
             </div>
             <button onclick="loadReviewQr()" class="btn-secondary text-[11px]">Refresh</button>
           </div>
@@ -2758,6 +2765,7 @@
                   <label class="flex items-center gap-2"><input type="checkbox" id="guest-bill-enabled" class="accent-indigo-500"> Guest room bill</label>
                   <label class="flex items-center gap-2"><input type="checkbox" id="guest-service-enabled" class="accent-indigo-500"> Room service requests</label>
                   <label class="flex items-center gap-2"><input type="checkbox" id="guest-help-enabled" class="accent-indigo-500"> Help &amp; support</label>
+                  <label class="flex items-center gap-2"><input type="checkbox" id="review-qr-enabled" class="accent-indigo-500"> Enable Review QR (front desk + room QR)</label>
                 </div>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2786,6 +2794,7 @@
                 <div><label class="input-label">Reception contact</label><input type="text" id="guest-reception-contact" class="input-field" placeholder="+91 80 4912 3456"></div>
                 <div><label class="input-label">Emergency contact</label><input type="text" id="guest-emergency-contact" class="input-field" placeholder="+91 98765 43210"></div>
               </div>
+              <p class="text-[10px] text-slate-500">Enable Review QR to show the star rating and review form in the Room QR guest portal (no guest login needed) and to print the front-desk review poster. Turn it off to stop guest reviews and hide the review QR.</p>
               <button type="submit" class="btn-primary text-xs">Save Tax &amp; Guest Portal Configuration</button>
             </form>
           </div>

@@ -16,6 +16,7 @@ const { round2, recalcFolio } = require('../../services/billing');
 const { effectiveRestaurantTaxRate, taxConfig } = require('../../services/tax');
 const notifications = require('../../services/notifications');
 const network = require('../network/service');
+const reviewQr = require('../../services/review-qr');
 
 const guestRouter = express.Router();
 const staffRouter = express.Router();
@@ -89,7 +90,9 @@ function publicHotel(property) {
       restaurant_ordering: Number(property.guest_order_enabled) === 1,
       room_bill: Number(property.guest_bill_enabled) === 1,
       service_requests: Number(property.guest_service_enabled) === 1,
-      help_support: Number(property.guest_help_enabled) === 1
+      help_support: Number(property.guest_help_enabled) === 1,
+      guest_reviews: property.review_qr_enabled === undefined || property.review_qr_enabled === null
+        ? true : Number(property.review_qr_enabled) === 1
     },
     contacts: {
       reception: property.reception_contact || property.phone || null,
@@ -121,10 +124,11 @@ guestRouter.post('/resolve', async (req, res) => {
 
     const qr = await db.get(
       `SELECT q.*, r.room_number, r.floor, r.building, r.operational_status, r.property_id AS room_property_id,
-              p.*
+              p.*, COALESCE(wi.review_qr_enabled, 1) AS review_qr_enabled
        FROM room_qr_codes q
        JOIN rooms r ON q.room_id = r.id
        JOIN properties p ON q.property_id = p.id
+       LEFT JOIN website_integration wi ON wi.property_id = p.id
        WHERE q.qr_token = ?`,
       [qrToken]
     );
@@ -253,7 +257,8 @@ async function requireGuest(req, res, next) {
               p.guest_service_enabled, p.guest_help_enabled,
               p.restaurant_tax_enabled, p.default_restaurant_tax_rate,
               p.local_tax_name, p.local_tax_enabled, p.local_tax_amount,
-              p.local_tax_max_guests, p.rounding_enabled, p.room_qr_enabled
+              p.local_tax_max_guests, p.rounding_enabled, p.room_qr_enabled,
+              COALESCE((SELECT review_qr_enabled FROM website_integration WHERE property_id = p.id), 1) AS review_qr_enabled
        FROM guest_sessions gs
        JOIN stays s ON gs.stay_id = s.id
        JOIN guests g ON s.primary_guest_id = g.id
@@ -320,7 +325,8 @@ async function requireGuest(req, res, next) {
       local_tax_amount: session.local_tax_amount,
       local_tax_max_guests: session.local_tax_max_guests,
       rounding_enabled: session.rounding_enabled,
-      room_qr_enabled: session.room_qr_enabled
+      room_qr_enabled: session.room_qr_enabled,
+      review_qr_enabled: session.review_qr_enabled
     };
 
     req.guestSession = session;
@@ -683,6 +689,84 @@ guestRouter.post('/orders', async (req, res) => {
     });
   } catch (err) {
     res.status(err.statusCode || 400).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/v1/guest-room/review — guest rating and review for this stay.
+// The room QR guest session is enough; no guest login is needed.
+guestRouter.get('/review', async (req, res) => {
+  try {
+    const property = req.guestProperty;
+    if (Number(property.review_qr_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Guest reviews are currently disabled. Please contact reception.' });
+    }
+    const review = await reviewQr.getRoomQrReview(property.id, req.guestStay.id);
+    res.json({
+      success: true,
+      enabled: true,
+      guest_name: `${req.guestSession.first_name || ''} ${req.guestSession.last_name || ''}`.trim() || 'Guest',
+      room_number: req.guestSession.room_number || null,
+      review: review ? {
+        rating: Number(review.rating || 0),
+        title: review.title || '',
+        message: review.message || '',
+        created_at: review.review_created_at || review.synced_at || null
+      } : null
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/v1/guest-room/review — submit or update this stay's star rating and review.
+guestRouter.post('/review', async (req, res) => {
+  try {
+    const property = req.guestProperty;
+    if (Number(property.review_qr_enabled) !== 1) {
+      return res.status(403).json({ success: false, error: 'Guest reviews are currently disabled. Please contact reception.' });
+    }
+    const rating = Number(req.body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ success: false, error: 'Choose a rating from 1 to 5 stars.' });
+    }
+    const message = req.body.message === undefined || req.body.message === null ? '' : String(req.body.message).trim();
+    const title = req.body.title === undefined || req.body.title === null ? '' : String(req.body.title).trim();
+    if (message.length > 2000) return res.status(400).json({ success: false, error: 'Review must be 2000 characters or fewer.' });
+    if (title.length > 160) return res.status(400).json({ success: false, error: 'Review title must be 160 characters or fewer.' });
+    const guestName = `${req.guestSession.first_name || ''} ${req.guestSession.last_name || ''}`.trim() || 'Guest';
+    const saved = await reviewQr.saveRoomQrReview(property.id, {
+      stay_id: req.guestStay.id,
+      room_number: req.guestSession.room_number || null,
+      guest_name: guestName,
+      rating,
+      title,
+      message
+    });
+    await logAudit({
+      propertyId: property.id,
+      action: 'GUEST_REVIEW_SUBMITTED',
+      entityType: 'guest_review',
+      entityId: saved ? saved.website_review_id : null,
+      details: {
+        room_number: req.guestSession.room_number || null,
+        stay_id: req.guestStay.id,
+        rating,
+        source: 'room_qr'
+      },
+      req
+    });
+    res.json({
+      success: true,
+      message: 'Thank you for your rating and review.',
+      review: {
+        rating: Number(saved.rating),
+        title: saved.title || '',
+        message: saved.message || '',
+        created_at: saved.review_created_at || saved.synced_at || null
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 

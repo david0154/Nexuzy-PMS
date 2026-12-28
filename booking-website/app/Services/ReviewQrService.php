@@ -55,15 +55,30 @@ final class ReviewQrService
         if (!self::hotelMatches($hotelName, $hotelEmail)) {
             throw new \RuntimeException('Hotel name or email does not match this website.');
         }
-        $token = trim((string) ($payload['token'] ?? ''));
-        if (preg_match('/^[A-Za-z0-9_-]{16,100}$/', $token) !== 1) {
-            throw new \RuntimeException('The review QR token is invalid.');
-        }
         $connectionId = $connection !== null && isset($connection['id']) ? (int) $connection['id'] : null;
         $propertyId = isset($payload['pms_property_id']) && is_scalar($payload['pms_property_id'])
             ? mb_substr((string) $payload['pms_property_id'], 0, 80)
             : null;
-
+        // The PMS can switch the Guest Review QR off in Settings. Deactivate
+        // the printed token on this website until it is enabled again.
+        if (array_key_exists('enabled', $payload) && !$payload['enabled']) {
+            if ($connectionId !== null) {
+                DB::run(
+                    'UPDATE review_qr_codes SET is_active = 0, updated_at = UTC_TIMESTAMP() WHERE pms_connection_id = ?',
+                    [$connectionId]
+                );
+            } elseif ($propertyId !== null) {
+                DB::run(
+                    'UPDATE review_qr_codes SET is_active = 0, updated_at = UTC_TIMESTAMP() WHERE pms_property_id = ?',
+                    [$propertyId]
+                );
+            }
+            return true;
+        }
+        $token = trim((string) ($payload['token'] ?? ''));
+        if (preg_match('/^[A-Za-z0-9_-]{16,100}$/', $token) !== 1) {
+            throw new \RuntimeException('The review QR token is invalid.');
+        }
         $existing = DB::fetch('SELECT id, pms_connection_id FROM review_qr_codes WHERE token = ?', [$token]);
         DB::transaction(static function () use ($existing, $connectionId, $token, $hotelName, $hotelEmail, $propertyId): void {
             if ($existing) {
