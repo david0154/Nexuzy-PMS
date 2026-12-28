@@ -53,6 +53,9 @@ const COLUMNS = {
     ['booking_edit_enabled', 'INTEGER DEFAULT 0'],
     // Generate Bill (without checkout) switch, on by default.
     ['generate_bill_enabled', 'INTEGER DEFAULT 1'],
+    // With GST / Without GST choice at reservation and group checkout. On by
+    // default; With GST is still the default choice on every checkout.
+    ['without_gst_billing_enabled', 'INTEGER DEFAULT 1'],
     ['default_ac_preference', "TEXT DEFAULT 'ac'"],
     ['auto_assign_on_booking', 'INTEGER DEFAULT 0'],
     ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],
@@ -161,7 +164,8 @@ const COLUMNS = {
     ['billing_city', 'TEXT'],
     ['billing_state', 'TEXT'],
     ['billing_email', 'TEXT'],
-    ['billing_phone', 'TEXT']
+    ['billing_phone', 'TEXT'],
+    ['billing_mode', "TEXT DEFAULT 'with_gst'"]
   ],
   restaurant_orders: [
     ['outlet_id', 'TEXT'],

@@ -1767,7 +1767,7 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
   else if (group.status === 'cancelled') statusBadge = 'bg-rose-500/20 text-rose-300 border-rose-500/30';
 
   const card = document.createElement('div');
-  card.className = 'bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl';
+  card.className = 'group-card bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl overflow-hidden max-w-full';
   card.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
       <div>
@@ -1787,8 +1787,8 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
         </div>
       </div>
 
-      <div class="flex items-center space-x-4">
-        <div class="text-right">
+      <div class="flex flex-wrap items-center gap-3 sm:justify-end max-w-full">
+        <div class="text-left sm:text-right">
           <div class="text-[11px] text-slate-400 uppercase font-semibold">Master Deposit / Balance</div>
           <div class="text-sm font-mono font-bold ${masterFolio && masterFolio.balance > 0 ? 'text-amber-400' : 'text-emerald-400'}">
             Deposit: ₹${(group.deposit_amount || 0).toLocaleString()} | Balance: ₹${masterFolio ? (masterFolio.balance || 0).toLocaleString() : 0}
@@ -1847,7 +1847,7 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
       </div>
     </div>
 
-    <div class="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+    <div class="mt-4 grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
       <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Active / Total rooms</div><div class="font-mono font-bold text-white text-base">${activeRoomRows.length} / ${rooms.length}</div><div class="text-[10px] text-slate-500">${reservedRoomCount} reserved · ${checkedInRoomCount} in · ${checkedOutRoomCount} out · ${cancelledRoomCount} cancelled</div></div>
       <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Total charges</div><div class="font-mono font-bold text-white text-base">₹${money2(st.total_charges)}</div></div>
       <div class="p-2.5 bg-slate-800/50 border border-slate-700 rounded-xl"><div class="text-[10px] text-slate-400 uppercase">Payments received</div><div class="font-mono font-bold text-emerald-300 text-base">₹${money2(st.total_payments)}</div><div class="text-[10px] text-slate-500">Advance ₹${money2(st.total_advance)}</div></div>
@@ -1895,8 +1895,8 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
         </div>
       </div>
 
-      <div class="overflow-x-auto rounded-xl border border-slate-800">
-        <table class="w-full min-w-[1180px] text-left text-xs text-slate-300">
+      <div class="ncui-table-scroll max-w-full rounded-xl border border-slate-800">
+        <table class="group-rooms-table w-full min-w-[1040px] text-left text-xs text-slate-300">
           <thead class="bg-slate-800/80 text-slate-400 uppercase tracking-wider text-[10px]">
             <tr>
               <th class="px-2 py-2.5 w-8 text-center">
@@ -2052,18 +2052,23 @@ function closeGroupRoomCheckout() {
 }
 
 /** Full bill for one checked-in group room, with discount, payment and transfer. */
-async function openGroupRoomCheckout(groupId, roomReservationId) {
+async function openGroupRoomCheckout(groupId, roomReservationId, billingMode = 'with_gst') {
   try {
+    const mode = billingMode === 'without_gst' ? 'without_gst' : 'with_gst';
     const [data, detail] = await Promise.all([
-      api(`/groups/${groupId}/rooms/${roomReservationId}/checkout-preview`),
+      api(`/groups/${groupId}/rooms/${roomReservationId}/checkout-preview?billing_mode=${mode}`),
       api(`/groups/${groupId}`)
     ]);
     data.checkoutDestinations = (detail.rooms || []).filter(room => room.id !== roomReservationId && room.status === 'checked_in');
     data.masterFolio = detail.masterFolio || null;
+    const priorKey = groupRoomCheckoutState && groupRoomCheckoutState.groupId === groupId
+      && groupRoomCheckoutState.roomReservationId === roomReservationId
+      ? groupRoomCheckoutState.idempotencyKey : null;
     groupRoomCheckoutState = {
       groupId,
       roomReservationId,
-      idempotencyKey: (crypto.randomUUID ? crypto.randomUUID() : `room-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+      billingMode: (data.preview && data.preview.billing_mode) || mode,
+      idempotencyKey: priorKey || (crypto.randomUUID ? crypto.randomUUID() : `room-${Date.now()}-${Math.random().toString(16).slice(2)}`)
     };
     renderGroupRoomCheckout(data);
   } catch (err) {
@@ -2071,10 +2076,18 @@ async function openGroupRoomCheckout(groupId, roomReservationId) {
   }
 }
 
+function changeGroupRoomBillingMode(mode) {
+  if (!groupRoomCheckoutState) return;
+  openGroupRoomCheckout(groupRoomCheckoutState.groupId, groupRoomCheckoutState.roomReservationId, mode);
+}
+
 function renderGroupRoomCheckout(data) {
   const preview = data.preview;
   const t = preview.totals;
   const room = data.group_room || {};
+  const withoutGstEnabled = preview.without_gst_enabled !== false;
+  const billingMode = preview.billing_mode === 'without_gst' ? 'without_gst' : 'with_gst';
+  const withoutGst = billingMode === 'without_gst';
   const old = document.getElementById('group-room-checkout-overlay');
   if (old) old.remove();
   const fmt = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -2110,6 +2123,16 @@ function renderGroupRoomCheckout(data) {
           <div class="text-xl font-mono font-black ${t.balance_due > 0.004 ? 'text-rose-400' : (t.refund_due > 0.004 ? 'text-amber-400' : 'text-emerald-400')}">${fmt(t.balance_due > 0.004 ? t.balance_due : t.refund_due)}</div>
         </div>
       </div>
+
+      ${withoutGstEnabled ? `<div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <div class="text-[10px] font-bold uppercase text-indigo-300">Bill type</div>
+        <div class="flex flex-wrap gap-3 text-[11px] text-slate-200">
+          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-room-billing-mode" value="with_gst" ${!withoutGst ? 'checked' : ''} onchange="changeGroupRoomBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
+          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-room-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeGroupRoomBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>
+        </div>
+        <p class="text-[10px] text-slate-500">With GST is selected by default. Choose Without GST only when the hotel wants a bill with no GST.</p>
+      </div>` : ''}
+      ${withoutGst ? '<div class="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200"><b>Without GST bill selected.</b> No GST is added to this room bill.</div>' : ''}
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
@@ -2175,7 +2198,7 @@ function renderGroupRoomCheckout(data) {
       </div>
 
       <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
-        <button type="button" onclick="downloadAuthorizedFile('/groups/${groupRoomCheckoutState.groupId}/checkout-pdf', 'group-checkout-preview.pdf')" class="btn-secondary text-xs">Preview PDF</button>
+        <button type="button" onclick="downloadAuthorizedFile('/groups/${groupRoomCheckoutState.groupId}/checkout-pdf?billing_mode=${groupRoomCheckoutState.billingMode || 'with_gst'}', 'group-checkout-preview.pdf')" class="btn-secondary text-xs">Preview PDF</button>
         <button type="button" onclick="whatsappGroupCheckoutBill('${groupRoomCheckoutState.groupId}', 'preview')" class="btn-secondary text-xs">WhatsApp Bill</button>
         <button type="button" onclick="closeGroupRoomCheckout()" class="btn-secondary text-xs">Close</button>
         <button type="button" onclick="submitGroupRoomCheckout(false)" class="btn-primary text-xs" id="grp-chk-submit-pay">Collect &amp; Checkout</button>
@@ -2210,6 +2233,7 @@ async function submitGroupRoomCheckout(transferRequested) {
         discount_amount: amount,
         discount_percent: percent,
         discount_reason: reason,
+        billing_mode: groupRoomCheckoutState.billingMode || 'with_gst',
         payment_amount: payAmount,
         payment_method: method,
         transaction_ref: ref || null,
@@ -2649,9 +2673,10 @@ function groupCheckoutSettleAmounts(totals) {
   };
 }
 
-async function loadGroupCheckoutPreview(groupId) {
+async function loadGroupCheckoutPreview(groupId, billingMode = 'with_gst') {
+  const mode = billingMode === 'without_gst' ? 'without_gst' : 'with_gst';
   const [previewRes, detail] = await Promise.all([
-    api(`/groups/${groupId}/settlement-preview`),
+    api(`/groups/${groupId}/settlement-preview?billing_mode=${mode}`),
     api(`/groups/${groupId}`)
   ]);
   const settlement = previewRes.settlement || previewRes;
@@ -2671,6 +2696,7 @@ async function completeGroupCheckout(groupId) {
     groupCheckoutState = {
       groupId,
       ...data,
+      billingMode: (data.settlement && data.settlement.billing_mode) || 'with_gst',
       idempotencyKey: (crypto.randomUUID ? crypto.randomUUID() : `grp-chk-${Date.now()}-${Math.random().toString(16).slice(2)}`)
     };
     renderGroupCheckoutModal();
@@ -2685,6 +2711,30 @@ function closeGroupCheckoutModal() {
   groupCheckoutState = null;
 }
 
+async function changeGroupCheckoutBillingMode(mode) {
+  const state = groupCheckoutState;
+  if (!state) return;
+  const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  state.draft = {
+    discountAmount: val('grp-co-discount-amount'),
+    discountPercent: val('grp-co-discount-percent'),
+    discountReason: val('grp-co-discount-reason'),
+    gstin: val('grp-co-gstin')
+  };
+  const nextMode = mode === 'without_gst' ? 'without_gst' : 'with_gst';
+  try {
+    const data = await loadGroupCheckoutPreview(state.groupId, nextMode);
+    state.group = data.group || state.group;
+    state.rooms = data.rooms || state.rooms;
+    state.settlement = data.settlement || state.settlement;
+    state.amounts = data.amounts;
+    state.billingMode = (data.settlement && data.settlement.billing_mode) || nextMode;
+    renderGroupCheckoutModal();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
 function renderGroupCheckoutModal() {
   const state = groupCheckoutState;
   if (!state) return;
@@ -2694,6 +2744,10 @@ function renderGroupCheckoutModal() {
   const t = settlement.totals || {};
   const amounts = state.amounts || groupCheckoutSettleAmounts(t);
   const settlementRooms = new Map((settlement.rooms || []).map(row => [row.room_slot_id, row]));
+  const withoutGstEnabled = Number((state.group && state.group.without_gst_billing_enabled) ?? (typeof currentProperty !== 'undefined' && currentProperty && currentProperty.without_gst_billing_enabled !== undefined ? currentProperty.without_gst_billing_enabled : 1)) !== 0;
+  const billingMode = ((settlement && settlement.billing_mode) === 'without_gst' || state.billingMode === 'without_gst') ? 'without_gst' : 'with_gst';
+  const withoutGst = billingMode === 'without_gst';
+  const draft = state.draft || {};
   const fmt = value => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const checkedIn = rooms.filter(r => r.status === 'checked_in');
   const reserved = rooms.filter(r => r.status === 'reserved');
@@ -2719,8 +2773,18 @@ function renderGroupCheckoutModal() {
         </div>
       </div>
 
+      ${withoutGstEnabled ? `<div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+        <div class="text-[10px] font-bold uppercase text-indigo-300">Bill type</div>
+        <div class="flex flex-wrap gap-3 text-[11px] text-slate-200">
+          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-co-billing-mode" value="with_gst" ${!withoutGst ? 'checked' : ''} onchange="changeGroupCheckoutBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
+          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-co-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeGroupCheckoutBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>
+        </div>
+        <p class="text-[10px] text-slate-500">With GST is selected by default. Choose Without GST only when the hotel wants a group bill with no GST.</p>
+      </div>` : ''}
+      ${withoutGst ? '<div class="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200"><b>Without GST bill selected.</b> No GST is added to the room bills or the group checkout invoice.</div>' : ''}
+
       <div class="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-[11px] text-indigo-200 space-y-1">
-        ${checkedIn.length ? `<div>${checkedIn.length} checked-in room(s) will be checked out together now. Any unpaid room balance moves to the group master folio. Each room gets its own tax invoice.</div>` : ''}
+        ${checkedIn.length ? `<div>${checkedIn.length} checked-in room(s) will be checked out together now. Any unpaid room balance moves to the group master folio. Each room gets its own ${withoutGst ? 'bill without GST' : 'tax invoice'}.</div>` : ''}
         ${checkedOut.length ? `<div>${checkedOut.length} room(s) are already checked out.</div>` : ''}
         ${reserved.length ? `<div>${reserved.length} reserved room(s) not checked in will be released. Their estimate (${fmt(amounts.reservedEstimate)}) is not charged.</div>` : ''}
         <div>One consolidated group checkout invoice is created at the end.</div>
@@ -2757,16 +2821,16 @@ function renderGroupCheckoutModal() {
       <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
         <div class="text-[10px] font-bold uppercase text-indigo-300">Group discount on room rent (optional)</div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div><label class="input-label">Amount (₹)</label><input type="number" id="grp-co-discount-amount" min="0" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
-          <div><label class="input-label">or Percent (%)</label><input type="number" id="grp-co-discount-percent" min="0" max="100" step="0.01" placeholder="0" class="input-field text-xs py-1.5"></div>
-          <div class="sm:col-span-2"><label class="input-label">Discount reason</label><input type="text" id="grp-co-discount-reason" maxlength="200" placeholder="e.g. Corporate group discount" class="input-field text-xs py-1.5"></div>
+          <div><label class="input-label">Amount (₹)</label><input type="number" id="grp-co-discount-amount" min="0" step="0.01" placeholder="0" value="${escapeHtml(draft.discountAmount || '')}" class="input-field text-xs py-1.5"></div>
+          <div><label class="input-label">or Percent (%)</label><input type="number" id="grp-co-discount-percent" min="0" max="100" step="0.01" placeholder="0" value="${escapeHtml(draft.discountPercent || '')}" class="input-field text-xs py-1.5"></div>
+          <div class="sm:col-span-2"><label class="input-label">Discount reason</label><input type="text" id="grp-co-discount-reason" maxlength="200" placeholder="e.g. Corporate group discount" value="${escapeHtml(draft.discountReason || '')}" class="input-field text-xs py-1.5"></div>
         </div>
         <p class="text-[10px] text-slate-500">Applies to room rent of checked-in rooms only and is split across those rooms in proportion to their open room rent. If amount and percent are both entered, amount is used. The server recalculates the final due when you complete checkout.</p>
       </div>
 
       <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
         <div class="text-[10px] font-bold uppercase text-indigo-300">Group GSTIN (optional)</div>
-        <div class="max-w-xs"><label class="input-label">Group GSTIN</label><input id="grp-co-gstin" maxlength="20" value="${escapeHtml(group.billing_gstin || '')}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>
+        <div class="max-w-xs"><label class="input-label">Group GSTIN</label><input id="grp-co-gstin" maxlength="20" value="${escapeHtml(draft.gstin !== undefined && draft.gstin !== null ? draft.gstin : (group.billing_gstin || ''))}" class="input-field text-xs py-1.5 font-mono" placeholder="Optional GSTIN, e.g. 27AAPFU0939F1ZV"></div>
         <p class="text-[10px] text-slate-500">Leave blank to checkout without GSTIN. Guest GSTIN for one room is set from that room's More menu.</p>
       </div>
 
@@ -2794,8 +2858,8 @@ function renderGroupCheckoutModal() {
 
       <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
         <button type="button" onclick="closeGroupCheckoutModal()" class="btn-secondary text-xs">Close</button>
-        <button type="button" onclick="downloadAuthorizedFile('/groups/${state.groupId}/checkout-pdf', 'group-checkout-${escapeHtml(group.group_booking_number || state.groupId)}.pdf')" class="btn-secondary text-xs">Preview PDF</button>
-        <button type="button" onclick="whatsappGroupCheckoutBill('${state.groupId}', '${escapeHtml(group.group_booking_number || state.groupId)}')" class="btn-secondary text-xs">WhatsApp Bill</button>
+        <button type="button" onclick="downloadAuthorizedFile('/groups/${state.groupId}/checkout-pdf?billing_mode=${billingMode}', 'group-checkout-${escapeHtml(group.group_booking_number || state.groupId)}.pdf')" class="btn-secondary text-xs">Preview PDF</button>
+        <button type="button" onclick="whatsappGroupCheckoutBill('${state.groupId}', '${escapeHtml(group.group_booking_number || state.groupId)}', '${billingMode}')" class="btn-secondary text-xs">WhatsApp Bill</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -2821,12 +2885,14 @@ async function runGroupCheckoutFlow(quickMethod) {
   const discountPercentRaw = Math.max(0, Math.min(100, Number((document.getElementById('grp-co-discount-percent') || {}).value) || 0));
   const discountPercent = discountAmount > 0 ? 0 : discountPercentRaw;
   const discountReason = ((document.getElementById('grp-co-discount-reason') || {}).value || '').trim();
+  const billingMode = state.billingMode === 'without_gst' ? 'without_gst' : 'with_gst';
   let preview;
   try {
-    preview = await loadGroupCheckoutPreview(groupId);
+    preview = await loadGroupCheckoutPreview(groupId, billingMode);
   } catch (err) {
     return alert(err.message);
   }
+  state.billingMode = (preview.settlement && preview.settlement.billing_mode) || billingMode;
   state.group = preview.group;
   state.rooms = preview.rooms;
   state.settlement = preview.settlement;
@@ -2853,7 +2919,10 @@ async function runGroupCheckoutFlow(quickMethod) {
     if (refund > 0.004) lines.push(`Record refund of ₹${refund.toFixed(2)} by ${methodLabel}.`);
   }
   lines.push(`Payment / refund method: ${methodLabel}.`);
-  lines.push('Individual room invoices and one consolidated group checkout invoice will be created.');
+  lines.push(`Bill type: ${billingMode === 'without_gst' ? 'WITHOUT GST (no GST, CGST or SGST)' : 'With GST (default)'}.`);
+  lines.push(billingMode === 'without_gst'
+    ? 'Individual room bills without GST and one consolidated group checkout bill without GST will be created.'
+    : 'Individual room tax invoices and one consolidated group checkout invoice will be created.');
   if (!confirm(lines.join('\n'))) return;
 
   const keyBase = state.idempotencyKey;
@@ -2877,6 +2946,7 @@ async function runGroupCheckoutFlow(quickMethod) {
         discount_amount: discountAmount,
         discount_percent: discountPercent,
         discount_reason: discountReason,
+        billing_mode: billingMode,
         idempotency_key: keyBase
       })
     });
@@ -2935,14 +3005,15 @@ function offerGroupCheckoutDone(groupId, done, lines) {
   document.body.appendChild(overlay);
 }
 
-async function whatsappGroupCheckoutBill(groupId, fallbackName) {
+async function whatsappGroupCheckoutBill(groupId, fallbackName, billingMode = null) {
   try {
-    const share = await api(`/groups/${groupId}/checkout-whatsapp`);
+    const modeQuery = billingMode === 'without_gst' ? '?billing_mode=without_gst' : '';
+    const share = await api(`/groups/${groupId}/checkout-whatsapp${modeQuery}`);
     const kind = share.preview ? 'preview bill' : 'checkout bill';
     if (!confirm(`Send this group ${kind} to ${share.phone} on WhatsApp?\n\n${share.preview ? 'The preview PDF' : 'The PDF'} downloads first — attach it in the WhatsApp chat that opens.`)) return;
     const fileBase = share.document_number || fallbackName || groupId;
     const fileName = share.preview ? `group-checkout-preview-${fileBase}.pdf` : `group-checkout-${fileBase}.pdf`;
-    await downloadAuthorizedFile(`/groups/${groupId}/checkout-pdf`, fileName);
+    await downloadAuthorizedFile(`/groups/${groupId}/checkout-pdf${modeQuery}`, fileName);
     window.open(share.url, '_blank', 'noopener');
   } catch (err) {
     alert(err.message);

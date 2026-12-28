@@ -808,6 +808,65 @@ body.theme-light .ncui-main + footer a { color: var(--brass-hover) !important; }
   * { transition: none !important; animation: none !important; }
 }
 
+/* ---------- Group booking and checkout fit ---------- */
+/* Group cards and popups stay inside the window on every screen size.
+   Wide room tables scroll inside their own box instead of widening the page. */
+.group-card {
+  max-width: 100%;
+  min-width: 0;
+}
+.group-card .ncui-table-scroll {
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+.group-card .group-rooms-table {
+  min-width: 980px;
+}
+.group-card button,
+#group-room-checkout-overlay button,
+#group-checkout-overlay button {
+  white-space: normal;
+}
+#group-room-checkout-overlay > div,
+#group-checkout-overlay > div,
+#group-payment-history-overlay > div,
+#group-invoices-overlay > div {
+  max-width: min(100%, 48rem);
+  max-height: calc(100vh - 1.5rem);
+}
+
+@media (max-width: 640px) {
+  .group-card {
+    padding: 14px !important;
+  }
+  .group-card .group-rooms-table {
+    min-width: 860px;
+    font-size: 11px;
+  }
+  .group-card .group-rooms-table th,
+  .group-card .group-rooms-table td {
+    padding: 7px 6px;
+  }
+  #group-room-checkout-overlay,
+  #group-checkout-overlay {
+    padding: 8px;
+    align-items: flex-start;
+  }
+  #group-room-checkout-overlay > div,
+  #group-checkout-overlay > div {
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .ncui-topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .ncui-main {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+
 /* ---------- Final overrides for rules styles.css marks !important ---------- */
 /* styles.css paints every <nav> white for the old top tab bar; the Concierge
    sidebar is navy, so its nav must stay transparent. */

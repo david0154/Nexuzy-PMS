@@ -4,6 +4,19 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.4.5] — 2026-12-28
+
+### With GST / Without GST checkout
+
+- **Bill type choice at checkout.** Reservation checkout, combined checkout and payment, group room checkout and whole group checkout now show a **With GST** / **Without GST** choice. **With GST is always selected by default.** The front desk must choose Without GST by hand for each checkout.
+- **Settings switch.** Settings → Tax Configuration & Guest Portal has a new **Allow Without GST billing at checkout** checkbox. It is on by default. When it is off, the Without GST choice is hidden from checkout screens and the server rejects any Without GST checkout request.
+- **Without GST bills have no GST.** A Without GST bill removes all GST, CGST and SGST from the bill. The bill shows the room and service charges as the payable amount, hides the GST breakup, and keeps the original charge lines plus one clear "Without GST bill - GST removed" adjustment line in the folio history. With GST bills work as before.
+- **Group checkout without GST.** Whole group checkout applies the Without GST choice to every checked-in room bill and to the consolidated group checkout invoice. Group preview PDF and WhatsApp bill follow the selected bill type.
+- **Server-side control and audit.** The server checks the Settings switch, computes the tax change itself, ignores client tax values, stays idempotent on retries and records the bill type in checkout audit logs.
+- **Group booking screen fit.** Group cards, room tables and group checkout windows now fit smaller screens. Wide tables scroll inside their own box, cards and buttons wrap, and the window no longer widens the page.
+- **Tests.** Added automated tests for the Settings switch, default With GST, Without GST previews and bills with zero GST, CGST and SGST, server rejection when disabled, and group checkout without GST.
+- **Version.** PMS version is 1.4.5.
+
 ## [1.4.4] — 2026-12-28
 
 ### Fixed — instant walk-in AC / Non-AC, single room QR and LAN detection

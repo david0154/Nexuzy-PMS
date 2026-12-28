@@ -6,7 +6,8 @@ const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const {
   allocateAdvanceToFolio, recalcFolio, round2, buildCheckoutPreview,
-  confirmCheckoutPreview, createFolioInvoice, postStayRoomNights, recordPayment
+  confirmCheckoutPreview, createFolioInvoice, postStayRoomNights, recordPayment,
+  requestedBillingMode, applyWithoutGstAdjustment
 } = require('../../services/billing');
 const { nextDocumentNumber, insertDocument } = require('../../services/documents');
 const { findConflicts, releaseStayAllocation } = require('../../services/allocation');
@@ -1285,7 +1286,8 @@ router.get('/:id/rooms/:roomReservationId/checkout-preview', authenticateToken, 
       return res.status(400).json({ success: false, error: 'Only a checked-in group room can be billed for checkout' });
     }
     const preview = await buildCheckoutPreview(db, room.stay_id, req.user.property_id, {
-      checkout_date: req.query.checkout_date || null
+      checkout_date: req.query.checkout_date || null,
+      billing_mode: req.query.billing_mode || 'with_gst'
     });
     if (!preview) return res.status(404).json({ success: false, error: 'Stay not found for this room' });
     res.json({
@@ -1341,6 +1343,11 @@ async function performGroupRoomCheckout(conn, req) {
       }
 
       await postStayRoomNights(conn, { stay, userId: req.user.id, checkoutDate });
+      if (requestedBillingMode(body.billing_mode) === 'without_gst') {
+        await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId, stayId: stay.id, userId: req.user.id
+        });
+      }
 
       // Discount applies to room rent only. It is a negative folio entry, so
       // the final bill and tax invoice print it as a separate line.
@@ -1368,7 +1375,10 @@ async function performGroupRoomCheckout(conn, req) {
         }
       }
 
-      let preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, { checkout_date: checkoutDate });
+      let preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, {
+        checkout_date: checkoutDate,
+        billing_mode: req.body.billing_mode || 'with_gst'
+      });
       const balanceDue = round2(preview.totals.balance_due);
       const refundDue = round2(preview.totals.refund_due);
       let payment = null;
@@ -1396,7 +1406,10 @@ async function performGroupRoomCheckout(conn, req) {
         );
         await recalcFolio(conn, folioId);
         refund = { id: refundId, receipt_number: refundNo, amount: refundDue, refund_method: method };
-        preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, { checkout_date: checkoutDate });
+        preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, {
+          checkout_date: checkoutDate,
+          billing_mode: req.body.billing_mode || 'with_gst'
+        });
       } else if (balanceDue > 0.004) {
         const hasPaymentInput = body.payment_amount !== undefined && body.payment_amount !== null && body.payment_amount !== '';
         const transferRequested = Boolean(transferToMaster || transferToRoomId);
@@ -1463,7 +1476,10 @@ async function performGroupRoomCheckout(conn, req) {
           transferred = remaining;
           transferredToRoom = transferToMaster ? 'master' : transferResult.destination.label;
         }
-        preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, { checkout_date: checkoutDate });
+        preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, {
+          checkout_date: checkoutDate,
+          billing_mode: req.body.billing_mode || 'with_gst'
+        });
       }
 
       const snapshot = await confirmCheckoutPreview(conn, {
@@ -1543,6 +1559,7 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
       details: {
         group_id: req.params.id,
         room_number: result.room.room_number,
+        billing_mode: requestedBillingMode(req.body.billing_mode),
         discount: result.discountAmount,
         payment_method: method,
         collected: result.payment ? result.payment.amount : 0,
@@ -2089,7 +2106,9 @@ router.post('/:id/transfers/:transferId/reverse', authenticateToken, requireRole
 
 router.get('/:id/settlement-preview', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
-    const statement = await groupBilling.buildGroupSettlement(db, req.params.id, req.user.property_id);
+    const statement = await groupBilling.buildGroupSettlement(db, req.params.id, req.user.property_id, {
+      billing_mode: req.query.billing_mode || 'with_gst'
+    });
     res.json({ success: true, settlement: statement, ...statement });
   } catch (err) {
     res.status(err.statusCode || 500).json({ success: false, error: err.message });
@@ -2187,6 +2206,13 @@ async function completeGroupCheckoutHandler(req, res) {
       await groupBilling.updateDepositAllocated(conn, group.id);
       const master = await conn.get('SELECT id FROM folios WHERE id = ?', [group.master_folio_id]);
       if (master) await recalcFolio(conn, master.id);
+      if (requestedBillingMode(body.billing_mode) === 'without_gst' && group.master_folio_id) {
+        await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId: group.master_folio_id,
+          keyScope: `group:${group.id}`, userId: req.user.id
+        });
+        await recalcFolio(conn, group.master_folio_id);
+      }
       const statement = await groupBilling.buildGroupSettlement(conn, group.id, req.user.property_id);
       if (statement.totals.outstanding > 0.004) {
         throw new Error(`Group has an unresolved outstanding balance of ₹${statement.totals.outstanding.toFixed(2)}. Collect the group payment first.`);
@@ -2353,6 +2379,7 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
             payment_method: method,
             transfer_balance_to_master: true,
             transfer_reason: 'Group checkout balance transfer',
+            billing_mode: req.body.billing_mode || 'with_gst',
             idempotency_key: idempotencyKey ? `${idempotencyKey}:room:${row.id}` : null
           }
         });
@@ -2375,7 +2402,16 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
       await conn.run('UPDATE group_reservations SET total_rooms = ? WHERE id = ?', [Number(activeCount.n) || 0, group.id]);
       await groupBilling.updateDepositAllocated(conn, group.id);
       const master = await conn.get('SELECT id FROM folios WHERE id = ?', [group.master_folio_id]);
-      if (master) await recalcFolio(conn, master.id);
+      if (master) {
+        await recalcFolio(conn, master.id);
+        if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+          await applyWithoutGstAdjustment(conn, {
+            propertyId: req.user.property_id, folioId: master.id,
+            keyScope: `group:${group.id}`, userId: req.user.id
+          });
+          await recalcFolio(conn, master.id);
+        }
+      }
 
       // Settle the group balance inside the same transaction.
       let statement = await groupBilling.buildGroupSettlement(conn, group.id, req.user.property_id);
@@ -2422,6 +2458,7 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
         })),
         discount_amount: discountTotal,
         discount_percent: discountInput > 0.004 ? 0 : discountPercent,
+        billing_mode: requestedBillingMode(req.body.billing_mode),
         payment_received: paymentResult ? paymentResult.total_received : 0,
         payments: paymentResult ? paymentResult.payments : [],
         refund: refundResult ? refundResult.refund : null
@@ -2482,6 +2519,7 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
           total_payments: result.statement.totals.total_payments,
           outstanding: result.statement.totals.outstanding,
           discount: result.discount_amount,
+          billing_mode: requestedBillingMode(req.body.billing_mode),
           rooms_checked_out: result.rooms_checked_out.length
         }, req
       });
@@ -2517,6 +2555,7 @@ async function sendGroupSettlementPdf(req, res) {
       [req.params.id, req.user.property_id]
     );
     if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
+    const billingOptions = { billing_mode: req.query.billing_mode || 'with_gst' };
     let result;
     if (group.status === 'completed') {
       // Issued settlement: keep one document number and print the final figures.
@@ -2530,7 +2569,7 @@ async function sendGroupSettlementPdf(req, res) {
     } else {
       // Before checkout this is only a preview. Never lock a settlement snapshot early.
       result = await db.transaction(async (conn) => {
-        const statement = await groupBilling.buildGroupSettlement(conn, req.params.id, req.user.property_id);
+        const statement = await groupBilling.buildGroupSettlement(conn, req.params.id, req.user.property_id, billingOptions);
         if (!statementReadyToFinish(group, statement)) {
           return { statement, document_number: null, preview: true, finalized: false };
         }
@@ -2558,8 +2597,12 @@ async function sendGroupSettlementPdf(req, res) {
       result.document_number || 'PREVIEW'
     );
     if (result.preview) {
-      payload.document_label = 'GROUP CHECKOUT INVOICE PREVIEW';
-      payload.disclaimer = 'Preview only. The final group checkout invoice is issued when group checkout is completed.';
+      payload.document_label = payload.billing_mode === 'without_gst'
+        ? 'GROUP CHECKOUT INVOICE PREVIEW (WITHOUT GST)'
+        : 'GROUP CHECKOUT INVOICE PREVIEW';
+      payload.disclaimer = payload.billing_mode === 'without_gst'
+        ? 'Without GST preview only. No GST is charged. The final group checkout invoice is issued when group checkout is completed.'
+        : 'Preview only. The final group checkout invoice is issued when group checkout is completed.';
     }
     await sendInvoicePdf(res, payload, `group-checkout-${result.preview ? 'preview' : 'settlement'}-${result.statement.group.group_booking_number}.pdf`);
   } catch (err) {
@@ -2580,6 +2623,7 @@ router.get('/:id/checkout-whatsapp', authenticateToken, requireRoles(...GROUP_RO
     );
     if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
 
+    const billingOptions = { billing_mode: req.query.billing_mode || 'with_gst' };
     let statement;
     let documentNumber = null;
     let preview = false;
@@ -2593,7 +2637,7 @@ router.get('/:id/checkout-whatsapp', authenticateToken, requireRoles(...GROUP_RO
         documentNumber = doc.document_number;
       });
     } else {
-      statement = await groupBilling.buildGroupSettlement(db, group.id, req.user.property_id);
+      statement = await groupBilling.buildGroupSettlement(db, group.id, req.user.property_id, billingOptions);
       if (!statementReadyToFinish(group, statement)) {
         preview = true;
       } else {

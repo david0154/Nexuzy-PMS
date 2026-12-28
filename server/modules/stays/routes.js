@@ -13,7 +13,9 @@ const {
   recordPayment,
   billableNights,
   postStayRoomNights,
-  round2
+  round2,
+  requestedBillingMode,
+  applyWithoutGstAdjustment
 } = require('../../services/billing');
 const {
   postLocalTaxForStay,
@@ -1098,7 +1100,8 @@ const CHECKOUT_ROLES = ['admin', 'general_manager', 'front_desk', 'cashier'];
 router.get('/:id/checkout-preview', authenticateToken, requireRoles(...CHECKOUT_ROLES), async (req, res) => {
   try {
     const preview = await buildCheckoutPreview(db, req.params.id, req.user.property_id, {
-      checkout_date: req.query.checkout_date || null
+      checkout_date: req.query.checkout_date || null,
+      billing_mode: req.query.billing_mode || 'with_gst'
     });
     if (!preview) return res.status(404).json({ success: false, error: 'Stay not found for this property' });
     res.json({ success: true, preview });
@@ -1172,11 +1175,13 @@ router.post('/:id/discount', authenticateToken, requireRoles(...CHECKOUT_ROLES),
     });
 
     const preview = await buildCheckoutPreview(db, req.params.id, req.user.property_id, {
-      checkout_date: req.body.checkout_date || null
+      checkout_date: req.body.checkout_date || null,
+      billing_mode: req.body.billing_mode || 'with_gst'
     });
     res.json({
       success: true,
       message: `Discount ₹${result.amount.toFixed(2)} applied to Room ${stay.room_number}`,
+      billing_mode: preview.billing_mode,
       discount_amount: result.amount,
       preview
     });
@@ -1206,7 +1211,17 @@ router.post('/:id/checkout-preview/confirm', authenticateToken, requireRoles(...
         const folioRow = await conn.get('SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1', [req.params.id]);
         if (folioRow) await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: folioRow.id, input: req.body, userId: req.user.id });
       }
-      const preview = await buildCheckoutPreview(conn, req.params.id, req.user.property_id, { checkout_date: checkoutDate });
+      if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+        const folioRow = await conn.get('SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1', [req.params.id]);
+        if (!folioRow) throw new Error('Active folio not found');
+        await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId: folioRow.id, stayId: req.params.id, userId: req.user.id
+        });
+      }
+      const preview = await buildCheckoutPreview(conn, req.params.id, req.user.property_id, {
+        checkout_date: checkoutDate,
+        billing_mode: req.body.billing_mode || 'with_gst'
+      });
       if (!preview) throw new Error('Stay not found');
       const snapshot = await confirmCheckoutPreview(conn, {
         propertyId: req.user.property_id,
@@ -1226,6 +1241,7 @@ router.post('/:id/checkout-preview/confirm', authenticateToken, requireRoles(...
       entityId: req.params.id,
       details: {
         snapshot_id: result.snapshot.id,
+        billing_mode: result.preview.billing_mode || 'with_gst',
         total_charges: result.preview.totals.gross_charges,
         total_payments: result.preview.totals.total_payments,
         balance: result.preview.totals.balance,
@@ -1263,6 +1279,11 @@ router.post('/:id/invoice', authenticateToken, requireRoles(...CHECKOUT_ROLES), 
       if (gstin.hasAnyBillingValue(req.body)) {
         await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: stay.folio_id, input: req.body, userId: req.user.id });
       }
+      if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+        await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
+        });
+      }
     });
 
     const snapshot = await db.get(
@@ -1278,7 +1299,10 @@ router.post('/:id/invoice', authenticateToken, requireRoles(...CHECKOUT_ROLES), 
     }
 
     if (snapshot) {
-      const preview = await buildCheckoutPreview(db, req.params.id, req.user.property_id, { checkout_date: checkoutDate });
+      const preview = await buildCheckoutPreview(db, req.params.id, req.user.property_id, {
+        checkout_date: checkoutDate,
+        billing_mode: req.body.billing_mode || 'with_gst'
+      });
       if (!preview) return res.status(404).json({ success: false, error: 'Stay not found' });
       if (!snapshotMatchesPreview(snapshot, preview) &&
           !(req.body.allow_override && APPROVER_ROLES.includes(req.user.role))) {
@@ -1355,9 +1379,17 @@ router.post('/:id/check-out', authenticateToken, requireRoles(...CHECKOUT_ROLES)
       if (gstin.hasAnyBillingValue(req.body)) {
         await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: stay.folio_id, input: req.body, userId: req.user.id });
       }
+      if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+        await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
+        });
+      }
     });
 
-    const preview = await buildCheckoutPreview(db, id, req.user.property_id, { checkout_date: checkoutDate });
+    const preview = await buildCheckoutPreview(db, id, req.user.property_id, {
+      checkout_date: checkoutDate,
+      billing_mode: req.body.billing_mode || 'with_gst'
+    });
     if (!preview) return res.status(404).json({ success: false, error: 'Stay not found' });
 
     const snapshot = await db.get(
@@ -1554,11 +1586,19 @@ router.post('/:id/checkout-payment', authenticateToken, requireRoles(...CHECKOUT
         userId: req.user.id,
         nights: billableNights(stay, checkoutDate)
       });
+      if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+        await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
+        });
+      }
       const rounding = await applyCheckoutRounding(conn, {
         property, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
       });
 
-      let preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, { checkout_date: checkoutDate });
+      let preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, {
+        checkout_date: checkoutDate,
+        billing_mode: req.body.billing_mode || 'with_gst'
+      });
       if (!preview) throw new Error('Stay could not be loaded for checkout');
 
       let refundDue = round2(preview.totals.refund_due);
@@ -1609,7 +1649,10 @@ router.post('/:id/checkout-payment', authenticateToken, requireRoles(...CHECKOUT
         }
       }
 
-      preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id);
+      preview = await buildCheckoutPreview(conn, stay.id, req.user.property_id, {
+        checkout_date: checkoutDate,
+        billing_mode: req.body.billing_mode || 'with_gst'
+      });
       const snapshot = await confirmCheckoutPreview(conn, {
         propertyId: req.user.property_id,
         stayId: stay.id,
@@ -1705,6 +1748,7 @@ router.post('/:id/checkout-payment', authenticateToken, requireRoles(...CHECKOUT
       entityId: result.stay.id,
       details: {
         room_number: result.stay.room_number,
+        billing_mode: result.preview ? result.preview.billing_mode : 'with_gst',
         payable: result.payable,
         payment_method: method,
         receipt_number: result.payment ? result.payment.receipt_number : null,

@@ -320,6 +320,7 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   const totalsWidth = CONTENT_WIDTH - 300;
   const subtotal = invoice.subtotal !== undefined ? invoice.subtotal : 0;
   const tax = invoice.total_tax !== undefined ? invoice.total_tax : (Number(invoice.cgst || 0) + Number(invoice.sgst || 0));
+  const withoutGst = invoice.billing_mode === 'without_gst';
   const grand = invoice.grand_total !== undefined ? invoice.grand_total : invoice.total_amount;
   const paid = invoice.paid_amount;
   const balance = invoice.balance_due !== undefined ? invoice.balance_due : (Number(grand) - Number(paid || 0));
@@ -344,18 +345,22 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     totalLine(invoice.room_rent_label || 'Room Rent', roomRent);
     totalLine('Discount', -totalDiscount);
   }
-  totalLine('Taxable Value', invoice.taxable_value !== undefined ? invoice.taxable_value : subtotal);
-  // CGST/SGST for an intra-state supply, IGST for an inter-state one. A bill
-  // with only one of them prints only the taxes that apply.
-  if (invoice.is_tax_invoice) {
-    if (Number(invoice.igst || 0) > 0) {
-      totalLine('IGST', invoice.igst || 0);
-    } else {
-      totalLine('CGST', invoice.cgst || 0);
-      totalLine('SGST', invoice.sgst || 0);
-    }
+  if (withoutGst) {
+    totalLine('Subtotal (No GST)', invoice.subtotal !== undefined ? invoice.subtotal : subtotal);
   } else {
-    totalLine('GST', tax);
+    totalLine('Taxable Value', invoice.taxable_value !== undefined ? invoice.taxable_value : subtotal);
+    // CGST/SGST for an intra-state supply, IGST for an inter-state one. A bill
+    // with only one of them prints only the taxes that apply.
+    if (invoice.is_tax_invoice) {
+      if (Number(invoice.igst || 0) > 0) {
+        totalLine('IGST', invoice.igst || 0);
+      } else {
+        totalLine('CGST', invoice.cgst || 0);
+        totalLine('SGST', invoice.sgst || 0);
+      }
+    } else if (Number(tax || 0) > 0.004) {
+      totalLine('GST', tax);
+    }
   }
   drawRule(doc, y + 1);
   y += 7;
@@ -378,9 +383,13 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     }
   }
 
-  if (invoice.is_tax_invoice) {
+  if (invoice.is_tax_invoice && !withoutGst) {
     doc.fillColor('#64748b').font('Helvetica').fontSize(6.5)
       .text('Reverse charge: No  |  Computer-generated tax invoice', totalsX, y + 2, { width: totalsWidth });
+    y += 14;
+  } else if (withoutGst) {
+    doc.fillColor('#64748b').font('Helvetica-Oblique').fontSize(6.5)
+      .text('Without GST bill. No GST is charged on this bill.', totalsX, y + 2, { width: totalsWidth });
     y += 14;
   }
 

@@ -620,20 +620,32 @@ function checkoutToday() {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
-async function openCheckoutPreview(stayId, checkoutDate, resetDate = false) {
+async function openCheckoutPreview(stayId, checkoutDate, resetDate = false, billingMode = null) {
   try {
     const prior = checkoutPreviewState && checkoutPreviewState.stayId === stayId && !resetDate
       ? checkoutPreviewState
       : null;
     const date = checkoutDate !== undefined ? checkoutDate : (prior ? prior.checkoutDate : null);
-    const query = date ? `?checkout_date=${encodeURIComponent(date)}` : '';
-    const res = await api(`/stays/${stayId}/checkout-preview${query}`);
-    checkoutPreviewState = { ...(prior || {}), stayId, checkoutDate: date || null, preview: res.preview };
+    const mode = (billingMode || (prior && prior.billingMode) || 'with_gst') === 'without_gst' ? 'without_gst' : 'with_gst';
+    const params = new URLSearchParams();
+    if (date) params.set('checkout_date', date);
+    params.set('billing_mode', mode);
+    const res = await api(`/stays/${stayId}/checkout-preview?${params.toString()}`);
+    checkoutPreviewState = {
+      ...(prior || {}), stayId, checkoutDate: date || null,
+      billingMode: (res.preview && res.preview.billing_mode) || mode,
+      preview: res.preview
+    };
     renderCheckoutPreview(res.preview);
     openModal('modal-checkout');
   } catch (err) {
     alert(err.message);
   }
+}
+
+function changeCheckoutBillingMode(mode) {
+  if (!checkoutPreviewState) return;
+  openCheckoutPreview(checkoutPreviewState.stayId, checkoutPreviewState.checkoutDate, false, mode);
 }
 
 function applyCheckoutDate() {
@@ -654,13 +666,16 @@ function checkoutBillingAttr(value) {
 }
 function checkoutBillingPayload() {
   const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
-  const out = {};
+  const out = { billing_mode: (checkoutPreviewState && checkoutPreviewState.billingMode) || 'with_gst' };
   const map = { 'checkout-gstin': 'gstin' };
   for (const [id, key] of Object.entries(map)) { const v = get(id); if (v) out[key] = v; }
   return out;
 }
 function renderCheckoutPreview(preview) {
   const t = preview.totals;
+  const withoutGstEnabled = preview.without_gst_enabled !== false && !(preview.property && preview.property.without_gst_billing_enabled === false);
+  const billingMode = preview.billing_mode === 'without_gst' ? 'without_gst' : 'with_gst';
+  const withoutGst = billingMode === 'without_gst';
   const guest = (preview.stay && preview.stay.guest) || {};
   const billingGuest = { gstin: guest.gstin || '', name: guest.company || guest.name || '', address: guest.address || '', city: guest.city || '', state: guest.state || '', email: guest.email || '' };
   const container = document.getElementById('checkout-preview-content');
@@ -683,6 +698,17 @@ function renderCheckoutPreview(preview) {
         <div class="text-2xl font-mono font-black ${t.balance_due > 0 ? 'text-rose-400' : (t.refund_due > 0 ? 'text-amber-400' : 'text-emerald-400')}">${money(t.balance_due > 0 ? t.balance_due : t.refund_due)}</div>
       </div>
     </div>
+
+    ${withoutGstEnabled ? `<div class="mt-3 p-3 bg-slate-800/50 border border-slate-700 rounded-lg space-y-2">
+      <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Bill type</div>
+      <div class="flex flex-wrap gap-3 text-[11px] text-slate-200">
+        <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="checkout-billing-mode" value="with_gst" ${!withoutGst ? 'checked' : ''} onchange="changeCheckoutBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="checkout-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeCheckoutBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>
+      </div>
+      <p class="text-[10px] text-slate-500">With GST is selected by default on every checkout. Choose Without GST only when the hotel wants a bill with no GST.</p>
+    </div>` : ''}
+
+    ${withoutGst ? `<div class="mt-3 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-[11px] text-amber-200"><b>Without GST bill selected.</b> No GST, CGST or SGST is added. The payable amount is the net room rent and other charges only.</div>` : ''}
 
     <div class="mt-3 p-3 bg-slate-800/50 border border-slate-700 rounded-lg flex flex-wrap items-end gap-2">
       <div class="min-w-[200px] flex-1">
@@ -788,7 +814,8 @@ function renderCheckoutPreview(preview) {
     </div>
 
     <div class="mt-3 p-3 bg-slate-900/60 border border-slate-700 rounded-lg text-[10px] text-slate-400">
-      <div class="font-bold uppercase tracking-wider text-slate-300 mb-1">GST compliance</div>
+      <div class="font-bold uppercase tracking-wider text-slate-300 mb-1">${withoutGst ? 'Without GST bill' : 'GST compliance'}</div>
+      ${withoutGst ? `<div class="text-amber-200">This bill is issued without GST. No GST, CGST or SGST is added. Local tax (if enabled) is a separate non-GST levy.</div>` : `
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-1">
         <div>Hotel GSTIN: <span class="font-mono text-white">${preview.property && preview.property.gstin ? preview.property.gstin : 'Not configured'}</span></div>
         <div>Place of supply: <span class="text-white">${preview.property && preview.property.state ? preview.property.state : 'Not configured'}</span></div>
@@ -796,7 +823,7 @@ function renderCheckoutPreview(preview) {
       </div>
       ${!(preview.property && preview.property.gstin) ? '<div class="mt-1 text-amber-300">Add the hotel GSTIN in Settings before issuing a tax invoice.</div>' : ''}
       <div class="mt-2 pt-2 border-t border-slate-700">Local tax is a separate government levy and is not GST. GST is calculated only on applicable room and restaurant charges.</div>
-      ${(preview.tax_breakdown || []).map(x => `${x.tax_rate}% GST: taxable ${money(x.taxable_value)} · tax ${money(x.tax_amount)} (CGST ${money(x.cgst)} + SGST ${money(x.sgst)})`).join('<br>')}
+      ${(preview.tax_breakdown || []).map(x => `${x.tax_rate}% GST: taxable ${money(x.taxable_value)} · tax ${money(x.tax_amount)} (CGST ${money(x.cgst)} + SGST ${money(x.sgst)})`).join('<br>')}`}
     </div>
 
     ${preview.existing_invoice ? `<div class="mt-3 p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-[11px] text-emerald-300">Final invoice already issued: <span class="font-mono font-bold">${preview.existing_invoice.invoice_number}</span></div>` : ''}
@@ -826,7 +853,8 @@ async function applyCheckoutDiscount() {
         amount,
         percent,
         reason,
-        checkout_date: checkoutPreviewState.checkoutDate || null
+        checkout_date: checkoutPreviewState.checkoutDate || null,
+        billing_mode: checkoutPreviewState.billingMode || 'with_gst'
       })
     });
     alert(res.message);
@@ -886,7 +914,8 @@ async function collectAndCheckout(method) {
   const payable = preview.totals.rounding_preview && preview.totals.rounding_preview.enabled
     ? preview.totals.rounding_preview.rounded_payable
     : preview.totals.balance_due;
-  if (!confirm(`Collect ${money(payable)} by ${method.toUpperCase()} for Room ${preview.stay.room_number} and complete checkout? This issues the final invoice and revokes the guest session.`)) return;
+  const billType = preview.billing_mode === 'without_gst' ? 'a WITHOUT GST bill' : 'a GST tax invoice';
+  if (!confirm(`Collect ${money(payable)} by ${method.toUpperCase()} for Room ${preview.stay.room_number} and complete checkout? This issues ${billType} and revokes the guest session.`)) return;
 
   checkoutPreviewState.idempotencyKey = checkoutPreviewState.idempotencyKey ||
     `checkout-${preview.stay.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

@@ -531,6 +531,7 @@ function populateTaxSettings(property) {
   setChecked('guest-service-enabled', p.guest_service_enabled);
   setChecked('guest-help-enabled', p.guest_help_enabled);
   setChecked('review-qr-enabled', p.review_qr_enabled === undefined || p.review_qr_enabled === null ? 1 : p.review_qr_enabled);
+  setChecked('tax-without-gst-enabled', p.without_gst_billing_enabled === undefined || p.without_gst_billing_enabled === null ? 1 : p.without_gst_billing_enabled);
   setValue('guest-lan-url', p.lan_guest_url || '');
   setValue('guest-wifi-instructions', p.wifi_instructions || '');
   setValue('guest-wifi-name', p.wifi_name || '');
@@ -614,6 +615,7 @@ async function handleSaveTaxConfig(event) {
     guest_service_enabled: checked('guest-service-enabled'),
     guest_help_enabled: checked('guest-help-enabled'),
     review_qr_enabled: checked('review-qr-enabled'),
+    without_gst_billing_enabled: checked('tax-without-gst-enabled'),
     lan_guest_url: lanGuestUrl,
     wifi_instructions: value('guest-wifi-instructions'),
     wifi_name: value('guest-wifi-name'),
