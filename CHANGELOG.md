@@ -4,6 +4,20 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.4.4] — 2026-12-28
+
+### Guest review QR and website reviews
+
+- **Review QR generated automatically.** When Nexuzy PMS is connected to the Nexuzy Booking website, one permanent review QR is generated in the PMS and synced to the website. No manual setup is needed. The QR opens the connected website's review form. A new QR can be created by an administrator, and the old token stops working on the website.
+- **Hotel name and email must match.** The website accepts a review QR only when the hotel name and hotel email in the sync match the website's hotel profile. A token from another hotel or a disabled connection is refused.
+- **Review QR tab in the PMS.** Administrators, general managers and front desk staff can open Review QR, view the QR, copy the review link, open a print-ready PDF poster and download the QR PNG. Administrators and general managers can sync the QR again or create a new QR.
+- **Guest review form improved.** Guests can add their name, review, optional email, optional rating and an optional photo (JPG, PNG or WebP up to 4 MB). All reviews are stored on the website.
+- **Automatic publish for verified reviews.** Reviews from a valid PMS review QR or a verified website booking publish straight away. Other public form entries stay pending for hotel approval in Admin → Guest reviews.
+- **Reviews show on the website and home page.** The public Reviews page and the home page testimonials show reviews from website bookings and from the front-desk review QR, with a source label, rating when given, and photo when added.
+- **Reviews sync back to the PMS.** The PMS Review QR tab lists reviews from the website, including their source and moderation status. Admin approve, hide and delete actions sync the new status back to the PMS.
+- **Review QR is not printed on bills.** The review QR is a separate front-desk poster. It is never added to bills, invoices or booking PDFs.
+- **Version.** PMS version is 1.4.4.
+
 ## [1.4.3] — 2026-12-28
 
 ### Reservation edit: AC / Non-AC

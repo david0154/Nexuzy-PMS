@@ -337,6 +337,8 @@ p { margin: 0 0 1rem; }
 .review-summary__rating { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; margin: 0; }
 .review-summary__rating strong { font-size: 1.5rem; line-height: 1; }
 .review-summary__line { margin: .35rem 0 0; color: var(--muted); font-size: .9rem; }
+.review-photo { width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; margin: .4rem 0 1rem; display: block; }
+.review-no-rating { display: inline-block; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border: 1px solid var(--line, #e5e7eb); border-radius: 999px; padding: .15rem .55rem; }
 .review-source {
     display: inline-block; margin-left: .35rem; padding: .12rem .42rem; border-radius: 999px;
     background: var(--surface-2, #f2f4f4); border: 1px solid var(--line, #e5e7eb);

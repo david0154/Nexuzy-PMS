@@ -126,7 +126,7 @@ try {
         ];
     }
     if ($aggregate === null) {
-        $local = \App\Core\DB::fetch("SELECT COUNT(*) AS c, AVG(rating) AS a FROM guest_reviews WHERE status = 'approved'");
+        $local = \App\Core\DB::fetch("SELECT COUNT(rating) AS c, AVG(rating) AS a FROM guest_reviews WHERE status = 'approved' AND rating IS NOT NULL");
         if ($local && (int) ($local['c'] ?? 0) > 0) {
             $aggregate = [
                 '@type' => 'AggregateRating',

@@ -291,22 +291,24 @@ $waLink = $waNumber !== '' ? 'https://wa.me/' . $waNumber . '?text=' . $waText :
     <div class="container narrow">
         <div class="form-card">
             <h2>Share your stay experience</h2>
-            <p class="muted">Your review helps other guests and our team. It appears on the website after the hotel checks it.</p>
-            <form method="post" action="<?= e(url('reviews')) ?>">
+            <p class="muted">Your review helps other guests and our team. This booking is verified, so your review is published on the website straight away.</p>
+            <form method="post" action="<?= e(url('reviews')) ?>" enctype="multipart/form-data">
                 <input type="hidden" name="_token" value="<?= e($csrf) ?>">
                 <input type="hidden" name="booking_reference" value="<?= e($reference) ?>">
                 <div class="form-grid">
                     <div class="field">
                         <label for="review_name">Your name</label>
-                        <input type="text" id="review_name" name="guest_name" value="<?= e($booking['guest_name']) ?>" required maxlength="120">
+                        <input type="text" id="review_name" name="guest_name" value="<?= e($booking['guest_name']) ?>" required minlength="2" maxlength="120">
                     </div>
                     <div class="field">
-                        <label for="review_email">Email</label>
-                        <input type="email" id="review_email" name="guest_email" value="<?= e($booking['guest_email']) ?>" required maxlength="190">
+                        <label for="review_email">Email <span class="muted">(optional)</span></label>
+                        <input type="email" id="review_email" name="guest_email" value="<?= e($booking['guest_email']) ?>" maxlength="190">
+                        <span class="hint">Use the same email as this booking so it publishes straight away.</span>
                     </div>
                     <div class="field">
-                        <label for="review_rating">Rating</label>
-                        <select id="review_rating" name="rating" required>
+                        <label for="review_rating">Rating <span class="muted">(optional)</span></label>
+                        <select id="review_rating" name="rating">
+                            <option value="">No rating</option>
                             <option value="5">★★★★★ Excellent</option>
                             <option value="4">★★★★☆ Very good</option>
                             <option value="3">★★★☆☆ Good</option>
@@ -320,7 +322,12 @@ $waLink = $waNumber !== '' ? 'https://wa.me/' . $waNumber . '?text=' . $waText :
                     </div>
                     <div class="field field--full">
                         <label for="review_message">Your review</label>
-                        <textarea id="review_message" name="message" rows="4" required minlength="10" maxlength="2000" placeholder="Tell us about your stay…"></textarea>
+                        <textarea id="review_message" name="message" rows="4" required minlength="5" maxlength="2000" placeholder="Tell us about your stay…"></textarea>
+                    </div>
+                    <div class="field field--full">
+                        <label for="review_photo">Photo <span class="muted">(optional)</span></label>
+                        <input type="file" id="review_photo" name="photo" accept="image/jpeg,image/png,image/webp">
+                        <span class="hint">One JPG, PNG or WebP photo up to 4 MB.</span>
                     </div>
                 </div>
                 <div class="form-actions"><button class="btn btn--primary" type="submit">Submit review</button></div>

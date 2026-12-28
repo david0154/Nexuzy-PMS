@@ -33,6 +33,7 @@ const systemRoutes = require('./modules/system/routes');
 const expenseRoutes = require('./modules/expenses/routes');
 const purchasingRoutes = require('./modules/purchasing/routes');
 const roomQrRoutes = require('./modules/roomqr/routes');
+const reviewQrRoutes = require('./modules/reviewqr/routes');
 const allocationRoutes = require('./modules/allocation/routes');
 const websiteRoutes = require('./modules/website/routes');
 const accountingRoutes = require('./modules/accounting/routes');
@@ -168,6 +169,7 @@ app.use('/api/v1/system', systemRoutes);
 app.use('/api/v1/expenses', expenseRoutes);
 app.use('/api/v1/purchasing', purchasingRoutes);
 app.use('/api/v1/room-qr', roomQrRoutes);
+app.use('/api/v1/review-qr', reviewQrRoutes);
 app.use('/api/v1/allocation', allocationRoutes);
 // Nexuzy Booking website integration (optional, administrator-configured).
 app.use('/api/v1/website', websiteRoutes);

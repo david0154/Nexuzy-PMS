@@ -183,11 +183,25 @@ $googleReviews = $googleReviews ?? null;
         </div>
         <div class="testimonial-grid">
             <?php foreach (array_slice($testimonials, 0, 3) as $testimonial): ?>
+                <?php
+                $tRating = isset($testimonial['rating']) && $testimonial['rating'] !== null && $testimonial['rating'] !== '' ? (int) $testimonial['rating'] : null;
+                $tSource = (string) ($testimonial['source'] ?? '');
+                $tSourceLabel = (string) ($testimonial['source_label'] ?? ($tSource === 'Google' ? 'Google' : ($tSource === 'pms_qr' ? 'Front desk QR' : ($tSource === 'website_booking' ? 'Website booking' : ($tSource === 'website' ? 'Website' : '')))));
+                ?>
                 <figure class="testimonial">
-                    <div class="stars" aria-label="<?= (int) ($testimonial['rating'] ?? 5) ?> out of 5 stars"><?= str_repeat('★', (int) ($testimonial['rating'] ?? 5)) ?></div>
+                    <?php if ($tRating !== null): ?>
+                        <div class="stars" aria-label="<?= $tRating ?> out of 5 stars"><?= str_repeat('★', max(1, min(5, $tRating))) ?></div>
+                    <?php elseif ($tSource !== 'Google'): ?>
+                        <span class="review-no-rating">Not rated</span>
+                    <?php else: ?>
+                        <div class="stars" aria-label="5 out of 5 stars">★★★★★</div>
+                    <?php endif; ?>
                     <blockquote><?= e($testimonial['body'] ?? $testimonial['message'] ?? '') ?></blockquote>
+                    <?php if (!empty($testimonial['photo_path'])): ?>
+                        <img class="review-photo" src="<?= e(media_url((string) $testimonial['photo_path'])) ?>" alt="Guest photo from <?= e((string) $testimonial['guest_name']) ?>" loading="lazy">
+                    <?php endif; ?>
                     <figcaption>
-                        <strong><?= e($testimonial['guest_name']) ?><?php if (($testimonial['source'] ?? '') === 'Google'): ?> <span class="review-source">Google</span><?php endif; ?></strong>
+                        <strong><?= e($testimonial['guest_name']) ?><?php if ($tSourceLabel !== ''): ?> <span class="review-source"><?= e($tSourceLabel) ?></span><?php endif; ?></strong>
                         <?php if (!empty($testimonial['guest_location'])): ?><span><?= e($testimonial['guest_location']) ?></span><?php endif; ?>
                     </figcaption>
                 </figure>

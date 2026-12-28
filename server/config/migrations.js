@@ -138,7 +138,11 @@ const COLUMNS = {
     ['invoice_id', 'TEXT']
   ],
   website_integration: [
-    ['integration_name', 'TEXT']
+    ['integration_name', 'TEXT'],
+    ['review_token', 'TEXT'],
+    ['review_token_generated_at', 'DATETIME'],
+    ['review_synced_at', 'DATETIME'],
+    ['review_qr_enabled', 'INTEGER DEFAULT 1']
   ],
   invoices: [
     ['document_type', "TEXT DEFAULT 'tax_invoice'"],

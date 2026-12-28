@@ -36,7 +36,8 @@ const PERMISSIONS = [
   'availability.sync',
   'reservation.sync',
   'payment.sync',
-  'cancellation.sync'
+  'cancellation.sync',
+  'review.sync'
 ];
 
 const ACTIVE_RESERVATION_STATUSES = (allocation && allocation.ACTIVE_RESERVATION_STATUSES) || [
@@ -257,6 +258,10 @@ function ensureSchema() {
         availability_enabled INTEGER DEFAULT 1,
         reservation_enabled INTEGER DEFAULT 1,
         payment_enabled INTEGER DEFAULT 1,
+        review_qr_enabled INTEGER DEFAULT 1,
+        review_token TEXT,
+        review_token_generated_at DATETIME,
+        review_synced_at DATETIME,
         last_success_at DATETIME,
         last_error TEXT,
         last_error_at DATETIME,
@@ -303,6 +308,25 @@ function ensureSchema() {
         console.warn('reservations.room_count could not be ensured:', err.message);
       }
 
+      // Review QR columns on installations upgraded from older builds.
+      try {
+        const columns = await db.all('PRAGMA table_info(website_integration)');
+        if (columns.length) {
+          for (const [name, definition] of [
+            ['review_qr_enabled', 'INTEGER DEFAULT 1'],
+            ['review_token', 'TEXT'],
+            ['review_token_generated_at', 'DATETIME'],
+            ['review_synced_at', 'DATETIME']
+          ]) {
+            if (!columns.some((column) => column.name === name)) {
+              await db.run(`ALTER TABLE website_integration ADD COLUMN ${name} ${definition}`);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('website_integration review columns could not be ensured:', err.message);
+      }
+
       // Credentials written before the key was derived from this installation's
       // secret still use the old published key; move them over now.
       try {
@@ -337,7 +361,8 @@ async function saveConfig(propertyId, patch) {
   const allowed = [
     'is_enabled', 'integration_name', 'base_url', 'key_id', 'secret_enc', 'secret_hash', 'secret_hint',
     'permissions', 'sync_interval', 'availability_days', 'availability_enabled',
-    'reservation_enabled', 'payment_enabled', 'last_success_at', 'last_error', 'last_error_at'
+    'reservation_enabled', 'payment_enabled', 'review_qr_enabled', 'review_token',
+    'review_token_generated_at', 'review_synced_at', 'last_success_at', 'last_error', 'last_error_at'
   ];
   const fields = [];
   const params = [];
@@ -369,6 +394,8 @@ async function publicConfig(propertyId) {
       availability_enabled: true,
       reservation_enabled: true,
       payment_enabled: true,
+      review_qr_enabled: true,
+      review_synced_at: null,
       last_success_at: null,
       last_error: null
     };
@@ -386,6 +413,8 @@ async function publicConfig(propertyId) {
     availability_enabled: Boolean(row.availability_enabled),
     reservation_enabled: Boolean(row.reservation_enabled),
     payment_enabled: Boolean(row.payment_enabled),
+    review_qr_enabled: row.review_qr_enabled === undefined ? true : Boolean(row.review_qr_enabled),
+    review_synced_at: row.review_synced_at || null,
     last_success_at: row.last_success_at || null,
     last_error: row.last_error || null,
     last_error_at: row.last_error_at || null,
@@ -1764,6 +1793,12 @@ async function handleEvent(propertyId, event) {
       if (scope === 'all' || scope === 'profile') await pushHotelProfile(propertyId);
       return { accepted: true };
     }
+    case 'review.submitted':
+    case 'review.updated': {
+      const saved = await require('./review-qr').saveIncomingReview(propertyId, payload);
+      await logSync(propertyId, 'inbound', type, saved ? 'ok' : 'failed', `${payload.guest_name || 'Guest'} · ${payload.status || 'pending'}`, event.event_id);
+      return { accepted: saved };
+    }
     default:
       await logSync(propertyId, 'inbound', type || 'unknown', 'failed', 'Unsupported event type', event.event_id);
       return { accepted: false, error: 'unsupported_event' };
@@ -1869,6 +1904,10 @@ async function processProperty(row) {
     runtime.lastCatalogue.set(propertyId, now);
     await pushHotelProfile(propertyId);
     await pushRoomTypes(propertyId);
+    // Keep the front-desk review QR in step with the connected website.
+    try {
+      await require('./review-qr').pushReviewQr(propertyId);
+    } catch (err) { /* review QR is optional until the website is upgraded */ }
   }
   if (now - (runtime.lastAvailability.get(propertyId) || 0) > Math.max(60000, interval)) {
     runtime.lastAvailability.set(propertyId, now);
@@ -1982,6 +2021,13 @@ async function syncNow(propertyId, scope = 'all') {
   if (scope === 'all' || scope === 'profile') results.profile = await pushHotelProfile(propertyId);
   if (scope === 'all' || scope === 'room_types') results.room_types = await pushRoomTypes(propertyId);
   if (scope === 'all' || scope === 'availability') results.availability = await pushAvailability(propertyId);
+  if (scope === 'all' || scope === 'review') {
+    try {
+      results.review_qr = await require('./review-qr').pushReviewQr(propertyId);
+    } catch (err) {
+      results.review_qr = { ok: false, error: err.message };
+    }
+  }
   if (scope === 'all') {
     const pull = await callWebsite(row, 'pull', { limit: 25 });
     results.pull = { ok: pull.ok, error: pull.error || null, events: pull.data && pull.data.events ? pull.data.events.length : 0 };
@@ -2017,6 +2063,10 @@ async function counts(propertyId) {
 
 module.exports = {
   PERMISSIONS,
+  callWebsite,
+  logSync,
+  markSuccess,
+  markError,
   databasePath,
   ensureSchema,
   migrateStoredSecrets,

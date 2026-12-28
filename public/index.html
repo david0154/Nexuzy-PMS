@@ -237,6 +237,7 @@
         <button type="button" onclick="switchTab('rooms')" id="tab-btn-rooms" class="tab-button">Rooms &amp; HK</button>
         <button type="button" onclick="switchTab('allocation')" id="tab-btn-allocation" class="tab-button">Room Allocation</button>
         <button type="button" onclick="switchTab('roomqr')" id="tab-btn-roomqr" class="tab-button">Room QR</button>
+        <button type="button" onclick="switchTab('reviewqr')" id="tab-btn-reviewqr" class="tab-button">Review QR</button>
         <button type="button" onclick="switchTab('revenue')" id="tab-btn-revenue" class="tab-button">Revenue Management</button>
 
         <div class="ncui-group-label">Restaurant</div>
@@ -868,6 +869,63 @@
                 <tr><th class="px-4 py-2">Room</th><th class="px-4 py-2">Category</th><th class="px-4 py-2">Request</th><th class="px-4 py-2">Status</th><th class="px-4 py-2 text-right">Action</th></tr>
               </thead>
               <tbody id="tbody-guest-requests" class="divide-y divide-slate-800"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- TAB 5C: GUEST REVIEW QR -->
+      <!-- ========================================================= -->
+      <section id="tab-reviewqr" class="tab-content hidden">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div>
+            <h2 class="text-lg font-bold text-white">Guest Review QR</h2>
+            <p class="text-xs text-slate-400">One review QR for the hotel. It opens your connected Nexuzy Booking website where guests leave a review. It is generated and synced automatically when the booking website is connected.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="openReviewQrPoster()" class="btn-primary text-xs">Print Poster (PDF)</button>
+            <button onclick="downloadReviewQrPng()" class="btn-secondary text-xs">Download QR PNG</button>
+            <button onclick="copyReviewQrLink()" class="btn-secondary text-xs">Copy review link</button>
+            <button onclick="syncReviewQr()" data-perm="manage_review_qr" class="btn-secondary text-xs">Sync to website</button>
+            <button onclick="regenerateReviewQr()" data-perm="manage_review_qr" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">New QR</button>
+            <button onclick="loadReviewQr()" class="btn-secondary text-xs">Refresh</button>
+          </div>
+        </div>
+
+        <div id="reviewqr-warning" class="hidden bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-xs mb-4"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col items-center justify-center min-h-[300px]">
+            <img id="reviewqr-image" src="" alt="Guest review QR code" class="hidden w-56 h-56 bg-white p-2 rounded-xl">
+            <div id="reviewqr-image-empty" class="text-center text-xs text-slate-500 px-4">Connect the booking website to generate the review QR.</div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 lg:col-span-2 space-y-3">
+            <div id="reviewqr-status" class="text-sm font-bold text-white">Loading review QR…</div>
+            <div class="text-xs text-slate-400">Review link: <a id="reviewqr-url" href="#" target="_blank" rel="noopener" class="font-mono text-indigo-300 break-all">Not available</a></div>
+            <div id="reviewqr-meta" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-400"></div>
+            <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl text-[11px] text-slate-400 leading-relaxed">
+              Print this poster for the front desk or reception. Guests scan it, write a review, and the review appears on the booking website and in the homepage testimonials after the hotel check. Guests can add their name, a review, an optional email, an optional rating and an optional photo. This review QR is separate and is not printed on any bill or invoice.
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          <div class="p-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-white">Guest reviews from the website</h3>
+              <p class="text-[10px] text-slate-500">Reviews from website bookings and from the front-desk review QR. All reviews are stored on the website and fetched here automatically.</p>
+            </div>
+            <button onclick="loadReviewQr()" class="btn-secondary text-[11px]">Refresh</button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs text-slate-300">
+              <thead class="bg-slate-800/60 text-slate-400 uppercase tracking-wider text-[10px]">
+                <tr><th class="px-4 py-2">Guest</th><th class="px-4 py-2">Source</th><th class="px-4 py-2">Rating</th><th class="px-4 py-2">Review</th><th class="px-4 py-2">Status</th></tr>
+              </thead>
+              <tbody id="tbody-review-qr-reviews" class="divide-y divide-slate-800">
+                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">Loading reviews…</td></tr>
+              </tbody>
             </table>
           </div>
         </div>
@@ -1805,6 +1863,7 @@
                 <button type="button" id="website-revoke-btn" onclick="revokeWebsiteIntegration()" style="display:none" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition">Revoke</button>
               </div>
               <p class="text-[10px] text-slate-500">While the app is open, the connection is verified and synchronised automatically: this hotel's details, room categories and availability are published, and website bookings are fetched, without pressing Test connection or Sync now. Those buttons only check immediately.</p>
+              <p class="text-[10px] text-slate-500">The front-desk review QR is generated automatically when this connection is active and is synced to the website. Open the <button type="button" onclick="switchTab('reviewqr')" class="text-indigo-300 font-bold">Review QR</button> tab to print the poster or see guest reviews. It is not printed on bills.</p>
             </form>
 
             <div id="website-secret-panel" class="hidden p-4 bg-amber-500/10 border border-amber-500/40 rounded-xl space-y-2">
@@ -4050,7 +4109,8 @@
   </div>
 
   <script src="admin-ui.js?v=1.4.1"></script>
-  <script src="roomqr-ui.js?v=1.3.3"></script>
+  <script src="roomqr-ui.js?v=1.4.3"></script>
+  <script src="reviewqr-ui.js?v=1.4.4"></script>
   <script src="inventory-ui.js?v=1.4.1"></script>
   <script src="allocation-ui.js?v=1.4.1"></script>
   <script src="accounting-ui.js?v=1.4.1"></script>

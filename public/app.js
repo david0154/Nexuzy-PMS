@@ -716,7 +716,7 @@ const ROLE_TAB_ACCESS = {
   admin: null,
   general_manager: null,
   // Front office owns arrivals, bookings, folios and the guest-facing screens.
-  front_desk: ['dashboard', 'frontdesk', 'groups', 'reservations', 'rooms', 'allocation', 'roomqr', 'revenue', 'restaurant', 'folios', 'cashier', 'reports'],
+  front_desk: ['dashboard', 'frontdesk', 'groups', 'reservations', 'rooms', 'allocation', 'roomqr', 'reviewqr', 'revenue', 'restaurant', 'folios', 'cashier', 'reports'],
   cashier: ['dashboard', 'frontdesk', 'reservations', 'folios', 'cashier', 'expenses', 'restaurant', 'reports'],
   // The accountant owns the books and reads financial reports, but does not
   // need the front-office booking screens.
@@ -754,7 +754,8 @@ const ROLE_FEATURES = {
   housekeeping_board: ['admin', 'general_manager', 'front_desk', 'housekeeping'],
   raise_maintenance: ['admin', 'general_manager', 'front_desk', 'cashier', 'housekeeping', 'maintenance'],
   resolve_maintenance: ['admin', 'general_manager', 'front_desk', 'maintenance'],
-  guest_request_inbox: ['admin', 'general_manager', 'front_desk', 'cashier', 'housekeeping', 'maintenance']
+  guest_request_inbox: ['admin', 'general_manager', 'front_desk', 'cashier', 'housekeeping', 'maintenance'],
+  manage_review_qr: ['admin', 'general_manager']
 };
 
 // Roles that receive live guest-service request alerts (matches the server inbox).
@@ -923,6 +924,7 @@ function switchTab(tabId) {
   else if (tabId === 'rooms') loadRoomsHousekeepingData();
   else if (tabId === 'allocation' && typeof loadAllocationPage === 'function') loadAllocationPage();
   else if (tabId === 'roomqr' && typeof loadRoomQrManagement === 'function') loadRoomQrManagement();
+  else if (tabId === 'reviewqr' && typeof loadReviewQr === 'function') loadReviewQr();
   else if (tabId === 'restaurant') loadRestaurantPosData();
   else if (tabId === 'folios') loadFoliosData();
   else if (tabId === 'cashier') loadCashierShiftData();

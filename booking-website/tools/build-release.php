@@ -103,6 +103,8 @@ $requiredFiles = array_merge($requiredViews, [
     'config/config.sample.php',
     'database/migrations/0001_initial.sql',
     'database/migrations/0003_software_updates.sql',
+    'database/migrations/0010_review_qr_and_guest_reviews.sql',
+    'app/Services/ReviewQrService.php',
     'installer/index.php',
     'public/index.php',
     'public/install/index.php',

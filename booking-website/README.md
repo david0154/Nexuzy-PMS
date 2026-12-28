@@ -36,12 +36,12 @@
 
 ---
 
-**Version 1.4.3** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
+**Version 1.4.4** — a complete, open-source hotel booking website with a direct, self-hosted integration into Nexuzy PMS.
 
-- Product: **Nexuzy Booking v1.4.3**
+- Product: **Nexuzy Booking v1.4.4**
 - Source code: **https://github.com/david0154/nexuzy-booking**
-- Release packages: [`Nexuzy-Booking-v1.4.3-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/Nexuzy-Booking-v1.4.3-cpanel.zip) · [`Nexuzy-Booking-v1.4.3-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/Nexuzy-Booking-v1.4.3-source.zip)
-- Hotel system: **Nexuzy PMS v1.4.1 or newer** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
+- Release packages: [`Nexuzy-Booking-v1.4.4-cpanel.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.4/Nexuzy-Booking-v1.4.4-cpanel.zip) · [`Nexuzy-Booking-v1.4.4-source.zip`](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.4/Nexuzy-Booking-v1.4.4-source.zip)
+- Hotel system: **Nexuzy PMS v1.4.4 or newer** — [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) (separate repository, separate download)
 - Documentation: [`docs/`](docs/INSTALLATION.md) — installation, cPanel, database, API, PMS integration, backup, upgrade
 - Developed by [Nexuzy Lab](https://nexuzy.in) · Powered by Nexuzy PMS · MIT licensed
 - Contact: [info@nexuzy.in](mailto:info@nexuzy.in)
@@ -54,6 +54,17 @@ connects it to its own PMS installation.
 
 There is **no Nexuzy account, API key, licence server, central database or subscription**. Every hotel owns its
 website, database, customers, reservations, photographs and payment records.
+
+## What's new in v1.4.4
+
+The v1.4.4 release adds review QR support from Nexuzy PMS and richer guest reviews:
+
+- The connected PMS generates a front-desk review QR automatically and syncs it to this website.
+- The QR opens the website review form. Hotel name and email must match the website hotel profile.
+- Guests add name and review; email, rating and photo are optional.
+- Reviews from a valid PMS QR or a verified website booking publish straight away. Other public reviews wait for hotel approval.
+- Website booking reviews and front-desk QR reviews show on the Reviews page and in the home page testimonials, with source, rating and photo.
+- Reviews and moderation status sync back to the PMS. The review QR is not printed on bills or invoices.
 
 ## What's new in v1.4.3
 
@@ -146,14 +157,14 @@ The README header uses `logo.png` and `logo_txt.png` directly from the repositor
 | Web server | Apache with `mod_rewrite`, or Nginx with the supplied rules |
 | HTTPS | Required for secure cookies and online payments |
 | Cron | cPanel cron or system cron for the eight workers |
-| PMS | Nexuzy PMS 1.4.1 or newer for the optional integration |
+| PMS | Nexuzy PMS 1.4.4 or newer for the optional integration |
 
-## Download v1.4.3
+## Download v1.4.4
 
-- **cPanel / production package:** [Nexuzy-Booking-v1.4.3-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/Nexuzy-Booking-v1.4.3-cpanel.zip)
-- **Source package:** [Nexuzy-Booking-v1.4.3-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/Nexuzy-Booking-v1.4.3-source.zip)
-- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.3/SHA256SUMS.txt)
-- **All release assets and notes:** [GitHub v1.4.3 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.4.3)
+- **cPanel / production package:** [Nexuzy-Booking-v1.4.4-cpanel.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.4/Nexuzy-Booking-v1.4.4-cpanel.zip)
+- **Source package:** [Nexuzy-Booking-v1.4.4-source.zip](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.4/Nexuzy-Booking-v1.4.4-source.zip)
+- **Checksums:** [SHA256SUMS.txt](https://github.com/david0154/nexuzy-booking/releases/download/v1.4.4/SHA256SUMS.txt)
+- **All release assets and notes:** [GitHub v1.4.4 release](https://github.com/david0154/nexuzy-booking/releases/tag/v1.4.4)
 
 ## Installation (cPanel, no SSH)
 

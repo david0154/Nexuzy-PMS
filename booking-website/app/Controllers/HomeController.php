@@ -71,11 +71,16 @@ final class HomeController extends Controller
             try {
                 $guestReviews = DB::fetchAll("SELECT * FROM guest_reviews WHERE status = 'approved' ORDER BY id DESC LIMIT 6");
                 foreach ($guestReviews as $review) {
+                    $ratingValue = $review['rating'] !== null && $review['rating'] !== '' ? (int) $review['rating'] : null;
+                    $source = (string) ($review['source'] ?? 'website');
                     $reviewCards[] = [
                         'guest_name' => (string) $review['guest_name'],
                         'guest_location' => (string) ($review['guest_location'] ?? ''),
-                        'rating' => (int) $review['rating'],
+                        'rating' => $ratingValue,
                         'body' => (string) $review['message'],
+                        'photo_path' => !empty($review['photo_path']) ? (string) $review['photo_path'] : null,
+                        'source' => $source,
+                        'source_label' => $source === 'pms_qr' ? 'Front desk QR' : ($source === 'website_booking' ? 'Website booking' : 'Website'),
                     ];
                 }
             } catch (\Throwable $e) {

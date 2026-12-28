@@ -1,0 +1,314 @@
+// Guest review QR for the hotel front desk.
+//
+// When Nexuzy PMS is connected to the hotel's Nexuzy Booking website, one
+// permanent review QR is generated automatically and synced to that website.
+// The QR opens the connected website's review form. Reviews are stored on the
+// website and synced back here for staff to read. The review QR is a separate
+// front-desk poster and is never printed on a bill or invoice.
+
+const crypto = require('crypto');
+const QRCode = require('qrcode');
+const PDFDocument = require('pdfkit');
+const { v4: uuidv4 } = require('uuid');
+const db = require('../config/database');
+const sync = require('./website-sync');
+const roomqr = require('./roomqr');
+
+function newReviewToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+function trimUrl(value) {
+  let text = String(value || '');
+  while (text.endsWith('/')) text = text.slice(0, -1);
+  return text;
+}
+
+function reviewUrl(row) {
+  if (!row || !row.base_url || !row.review_token) return null;
+  return `${trimUrl(row.base_url)}/reviews?qr=${encodeURIComponent(row.review_token)}`;
+}
+
+async function ensureColumn(table, column, definition) {
+  const columns = await db.all(`PRAGMA table_info(${table})`);
+  if (columns.length && !columns.some((item) => item.name === column)) {
+    await db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+let schemaReady = null;
+function ensureSchema() {
+  if (!schemaReady) {
+    schemaReady = (async () => {
+      await sync.ensureSchema();
+      await db.exec(`CREATE TABLE IF NOT EXISTS website_reviews (
+        id TEXT PRIMARY KEY,
+        property_id TEXT NOT NULL,
+        website_review_id TEXT NOT NULL,
+        source TEXT,
+        guest_name TEXT,
+        guest_email TEXT,
+        guest_location TEXT,
+        rating INTEGER,
+        title TEXT,
+        message TEXT,
+        photo_url TEXT,
+        status TEXT DEFAULT 'pending',
+        review_created_at DATETIME,
+        synced_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`);
+      await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_website_reviews_website ON website_reviews(property_id, website_review_id)');
+      await db.run('CREATE INDEX IF NOT EXISTS idx_website_reviews_property ON website_reviews(property_id, review_created_at)');
+      await ensureColumn('website_integration', 'review_token', 'TEXT');
+      await ensureColumn('website_integration', 'review_token_generated_at', 'DATETIME');
+      await ensureColumn('website_integration', 'review_synced_at', 'DATETIME');
+      await ensureColumn('website_integration', 'review_qr_enabled', 'INTEGER DEFAULT 1');
+    })().catch((err) => {
+      schemaReady = null;
+      throw err;
+    });
+  }
+  return schemaReady;
+}
+
+async function ensureToken(propertyId) {
+  await ensureSchema();
+  let row = await sync.getConfig(propertyId);
+  if (!row) {
+    await sync.ensureConfig(propertyId);
+    row = await sync.getConfig(propertyId);
+  }
+  if (!row || !row.review_token) {
+    const token = newReviewToken();
+    await db.run(
+      `UPDATE website_integration
+       SET review_token = ?, review_token_generated_at = CURRENT_TIMESTAMP,
+           review_synced_at = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE property_id = ?`,
+      [token, propertyId]
+    );
+    row = await sync.getConfig(propertyId);
+  }
+  return row;
+}
+
+async function listStoredReviews(propertyId, limit = 50) {
+  await ensureSchema();
+  return db.all(
+    `SELECT website_review_id, source, guest_name, guest_email, guest_location,
+            rating, title, message, photo_url, status, review_created_at, synced_at
+     FROM website_reviews
+     WHERE property_id = ?
+     ORDER BY COALESCE(review_created_at, synced_at) DESC
+     LIMIT ?`,
+    [propertyId, Math.max(1, Math.min(200, Number(limit) || 50))]
+  );
+}
+
+async function status(propertyId) {
+  await ensureSchema();
+  const row = await sync.getConfig(propertyId);
+  const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+  const hasCredentials = Boolean(row && row.key_id && row.secret_enc);
+  const connected = Boolean(hasCredentials && row.base_url && Number(row.is_enabled) === 1);
+  let active = row;
+  if (connected) {
+    active = await ensureToken(propertyId);
+  }
+  const url = connected ? reviewUrl(active) : null;
+  const reviews = await listStoredReviews(propertyId);
+  return {
+    configured: hasCredentials,
+    connected,
+    enabled: Boolean(row && Number(row.is_enabled) === 1),
+    auto_generated: Boolean(active && active.review_token),
+    token: active && active.review_token ? active.review_token : null,
+    review_url: url,
+    base_url: row && row.base_url ? row.base_url : null,
+    generated_at: active ? active.review_token_generated_at || null : null,
+    synced_at: active ? active.review_synced_at || null : null,
+    hotel_name: property ? property.name : null,
+    hotel_email: property ? property.email || null : null,
+    reviews
+  };
+}
+
+async function pushReviewQr(propertyId) {
+  await ensureSchema();
+  const row = await ensureToken(propertyId);
+  if (!row || !row.base_url || !row.key_id || !row.secret_enc) {
+    return { ok: false, error: 'Connect Nexuzy Booking before syncing the review QR.' };
+  }
+  if (Number(row.is_enabled) !== 1) {
+    return { ok: false, error: 'The Nexuzy Booking integration is disabled.' };
+  }
+  const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+  if (!property) return { ok: false, error: 'Property not found.' };
+
+  const url = reviewUrl(row);
+  const payload = {
+    token: row.review_token,
+    review_url: url,
+    hotel_name: property.name || '',
+    hotel_email: property.email || '',
+    hotel_phone: property.phone || null,
+    hotel_website: property.website_url || trimUrl(row.base_url),
+    pms_property_id: property.id,
+    generated_at: row.review_token_generated_at || null
+  };
+  const result = await sync.callWebsite(row, 'push', [{
+    event_id: uuidv4(),
+    type: 'review.qr.sync',
+    payload
+  }]);
+  if (result.ok) {
+    await db.run(
+      'UPDATE website_integration SET review_synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE property_id = ?',
+      [propertyId]
+    );
+    await sync.markSuccess(propertyId);
+    await sync.logSync(propertyId, 'outbound', 'review.qr.sync', 'ok', `Review QR synced · ${payload.hotel_name}`);
+    return { ok: true, token: row.review_token, review_url: url };
+  }
+  await sync.markError(propertyId, result.error || 'Review QR sync failed');
+  await sync.logSync(propertyId, 'outbound', 'review.qr.sync', 'failed', result.error || 'Review QR sync failed');
+  return { ok: false, error: result.error || 'Review QR sync failed', token: row.review_token, review_url: url };
+}
+
+async function regenerateToken(propertyId) {
+  await ensureSchema();
+  const row = await sync.getConfig(propertyId);
+  if (!row || !row.key_id || !row.secret_enc || !row.base_url) {
+    throw new Error('Connect Nexuzy Booking before generating a review QR.');
+  }
+  const token = newReviewToken();
+  await db.run(
+    `UPDATE website_integration
+     SET review_token = ?, review_token_generated_at = CURRENT_TIMESTAMP,
+         review_synced_at = NULL, updated_at = CURRENT_TIMESTAMP
+     WHERE property_id = ?`,
+    [token, propertyId]
+  );
+  const pushed = await pushReviewQr(propertyId);
+  return { ...pushed, token };
+}
+
+async function qrPngBuffer(url, width = 1200) {
+  return QRCode.toBuffer(String(url), {
+    type: 'png',
+    width,
+    margin: 2,
+    errorCorrectionLevel: 'H'
+  });
+}
+
+async function streamPosterPdf(res, property, url) {
+  const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Guest Review QR — ${property.name || 'Hotel'}` } });
+  doc.pipe(res);
+  const pageWidth = doc.page.width;
+  const contentWidth = pageWidth - 80;
+  const hotelName = String(property.name || 'HOTEL').toUpperCase();
+  const qrBuffer = await qrPngBuffer(url, 1400);
+
+  doc.rect(40, 40, contentWidth, 64).fill('#111111');
+  doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(19)
+    .text(hotelName, 55, 54, { width: contentWidth - 30, align: 'center' });
+  doc.font('Helvetica').fontSize(9).fillColor('#dddddd')
+    .text('GUEST REVIEWS', 55, 82, { width: contentWidth - 30, align: 'center' });
+
+  const logo = roomqr.resolveLogoPath(property.logo_url);
+  if (logo) {
+    try {
+      doc.image(logo, 50, 126, { fit: [58, 58], align: 'center', valign: 'center' });
+    } catch (err) { /* A missing or unreadable logo must not block printing. */ }
+  }
+
+  doc.fillColor('#000000').font('Helvetica-Bold').fontSize(34)
+    .text('HOW WAS YOUR STAY?', 40, 136, { width: contentWidth, align: 'center' });
+  doc.font('Helvetica').fontSize(14).fillColor('#333333')
+    .text('Your feedback helps other guests and our team.', 70, 186, { width: contentWidth - 60, align: 'center' });
+
+  const qrSize = 300;
+  const qrTop = 250;
+  doc.image(qrBuffer, (pageWidth - qrSize) / 2, qrTop, { width: qrSize, height: qrSize });
+  doc.rect((pageWidth - qrSize) / 2, qrTop, qrSize, qrSize).strokeColor('#111111').lineWidth(2).stroke();
+
+  doc.font('Helvetica-Bold').fontSize(20).fillColor('#000000')
+    .text('SCAN TO LEAVE A REVIEW', 40, qrTop + qrSize + 28, { width: contentWidth, align: 'center' });
+  doc.font('Helvetica').fontSize(11).fillColor('#333333')
+    .text('Open the camera on your phone and scan this code.', 60, doc.y + 6, { width: contentWidth - 40, align: 'center' });
+  doc.font('Helvetica').fontSize(9).fillColor('#555555')
+    .text('Name, rating and photo are simple to add. Email is optional.', 60, doc.y + 10, { width: contentWidth - 40, align: 'center' });
+
+  const urlY = Math.max(doc.y + 34, 655);
+  doc.rect(55, urlY, contentWidth - 30, 58).strokeColor('#cccccc').lineWidth(1).stroke();
+  doc.font('Helvetica-Bold').fontSize(8).fillColor('#555555')
+    .text('OR OPEN THIS LINK', 70, urlY + 10, { width: contentWidth - 60, align: 'center' });
+  doc.font('Helvetica').fontSize(8.5).fillColor('#111111')
+    .text(url, 70, urlY + 24, { width: contentWidth - 60, align: 'center' });
+
+  doc.font('Helvetica').fontSize(8).fillColor('#555555')
+    .text('Front desk review poster. This QR is separate and is not printed on any bill or invoice.', 40, 748, { width: contentWidth, align: 'center' });
+  doc.fontSize(7.5).fillColor('#777777')
+    .text('Powered by Nexuzy PMS', 40, 768, { width: contentWidth, align: 'center' });
+  doc.end();
+}
+
+async function saveIncomingReview(propertyId, payload) {
+  await ensureSchema();
+  const websiteId = String(payload.website_review_id || '').trim();
+  if (!websiteId) return false;
+  const existing = await db.get(
+    'SELECT id FROM website_reviews WHERE property_id = ? AND website_review_id = ?',
+    [propertyId, websiteId]
+  );
+  const status = String(payload.status || 'pending').toLowerCase();
+  if (status === 'deleted') {
+    if (existing) await db.run('DELETE FROM website_reviews WHERE id = ?', [existing.id]);
+    return true;
+  }
+  const rating = payload.rating === null || payload.rating === undefined || payload.rating === '' ? null : Number(payload.rating);
+  const data = {
+    source: String(payload.source || 'website').slice(0, 30),
+    guest_name: String(payload.guest_name || '').slice(0, 120),
+    guest_email: payload.guest_email ? String(payload.guest_email).slice(0, 190) : null,
+    guest_location: payload.guest_location ? String(payload.guest_location).slice(0, 120) : null,
+    rating: Number.isFinite(rating) ? Math.max(1, Math.min(5, Math.round(rating))) : null,
+    title: payload.title ? String(payload.title).slice(0, 160) : null,
+    message: String(payload.message || '').slice(0, 4000),
+    photo_url: payload.photo_url ? String(payload.photo_url).slice(0, 500) : null,
+    status: ['pending', 'approved', 'rejected'].includes(status) ? status : 'pending',
+    review_created_at: payload.created_at ? String(payload.created_at).slice(0, 19).replace('T', ' ') : null,
+    synced_at: new Date().toISOString().slice(0, 19).replace('T', ' ')
+  };
+  if (existing) {
+    const fields = Object.keys(data).map((key) => `${key} = ?`).join(', ');
+    await db.run(`UPDATE website_reviews SET ${fields} WHERE id = ?`, [...Object.values(data), existing.id]);
+  } else {
+    await db.run(
+      `INSERT INTO website_reviews
+       (id, property_id, website_review_id, source, guest_name, guest_email, guest_location,
+        rating, title, message, photo_url, status, review_created_at, synced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        uuidv4(), propertyId, websiteId, data.source, data.guest_name, data.guest_email,
+        data.guest_location, data.rating, data.title, data.message, data.photo_url,
+        data.status, data.review_created_at, data.synced_at
+      ]
+    );
+  }
+  return true;
+}
+
+module.exports = {
+  ensureSchema,
+  ensureToken,
+  reviewUrl,
+  status,
+  pushReviewQr,
+  regenerateToken,
+  qrPngBuffer,
+  streamPosterPdf,
+  listStoredReviews,
+  saveIncomingReview
+};

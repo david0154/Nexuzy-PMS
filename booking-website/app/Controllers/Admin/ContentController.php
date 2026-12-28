@@ -13,6 +13,7 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Core\Settings;
 use App\Services\HtmlSanitizer;
+use App\Services\ReviewQrService;
 use App\Services\SupportInbox;
 use App\Services\UploadService;
 use App\Support\DiningDetails;
@@ -217,6 +218,7 @@ final class ContentController extends Controller
     public function approveReview(Request $request, string $id): Response
     {
         DB::run("UPDATE guest_reviews SET status = 'approved', updated_at = UTC_TIMESTAMP() WHERE id = ?", [(int) $id]);
+        ReviewQrService::notifyStatus((int) $id, 'approved');
         Logger::activity('review.approved', 'guest_review', (int) $id);
         Session::flash('success', 'Review published on the website.');
         return Response::redirect('/admin/reviews');
@@ -225,12 +227,18 @@ final class ContentController extends Controller
     public function rejectReview(Request $request, string $id): Response
     {
         DB::run("UPDATE guest_reviews SET status = 'rejected', updated_at = UTC_TIMESTAMP() WHERE id = ?", [(int) $id]);
+        ReviewQrService::notifyStatus((int) $id, 'rejected');
         Session::flash('success', 'Review hidden.');
         return Response::redirect('/admin/reviews');
     }
 
     public function deleteReview(Request $request, string $id): Response
     {
+        $review = DB::fetch('SELECT * FROM guest_reviews WHERE id = ?', [(int) $id]);
+        ReviewQrService::notifyStatus((int) $id, 'deleted');
+        if ($review && !empty($review['photo_path'])) {
+            UploadService::delete((string) $review['photo_path']);
+        }
         DB::run('DELETE FROM guest_reviews WHERE id = ?', [(int) $id]);
         Session::flash('success', 'Review deleted.');
         return Response::redirect('/admin/reviews');

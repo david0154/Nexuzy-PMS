@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.4] — 2026-12-28
+
+### Added — Review QR from PMS, guest photos and review testimonials
+
+- **Review QR landing.** A review QR created by the connected Nexuzy PMS opens this website at `/reviews?qr=TOKEN`. The token works only when the hotel name and hotel email match this website's hotel profile. A disabled, unknown or replaced token shows a clear message and the normal review form.
+- **Automatic review QR sync.** The PMS sends a signed `review.qr.sync` event. The website stores the active token and shows the guest review form first on a QR scan.
+- **Simple guest review form.** Name and review are required. Email, rating, title, city and photo are optional. The photo accepts one JPG, PNG or WebP image up to 4 MB.
+- **Verified reviews publish straight away.** Reviews from a valid PMS review QR or a verified website booking (matching booking reference and email) publish immediately. Other public form submissions stay pending for hotel approval.
+- **Reviews in testimonials.** Approved reviews appear on the public Reviews page and in the home page testimonials. Cards show a source label (Front desk QR, Website booking or Website), rating when given, and guest photo when uploaded.
+- **Admin moderation.** Admin → Guest reviews shows the source, optional email, photo and rating, and can approve, hide or delete a review. Deleting a review removes its photo. Status changes sync back to the connected PMS.
+- **Booking page review form.** The confirmed booking page form now supports optional email, optional rating and optional photo, and publishes straight away when the booking email matches.
+- **Not on booking documents.** The review QR is a front-desk poster only. Booking PDFs and invoices keep their existing layout and do not print it.
+- **Version.** Booking website version is 1.4.4.
+
 ## [1.4.3] — 2026-12-26
 
 ### Fixed — payment-mode checkout and reserve financial fields

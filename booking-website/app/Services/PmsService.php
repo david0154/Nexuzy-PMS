@@ -26,7 +26,7 @@ final class PmsService
     public const MAX_CLOCK_SKEW = 300;
     private const PERMISSIONS = [
         'hotel.profile', 'roomtype.sync', 'availability.sync', 'reservation.sync',
-        'payment.sync', 'cancellation.sync',
+        'payment.sync', 'cancellation.sync', 'review.sync',
     ];
 
     /**
@@ -668,6 +668,10 @@ final class PmsService
                     return false;
                 }
                 PaymentService::recordPmsPayment($bookingId, $payload);
+                return true;
+
+            case 'review.qr.sync':
+                ReviewQrService::sync($payload, $connection);
                 return true;
 
             case 'sync.ping':
