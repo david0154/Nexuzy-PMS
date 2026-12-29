@@ -1,16 +1,27 @@
 # Changelog
 
+## [1.4.5] — 2026-12-28
+
+### Room QR reviews on the website, clean public review cards
+
+- **Room QR reviews reach the website.** When a guest rates the stay in the Room QR guest portal, the PMS sends the review to the connected website. New and edited reviews update the same website review. Reviews with a star rating and no text are still published with the star rating.
+- **PMS retries room reviews.** The PMS review sync also pushes stored Room QR reviews, so an earlier review that missed the website is sent on the next sync.
+- **Public review cards show only the review.** Internal review labels stay out of the public Reviews page and home page. Public cards show only stars, title, review text and guest name.
+- **Clean public wording.** The public review page and form show no sign-in, account or OTP instructions.
+- **Graphical star rating.** Review cards show five graphical stars with filled and empty stars. The review form uses a clickable five-star picker with 5 stars selected by default.
+- **Version.** Booking website version is 1.4.5.
+
 ## [1.4.4] — 2026-12-28
 
 ### Added — Review QR from PMS, guest photos and review testimonials
 
-- **No login needed.** The review QR page and poster clearly say no login, account, OTP or password is needed. Guests scan and write their review directly.
+- **Direct guest review page.** The review QR page and poster open the review form directly so guests can scan and write their review.
 - **PMS Settings can disable the review QR.** When the PMS turns Review QR off in Settings, the website deactivates the printed token. Turning it on in the PMS syncs the active token again.
 - **Review QR landing.** A review QR created by the connected Nexuzy PMS opens this website at `/reviews?qr=TOKEN`. The token works only when the hotel name and hotel email match this website's hotel profile. A disabled, unknown or replaced token shows a clear message and the normal review form.
 - **Automatic review QR sync.** The PMS sends a signed `review.qr.sync` event. The website stores the active token and shows the guest review form first on a QR scan.
 - **Simple guest review form.** Name and review are required. Email, rating, title, city and photo are optional. The photo accepts one JPG, PNG or WebP image up to 4 MB.
 - **Verified reviews publish straight away.** Reviews from a valid PMS review QR or a verified website booking (matching booking reference and email) publish immediately. Other public form submissions stay pending for hotel approval.
-- **Reviews in testimonials.** Approved reviews appear on the public Reviews page and in the home page testimonials. Cards show a source label (Front desk QR, Website booking or Website), rating when given, and guest photo when uploaded.
+- **Reviews in testimonials.** Approved reviews appear on the public Reviews page and in the home page testimonials. Cards show rating when given and guest photo when uploaded; internal source labels stay in the admin table.
 - **Admin moderation.** Admin → Guest reviews shows the source, optional email, photo and rating, and can approve, hide or delete a review. Deleting a review removes its photo. Status changes sync back to the connected PMS.
 - **Booking page review form.** The confirmed booking page form now supports optional email, optional rating and optional photo, and publishes straight away when the booking email matches.
 - **Not on booking documents.** The review QR is a front-desk poster only. Booking PDFs and invoices keep their existing layout and do not print it.

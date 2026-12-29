@@ -185,23 +185,21 @@ $googleReviews = $googleReviews ?? null;
             <?php foreach (array_slice($testimonials, 0, 3) as $testimonial): ?>
                 <?php
                 $tRating = isset($testimonial['rating']) && $testimonial['rating'] !== null && $testimonial['rating'] !== '' ? (int) $testimonial['rating'] : null;
-                $tSource = (string) ($testimonial['source'] ?? '');
-                $tSourceLabel = (string) ($testimonial['source_label'] ?? ($tSource === 'Google' ? 'Google' : ($tSource === 'pms_qr' ? 'Front desk QR' : ($tSource === 'website_booking' ? 'Website booking' : ($tSource === 'website' ? 'Website' : '')))));
+                $tFilled = $tRating !== null ? max(1, min(5, $tRating)) : 0;
                 ?>
                 <figure class="testimonial">
                     <?php if ($tRating !== null): ?>
-                        <div class="stars" aria-label="<?= $tRating ?> out of 5 stars"><?= str_repeat('★', max(1, min(5, $tRating))) ?></div>
-                    <?php elseif ($tSource !== 'Google'): ?>
-                        <span class="review-no-rating">Not rated</span>
+                        <div class="stars stars--graphic" aria-label="<?= $tFilled ?> out of 5 stars"><span class="star-on"><?= str_repeat('★', $tFilled) ?></span><?php if ($tFilled < 5): ?><span class="star-off"><?= str_repeat('★', 5 - $tFilled) ?></span><?php endif; ?></div>
                     <?php else: ?>
-                        <div class="stars" aria-label="5 out of 5 stars">★★★★★</div>
+                        <div class="stars stars--graphic" aria-label="5 out of 5 stars"><span class="star-off">★★★★★</span></div>
                     <?php endif; ?>
+                    <?php if (!empty($testimonial['title'])): ?><h3 style="margin:.2rem 0 .4rem;font-size:1.05rem"><?= e((string) $testimonial['title']) ?></h3><?php endif; ?>
                     <blockquote><?= e($testimonial['body'] ?? $testimonial['message'] ?? '') ?></blockquote>
                     <?php if (!empty($testimonial['photo_path'])): ?>
                         <img class="review-photo" src="<?= e(media_url((string) $testimonial['photo_path'])) ?>" alt="Guest photo from <?= e((string) $testimonial['guest_name']) ?>" loading="lazy">
                     <?php endif; ?>
                     <figcaption>
-                        <strong><?= e($testimonial['guest_name']) ?><?php if ($tSourceLabel !== ''): ?> <span class="review-source"><?= e($tSourceLabel) ?></span><?php endif; ?></strong>
+                        <strong><?= e($testimonial['guest_name']) ?></strong>
                         <?php if (!empty($testimonial['guest_location'])): ?><span><?= e($testimonial['guest_location']) ?></span><?php endif; ?>
                     </figcaption>
                 </figure>

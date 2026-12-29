@@ -49,7 +49,7 @@
         <span class="brand-mark"><img src="assets/logo.png" alt=""></span>
         <span class="brand-copy">
           <span class="brand-name">Nexuzy <span>PMS</span></span>
-          <span class="brand-sub">Field guide · v1.3.7</span>
+          <span class="brand-sub">Field guide · v1.4.5</span>
         </span>
       </a>
 
@@ -83,10 +83,10 @@
         real teams, with real screens.
       </p>
       <div class="docs-meta">
-        <span><span class="dot"></span> 20 chapters</span>
-        <span><span class="dot"></span> 32 annotated screenshots</span>
-        <span><span class="dot"></span> Version 1.3.7</span>
-        <span><span class="dot"></span> Updated November 2026</span>
+        <span><span class="dot"></span> 29 sections</span>
+        <span><span class="dot"></span> 37 annotated screenshots</span>
+        <span><span class="dot"></span> Version 1.4.5</span>
+        <span><span class="dot"></span> Updated December 2026</span>
         <span><span class="dot"></span> MIT licensed</span>
       </div>
     </div>
@@ -99,7 +99,7 @@
         <input class="docs-search" type="search" placeholder="Search the guide…" autocomplete="off" data-doc-search aria-label="Search the guide">
         <button class="clear-search" type="button" data-clear-search aria-label="Clear search"><svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg></button>
       </div>
-      <p class="search-status" data-search-status aria-live="polite">28 sections in this guide</p>
+      <p class="search-status" data-search-status aria-live="polite">29 sections in this guide</p>
 
       <nav aria-label="Table of contents">
         <div class="docs-nav-group">
@@ -151,6 +151,10 @@
           <h3>Companion product</h3>
           <a class="toc-link" href="#booking-website" data-toc-link><span class="toc-num">28</span> Nexuzy Booking website</a>
         </div>
+        <div class="docs-nav-group">
+          <h3>What's new in v1.4.5</h3>
+          <a class="toc-link" href="#v145" data-toc-link><span class="toc-num">29</span> Without GST checkout &amp; guest reviews</a>
+        </div>
       </nav>
 
       <div class="sidebar-actions">
@@ -177,7 +181,7 @@
         <div class="doc-intro-grid">
           <div class="fact-card"><strong>Local first</strong><span>SQLite database</span></div>
           <div class="fact-card"><strong>13</strong><span>workspaces</span></div>
-          <div class="fact-card"><strong>17</strong><span>documented screens</span></div>
+          <div class="fact-card"><strong>37</strong><span>documented screens</span></div>
           <div class="fact-card"><strong>MIT</strong><span>open source</span></div>
         </div>
 
@@ -228,7 +232,7 @@
 
         <h3>Windows installer — no Node.js required</h3>
         <ol class="steps">
-          <li><strong>Run the Setup EXE</strong><span>Use <code>Nexuzy-PMS-Setup-1.3.7.exe</code> from the release bundle.</span></li>
+          <li><strong>Run the Setup EXE</strong><span>Use <code>Nexuzy-PMS-Setup-1.4.5.exe</code> from the release bundle.</span></li>
           <li><strong>Open the shortcut</strong><span>The installer creates Desktop and Start Menu shortcuts and carries its own runtime.</span></li>
           <li><strong>Complete the wizard</strong><span>The app opens on the first free local port; the default is 5000.</span></li>
         </ol>
@@ -560,12 +564,18 @@ npm start</code></pre>
 
       <section class="doc-section" id="room-qr" data-doc-section>
         <h2><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#icon-wifi"></use></svg></span> Room QR and guest portal</h2>
-        <p class="doc-lede">Every room gets a printable A4 poster with a QR code. A guest who scans it opens the private guest portal, sees the menu, orders food and asks for help — without internet or a phone call to the desk.</p>
+        <p class="doc-lede">Every room gets a printable A4 poster with a QR code. A guest who scans it opens the private guest portal, sees the menu, orders food, asks for help and can rate the stay. The review form starts with 5 stars filled and uses a graphical star scale.</p>
         <div class="doc-figure">
           <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/room-qr.png" data-title="Guest room QR portal" data-alt="Nexuzy PMS room QR panel with printable poster and private guest portal link.">
             <img src="assets/screenshots/room-qr.png" alt="Nexuzy PMS room QR panel with printable poster and private guest portal link." loading="lazy" decoding="async">
           </button>
           <figcaption>Room QR — a printable poster per room and the guest portal link, served on the hotel private network.</figcaption>
+        </div>
+        <div class="doc-figure">
+          <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/room-qr-review.png" data-title="Room QR guest review form" data-alt="Room QR guest portal review form with five filled stars, default 5 rating and review fields.">
+            <img src="assets/screenshots/room-qr-review.png" alt="Room QR guest portal review form with five filled stars, default 5 rating and review fields." loading="lazy" decoding="async">
+          </button>
+          <figcaption>Guest review form in the Room QR portal — the rating starts at 5 stars and the guest can tap any star.</figcaption>
         </div>
 
         <h3>Set it up once</h3>
@@ -574,6 +584,7 @@ npm start</code></pre>
           <li><strong>Add the Wi-Fi name and password</strong><span>They print on the poster, so the guest never has to ask at the desk.</span></li>
           <li><strong>Print the poster and put it in the room</strong><span>One poster serves every guest who stays in that room after this one.</span></li>
           <li><strong>Watch orders in the kitchen</strong><span>Guest orders arrive with a beep on the kitchen display and the POS.</span></li>
+          <li><strong>Collect guest reviews</strong><span>The guest taps Rate Your Stay, checks the default 5 stars, changes the stars if needed and submits the review. The review appears in Review QR and is pushed to the connected booking website.</span></li>
         </ol>
 
         <div class="doc-callout">
@@ -1058,7 +1069,7 @@ npm start</code></pre>
             <a href="https://github.com/david0154/nexuzy-booking" target="_blank" rel="noopener">github.com/david0154/nexuzy-booking</a>.
             Download the latest cPanel package from
             <a href="https://github.com/david0154/nexuzy-booking/releases/latest" target="_blank" rel="noopener">Nexuzy Booking releases</a>.
-            Current release: <strong>v1.4.3</strong>.
+            Current release: <strong>v1.4.5</strong>.
           </p>
         </div>
 
@@ -1069,6 +1080,7 @@ npm start</code></pre>
           <li><strong>Clear checkout.</strong> When Razorpay is disabled, checkout offers only reserve mode and shows the full booking total as the amount payable at the hotel, with no online payment required.</li>
           <li><strong>Pending requests stay pending.</strong> A reserve request is marked as waiting for hotel confirmation, not as a confirmed booking.</li>
           <li><strong>Guest pages and admin panel.</strong> The site includes room pages, gallery, restaurant, reviews, policies, customer accounts, PDFs, and an admin panel for reservations, payments and content.</li>
+          <li><strong>Guest reviews from PMS.</strong> Reviews from the PMS Review QR and Room QR are pushed to the website. Public review cards show graphical stars and clean text; source labels stay only in the admin panel. The public review form starts at 5 stars.</li>
         </ul>
 
         <h3>Booking website screens</h3>
@@ -1100,6 +1112,12 @@ npm start</code></pre>
             <figcaption>A reserve request is shown as pending, not confirmed.</figcaption>
           </figure>
         </div>
+        <div class="doc-figure">
+          <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/booking-reviews.png" data-title="Public guest reviews on the booking website" data-alt="Nexuzy Booking public reviews page with graphical star ratings, clean review cards and a review form starting at five stars.">
+            <img src="assets/screenshots/booking-reviews.png" alt="Nexuzy Booking public reviews page with graphical star ratings, clean review cards and a review form starting at five stars." loading="lazy" decoding="async">
+          </button>
+          <figcaption>Public Guest reviews page — graphical stars, review titles, no source labels and a 5-star default review form.</figcaption>
+        </div>
 
         <h3>Connect it to Nexuzy PMS</h3>
         <ol class="steps">
@@ -1108,6 +1126,59 @@ npm start</code></pre>
           <li><strong>Check payment settings</strong><span>Add the hotel Razorpay keys in the booking website to take online payments. With Razorpay off, guests can still reserve and pay at the hotel.</span></li>
         </ol>
         <p>See the <a href="https://github.com/david0154/nexuzy-booking" target="_blank" rel="noopener">booking website repository</a> for installation steps, cPanel notes, updates and the full documentation.</p>
+      </section>
+
+      <section class="doc-section" id="v145" data-doc-section>
+        <h2><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#icon-receipt"></use></svg></span> What's new in v1.4.5: Without GST checkout and guest reviews</h2>
+        <p class="doc-lede">Version 1.4.5 adds a controlled Without GST checkout option and sends guest reviews from the PMS to the connected booking website. It also adds graphical stars, a 5-star default and screen-fit fixes for small windows.</p>
+
+        <h3>1. Choose With GST or Without GST at checkout</h3>
+        <p>Open the checkout preview for a room or a group. <strong>With GST</strong> is selected by default. Choose <strong>Without GST</strong> when the bill must have no GST, CGST or SGST. The preview, stored bill and final invoice use the chosen bill type. The server validates the bill type and the setting; it does not trust a value sent by the browser.</p>
+        <div class="doc-figure">
+          <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/without-gst-checkout.png" data-title="Room checkout bill type: With GST and Without GST" data-alt="Room checkout preview with With GST selected by default and a Without GST radio option.">
+            <img src="assets/screenshots/without-gst-checkout.png" alt="Room checkout preview with With GST selected by default and a Without GST radio option." loading="lazy" decoding="async">
+          </button>
+          <figcaption>Room checkout — Bill type has With GST (default) and Without GST. The totals update after the choice.</figcaption>
+        </div>
+        <div class="doc-figure">
+          <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/group-checkout.png" data-title="Group checkout bill type" data-alt="Group checkout window with With GST selected by default and a Without GST radio option.">
+            <img src="assets/screenshots/group-checkout.png" alt="Group checkout window with With GST selected by default and a Without GST radio option." loading="lazy" decoding="async">
+          </button>
+          <figcaption>Group checkout — the same bill type choice applies to the group bill.</figcaption>
+        </div>
+
+        <h3>2. Turn the option on or off in Settings</h3>
+        <p>Open <strong>Settings → Tax &amp; Guest Portal Configuration</strong> and use <strong>Enable Without GST checkout bill option</strong>. It is on by default. Turn it off to hide the radio button on the screen and block the option on the server. The same settings panel holds the Room QR and Review QR controls.</p>
+        <div class="doc-figure">
+          <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/settings-tax-review.png" data-title="Settings: Without GST switch, Room QR and Review QR" data-alt="Nexuzy PMS settings with the Without GST checkout switch, Room QR options and Review QR option.">
+            <img src="assets/screenshots/settings-tax-review.png" alt="Nexuzy PMS settings with the Without GST checkout switch, Room QR options and Review QR option." loading="lazy" decoding="async">
+          </button>
+          <figcaption>Settings — Without GST checkout switch, Room QR guest portal options and Review QR option.</figcaption>
+        </div>
+
+        <h3>3. Review QR and Room QR reviews</h3>
+        <p>Guests can submit a review from the <strong>Review QR</strong> page or from the <strong>Rate Your Stay</strong> tile in the Room QR guest portal. The rating starts at 5 stars, and the guest can tap a lower star if needed. In the Review QR tab, each review shows graphical filled and empty stars.</p>
+        <div class="doc-figure">
+          <button class="figure-button" type="button" data-lightbox data-src="assets/screenshots/review-qr.png" data-title="Review QR panel and guest reviews" data-alt="Nexuzy PMS Review QR tab with guest review list, graphical stars and review QR tools.">
+            <img src="assets/screenshots/review-qr.png" alt="Nexuzy PMS Review QR tab with guest review list, graphical stars and review QR tools." loading="lazy" decoding="async">
+          </button>
+          <figcaption>Review QR — guest reviews with graphical stars and review QR poster controls.</figcaption>
+        </div>
+
+        <h3>4. Send reviews from PMS to the booking website</h3>
+        <ol class="steps">
+          <li><strong>Connect the website</strong><span>In Settings → Integrations → Nexuzy Booking Website, add the website URL and credentials, then save.</span></li>
+          <li><strong>Run a sync</strong><span>The PMS sends stored Room QR and Review QR reviews to the website through the sync and the <code>review.push</code> event.</span></li>
+          <li><strong>No duplicates</strong><span>Each review has a unique <code>pms_review_key</code>. A later sync updates the same website review instead of creating a second copy.</span></li>
+          <li><strong>Check the website</strong><span>Open the public Reviews page on the booking website. The new review appears with its title, message and graphical stars.</span></li>
+        </ol>
+        <div class="doc-callout">
+          <strong>Clean public review pages</strong>
+          <p>Public review cards and homepage testimonials show only graphical stars and review text. Internal review labels stay inside the admin review table and never appear on public pages. The PMS poster, guest portal, Review QR panel and public website show only the rating and review content, with no sign-in or account instructions.</p>
+        </div>
+
+        <h3>5. Screen fit on every size</h3>
+        <p>Pages, cards, tables and popups adjust to desktop, tablet and mobile widths. Wide tables scroll inside their own box, long text wraps, and popups stay inside the window. Group cards wrap their booking number and status badges on small screens so the page never pushes sideways.</p>
       </section>
 
       <section class="doc-section" id="troubleshooting" data-doc-section>
@@ -1145,7 +1216,7 @@ npm start</code></pre>
       </section>
 
       <footer class="docs-footer">
-        <span>Nexuzy PMS Field Guide · v1.3.7 · © <span data-year>2026</span> Nexuzy Lab</span>
+        <span>Nexuzy PMS Field Guide · v1.4.5 · © <span data-year>2026</span> Nexuzy Lab</span>
         <span>Found a gap? <a href="https://github.com/david0154/Nexuzy-PMS/issues" target="_blank" rel="noopener">Open an issue</a> · <a href="mailto:david@nexuzy.in">david@nexuzy.in</a></span>
         <a class="back-to-top" href="#welcome"><svg class="icon" aria-hidden="true"><use href="#icon-arrow-up"></use></svg> Back to top</a>
       </footer>
@@ -1158,7 +1229,7 @@ npm start</code></pre>
       <div class="lightbox-top">
         <div class="lightbox-caption">
           <span class="lightbox-title" id="lightbox-title" data-lightbox-title>Screenshot</span>
-          <span data-lightbox-counter>1 / 32</span>
+          <span data-lightbox-counter>1 / 45</span>
         </div>
         <div class="lightbox-actions">
           <button class="lightbox-btn" type="button" data-lightbox-prev aria-label="Previous screenshot"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-left"></use></svg></button>

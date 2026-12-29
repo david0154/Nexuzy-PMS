@@ -1770,11 +1770,11 @@ function renderGroupCard(group, rooms, masterFolio, container, groupPayments = [
   card.className = 'group-card bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl overflow-hidden max-w-full';
   card.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
-      <div>
-        <div class="flex items-center space-x-3">
-          <h3 class="text-lg font-black text-white">${escapeHtml(group.group_name)}</h3>
-          <span class="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-indigo-400 border border-slate-700">${escapeHtml(group.group_booking_number)}</span>
-          <span class="px-2 py-0.5 text-xs font-bold rounded uppercase tracking-wider border ${statusBadge}">${group.status.replace(/_/g, ' ')}</span>
+      <div class="min-w-0 max-w-full">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-lg font-black text-white break-words min-w-0">${escapeHtml(group.group_name)}</h3>
+          <span class="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-indigo-400 border border-slate-700 whitespace-nowrap shrink-0">${escapeHtml(group.group_booking_number)}</span>
+          <span class="px-2 py-0.5 text-xs font-bold rounded uppercase tracking-wider border whitespace-nowrap shrink-0 ${statusBadge}">${group.status.replace(/_/g, ' ')}</span>
         </div>
         <p class="text-xs text-slate-400 mt-1">
           Organizer: <span class="text-white">${escapeHtml(group.contact_name || group.group_name)}</span>${group.contact_phone ? ` (${escapeHtml(group.contact_phone)})` : ''} | 

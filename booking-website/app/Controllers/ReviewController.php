@@ -21,7 +21,7 @@ final class ReviewController extends Controller
     public function index(Request $request): Response
     {
         $reviews = DB::fetchAll(
-            "SELECT guest_name, guest_location, rating, title, message, source, photo_path, created_at
+            "SELECT guest_name, guest_location, rating, title, message, photo_path, created_at
              FROM guest_reviews WHERE status = 'approved' ORDER BY id DESC LIMIT 50"
         );
         $googleReviews = null;

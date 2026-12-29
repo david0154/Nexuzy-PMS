@@ -42,13 +42,14 @@ function renderReviewQrReviews(reviews) {
   if (!tbody) return;
   const rows = Array.isArray(reviews) ? reviews : [];
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">No guest reviews yet. Reviews from the website and the front-desk QR appear here.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">No guest reviews yet. Reviews from the website and room QR appear here.</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(review => {
-    const rating = review.rating === null || review.rating === undefined || review.rating === ''
+    const ratingValue = review.rating === null || review.rating === undefined || review.rating === '' ? null : Math.max(1, Math.min(5, Number(review.rating)));
+    const rating = ratingValue === null
       ? '<span class="text-slate-500">Not rated</span>'
-      : `<span class="text-amber-300 font-bold">${'★'.repeat(Math.max(1, Math.min(5, Number(review.rating))))}</span> <span class="text-slate-400">${Number(review.rating)}/5</span>`;
+      : `<span class="text-amber-300 font-bold tracking-wide" aria-label="${ratingValue} out of 5 stars">${'★'.repeat(ratingValue)}<span class="text-slate-600">${'★'.repeat(5 - ratingValue)}</span></span> <span class="text-slate-400">${ratingValue}/5</span>`;
     const status = String(review.status || 'pending').toLowerCase();
     const tone = status === 'approved' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
       : (status === 'rejected' ? 'bg-slate-700/40 text-slate-400 border-slate-600' : 'bg-amber-500/15 text-amber-300 border-amber-500/30');

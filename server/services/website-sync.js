@@ -2023,7 +2023,9 @@ async function syncNow(propertyId, scope = 'all') {
   if (scope === 'all' || scope === 'availability') results.availability = await pushAvailability(propertyId);
   if (scope === 'all' || scope === 'review') {
     try {
-      results.review_qr = await require('./review-qr').pushReviewQr(propertyId);
+      const reviewQr = require('./review-qr');
+      results.review_qr = await reviewQr.pushReviewQr(propertyId);
+      results.room_reviews = await reviewQr.pushRoomQrReviews(propertyId);
     } catch (err) {
       results.review_qr = { ok: false, error: err.message };
     }

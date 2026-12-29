@@ -249,9 +249,9 @@ async function streamPosterPdf(res, property, url) {
   doc.font('Helvetica').fontSize(11).fillColor('#333333')
     .text('Open the camera on your phone and scan this code.', 60, doc.y + 6, { width: contentWidth - 40, align: 'center' });
   doc.font('Helvetica-Bold').fontSize(15).fillColor('#111111')
-    .text('NO LOGIN NEEDED', 60, doc.y + 12, { width: contentWidth - 40, align: 'center' });
+    .text('RATE YOUR STAY', 60, doc.y + 12, { width: contentWidth - 40, align: 'center' });
   doc.font('Helvetica').fontSize(9).fillColor('#555555')
-    .text('No account, OTP or password. Add your rating, name and review. Email and photo are optional.', 60, doc.y + 8, { width: contentWidth - 40, align: 'center' });
+    .text('Choose your star rating and share your experience.', 60, doc.y + 8, { width: contentWidth - 40, align: 'center' });
 
   const urlY = Math.max(doc.y + 28, 655);
   doc.rect(55, urlY, contentWidth - 30, 58).strokeColor('#cccccc').lineWidth(1).stroke();
@@ -261,7 +261,7 @@ async function streamPosterPdf(res, property, url) {
     .text(url, 70, urlY + 24, { width: contentWidth - 60, align: 'center' });
 
   doc.font('Helvetica').fontSize(8).fillColor('#555555')
-    .text('No login needed to write a review. Front desk review poster. This QR is separate and is not printed on any bill or invoice.', 40, 748, { width: contentWidth, align: 'center' });
+    .text('Guest review poster. This QR is separate and is not printed on any bill or invoice.', 40, 748, { width: contentWidth, align: 'center' });
   doc.fontSize(7.5).fillColor('#777777')
     .text('Powered by Nexuzy PMS', 40, 768, { width: contentWidth, align: 'center' });
   doc.end();
@@ -309,6 +309,64 @@ async function getRoomQrReview(propertyId, stayId) {
   );
 }
 
+async function pushRoomQrReview(propertyId, review) {
+  await ensureSchema();
+  const row = await sync.getConfig(propertyId);
+  if (!row || !row.base_url || !row.key_id || !row.secret_enc || Number(row.is_enabled) !== 1) {
+    return { ok: false, error: 'The Nexuzy Booking integration is not connected.' };
+  }
+  if (row.review_qr_enabled !== undefined && row.review_qr_enabled !== null && Number(row.review_qr_enabled) === 0) {
+    return { ok: false, error: 'Guest Review QR is disabled in Settings.' };
+  }
+  const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+  if (!property || !review) return { ok: false, error: 'Review not found.' };
+  const reviewKey = String(review.website_review_id || (review.stay_id ? `roomqr:${review.stay_id}` : '')).trim();
+  if (!reviewKey) return { ok: false, error: 'Review key is missing.' };
+  const payload = {
+    review_key: reviewKey,
+    source: 'room_qr',
+    guest_name: review.guest_name || 'Guest',
+    rating: Number(review.rating)
+      || 5,
+    title: review.title || null,
+    message: review.message || '',
+    status: 'approved',
+    created_at: review.review_created_at || review.synced_at || null,
+    room_number: review.room_number || null,
+    hotel_name: property.name || '',
+    hotel_email: property.email || '',
+    pms_property_id: property.id
+  };
+  const result = await sync.callWebsite(row, 'push', [{
+    event_id: uuidv4(),
+    type: 'review.push',
+    payload
+  }]);
+  if (result.ok) {
+    await sync.logSync(propertyId, 'outbound', 'review.push', 'ok', `${payload.guest_name} · ${payload.rating}/5 · Room QR`);
+    return { ok: true };
+  }
+  await sync.logSync(propertyId, 'outbound', 'review.push', 'failed', result.error || 'Review push failed');
+  return { ok: false, error: result.error || 'Review push failed' };
+}
+
+async function pushRoomQrReviews(propertyId) {
+  await ensureSchema();
+  const reviews = await db.all(
+    "SELECT website_review_id, source, guest_name, rating, title, message, room_number, stay_id, status, review_created_at, synced_at FROM website_reviews WHERE property_id = ? AND source = 'room_qr' ORDER BY COALESCE(review_created_at, synced_at) ASC LIMIT 200",
+    [propertyId]
+  );
+  let pushed = 0;
+  let failed = 0;
+  let lastError = null;
+  for (const review of reviews) {
+    const result = await pushRoomQrReview(propertyId, review);
+    if (result.ok) pushed += 1;
+    else { failed += 1; lastError = result.error || 'Review push failed'; }
+  }
+  return { ok: failed === 0, pushed, failed, total: reviews.length, error: lastError };
+}
+
 async function saveRoomQrReview(propertyId, payload) {
   await ensureSchema();
   const stayId = String((payload && payload.stay_id) || '').trim();
@@ -342,7 +400,14 @@ async function saveRoomQrReview(propertyId, payload) {
       [uuidv4(), propertyId, websiteId, guestName, rating, title, message, payload.room_number || null, stayId, now, now]
     );
   }
-  return getRoomQrReview(propertyId, stayId);
+  const saved = await getRoomQrReview(propertyId, stayId);
+  try {
+    const pushed = await pushRoomQrReview(propertyId, saved);
+    if (saved && pushed.ok) saved.website_synced = true;
+  } catch (err) {
+    await sync.logSync(propertyId, 'outbound', 'review.push', 'failed', err.message || 'Review push failed');
+  }
+  return saved;
 }
 
 async function saveIncomingReview(propertyId, payload) {
@@ -404,5 +469,7 @@ module.exports = {
   saveIncomingReview,
   syncEnabledState,
   getRoomQrReview,
-  saveRoomQrReview
+  saveRoomQrReview,
+  pushRoomQrReview,
+  pushRoomQrReviews
 };

@@ -867,6 +867,161 @@ body.theme-light .ncui-main + footer a { color: var(--brass-hover) !important; }
   }
 }
 
+/* ---------- Global screen fit: every view auto-adjusts to its window ---------- */
+/* No screen may widen the page. Long text wraps, wide tables scroll in their
+   own box, and fixed popups stay inside the visible window on all sizes. */
+html, body {
+  max-width: 100%;
+}
+html { overflow-x: hidden; }
+body {
+  overflow-x: clip;
+  overflow-wrap: break-word;
+}
+#app-wrapper.ncui-shell,
+.ncui-body,
+.ncui-main,
+.ncui-topbar,
+.ncui-topbar-left,
+.ncui-topbar-right,
+.tab-content {
+  min-width: 0;
+  max-width: 100%;
+}
+.ncui-main > *,
+.ncui-main .grid > *,
+.ncui-main .flex > * {
+  min-width: 0;
+}
+.ncui-main img,
+.ncui-main svg,
+.ncui-main canvas,
+.ncui-main video,
+.login-container img,
+.setup-container img {
+  max-width: 100%;
+  height: auto;
+}
+.ncui-main input,
+.ncui-main select,
+.ncui-main textarea,
+.ncui-main button,
+.ncui-main .btn-primary,
+.ncui-main .btn-secondary {
+  max-width: 100%;
+  min-width: 0;
+}
+.ncui-main textarea { resize: vertical; }
+.ncui-main p,
+.ncui-main h1,
+.ncui-main h2,
+.ncui-main h3,
+.ncui-main h4,
+.ncui-main td,
+.ncui-main th {
+  overflow-wrap: anywhere;
+}
+.ncui-main pre,
+.ncui-main code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ncui-table-scroll,
+.ncui-main .overflow-x-auto,
+.ncui-main .table-wrap,
+.ncui-main [class*='overflow-x-auto'] {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.ncui-main .overflow-x-auto > table,
+.ncui-main [class*='overflow-x-auto'] > table {
+  max-width: none;
+}
+.ncui-main table th,
+.ncui-main table td {
+  vertical-align: top;
+}
+.ncui-main .truncate,
+.ncui-main .whitespace-nowrap {
+  max-width: 100%;
+}
+.ncui-main .truncate { overflow: hidden; text-overflow: ellipsis; }
+
+/* Long overlay popups (group, room, checkout, history) fit every screen. */
+.fixed.inset-0 > div {
+  max-width: min(100%, 64rem);
+  max-height: calc(100vh - 1.25rem);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.fixed.inset-0 { box-sizing: border-box; max-width: 100vw; }
+.nxc-bell {
+  max-width: min(26rem, calc(100vw - 1rem));
+}
+#notification-panel {
+  right: 0;
+  max-height: min(80vh, 640px);
+  overflow-y: auto;
+}
+
+@media (max-width: 960px) {
+  .ncui-topbar-left,
+  .ncui-topbar-right {
+    max-width: 100%;
+  }
+  .ncui-topbar-right {
+    justify-content: flex-start;
+  }
+  #notification-panel {
+    position: fixed;
+    top: 64px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ncui-topbar {
+    padding: 8px 10px !important;
+    gap: 6px;
+  }
+  .ncui-topbar-right {
+    gap: 5px;
+  }
+  .ncui-topbar-right > button,
+  .ncui-topbar-right > div > button {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+  .ncui-main {
+    padding: 12px 10px 24px !important;
+  }
+  .ncui-main .p-6 { padding: 14px !important; }
+  .ncui-main .p-5 { padding: 12px !important; }
+  .ncui-main .p-4 { padding: 11px !important; }
+  .ncui-main .rounded-2xl { border-radius: 14px; }
+  .ncui-main table { font-size: 11px; }
+  .ncui-main table th,
+  .ncui-main table td { padding-left: 7px; padding-right: 7px; }
+  .fixed.inset-0 { padding: 8px !important; align-items: flex-start !important; }
+  .fixed.inset-0 > div {
+    max-height: calc(100vh - 1rem);
+    padding: 12px !important;
+    border-radius: 14px !important;
+  }
+  .modal-box { width: calc(100vw - 1rem) !important; padding: 14px !important; }
+  .nxc-bell { width: calc(100vw - 1rem); max-width: calc(100vw - 1rem); }
+}
+
+@media (max-width: 390px) {
+  .ncui-main { padding-left: 8px !important; padding-right: 8px !important; }
+  .ncui-main .gap-3 { gap: 8px; }
+  .ncui-main .gap-4 { gap: 10px; }
+}
+
 /* ---------- Final overrides for rules styles.css marks !important ---------- */
 /* styles.css paints every <nav> white for the old top tab bar; the Concierge
    sidebar is navy, so its nav must stay transparent. */

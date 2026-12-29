@@ -60,7 +60,7 @@ website, database, customers, reservations, photographs and payment records.
 The v1.4.4 release adds review QR support from Nexuzy PMS and richer guest reviews:
 
 - The connected PMS generates a front-desk review QR automatically and syncs it to this website.
-- No login is needed. The QR opens the public website review form with a clear no-login message. Hotel name and email must match the website hotel profile.
+- The QR opens the public website review form. Hotel name and email must match the website hotel profile. Reviews from the room QR guest portal are also sent from the PMS and published on the website.
 - The PMS can enable or disable Review QR in Settings. Disabling it deactivates the printed token on this website.
 - Guests add name and review; email, rating and photo are optional.
 - Reviews from a valid PMS QR or a verified website booking publish straight away. Other public reviews wait for hotel approval.

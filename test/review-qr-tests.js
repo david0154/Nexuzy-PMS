@@ -185,6 +185,26 @@ async function run() {
     assert.strictEqual(afterUpdate.find((row) => row.website_review_id === '501').status, 'rejected');
     console.log('✔ Test 5: website reviews and moderation status are fetched into the PMS');
 
+    // 5b. A Room QR review is pushed to the connected website too.
+    const roomReviewSaved = await reviewQr.saveRoomQrReview(propertyId, {
+      stay_id: 'stay-room-review-1',
+      room_number: '204',
+      guest_name: 'Meera Nair',
+      rating: 4,
+      title: 'Comfortable stay',
+      message: 'Good room and helpful team.'
+    });
+    assert.ok(roomReviewSaved && roomReviewSaved.website_synced, 'the Room QR review is sent to the website');
+    assert.strictEqual(captured.events[0].type, 'review.push');
+    assert.strictEqual(captured.events[0].payload.review_key, 'roomqr:stay-room-review-1');
+    assert.strictEqual(captured.events[0].payload.rating, 4);
+    assert.strictEqual(captured.events[0].payload.hotel_name, property.name);
+    assert.strictEqual(captured.events[0].payload.hotel_email, property.email);
+    assert.strictEqual(captured.events[0].payload.source, 'room_qr');
+    const syncedRoomReviews = await reviewQr.listStoredReviews(propertyId);
+    assert.ok(syncedRoomReviews.some((row) => row.source === 'room_qr' && row.guest_name === 'Meera Nair'), 'the Room QR review stays in the staff list');
+    console.log('✔ Test 5b: Room QR guest review is pushed to the connected website');
+
     // 6. A new QR replaces the old token and is synced immediately.
     const oldToken = status.token;
     const rotated = await request('POST', '/api/v1/review-qr/regenerate', {});
@@ -223,11 +243,12 @@ async function run() {
     const onStatus = await request('GET', '/api/v1/review-qr');
     assert.strictEqual(onStatus.body.review_enabled, true, 'status reports the Review QR switch is on');
     assert.ok(captured.events[0].payload.token, 're-enabling syncs the active review QR token to the website');
-    const loginFree = fs.readFileSync(path.join(__dirname, '..', 'server', 'services', 'review-qr.js'), 'utf8');
-    assert.ok(/NO LOGIN NEEDED/.test(loginFree) && /No account, OTP or password/.test(loginFree), 'the printed review poster clearly says no login is needed');
-    console.log('✔ Test 8: Review QR enable/disable in Settings is saved, enforced and the poster says no login needed');
+    const posterSource = fs.readFileSync(path.join(__dirname, '..', 'server', 'services', 'review-qr.js'), 'utf8');
+    assert.ok(!/NO LOGIN NEEDED/i.test(posterSource) && !/No account, OTP or password/i.test(posterSource), 'the printed review poster does not mention login');
+    assert.ok(/RATE YOUR STAY/.test(posterSource), 'the printed review poster invites a star rating');
+    console.log('✔ Test 8: Review QR enable/disable in Settings is saved, enforced and the poster has no login wording');
 
-    console.log('\nALL 8 REVIEW QR TESTS PASSED');
+    console.log('\nALL 9 REVIEW QR TESTS PASSED');
   } catch (err) {
     console.error('\n✗ Review QR test failed:', err.message);
     if (err.stack) console.error(err.stack);

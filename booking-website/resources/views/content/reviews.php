@@ -23,11 +23,8 @@ if ($googleMapsUrl === '' && !empty($hotel['name'])) {
     $googleMapsUrl = 'https://www.google.com/maps/search/?api=1&query=' . urlencode(trim(($hotel['name'] ?? '') . ' ' . ($hotel['city'] ?? '')));
 }
 $oldRating = isset($old['rating']) && $old['rating'] !== '' ? (string) (int) $old['rating'] : '';
-$sourceLabels = [
-    'pms_qr' => 'Front desk QR',
-    'website_booking' => 'Website booking',
-    'website' => 'Website',
-];
+$selectedRating = $oldRating !== '' ? max(1, min(5, (int) $oldRating)) : 5;
+$ratingWords = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
 
 // Render the review form once. On a review QR landing it comes first so the
 // guest sees it immediately after scanning; otherwise it stays at the bottom.
@@ -39,7 +36,7 @@ ob_start();
             <h2><?= $qr ? 'Write your review' : 'Write a review' ?></h2>
             <p class="muted">
                 <?php if ($qr): ?>
-                    No login needed. No account, OTP or password. Your review is for <?= e((string) ($hotel['name'] ?? 'the hotel')) ?> and appears on the website after you submit. The hotel can hide it if it breaks the website rules.
+                    Your review is for <?= e((string) ($hotel['name'] ?? 'the hotel')) ?> and appears on the website after you submit. The hotel can hide it if it breaks the website rules.
                 <?php else: ?>
                     Your review is checked by the hotel before it appears on the website.
                 <?php endif; ?>
@@ -57,14 +54,15 @@ ob_start();
                         <input type="email" id="review_guest_email" name="guest_email" value="<?= e($old['guest_email'] ?? '') ?>" maxlength="190">
                         <span class="hint">Not published. Used only to match a website booking or verify the review.</span>
                     </div>
-                    <div class="field">
-                        <label for="review_rating">Rating <span class="muted">(optional)</span></label>
-                        <select id="review_rating" name="rating">
-                            <option value="" <?= $oldRating === '' ? 'selected' : '' ?>>No rating</option>
-                            <?php for ($stars = 5; $stars >= 1; $stars--): ?>
-                                <option value="<?= $stars ?>" <?= $oldRating === (string) $stars ? 'selected' : '' ?>><?= str_repeat('★', $stars) . str_repeat('☆', 5 - $stars) ?> <?= e(['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'][$stars]) ?></option>
+                    <div class="field field--full">
+                        <label for="review_rating">Your rating</label>
+                        <input type="hidden" id="review_rating" name="rating" value="<?= $selectedRating ?>">
+                        <div class="star-input" id="review-star-input" role="radiogroup" aria-label="Star rating">
+                            <?php for ($stars = 1; $stars <= 5; $stars++): ?>
+                                <button type="button" class="star-input__btn<?= $stars <= $selectedRating ? ' is-active' : '' ?>" data-star="<?= $stars ?>" role="radio" aria-checked="<?= $stars === $selectedRating ? 'true' : 'false' ?>" aria-label="<?= $stars ?> star<?= $stars === 1 ? '' : 's' ?>">★</button>
                             <?php endfor; ?>
-                        </select>
+                        </div>
+                        <span class="hint" id="review-rating-text"><?= $selectedRating ?> out of 5 — <?= e($ratingWords[$selectedRating]) ?></span>
                     </div>
                     <div class="field">
                         <label for="review_location">City / country <span class="muted">(optional)</span></label>
@@ -93,6 +91,29 @@ ob_start();
                 </div>
                 <div class="form-actions"><button class="btn btn--primary" type="submit">Submit review</button></div>
             </form>
+            <script>
+            (function () {
+                var input = document.getElementById('review_rating');
+                var wrap = document.getElementById('review-star-input');
+                var text = document.getElementById('review-rating-text');
+                if (!input || !wrap) return;
+                var words = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
+                function paint(value) {
+                    value = Math.max(1, Math.min(5, Number(value) || 5));
+                    input.value = String(value);
+                    wrap.querySelectorAll('.star-input__btn').forEach(function (btn) {
+                        var star = Number(btn.getAttribute('data-star'));
+                        btn.classList.toggle('is-active', star <= value);
+                        btn.setAttribute('aria-checked', star === value ? 'true' : 'false');
+                    });
+                    if (text) text.textContent = value + ' out of 5 — ' + words[value];
+                }
+                wrap.querySelectorAll('.star-input__btn').forEach(function (btn) {
+                    btn.addEventListener('click', function () { paint(btn.getAttribute('data-star')); });
+                });
+                paint(input.value || 5);
+            })();
+            </script>
         </div>
     </div>
 </section>
@@ -121,7 +142,7 @@ $reviewFormHtml = (string) ob_get_clean();
         <div class="form-card review-invite">
             <p class="eyebrow">Guest review</p>
             <h2>How was your stay at <?= e((string) ($hotel['name'] ?? 'our hotel')) ?>?</h2>
-            <p class="muted">No login needed. No account, OTP or password. Add your name, rating and review. Email and a photo are optional.</p>
+            <p class="muted">Add your star rating, name and review. Email and a photo are optional.</p>
             <a class="btn btn--primary" href="#write-review">Write a review</a>
         </div>
     </div>
@@ -140,7 +161,7 @@ $reviewFormHtml = (string) ob_get_clean();
                 <?php if (!empty($googleReviews['rating'])): ?>
                     <p class="review-summary__rating">
                         <strong><?= e(number_format((float) $googleReviews['rating'], 1)) ?></strong>
-                        <span class="stars" aria-hidden="true"><?= str_repeat('★', max(1, min(5, (int) round((float) $googleReviews['rating'])))) ?></span>
+                        <span class="stars stars--graphic" aria-hidden="true"><?php $summaryFilled = max(1, min(5, (int) round((float) $googleReviews['rating']))); ?><span class="star-on"><?= str_repeat('★', $summaryFilled) ?></span><span class="star-off"><?= str_repeat('★', 5 - $summaryFilled) ?></span></span>
                         <?php if ((int) ($googleReviews['total'] ?? 0) > 0): ?><span>from <?= (int) $googleReviews['total'] ?> Google review<?= (int) $googleReviews['total'] === 1 ? '' : 's' ?></span><?php endif; ?>
                     </p>
                 <?php endif; ?>
@@ -153,10 +174,10 @@ $reviewFormHtml = (string) ob_get_clean();
             <div class="testimonial-grid" style="margin-top:1.2rem">
                 <?php foreach ($googleList as $review): ?>
                     <figure class="testimonial">
-                        <div class="stars" aria-label="<?= (int) $review['rating'] ?> out of 5 stars"><?= str_repeat('★', max(1, min(5, (int) $review['rating']))) ?></div>
+                        <div class="stars stars--graphic" aria-label="<?= (int) $review['rating'] ?> out of 5 stars"><?php $gFilled = max(1, min(5, (int) $review['rating'])); ?><span class="star-on"><?= str_repeat('★', $gFilled) ?></span><span class="star-off"><?= str_repeat('★', 5 - $gFilled) ?></span></div>
                         <blockquote><?= $review['text'] !== '' ? nl2br(e((string) $review['text'])) : 'Rated ' . (int) $review['rating'] . ' out of 5 on Google.' ?></blockquote>
                         <figcaption>
-                            <strong><?= e((string) $review['author']) ?> <span class="review-source">Google</span></strong>
+                            <strong><?= e((string) $review['author']) ?></strong>
                             <span><?= e((string) (($review['relative_time'] ?? '') !== '' ? $review['relative_time'] : (($review['time'] ?? '') !== '' ? date('M Y', strtotime((string) $review['time'])) : 'Google review'))) ?></span>
                         </figcaption>
                     </figure>
@@ -172,7 +193,6 @@ $reviewFormHtml = (string) ob_get_clean();
     <div class="container">
         <div class="section-head">
             <div>
-                <p class="eyebrow">Direct from our guests</p>
                 <h2>Guest reviews</h2>
             </div>
         </div>
@@ -186,12 +206,11 @@ $reviewFormHtml = (string) ob_get_clean();
                 <?php foreach ($reviews as $review): ?>
                     <?php
                     $ratingValue = $review['rating'] !== null && $review['rating'] !== '' ? (int) $review['rating'] : null;
-                    $sourceKey = (string) ($review['source'] ?? 'website');
-                    $sourceLabel = $sourceLabels[$sourceKey] ?? 'Website';
+                    $filledStars = $ratingValue !== null ? max(1, min(5, $ratingValue)) : 0;
                     ?>
                     <figure class="testimonial">
                         <?php if ($ratingValue !== null): ?>
-                            <div class="stars" aria-label="<?= $ratingValue ?> out of 5 stars"><?= str_repeat('★', max(1, min(5, $ratingValue))) ?></div>
+                            <div class="stars stars--graphic" aria-label="<?= $filledStars ?> out of 5 stars"><span class="star-on"><?= str_repeat('★', $filledStars) ?></span><?php if ($filledStars < 5): ?><span class="star-off"><?= str_repeat('★', 5 - $filledStars) ?></span><?php endif; ?></div>
                         <?php else: ?>
                             <span class="review-no-rating">Not rated</span>
                         <?php endif; ?>
@@ -201,7 +220,7 @@ $reviewFormHtml = (string) ob_get_clean();
                             <img class="review-photo" src="<?= e(media_url((string) $review['photo_path'])) ?>" alt="Guest photo from <?= e((string) $review['guest_name']) ?>" loading="lazy">
                         <?php endif; ?>
                         <figcaption>
-                            <strong><?= e((string) $review['guest_name']) ?> <span class="review-source review-source--<?= e($sourceKey) ?>"><?= e($sourceLabel) ?></span></strong>
+                            <strong><?= e((string) $review['guest_name']) ?></strong>
                             <span><?= e(date('M Y', strtotime((string) $review['created_at']))) ?></span>
                         </figcaption>
                     </figure>

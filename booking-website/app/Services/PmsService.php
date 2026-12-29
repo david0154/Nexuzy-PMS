@@ -674,6 +674,10 @@ final class PmsService
                 ReviewQrService::sync($payload, $connection);
                 return true;
 
+            case 'review.push':
+                ReviewQrService::saveFromPmsReview($payload, $connection);
+                return true;
+
             case 'sync.ping':
                 return true;
 

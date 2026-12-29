@@ -170,8 +170,11 @@ final class ReviewQrService
 
             $status = $statusOverride ?? (string) $review['status'];
             $rating = $review['rating'] !== null && $review['rating'] !== '' ? (int) $review['rating'] : null;
+            // Room QR reviews pushed from the PMS keep the PMS review key, so
+            // moderation updates reach the same PMS row and never duplicate it.
+            $externalId = !empty($review['pms_review_key']) ? (string) $review['pms_review_key'] : (int) $review['id'];
             $payload = [
-                'website_review_id' => (int) $review['id'],
+                'website_review_id' => $externalId,
                 'source' => (string) ($review['source'] ?? 'website'),
                 'guest_name' => (string) $review['guest_name'],
                 'guest_email' => $review['guest_email'] !== null && $review['guest_email'] !== '' ? (string) $review['guest_email'] : null,
@@ -193,5 +196,69 @@ final class ReviewQrService
     public static function notifyStatus(int $reviewId, string $status): void
     {
         self::queueReview($reviewId, 'review.updated', $status);
+    }
+
+    /**
+     * Stores a Room QR guest review pushed by the connected Nexuzy PMS.
+     *
+     * The review is published straight away because the guest submitted it
+     * through the room QR guest portal. The PMS review key keeps retries and
+     * guest edits on the same website review row.
+     *
+     * @param array<string, mixed> $payload
+     * @param array<string, mixed>|null $connection
+     */
+    public static function saveFromPmsReview(array $payload, ?array $connection = null): bool
+    {
+        $key = trim((string) ($payload['review_key'] ?? ''));
+        if (preg_match('/^[A-Za-z0-9_.:-]{3,100}$/', $key) !== 1) {
+            throw new \RuntimeException('The PMS review key is invalid.');
+        }
+        $hotelName = trim((string) ($payload['hotel_name'] ?? ''));
+        $hotelEmail = trim((string) ($payload['hotel_email'] ?? ''));
+        if ($hotelName !== '' && $hotelEmail !== '' && !self::hotelMatches($hotelName, $hotelEmail)) {
+            throw new \RuntimeException('Hotel name or email does not match this website.');
+        }
+        $rating = max(1, min(5, (int) ($payload['rating'] ?? 5)));
+        $guestName = mb_substr(trim((string) ($payload['guest_name'] ?? '')) ?: 'Guest', 0, 120);
+        $title = mb_substr(trim((string) ($payload['title'] ?? '')), 0, 160) ?: null;
+        $message = mb_substr(trim((string) ($payload['message'] ?? '')), 0, 2000);
+        if ($message === '') {
+            $message = 'Rated ' . $rating . ' out of 5 stars.';
+        }
+        $createdRaw = (string) ($payload['created_at'] ?? '');
+        $createdTs = $createdRaw !== '' ? strtotime($createdRaw) : false;
+        $createdAt = $createdTs !== false ? gmdate('Y-m-d H:i:s', $createdTs) : gmdate('Y-m-d H:i:s');
+
+        $existing = DB::fetch('SELECT id FROM guest_reviews WHERE pms_review_key = ? LIMIT 1', [$key]);
+        if ($existing) {
+            DB::update('guest_reviews', [
+                'guest_name' => $guestName,
+                'rating' => $rating,
+                'title' => $title,
+                'message' => $message,
+                'source' => 'room_qr',
+                'status' => 'approved',
+                'updated_at' => gmdate('Y-m-d H:i:s'),
+            ], 'id = ?', [(int) $existing['id']]);
+            return true;
+        }
+        DB::insert('guest_reviews', [
+            'booking_id' => null,
+            'source' => 'room_qr',
+            'pms_review_key' => $key,
+            'guest_name' => $guestName,
+            'guest_location' => null,
+            'guest_email' => null,
+            'rating' => $rating,
+            'title' => $title,
+            'message' => $message,
+            'photo_path' => null,
+            'qr_token' => null,
+            'status' => 'approved',
+            'created_at' => $createdAt,
+            'updated_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        return true;
     }
 }

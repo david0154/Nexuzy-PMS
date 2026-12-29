@@ -2,7 +2,7 @@
 
 A static, dependency-free website that is served by the existing Nexuzy PMS Express server.
 
-Current version: **1.3.7**.
+Current version: **1.4.5**.
 
 ## Routes
 
@@ -18,7 +18,7 @@ The homepage and guide are also ordinary static files, so they can be opened fro
 ```text
 public/website/
 ├── index.html                 Marketing homepage
-├── docs.html                  Complete illustrated guide (27 sections)
+├── docs.html                  Complete illustrated guide (29 sections)
 ├── README.md
 └── assets/
     ├── logo.png               Actual Nexuzy PMS logo
@@ -27,12 +27,12 @@ public/website/
     ├── css/site.css           Shared visual system + print styles
     ├── js/site.js             Homepage gallery, filters, lightbox, nav
     ├── js/docs.js             Guide search, TOC, progress, copy, lightbox
-    └── screenshots/           All 33 PMS screenshots + 4 booking website screenshots
+    └── screenshots/           38 PMS screenshots + 5 booking website screenshots
 ```
 
 ## Screenshot inventory
 
-All 33 images come from the running app with demo data.
+The 37 landscape gallery images and the mobile room review form come from the running app with demo data. Add the 5 booking website screenshots to get 43 files in total.
 
 | File | Screen |
 |---|---|
@@ -44,6 +44,11 @@ All 33 images come from the running app with demo data.
 | `rooms-and-rates.png` | Rooms, types and rates |
 | `room-allocation.png` | Smart room allocation |
 | `room-qr.png` | Guest room QR portal |
+| `review-qr.png` | Review QR and guest reviews |
+| `room-qr-review.png` | Room QR guest review form with default 5 stars |
+| `without-gst-checkout.png` | Checkout bill type: With GST / Without GST |
+| `group-checkout.png` | Group checkout bill type: With GST / Without GST |
+| `settings-tax-review.png` | Settings: Without GST switch, Room QR and Review QR |
 | `cashier-shifts.png` | Cashier shifts and day end |
 | `night-audit.png` | Night audit and business date |
 | `revenue-demand.png` | Revenue management: demand and pricing |
@@ -72,8 +77,8 @@ All 33 images come from the running app with demo data.
 
 ### Nexuzy Booking website screenshots
 
-These four screens show the separate Nexuzy Booking website (v1.4.3) with demo
-data. They are rendered from the real booking-site templates. The booking site
+These five screens show the separate Nexuzy Booking website (v1.4.5) with demo
+data. They are rendered from the real booking-site templates and styles. The booking site
 source lives at [github.com/david0154/nexuzy-booking](https://github.com/david0154/nexuzy-booking).
 
 | File | Screen |
@@ -82,6 +87,7 @@ source lives at [github.com/david0154/nexuzy-booking](https://github.com/david01
 | `booking-rooms.png` | Rooms page with live availability |
 | `booking-checkout.png` | Reserve-only checkout: room charges, GST, total and full amount payable at hotel |
 | `booking-confirmation.png` | Pending booking request confirmation (not confirmed yet) |
+| `booking-reviews.png` | Public guest reviews with graphical stars and default 5-star review form |
 
 ## Editing notes
 

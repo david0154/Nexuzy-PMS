@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.4.1
+**Current documented release:** Nexuzy PMS 1.4.5
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.4.1 |
+| Current Documented Release | 1.4.5 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |
@@ -807,12 +807,12 @@ No separate website build step is required.
 | Illustrated Field Guide | [https://pms.nexuzy.in/docs.html](https://pms.nexuzy.in/docs.html) |
 | GitHub Repository | [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) |
 
-The website and the field guide show version 1.4.1.
+The website and the field guide show version 1.4.5.
 
 Central diagnostics deployment guide: `docs/CENTRAL_DIAGNOSTICS.md`
 (public URL `https://central.example.com`).
 
-The field guide has 27 sections:
+The field guide has 29 sections:
 
 - Installation and first-time setup.
 - Sign in and roles.
@@ -823,6 +823,7 @@ The field guide has 27 sections:
 - Rooms and housekeeping.
 - Room allocation.
 - Room QR and the guest portal.
+- Review QR, Room QR guest reviews and public website reviews.
 - Night audit.
 - Cashier shifts.
 - Restaurant menu, table bookings, POS and KDS.
@@ -838,8 +839,9 @@ The field guide has 27 sections:
 - Application updates.
 - Uninstallation.
 - Troubleshooting.
+- What's new in v1.4.5: With GST / Without GST checkout and guest reviews.
 
-The homepage gallery and the guide use 33 screenshots that come from the running app:
+The homepage gallery and the guide use 37 screenshots that come from the running app:
 
 - Dashboard, front desk, group bookings, reservations and the booking form.
 - Rooms and rates, room allocation, room QR, cashier shifts and night audit.
@@ -848,6 +850,7 @@ The homepage gallery and the guide use 33 screenshots that come from the running
 - Guest folios, the GST tax invoice, expenses and the accounting screens.
 - Inventory and purchasing, reports and settings.
 - The first-run setup screens.
+- Review QR, Without GST checkout, group checkout bill type and tax / guest portal settings.
 
 The guide includes annotated screenshots and can be printed or saved as a PDF.
 

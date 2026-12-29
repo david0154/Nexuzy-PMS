@@ -6,7 +6,8 @@
  * @var string $csrf
  */
 $sourceLabels = [
-    'pms_qr' => 'Front desk QR',
+    'pms_qr' => 'Review QR',
+    'room_qr' => 'Room QR',
     'website_booking' => 'Website booking',
     'website' => 'Website',
 ];
@@ -45,7 +46,8 @@ $sourceLabels = [
                             <td><span class="badge badge--outline"><?= e($sourceLabel) ?></span></td>
                             <td>
                                 <?php if ($ratingValue !== null): ?>
-                                    <span class="strong"><?= str_repeat('★', max(1, min(5, $ratingValue))) ?></span>
+                                    <?php $filled = max(1, min(5, $ratingValue)); ?>
+                                    <span class="strong" aria-label="<?= $filled ?> out of 5 stars"><?= str_repeat('★', $filled) ?><span style="opacity:.3"><?= str_repeat('★', 5 - $filled) ?></span></span> <span class="sub"><?= $filled ?>/5</span>
                                 <?php else: ?>
                                     <span class="sub">Not rated</span>
                                 <?php endif; ?>

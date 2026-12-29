@@ -177,7 +177,7 @@
             <button class="tile" data-action="open-menu"><span class="emoji">🍽️</span>Restaurant Menu<small>Browse food &amp; beverages</small></button>
             <button class="tile" data-action="open-orders"><span class="emoji">📦</span>My Orders<small>Track preparation &amp; delivery</small></button>
             <button class="tile" data-action="open-bill"><span class="emoji">🧾</span>My Room Bill<small>Charges &amp; balance</small></button>
-            <button class="tile" data-action="open-review" id="tile-review"><span class="emoji">⭐</span>Rate Your Stay<small>Star rating &amp; review · No login</small></button>
+            <button class="tile" data-action="open-review" id="tile-review"><span class="emoji">⭐</span>Rate Your Stay<small>Star rating &amp; review</small></button>
             <button class="tile" data-action="open-requests"><span class="emoji">🛎️</span>Room Service<small>Housekeeping, towels, help</small></button>
             <button class="tile" data-action="open-requests"><span class="emoji">🧹</span>Housekeeping<small>Request cleaning</small></button>
             <button class="tile" data-action="open-requests"><span class="emoji">🔧</span>Maintenance<small>Report a problem</small></button>
@@ -225,7 +225,7 @@
       <section id="view-review" class="hidden">
         <div class="card">
           <div class="row between">
-            <div><h2>Rate Your Stay</h2><p class="sub">No login needed. Share your rating and review.</p></div>
+            <div><h2>Rate Your Stay</h2><p class="sub">Share your rating and review.</p></div>
             <button class="btn ghost small" data-action="go-home">Back</button>
           </div>
           <div id="review-done" class="review-done hidden">Thank you! Your rating and review were saved.</div>
@@ -340,7 +340,7 @@
       orders: [],
       requests: [],
       review: null,
-      reviewRating: 0,
+      reviewRating: 5,
       view: 'home',
       pollTimer: null
     };
@@ -789,7 +789,7 @@
           $('review-submit').textContent = 'Update rating & review';
           done.classList.remove('hidden');
         } else {
-          paintReviewStars(0);
+          paintReviewStars(5);
           $('review-title').value = '';
           $('review-message').value = '';
           $('review-submit').textContent = 'Submit rating & review';
