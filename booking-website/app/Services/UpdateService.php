@@ -189,8 +189,8 @@ final class UpdateService
         $release = null;
         $releaseError = null;
         if ($channel === self::CHANNEL_STABLE) {
-            $release = $client->latestRelease();
-            if (!is_array($release) && $client->lastStatus() !== 404 && $client->lastError() !== null) {
+            $release = self::findBookingRelease($client);
+            if (!is_array($release) && !in_array($client->lastStatus(), [200, 404], true) && $client->lastError() !== null) {
                 $releaseError = $client->lastError();
             }
         } else {
@@ -382,18 +382,26 @@ final class UpdateService
             // a version, asset name or URL.
             $channel = self::channel();
             $client = new GitHubClient();
+            // Fresh list for downloads: a release published seconds ago may have
+            // had its package still uploading when the 5-minute cache was filled.
             $release = $channel === self::CHANNEL_STABLE
-                ? $client->latestRelease()
+                ? self::findBookingRelease($client, true)
                 : self::findLatestChannelRelease($client);
 
             if (!is_array($release)) {
-                return ['ok' => false, 'message' => $client->lastError() ?? 'No release is published for the ' . $channel . ' channel.'];
+                $message = $client->lastError();
+                if ($message === null || $message === '') {
+                    $message = $channel === self::CHANNEL_STABLE
+                        ? 'No published release includes a Nexuzy Booking package yet. Publish the release with its cPanel zip and SHA256SUMS.txt, then try again.'
+                        : 'No release is published for the ' . $channel . ' channel.';
+                }
+                return ['ok' => false, 'message' => $message];
             }
 
             $tagVersion = ltrim((string) ($release['tag_name'] ?? ''), 'vV');
             $asset = self::pickAsset($release, $tagVersion);
             if ($asset === null) {
-                return ['ok' => false, 'message' => 'This release does not publish a cPanel package asset.'];
+                return ['ok' => false, 'message' => 'This release does not publish a Nexuzy Booking cPanel package asset yet. If it was just published, wait a minute for the assets to finish uploading and try again.'];
             }
             $expected = self::publishedChecksum($release, $asset);
             if ($expected === null) {
@@ -973,6 +981,10 @@ final class UpdateService
     }
 
     /**
+     * Picks the Nexuzy Booking cPanel package from a release. Packages for other
+     * products (for example Nexuzy PMS) and source archives are never chosen, so
+     * a mixed release list cannot hand the wrong zip to the updater.
+     *
      * @param array<string, mixed> $release
      * @return array<string, mixed>|null
      */
@@ -985,24 +997,25 @@ final class UpdateService
                 continue;
             }
             $name = (string) $asset['name'];
-            if (preg_match('/^sha256sums/i', $name) === 1 || str_ends_with(strtolower($name), '.sha256') || str_ends_with(strtolower($name), '.sig')) {
+            $lower = strtolower($name);
+            if (preg_match('/^sha256sums/i', $name) === 1 || str_ends_with($lower, '.sha256') || str_ends_with($lower, '.sig')) {
                 continue;
             }
-            if (!str_ends_with(strtolower($name), '.zip')) {
+            if (!str_ends_with($lower, '.zip')) {
+                continue;
+            }
+            if (str_contains($lower, 'pms') || str_contains($lower, 'source')) {
+                continue;
+            }
+            if (!str_contains($lower, 'booking')) {
                 continue;
             }
             $score = 0;
-            if ($version !== '' && str_contains($name, 'v' . $version)) {
+            if ($version !== '' && str_contains($lower, 'v' . strtolower($version))) {
                 $score += 40;
             }
-            if (stripos($name, 'cpanel') !== false) {
+            if (str_contains($lower, 'cpanel')) {
                 $score += 30;
-            }
-            if (stripos($name, 'nexuzy') !== false) {
-                $score += 10;
-            }
-            if (stripos($name, 'source') !== false) {
-                $score -= 25;
             }
             $candidates[] = ['score' => $score] + $asset;
         }
@@ -1011,6 +1024,30 @@ final class UpdateService
         }
         usort($candidates, static fn (array $a, array $b): int => $b['score'] <=> $a['score']);
         return $candidates[0];
+    }
+
+    /**
+     * The newest published stable release that carries a Nexuzy Booking package.
+     * Releases whose assets are still uploading (or releases for another product)
+     * are skipped, so a rapid retry does not fail on the newest empty release.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function findBookingRelease(GitHubClient $client, bool $fresh = false): ?array
+    {
+        foreach ($client->releases(30, $fresh) as $candidate) {
+            if (!empty($candidate['draft']) || !empty($candidate['prerelease'])) {
+                continue;
+            }
+            $tag = (string) ($candidate['tag_name'] ?? '');
+            if ($tag === 'latest' || str_starts_with($tag, 'latest-')) {
+                continue;
+            }
+            if (self::pickAsset($candidate, ltrim($tag, 'vV')) !== null) {
+                return $candidate;
+            }
+        }
+        return null;
     }
 
     /** @param array<string, mixed> $release */

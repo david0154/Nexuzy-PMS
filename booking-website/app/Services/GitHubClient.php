@@ -33,7 +33,7 @@ final class GitHubClient
     private string $repository;
 
     /** Seconds a successful API response may be reused. */
-    private const CACHE_TTL = 60;
+    private const CACHE_TTL = 300;
 
     public function __construct(?string $repository = null)
     {
@@ -58,10 +58,10 @@ final class GitHubClient
     /**
      * @return array{ok: bool, status: int, data: mixed, error: ?string, headers: array<string, string>, rate: array{remaining: ?int, reset: ?int}}
      */
-    public function request(string $path): array
+    public function request(string $path, bool $fresh = false): array
     {
         $url = self::API_ORIGIN . $path;
-        return $this->http($url, null, 2000000);
+        return $this->http($url, null, 2000000, $fresh);
     }
 
     /**
@@ -69,9 +69,9 @@ final class GitHubClient
      *
      * @return array<string, mixed>|null
      */
-    public function latestRelease(): ?array
+    public function latestRelease(bool $fresh = false): ?array
     {
-        $result = $this->request('/repos/' . $this->repository . '/releases/latest');
+        $result = $this->request('/repos/' . $this->repository . '/releases/latest', $fresh);
         if (!$result['ok'] || !is_array($result['data'])) {
             return null;
         }
@@ -81,9 +81,9 @@ final class GitHubClient
     /**
      * @return array<int, array<string, mixed>>
      */
-    public function releases(int $limit = 10): array
+    public function releases(int $limit = 10, bool $fresh = false): array
     {
-        $result = $this->request('/repos/' . $this->repository . '/releases?per_page=' . max(1, min(30, $limit)));
+        $result = $this->request('/repos/' . $this->repository . '/releases?per_page=' . max(1, min(30, $limit)), $fresh);
         if (!$result['ok'] || !is_array($result['data'])) {
             return [];
         }
@@ -232,15 +232,17 @@ final class GitHubClient
     /**
      * @return array{ok: bool, status: int, data: mixed, error: ?string, headers: array<string, string>, rate: array{remaining: ?int, reset: ?int}}
      */
-    private function http(string $url, ?string $body = null, int $maxBytes = 2000000): array
+    private function http(string $url, ?string $body = null, int $maxBytes = 2000000, bool $fresh = false): array
     {
         $this->lastError = null;
         $this->lastStatus = 0;
 
         // Reuse a very recent answer: the unauthenticated GitHub quota is 60
         // requests an hour, and a few clicks on "Check for Updates" would
-        // otherwise exhaust it and look like a broken updater.
-        $cacheFile = $body === null ? $this->cacheFile($url) : null;
+        // otherwise exhaust it and look like a broken updater. An update
+        // download bypasses the cache so a release whose assets finished
+        // uploading after the last check can be read at once.
+        $cacheFile = ($body === null && !$fresh) ? $this->cacheFile($url) : null;
         if ($cacheFile !== null) {
             $cached = $this->readCache($cacheFile);
             if ($cached !== null) {

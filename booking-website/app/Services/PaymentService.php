@@ -12,18 +12,41 @@ use App\Support\BookingStatus;
 use App\Support\ValidationException;
 
 /**
- * Payments: Razorpay orders and server-side verification, plus hotel-recorded
- * cash/UPI/bank/card-terminal payments. A manual payment is never presented as
- * a Razorpay payment anywhere in the system.
+ * Payments: online gateways (Razorpay, Cashfree, Paytm) with server-side
+ * verification, plus hotel-recorded cash/UPI/bank/card-terminal payments. A
+ * manual payment is never presented as an online payment anywhere in the system.
  */
 final class PaymentService
 {
+    /** Online payment is available when at least one gateway is enabled. */
+    public static function onlineEnabled(): bool
+    {
+        return RazorpayService::enabled() || CashfreeService::enabled() || PaytmService::enabled();
+    }
+
+    /** @return array<int, string> enabled gateway keys in display order */
+    public static function availableGateways(): array
+    {
+        $gateways = [];
+        if (RazorpayService::enabled()) {
+            $gateways[] = 'razorpay';
+        }
+        if (CashfreeService::enabled()) {
+            $gateways[] = 'cashfree';
+        }
+        if (PaytmService::enabled()) {
+            $gateways[] = 'paytm';
+        }
+        return $gateways;
+    }
+
     /**
-     * Creates a Razorpay order for the amount still due.
+     * Creates a gateway order for the amount still due. The gateway is one of
+     * razorpay, cashfree or paytm and must be enabled for this hotel.
      *
      * @return array<string, mixed>
      */
-    public static function createOnlineOrder(int $bookingId, string $kind = 'full'): array
+    public static function createOnlineOrder(int $bookingId, string $kind = 'full', string $gateway = '', string $accessToken = ''): array
     {
         $booking = Booking::find($bookingId);
         if (!$booking) {
@@ -39,8 +62,13 @@ final class PaymentService
         ], true)) {
             throw new ValidationException('This booking is not awaiting an online payment.');
         }
-        if (!RazorpayService::enabled()) {
+        $enabledGateways = self::availableGateways();
+        if ($enabledGateways === []) {
             throw new ValidationException('Online payment is not available. Please choose pay at hotel or contact the hotel.');
+        }
+        $gateway = strtolower(trim($gateway));
+        if ($gateway === '' || !in_array($gateway, $enabledGateways, true)) {
+            $gateway = $enabledGateways[0];
         }
 
         $due = (float) $booking['balance_amount'];
@@ -52,52 +80,107 @@ final class PaymentService
             throw new ValidationException('Nothing is payable on this booking.');
         }
 
-        // Razorpay maps one order to one payment attempt: a failed or
-        // cancelled attempt cannot reuse its order id. Older pending rows are
-        // closed and a fresh order is created for every press of Pay.
+        // One order maps to one payment attempt: a failed or cancelled attempt
+        // cannot reuse its order id. Older pending rows are closed and a fresh
+        // order is created for every press of Pay.
         DB::run(
             "UPDATE payments SET status = 'failed', notes = 'Superseded by a new payment attempt'
              WHERE booking_id = ? AND status = 'created' AND razorpay_order_id IS NOT NULL",
             [$bookingId]
         );
 
-        $receipt = ($booking['booking_number'] ?: $booking['request_reference']) . '-' . time();
-        $order = RazorpayService::createOrder($due, $receipt, [
-            'booking_reference' => $booking['booking_number'] ?: $booking['request_reference'],
-            'guest' => $booking['guest_name'],
-        ]);
+        $reference = (string) ($booking['booking_number'] ?: $booking['request_reference']);
+        $base = (string) preg_replace('/[^A-Za-z0-9_-]/', '', $reference);
+        if ($base === '') {
+            $base = 'NXB' . $bookingId;
+        }
+        // Cashfree allows up to 45 characters (letters, digits, _ and -).
+        $orderId = substr($base, 0, 24) . '-' . time() . '-' . strtoupper(bin2hex(random_bytes(2)));
+        $notes = [
+            'booking_reference' => $reference,
+            'guest' => (string) $booking['guest_name'],
+        ];
+        $returnBase = url('pay/' . $booking['request_reference'] . '/return');
+        $tokenQuery = $accessToken !== '' ? '&t=' . rawurlencode($accessToken) : '';
+        $hotelName = \App\Core\App::hotel()['name'] ?? 'Hotel';
+        $checkout = [];
+
+        if ($gateway === 'cashfree') {
+            $returnUrl = $returnBase . '?gateway=cashfree&order_id={order_id}' . $tokenQuery;
+            $order = CashfreeService::createOrder($due, $orderId, self::customer($booking), $returnUrl, ['description' => 'Booking ' . $reference]);
+            $gatewayOrderId = (string) ($order['order_id'] ?? $orderId);
+            $sessionId = (string) ($order['payment_session_id'] ?? '');
+            if ($gatewayOrderId === '' || $sessionId === '') {
+                throw new \App\Support\GatewayException('Cashfree did not return a payment session.');
+            }
+            $checkout = [
+                'gateway' => 'cashfree',
+                'mode' => CashfreeService::sdkMode(),
+                'order_id' => $gatewayOrderId,
+                'payment_session_id' => $sessionId,
+                'name' => $hotelName,
+                'description' => 'Booking ' . $reference,
+                'amount' => number_format($due, 2, '.', ''),
+                'currency' => strtoupper((string) $booking['currency']),
+            ];
+            $note = 'Cashfree order created';
+        } elseif ($gateway === 'paytm') {
+            $callbackUrl = $returnBase . '?gateway=paytm' . $tokenQuery;
+            $order = PaytmService::createTransaction($due, $orderId, self::customer($booking), $callbackUrl);
+            $gatewayOrderId = (string) ($order['order_id'] ?? $orderId);
+            $checkout = [
+                'gateway' => 'paytm',
+                'mid' => PaytmService::merchantId(),
+                'host' => PaytmService::host(),
+                'mode' => PaytmService::testMode() ? 'test' : 'live',
+                'order_id' => $gatewayOrderId,
+                'txn_token' => (string) ($order['txn_token'] ?? ''),
+                'amount' => number_format($due, 2, '.', ''),
+                'name' => $hotelName,
+            ];
+            $note = 'Paytm order created';
+        } else {
+            $order = RazorpayService::createOrder($due, $orderId, $notes);
+            $gatewayOrderId = (string) ($order['id'] ?? '');
+            $checkout = [
+                'gateway' => 'razorpay',
+                'key_id' => RazorpayService::keyId(),
+                'order_id' => $gatewayOrderId,
+                'amount' => (int) round($due * 100),
+                'currency' => $booking['currency'],
+                'name' => $hotelName,
+                'description' => 'Booking ' . $reference,
+                'prefill' => self::prefill($booking),
+                'notes' => ['booking_reference' => $reference],
+            ];
+            $note = 'Razorpay order created';
+        }
 
         $paymentId = DB::insert('payments', [
             'booking_id' => $bookingId,
-            'gateway' => 'razorpay',
-            'method' => 'razorpay',
+            'gateway' => $gateway,
+            'method' => $gateway,
             'amount' => $due,
             'currency' => $booking['currency'],
             'status' => 'created',
-            'razorpay_order_id' => $order['id'] ?? null,
+            'razorpay_order_id' => $gatewayOrderId !== '' ? $gatewayOrderId : null,
             'payment_kind' => $kind === 'advance' ? 'advance' : ($kind === 'balance' ? 'balance' : 'full'),
-            'notes' => 'Razorpay order created',
+            'notes' => $note,
         ]);
-        Logger::activity('payment.order_created', 'booking', $bookingId, ['amount' => $due]);
+        Logger::activity('payment.order_created', 'booking', $bookingId, ['amount' => $due, 'gateway' => $gateway]);
 
-        $payment = DB::fetch('SELECT * FROM payments WHERE id = ?', [$paymentId]);
-        return self::checkoutPayload($booking, $payment);
+        $checkout['payment_id'] = $paymentId;
+        return $checkout;
     }
 
-    private static function checkoutPayload(array $booking, array $payment): array
+    /** @return array<string, mixed> */
+    private static function customer(array $booking): array
     {
         return [
-            'key_id' => RazorpayService::keyId(),
-            'order_id' => $payment['razorpay_order_id'],
-            'amount' => (int) round((float) $payment['amount'] * 100),
-            'currency' => $payment['currency'],
-            'name' => \App\Core\App::hotel()['name'] ?? 'Hotel',
-            'description' => 'Booking ' . ($booking['booking_number'] ?: $booking['request_reference']),
-            'prefill' => self::prefill($booking),
-            'notes' => [
-                'booking_reference' => $booking['booking_number'] ?: $booking['request_reference'],
-            ],
-            'payment_id' => (int) $payment['id'],
+            'id' => (int) ($booking['id'] ?? 0),
+            'name' => (string) ($booking['guest_name'] ?? 'Guest'),
+            'email' => (string) ($booking['guest_email'] ?? ''),
+            'phone' => (string) ($booking['guest_phone'] ?? ''),
         ];
     }
 
@@ -144,20 +227,25 @@ final class PaymentService
     }
 
     /**
-     * Verifies a Razorpay checkout result server-side. Idempotent: replaying the
-     * same payment returns the already-recorded receipt.
+     * Verifies a gateway payment server-side. Idempotent: replaying the same
+     * payment returns the already-recorded receipt. For Cashfree and Paytm the
+     * final status is read from the gateway API, never trusted from the browser.
      *
      * @return array{ok: bool, booking?: array<string, mixed>, error?: string}
      */
-    public static function verifyOnlinePayment(int $bookingId, string $orderId, string $paymentId, string $signature): array
+    public static function verifyOnlinePayment(int $bookingId, string $orderId, string $paymentId, string $signature, string $gateway = 'razorpay'): array
     {
+        $gateway = strtolower(trim($gateway));
+        if (!in_array($gateway, ['razorpay', 'cashfree', 'paytm'], true)) {
+            return ['ok' => false, 'error' => 'Unsupported payment gateway.'];
+        }
         $booking = Booking::find($bookingId);
         if (!$booking) {
             return ['ok' => false, 'error' => 'Booking not found.'];
         }
         $payment = DB::fetch(
-            'SELECT * FROM payments WHERE booking_id = ? AND razorpay_order_id = ? ORDER BY id DESC LIMIT 1',
-            [$bookingId, $orderId]
+            'SELECT * FROM payments WHERE booking_id = ? AND razorpay_order_id = ? AND gateway = ? ORDER BY id DESC LIMIT 1',
+            [$bookingId, $orderId, $gateway]
         );
         if (!$payment) {
             return ['ok' => false, 'error' => 'Payment order not found for this booking.'];
@@ -165,47 +253,62 @@ final class PaymentService
         if ($payment['status'] === 'paid') {
             return ['ok' => true, 'booking' => $booking];
         }
-        if (!RazorpayService::verifyCheckoutSignature($orderId, $paymentId, $signature)) {
-            Logger::security('razorpay_bad_signature', $booking['guest_email'], (new \App\Core\Request())->ip(), 'order ' . $orderId);
-            // Do not mark the row failed: this request may simply be a forged or
-            // malformed callback from someone holding the booking link, and a
-            // genuine payment would then be impossible to settle. The gateway
-            // webhook or the reconciliation job decides the real outcome.
-            return ['ok' => false, 'error' => 'Payment could not be verified.'];
+
+        if ($gateway === 'razorpay') {
+            if (!RazorpayService::verifyCheckoutSignature($orderId, $paymentId, $signature)) {
+                Logger::security('razorpay_bad_signature', $booking['guest_email'], (new \App\Core\Request())->ip(), 'order ' . $orderId);
+                // Do not mark the row failed: a forged or malformed callback from
+                // someone holding the booking link must not block the genuine
+                // payment. The webhook or reconciliation decides the outcome.
+                return ['ok' => false, 'error' => 'Payment could not be verified.'];
+            }
+            $payment['razorpay_payment_id'] = $paymentId;
+            $details = RazorpayService::verifyPaymentForBooking($payment, $booking);
+            $gatewayPaymentId = $paymentId;
+        } elseif ($gateway === 'cashfree') {
+            $details = CashfreeService::verifyPaymentForBooking($payment);
+            $gatewayPaymentId = $orderId;
+        } else {
+            $details = PaytmService::verifyPaymentForBooking($payment);
+            $gatewayPaymentId = (string) ($details['payment']['txnId'] ?? $orderId);
         }
 
-        $payment['razorpay_payment_id'] = $paymentId;
-        $details = RazorpayService::verifyPaymentForBooking($payment, $booking);
         if (!$details['ok']) {
             // A network problem is not a failed payment: keep the row open so
-            // the Razorpay webhook can still settle it. Only a definitive
-            // mismatch is marked failed.
+            // the gateway webhook or reconciliation can still settle it. Only a
+            // definitive mismatch is marked failed.
             $reason = (string) ($details['error'] ?? 'Verification failed');
             $transient = stripos($reason, 'Could not reach') !== false || stripos($reason, 'Unexpected response') !== false;
             if (!$transient) {
                 self::markFailed((int) $payment['id'], $reason);
             }
-            Logger::warning('Razorpay verification incomplete', ['payment' => (int) $payment['id'], 'reason' => $reason, 'transient' => $transient]);
+            Logger::warning('Online payment verification incomplete', ['payment' => (int) $payment['id'], 'gateway' => $gateway, 'reason' => $reason, 'transient' => $transient]);
+            $label = ucfirst($gateway);
             return [
                 'ok' => false,
                 'error' => $transient
-                    ? 'Razorpay could not be reached to confirm this payment. If money was debited your booking will update automatically within a few minutes — please do not pay again.'
+                    ? $label . ' could not be reached to confirm this payment. If money was debited your booking will update automatically within a few minutes — please do not pay again.'
                     : 'Payment verification failed. Please contact the hotel with your payment reference.',
             ];
         }
 
+        self::markPaid($payment, $gatewayPaymentId, $gateway === 'razorpay' ? $signature : null);
+        $booking = BookingService::applySuccessfulPayment($bookingId, $gatewayPaymentId, 'gateway');
+        return ['ok' => true, 'booking' => $booking];
+    }
+
+    /** Marks a created payment row paid once, with a receipt number. */
+    public static function markPaid(array $payment, string $gatewayPaymentId, ?string $signature = null): void
+    {
         $receipt = self::receiptNumber();
-        DB::transaction(function () use ($payment, $paymentId, $signature, $receipt) {
+        DB::transaction(function () use ($payment, $gatewayPaymentId, $signature, $receipt) {
             DB::run(
                 "UPDATE payments SET status = 'paid', razorpay_payment_id = ?, razorpay_signature = ?,
                  receipt_number = COALESCE(receipt_number, ?), paid_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
                  WHERE id = ? AND status <> 'paid'",
-                [$paymentId, $signature, $receipt, $payment['id']]
+                [$gatewayPaymentId, $signature, $receipt, $payment['id']]
             );
         });
-
-        $booking = BookingService::applySuccessfulPayment($bookingId, $paymentId, 'gateway');
-        return ['ok' => true, 'booking' => $booking];
     }
 
     public static function markFailed(int $paymentId, string $error): void
@@ -420,37 +523,60 @@ final class PaymentService
     }
 
     /**
-     * Reconciles created payments against Razorpay. Run by cron.
+     * Reconciles created payments against the enabled gateway. Run by cron.
      */
     public static function reconcile(int $limit = 25): int
     {
-        if (!RazorpayService::enabled()) {
+        if (!self::onlineEnabled()) {
             return 0;
         }
         $rows = DB::fetchAll(
             "SELECT p.*, b.id AS b_id FROM payments p JOIN bookings b ON b.id = p.booking_id
              WHERE p.status = 'created' AND p.razorpay_order_id IS NOT NULL
+               AND p.gateway IN ('razorpay','cashfree','paytm')
                AND p.created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 2 DAY)
              ORDER BY p.id ASC LIMIT " . max(1, min(50, $limit))
         );
         $reconciled = 0;
         foreach ($rows as $payment) {
+            $gateway = (string) ($payment['gateway'] ?? 'razorpay');
             try {
-                $orderPayments = RazorpayService::request('GET', '/orders/' . rawurlencode((string) $payment['razorpay_order_id']) . '/payments');
-                foreach ((array) ($orderPayments['items'] ?? []) as $item) {
-                    if (($item['status'] ?? '') === 'captured' && (int) ($item['amount'] ?? 0) === (int) round((float) $payment['amount'] * 100)) {
-                        DB::run(
-                            "UPDATE payments SET status = 'paid', razorpay_payment_id = ?, receipt_number = COALESCE(receipt_number, ?),
-                             paid_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'created'",
-                            [$item['id'], self::receiptNumber(), $payment['id']]
-                        );
-                        BookingService::applySuccessfulPayment((int) $payment['booking_id'], (string) $item['id'], 'reconciliation');
-                        $reconciled++;
-                        break;
+                $gatewayPaymentId = '';
+                if ($gateway === 'razorpay') {
+                    if (!RazorpayService::enabled()) {
+                        continue;
+                    }
+                    $orderPayments = RazorpayService::request('GET', '/orders/' . rawurlencode((string) $payment['razorpay_order_id']) . '/payments');
+                    foreach ((array) ($orderPayments['items'] ?? []) as $item) {
+                        if (($item['status'] ?? '') === 'captured' && (int) ($item['amount'] ?? 0) === (int) round((float) $payment['amount'] * 100)) {
+                            $gatewayPaymentId = (string) $item['id'];
+                            break;
+                        }
+                    }
+                } elseif ($gateway === 'cashfree') {
+                    if (!CashfreeService::enabled()) {
+                        continue;
+                    }
+                    $details = CashfreeService::verifyPaymentForBooking($payment);
+                    if ($details['ok']) {
+                        $gatewayPaymentId = (string) $payment['razorpay_order_id'];
+                    }
+                } elseif ($gateway === 'paytm') {
+                    if (!PaytmService::enabled()) {
+                        continue;
+                    }
+                    $details = PaytmService::verifyPaymentForBooking($payment);
+                    if ($details['ok']) {
+                        $gatewayPaymentId = (string) ($details['payment']['txnId'] ?? $payment['razorpay_order_id']);
                     }
                 }
+                if ($gatewayPaymentId !== '') {
+                    self::markPaid($payment, $gatewayPaymentId, null);
+                    BookingService::applySuccessfulPayment((int) $payment['booking_id'], $gatewayPaymentId, 'reconciliation');
+                    $reconciled++;
+                }
             } catch (\Throwable $e) {
-                Logger::warning('Payment reconciliation failed', ['payment' => $payment['id'], 'error' => $e->getMessage()]);
+                Logger::warning('Payment reconciliation failed', ['payment' => $payment['id'], 'gateway' => $gateway, 'error' => $e->getMessage()]);
             }
         }
         return $reconciled;

@@ -65,7 +65,7 @@ final class BookingService
         if ($checkIn < App::today()) {
             $errors['dates'] = 'Check-in cannot be in the past.';
         }
-        if (!self::methodAvailable($method, RazorpayService::enabled())) {
+        if (!self::methodAvailable($method, PaymentService::onlineEnabled())) {
             $errors['booking_method'] = in_array($method, ['full', 'advance', 'reserve'], true)
                 ? 'Only pay-at-hotel reservations are currently available.'
                 : 'Choose a valid booking method.';
@@ -115,7 +115,7 @@ final class BookingService
             ]);
         }
 
-        $onlinePaymentsEnabled = RazorpayService::enabled();
+        $onlinePaymentsEnabled = PaymentService::onlineEnabled();
         $paymentFields = self::paymentFields($method, $quote, $onlinePaymentsEnabled);
         $pmsOnline = AvailabilityService::pmsOnline();
         $availability = AvailabilityService::forRoomType($roomTypeId, $checkIn, $checkOut);

@@ -342,6 +342,12 @@ try {
                 <?php endif; ?>
             </div>
         </div>
+        <div class="support-panel__chips" aria-label="Quick questions">
+            <button type="button" class="support-chip" data-support-chip="What are the check-in and check-out times?">Check-in times</button>
+            <button type="button" class="support-chip" data-support-chip="Which room types are available and what are the prices?">Rooms &amp; prices</button>
+            <button type="button" class="support-chip" data-support-chip="What is the cancellation and refund policy?">Cancellation</button>
+            <button type="button" class="support-chip" data-support-chip="How can I pay for my booking?">Payment help</button>
+        </div>
         <form class="support-panel__form" data-ai-form data-ai-endpoint="<?= e(url('ai/chat')) ?>">
             <input type="text" name="message" maxlength="1500" placeholder="Type your question…" autocomplete="off" required aria-label="Your question">
             <button type="submit" class="btn btn--primary btn--sm">Send</button>

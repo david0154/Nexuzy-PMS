@@ -341,6 +341,7 @@
       requests: [],
       review: null,
       reviewRating: 5,
+      reviewDirty: false,
       view: 'home',
       pollTimer: null
     };
@@ -776,9 +777,13 @@
     }
 
     async function loadReview() {
+      // Never overwrite a review the guest is typing. The background poll used
+      // to reload this view every 20 seconds and clear the written text.
+      if (state.reviewDirty) { return; }
       const done = $('review-done');
       try {
         const data = await guestApi('/review');
+        if (state.reviewDirty) { return; }
         state.review = data.review || null;
         $('review-guest-name').textContent = data.guest_name || 'Guest';
         $('review-room-number').textContent = data.room_number || (state.room ? state.room.number : '—');
@@ -817,6 +822,7 @@
           })
         });
         state.review = data.review || state.review;
+        state.reviewDirty = false;
         $('review-done').classList.remove('hidden');
         $('review-submit').textContent = 'Update rating & review';
         toast(data.message || 'Thank you for your rating and review.', 4200);
@@ -936,8 +942,10 @@
     });
 
     document.querySelectorAll('#review-stars .star-btn').forEach(btn => {
-      btn.addEventListener('click', () => paintReviewStars(Number(btn.dataset.star)));
+      btn.addEventListener('click', () => { state.reviewDirty = true; paintReviewStars(Number(btn.dataset.star)); });
     });
+    $('review-title').addEventListener('input', () => { state.reviewDirty = true; });
+    $('review-message').addEventListener('input', () => { state.reviewDirty = true; });
     $('review-submit').addEventListener('click', submitReview);
 
     $('cart-open').addEventListener('click', openCart);
@@ -970,7 +978,6 @@
     setInterval(() => {
       if (state.view === 'orders') loadOrders();
       if (state.view === 'bill') loadBill();
-      if (state.view === 'review') loadReview();
       if (state.view === 'requests') loadRequests();
     }, 20000);
   </script>

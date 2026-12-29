@@ -350,11 +350,16 @@ async function main() {
   const gstr1 = await request('GET', '/api/v1/gst/gstr1-export?from=2026-12-01&to=2026-12-31');
   assert.strictEqual(gstr1.status, 200);
   assert.ok(String(gstr1.body).includes('TEST-GST-1'), 'The export must list the invoice');
-  assert.ok(String(gstr1.body).includes('Taxable value'), 'The export must have a header row');
+  assert.ok(String(gstr1.body).includes('Taxable Value'), 'The export must have a header row');
+
+  const gstr2b = await request('GET', '/api/v1/gst/gstr2b-export?from=2026-12-01&to=2026-12-31');
+  assert.strictEqual(gstr2b.status, 200);
+  assert.ok(String(gstr2b.body).includes('Supplier Invoice / Reference'), 'GSTR-2B must have a clean header row');
+  assert.ok(String(gstr2b.body).includes('Total Tax'), 'GSTR-2B must show input tax totals');
 
   const gstr3b = await request('GET', '/api/v1/gst/gstr3b-export?from=2026-12-01&to=2026-12-31');
   assert.strictEqual(gstr3b.status, 200);
-  assert.ok(String(gstr3b.body).includes('3.1 Outward taxable supplies'));
+  assert.ok(String(gstr3b.body).includes('3.1(a) Outward taxable supplies'));
   console.log('✔ GST summary, rate summary and working-paper exports work');
 
   // 12. Only an administrator can change the hotel theme

@@ -143,15 +143,27 @@
         });
     }
 
-    /* ---------------- Razorpay payment ---------------- */
-    function loadRazorpay() {
-        if (window.Razorpay) { return Promise.resolve(true); }
+    /* ---------------- online payments: Razorpay / Cashfree / Paytm ---------------- */
+    function loadScriptOnce(src, check) {
+        if (check()) { return Promise.resolve(true); }
         return new Promise(function (resolve) {
             var script = doc.createElement('script');
-            script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+            script.src = src;
+            script.async = true;
             script.onload = function () { resolve(true); };
             script.onerror = function () { resolve(false); };
             doc.head.appendChild(script);
+        });
+    }
+    function loadRazorpay() {
+        return loadScriptOnce('https://checkout.razorpay.com/v1/checkout.js', function () { return !!window.Razorpay; });
+    }
+    function loadCashfree() {
+        return loadScriptOnce('https://sdk.cashfree.com/js/v3/cashfree.js', function () { return !!window.Cashfree; });
+    }
+    function loadPaytm(host, mid) {
+        return loadScriptOnce(host + '/merchantpgpui/checkoutjs/merchants/' + encodeURIComponent(mid) + '.js', function () {
+            return !!(window.Paytm && window.Paytm.CheckoutJS);
         });
     }
 
@@ -183,73 +195,156 @@
 
     var payButton = doc.querySelector('[data-pay]');
     if (payButton) {
+        var status = doc.querySelector('[data-pay-status]');
+        var setStatus = function (message, isError) {
+            if (!status) { return; }
+            status.textContent = message;
+            status.className = 'alert ' + (isError ? 'alert--danger' : 'alert--info');
+            status.hidden = false;
+        };
+        var gatewayConfig = {};
+        try { gatewayConfig = JSON.parse(payButton.getAttribute('data-gateway-config') || '{}'); } catch (err) { gatewayConfig = {}; }
+        var gatewayRadios = doc.querySelectorAll('input[name="gateway-choice"]');
+        var selectedGateway = function () {
+            var checked = doc.querySelector('input[name="gateway-choice"]:checked');
+            return checked ? checked.value : (payButton.getAttribute('data-gateway') || 'razorpay');
+        };
+        var gatewayNote = doc.querySelector('[data-gateway-note]');
+        var refreshGatewayNote = function () {
+            if (!gatewayNote) { return; }
+            var gw = selectedGateway();
+            var cfg = gatewayConfig[gw] || {};
+            var label = gw.charAt(0).toUpperCase() + gw.slice(1);
+            if (cfg.test_mode) {
+                gatewayNote.textContent = label + ' is in TEST mode: use ' + label + ' test payment details, no real money is taken.';
+                gatewayNote.hidden = false;
+            } else {
+                gatewayNote.hidden = true;
+            }
+            payButton.textContent = 'Pay ' + (payButton.getAttribute('data-amount-label') || 'securely') + ' with ' + label;
+        };
+        gatewayRadios.forEach(function (radio) {
+            radio.addEventListener('change', refreshGatewayNote);
+        });
+        refreshGatewayNote();
+
         payButton.addEventListener('click', function () {
-            var status = doc.querySelector('[data-pay-status]');
-            var setStatus = function (message, isError) {
-                if (!status) { return; }
-                status.textContent = message;
-                status.className = 'alert ' + (isError ? 'alert--danger' : 'alert--info');
-                status.hidden = false;
-            };
             var csrf = payButton.getAttribute('data-csrf') || '';
             // The signed guest link is sent along so a payment opened from an
             // emailed booking link is authorised even before the guest signs in.
             var accessToken = payButton.getAttribute('data-token') || '';
+            var gateway = selectedGateway();
+            var orderUrl = payButton.getAttribute('data-order-url');
+            var verifyUrl = payButton.getAttribute('data-verify-url');
+            var verifyRazorpay = function (checkout, response) {
+                setStatus('Verifying your payment with the bank…', false);
+                postJSON(verifyUrl, {
+                    t: accessToken,
+                    gateway: 'razorpay',
+                    razorpay_order_id: response.razorpay_order_id,
+                    razorpay_payment_id: response.razorpay_payment_id,
+                    razorpay_signature: response.razorpay_signature
+                }, csrf).then(function (verified) {
+                    if (verified.success) {
+                        window.location.href = verified.redirect;
+                        return;
+                    }
+                    payButton.disabled = false;
+                    setStatus(verified.error || 'The payment could not be verified. Please contact the hotel.', true);
+                }).catch(function () {
+                    payButton.disabled = false;
+                    setStatus('The payment result could not be confirmed. If money was debited, the hotel will reconcile it.', true);
+                });
+            };
             payButton.disabled = true;
             setStatus('Starting a secure payment…', false);
 
-            Promise.all([loadRazorpay(), postJSON(payButton.getAttribute('data-order-url'), { t: accessToken }, csrf)])
-                .then(function (results) {
-                    var loaded = results[0];
-                    var data = results[1];
-                    if (!loaded) { throw new Error('The payment window could not be loaded. Check your connection.'); }
+            postJSON(orderUrl, { t: accessToken, gateway: gateway }, csrf)
+                .then(function (data) {
                     if (!data.success) { throw new Error(data.error || 'The payment could not be started.'); }
-                    var checkout = data.checkout;
-                    var rzp = new window.Razorpay({
-                        key: checkout.key_id,
-                        amount: checkout.amount,
-                        currency: checkout.currency,
-                        order_id: checkout.order_id,
-                        name: checkout.name,
-                        description: checkout.description,
-                        prefill: checkout.prefill || {},
-                        notes: checkout.notes || {},
-                        theme: { color: '#0f3d3e' },
-                        handler: function (response) {
-                            setStatus('Verifying your payment with the bank…', false);
-                            postJSON(payButton.getAttribute('data-verify-url'), {
-                                t: accessToken,
-                                razorpay_order_id: response.razorpay_order_id,
-                                razorpay_payment_id: response.razorpay_payment_id,
-                                razorpay_signature: response.razorpay_signature
-                            }, csrf).then(function (verified) {
-                                if (verified.success) {
-                                    window.location.href = verified.redirect;
-                                    return;
+                    var checkout = data.checkout || {};
+                    var gw = checkout.gateway || gateway;
+
+                    if (gw === 'cashfree') {
+                        return loadCashfree().then(function (loaded) {
+                            if (!loaded) { throw new Error('The Cashfree payment window could not be loaded. Check your connection.'); }
+                            setStatus('Opening Cashfree secure checkout…', false);
+                            var cashfree = window.Cashfree({ mode: checkout.mode === 'production' ? 'production' : 'sandbox' });
+                            return cashfree.checkout({
+                                paymentSessionId: checkout.payment_session_id,
+                                redirectTarget: '_self'
+                            }).then(function (result) {
+                                if (result && result.error) {
+                                    throw new Error(result.error.message || 'Cashfree checkout could not be opened.');
                                 }
-                                payButton.disabled = false;
-                                setStatus(verified.error || 'The payment could not be verified. Please contact the hotel.', true);
-                            }).catch(function () {
-                                payButton.disabled = false;
-                                setStatus('The payment result could not be confirmed. If money was debited, the hotel will reconcile it.', true);
+                                // With redirectTarget '_self' the browser returns to the
+                                // server return URL, which verifies the payment.
+                                setStatus('Waiting for Cashfree to confirm the payment…', false);
                             });
-                        },
-                        modal: {
-                            ondismiss: function () {
-                                payButton.disabled = false;
-                                setStatus('Payment was cancelled. You can try again whenever you are ready.', true);
+                        });
+                    }
+
+                    if (gw === 'paytm') {
+                        var host = checkout.host || 'https://securegw-stage.paytm.in';
+                        var mid = checkout.mid || '';
+                        return loadPaytm(host, mid).then(function (loaded) {
+                            if (!loaded) { throw new Error('The Paytm payment window could not be loaded. Check your connection.'); }
+                            setStatus('Opening Paytm secure checkout…', false);
+                            var config = {
+                                root: '',
+                                flow: 'DEFAULT',
+                                data: {
+                                    orderId: checkout.order_id,
+                                    token: checkout.txn_token,
+                                    tokenType: 'TXN_TOKEN',
+                                    amount: checkout.amount
+                                },
+                                merchant: { redirect: true },
+                                handler: {
+                                    notifyMerchant: function (eventName) {
+                                        if (eventName === 'APP_CLOSED') {
+                                            payButton.disabled = false;
+                                            setStatus('Payment was cancelled. You can try again whenever you are ready.', true);
+                                        }
+                                    }
+                                }
+                            };
+                            return window.Paytm.CheckoutJS.init(config).then(function () {
+                                return window.Paytm.CheckoutJS.invoke();
+                            });
+                        });
+                    }
+
+                    return loadRazorpay().then(function (loaded) {
+                        if (!loaded) { throw new Error('The payment window could not be loaded. Check your connection.'); }
+                        var rzp = new window.Razorpay({
+                            key: checkout.key_id,
+                            amount: checkout.amount,
+                            currency: checkout.currency,
+                            order_id: checkout.order_id,
+                            name: checkout.name,
+                            description: checkout.description,
+                            prefill: checkout.prefill || {},
+                            notes: checkout.notes || {},
+                            theme: { color: '#0f3d3e' },
+                            handler: function (response) { verifyRazorpay(checkout, response); },
+                            modal: {
+                                ondismiss: function () {
+                                    payButton.disabled = false;
+                                    setStatus('Payment was cancelled. You can try again whenever you are ready.', true);
+                                }
                             }
-                        }
+                        });
+                        rzp.on('payment.failed', function (response) {
+                            payButton.disabled = false;
+                            var reason = response && response.error && response.error.description
+                                ? response.error.description
+                                : 'The payment failed. Please try another method.';
+                            var code = response && response.error && response.error.reason ? ' (' + response.error.reason + ')' : '';
+                            setStatus(reason + code + ' You can try again — a new order is created for each attempt.', true);
+                        });
+                        rzp.open();
                     });
-                    rzp.on('payment.failed', function (response) {
-                        payButton.disabled = false;
-                        var reason = response && response.error && response.error.description
-                            ? response.error.description
-                            : 'The payment failed. Please try another method.';
-                        var code = response && response.error && response.error.reason ? ' (' + response.error.reason + ')' : '';
-                        setStatus(reason + code + ' You can try again — a new order is created for each attempt.', true);
-                    });
-                    rzp.open();
                 })
                 .catch(function (error) {
                     payButton.disabled = false;
@@ -314,6 +409,18 @@
             supportMessages.scrollTop = supportMessages.scrollHeight;
             return bubble;
         };
+        supportWidget.querySelectorAll('[data-support-chip]').forEach(function (chip) {
+            chip.addEventListener('click', function () {
+                if (!aiForm) { return; }
+                var input = aiForm.querySelector('input[name="message"]');
+                if (input) { input.value = chip.getAttribute('data-support-chip') || chip.textContent.trim(); }
+                if (typeof aiForm.requestSubmit === 'function') {
+                    aiForm.requestSubmit();
+                } else {
+                    aiForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                }
+            });
+        });
         if (aiForm) {
             aiForm.addEventListener('submit', function (event) {
                 event.preventDefault();

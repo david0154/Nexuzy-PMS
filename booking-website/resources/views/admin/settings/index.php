@@ -318,25 +318,49 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
 
 <!-- ----------------------------------------------------------- payments -->
 <div class="a-card" id="payments">
-    <?php $rzpOn = \App\Core\Settings::bool('razorpay_enabled'); ?>
+    <?php
+    $rzpOn = \App\Core\Settings::bool('razorpay_enabled');
+    $cfOn = \App\Core\Settings::bool('cashfree_enabled');
+    $paytmOn = \App\Core\Settings::bool('paytm_enabled');
+    ?>
     <div class="a-card__head">
-        <h2>Payments &amp; Razorpay</h2>
-        <form method="post" action="<?= e(url('admin/settings/razorpay/toggle')) ?>" class="switch">
-            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
-            <input type="hidden" name="enable" value="<?= $rzpOn ? '0' : '1' ?>">
-            <span class="badge badge--<?= $rzpOn ? 'success' : 'muted' ?>">Razorpay <?= $rzpOn ? 'ON' : 'OFF' ?></span>
-            <button class="btn btn--<?= $rzpOn ? 'ghost' : 'primary' ?> btn--sm" type="submit"><?= $rzpOn ? 'Turn off online payments' : 'Turn on online payments' ?></button>
-        </form>
+        <h2>Payments &amp; gateways</h2>
+        <span class="badge badge--outline">Razorpay · Cashfree · Paytm</span>
+    </div>
+    <div class="a-card__body">
+        <div class="alert alert--info">
+            <p>Use the hotel's own gateway accounts. Keys and secrets are stored encrypted; a secret is never shown again or sent to the browser. Guest can choose any gateway that is switched ON. A booking is confirmed only after the server verifies the payment with the gateway <em>and</em> Nexuzy PMS confirms availability.</p>
+        </div>
+        <div class="gateway-switches">
+            <form method="post" action="<?= e(url('admin/settings/razorpay/toggle')) ?>" class="gateway-switch">
+                <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                <input type="hidden" name="enable" value="<?= $rzpOn ? '0' : '1' ?>">
+                <span class="badge badge--<?= $rzpOn ? 'success' : 'muted' ?>">Razorpay <?= $rzpOn ? 'ON' : 'OFF' ?></span>
+                <button class="btn btn--<?= $rzpOn ? 'ghost' : 'primary' ?> btn--sm" type="submit"><?= $rzpOn ? 'Turn off Razorpay' : 'Turn on Razorpay' ?></button>
+            </form>
+            <form method="post" action="<?= e(url('admin/settings/cashfree/toggle')) ?>" class="gateway-switch">
+                <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                <input type="hidden" name="enable" value="<?= $cfOn ? '0' : '1' ?>">
+                <span class="badge badge--<?= $cfOn ? 'success' : 'muted' ?>">Cashfree <?= $cfOn ? 'ON' : 'OFF' ?></span>
+                <button class="btn btn--<?= $cfOn ? 'ghost' : 'primary' ?> btn--sm" type="submit"><?= $cfOn ? 'Turn off Cashfree' : 'Turn on Cashfree' ?></button>
+            </form>
+            <form method="post" action="<?= e(url('admin/settings/paytm/toggle')) ?>" class="gateway-switch">
+                <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+                <input type="hidden" name="enable" value="<?= $paytmOn ? '0' : '1' ?>">
+                <span class="badge badge--<?= $paytmOn ? 'success' : 'muted' ?>">Paytm <?= $paytmOn ? 'ON' : 'OFF' ?></span>
+                <button class="btn btn--<?= $paytmOn ? 'ghost' : 'primary' ?> btn--sm" type="submit"><?= $paytmOn ? 'Turn off Paytm' : 'Turn on Paytm' ?></button>
+            </form>
+        </div>
     </div>
     <form method="post" action="<?= e(url('admin/settings/payments')) ?>">
         <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <input type="hidden" name="razorpay_enabled" value="<?= $rzpOn ? '1' : '0' ?>">
+        <input type="hidden" name="cashfree_enabled" value="<?= $cfOn ? '1' : '0' ?>">
+        <input type="hidden" name="paytm_enabled" value="<?= $paytmOn ? '1' : '0' ?>">
         <div class="a-card__body">
-            <div class="alert alert--info">
-                <p>Use the hotel's own Razorpay account. Keys are stored encrypted; the key secret is never shown again or sent to the browser.</p>
-            </div>
-            <?php foreach (\App\Services\RazorpayService::configProblems() as $problem): ?>
+            <?php foreach (array_merge(\App\Services\RazorpayService::configProblems(), \App\Services\CashfreeService::configProblems(), \App\Services\PaytmService::configProblems()) as $problem): ?>
                 <div class="alert alert--warning" style="margin-top:.8rem">
-                    <strong>Razorpay keys and mode do not match.</strong>
+                    <strong>Gateway keys and mode do not match.</strong>
                     <p><?= e($problem) ?></p>
                 </div>
             <?php endforeach; ?>
@@ -349,33 +373,89 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                     <label for="currency_symbol">Currency symbol</label>
                     <input type="text" id="currency_symbol" name="currency_symbol" value="<?= e((string) $val('currency_symbol', '₹')) ?>" maxlength="6">
                 </div>
-                <div class="field">
-                    <label for="razorpay_mode">Mode</label>
-                    <select id="razorpay_mode" name="razorpay_mode">
-                        <option value="test" <?= (string) $val('razorpay_mode', 'test') === 'test' ? 'selected' : '' ?>>Test</option>
-                        <option value="live" <?= (string) $val('razorpay_mode') === 'live' ? 'selected' : '' ?>>Live</option>
-                    </select>
-                </div>
-                <div class="field">
-                    <label for="razorpay_key_id">Key ID</label>
-                    <input type="text" id="razorpay_key_id" name="razorpay_key_id" value="<?= e((string) $val('razorpay_key_id')) ?>" maxlength="80" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="razorpay_key_secret">Key secret</label>
-                    <input type="password" id="razorpay_key_secret" name="razorpay_key_secret" autocomplete="new-password" placeholder="<?= $val('razorpay_key_secret') ? 'Saved — leave blank to keep' : 'Enter key secret' ?>">
-                </div>
-                <div class="field">
-                    <label for="razorpay_webhook_secret">Webhook secret</label>
-                    <input type="password" id="razorpay_webhook_secret" name="razorpay_webhook_secret" autocomplete="new-password" placeholder="<?= $val('razorpay_webhook_secret') ? 'Saved — leave blank to keep' : 'Enter webhook secret' ?>">
-                    <span class="hint">Webhook URL: <?= e(url('webhooks/razorpay')) ?></span>
+            </div>
+
+            <div class="form-section">
+                <h3>Razorpay</h3>
+                <div class="form-grid">
+                    <div class="field">
+                        <label for="razorpay_mode">Mode</label>
+                        <select id="razorpay_mode" name="razorpay_mode">
+                            <option value="test" <?= (string) $val('razorpay_mode', 'test') === 'test' ? 'selected' : '' ?>>Test</option>
+                            <option value="live" <?= (string) $val('razorpay_mode') === 'live' ? 'selected' : '' ?>>Live</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="razorpay_key_id">Key ID</label>
+                        <input type="text" id="razorpay_key_id" name="razorpay_key_id" value="<?= e((string) $val('razorpay_key_id')) ?>" maxlength="80" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="razorpay_key_secret">Key secret</label>
+                        <input type="password" id="razorpay_key_secret" name="razorpay_key_secret" autocomplete="new-password" placeholder="<?= $val('razorpay_key_secret') ? 'Saved — leave blank to keep' : 'Enter key secret' ?>">
+                    </div>
+                    <div class="field">
+                        <label for="razorpay_webhook_secret">Webhook secret</label>
+                        <input type="password" id="razorpay_webhook_secret" name="razorpay_webhook_secret" autocomplete="new-password" placeholder="<?= $val('razorpay_webhook_secret') ? 'Saved — leave blank to keep' : 'Enter webhook secret' ?>">
+                        <span class="hint">Webhook URL: <?= e(url('webhooks/razorpay')) ?></span>
+                    </div>
                 </div>
             </div>
-            <input type="hidden" name="razorpay_enabled" value="<?= $rzpOn ? '1' : '0' ?>">
+
+            <div class="form-section">
+                <h3>Cashfree</h3>
+                <p class="hint">Cashfree sandbox client IDs start with TEST. Webhook URL: <span class="inline-code"><?= e(url('webhooks/cashfree')) ?></span></p>
+                <div class="form-grid">
+                    <div class="field">
+                        <label for="cashfree_mode">Mode</label>
+                        <select id="cashfree_mode" name="cashfree_mode">
+                            <option value="test" <?= (string) $val('cashfree_mode', 'test') === 'test' ? 'selected' : '' ?>>Test (sandbox)</option>
+                            <option value="live" <?= (string) $val('cashfree_mode') === 'live' ? 'selected' : '' ?>>Live</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="cashfree_client_id">Client ID (App ID)</label>
+                        <input type="text" id="cashfree_client_id" name="cashfree_client_id" value="<?= e((string) $val('cashfree_client_id')) ?>" maxlength="120" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="cashfree_secret_key">Secret key</label>
+                        <input type="password" id="cashfree_secret_key" name="cashfree_secret_key" autocomplete="new-password" placeholder="<?= $val('cashfree_secret_key') ? 'Saved — leave blank to keep' : 'Enter secret key' ?>">
+                    </div>
+                </div>
+            </div>
+
+            <div class="form-section">
+                <h3>Paytm</h3>
+                <p class="hint">Use the Merchant ID and Merchant Key from the Paytm dashboard. For test mode website name is usually WEBSTAGING.</p>
+                <div class="form-grid">
+                    <div class="field">
+                        <label for="paytm_mode">Mode</label>
+                        <select id="paytm_mode" name="paytm_mode">
+                            <option value="test" <?= (string) $val('paytm_mode', 'test') === 'test' ? 'selected' : '' ?>>Test (staging)</option>
+                            <option value="live" <?= (string) $val('paytm_mode') === 'live' ? 'selected' : '' ?>>Live</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="paytm_merchant_id">Merchant ID (MID)</label>
+                        <input type="text" id="paytm_merchant_id" name="paytm_merchant_id" value="<?= e((string) $val('paytm_merchant_id')) ?>" maxlength="60" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="paytm_merchant_key">Merchant key</label>
+                        <input type="password" id="paytm_merchant_key" name="paytm_merchant_key" autocomplete="new-password" placeholder="<?= $val('paytm_merchant_key') ? 'Saved — leave blank to keep' : 'Enter merchant key' ?>">
+                    </div>
+                    <div class="field">
+                        <label for="paytm_website">Website name <span class="muted">(optional)</span></label>
+                        <input type="text" id="paytm_website" name="paytm_website" value="<?= e((string) $val('paytm_website')) ?>" maxlength="60" placeholder="WEBSTAGING (test) / DEFAULT (live)">
+                    </div>
+                </div>
+            </div>
+
             <p class="hint" style="margin-top:.9rem">
-                Online payments are currently <strong><?= $rzpOn ? 'ON' : 'OFF' ?></strong>. Use the switch in this card's header to
-                turn them on or off at any time — the keys above are kept, and the website keeps taking reservations either way.
+                Online payments are currently
+                <strong>Razorpay <?= $rzpOn ? 'ON' : 'OFF' ?></strong>,
+                <strong>Cashfree <?= $cfOn ? 'ON' : 'OFF' ?></strong>,
+                <strong>Paytm <?= $paytmOn ? 'ON' : 'OFF' ?></strong>.
+                Use the switches above to turn a gateway on or off at any time — the keys are kept, and the website keeps taking reservations either way.
             </p>
-            <p class="hint" style="margin-top:.5rem">A booking is confirmed only after the server verifies the signature <em>and</em> Nexuzy PMS confirms availability.</p>
         </div>
         <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save payment settings</button></div>
     </form>

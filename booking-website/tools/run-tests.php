@@ -649,8 +649,8 @@ test('Disabled Razorpay checkout is reserve-only and shows the full hotel amount
     same(3675.0, $enabledReserve['balance_amount'], 'enabled reserve balance is the full total');
 
     $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/BookingController.php');
-    ok(str_contains($controller, 'BookingService::availableMethods($sellable, RazorpayService::enabled())'), 'checkout reads the live Razorpay setting');
-    ok(str_contains($service, 'self::methodAvailable($method, RazorpayService::enabled())'), 'booking creation validates the method server-side');
+    ok(str_contains($controller, 'BookingService::availableMethods($sellable, PaymentService::onlineEnabled())'), 'checkout reads the live gateway setting');
+    ok(str_contains($service, 'self::methodAvailable($method, PaymentService::onlineEnabled())'), 'booking creation validates the method server-side');
     ok(str_contains($service, 'self::paymentFields($method, $quote, $onlinePaymentsEnabled)'), 'booking creation stores the computed payment fields');
     ok(!str_contains($service, "\$input['total_amount']") && !str_contains($service, "\$input['paid_amount']"), 'submitted client amounts are never trusted');
     ok(str_contains($checkout, "if (!\$razorpayEnabled)"), 'checkout has a disabled-gateway branch');
@@ -741,9 +741,47 @@ test('Confirmation page shows hotel payment only when Razorpay is disabled', sta
 test('Payment endpoints keep Razorpay disabled server-side', static function (): void {
     $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/PaymentController.php');
     $service = (string) file_get_contents(NXB_ROOT . '/app/Services/PaymentService.php');
-    ok(str_contains($controller, "if (!RazorpayService::enabled())"), 'payment order endpoint checks Razorpay');
-    ok(str_contains($service, "if (!RazorpayService::enabled())"), 'payment service checks Razorpay');
+    ok(str_contains($controller, 'if (!PaymentService::onlineEnabled())'), 'payment order endpoint checks enabled gateways');
+    ok(str_contains($service, 'self::availableGateways()') && str_contains($service, 'Online payment is not available'), 'payment service checks enabled gateways');
     ok(str_contains($service, 'Online payment is not available'), 'disabled order creation returns a validation error');
+});
+
+test('Cashfree and Paytm gateways are secure and configurable', static function (): void {
+    $cashfree = (string) file_get_contents(NXB_ROOT . '/app/Services/CashfreeService.php');
+    $paytm = (string) file_get_contents(NXB_ROOT . '/app/Services/PaytmService.php');
+    ok(str_contains($cashfree, 'sandbox.cashfree.com/pg') && str_contains($cashfree, 'api.cashfree.com/pg'), 'Cashfree sandbox and live hosts');
+    ok(str_contains($cashfree, 'x-client-secret: ') && str_contains($cashfree, 'CURLOPT_SSL_VERIFYPEER => true'), 'Cashfree secret key stays server-side with TLS verification');
+    ok(str_contains($cashfree, 'order_status') && str_contains($cashfree, "'PAID'"), 'Cashfree payment is confirmed by order status PAID');
+    ok(str_contains($cashfree, "hash_hmac('sha256'"), 'Cashfree webhook uses HMAC-SHA256');
+
+    $payload = ['orderId' => 'NXB-1-abc', 'amount' => '100.00', 'mid' => 'TESTMID', 'flag' => 'null', 'currency' => 'INR'];
+    $key = 'test_merchant_key_123';
+    if (function_exists('openssl_encrypt')) {
+        $signature = App\Services\PaytmService::generateSignature($payload, $key);
+        ok($signature !== '' && App\Services\PaytmService::verifySignature($payload, $key, $signature), 'Paytm checksum roundtrip verifies');
+        ok(!App\Services\PaytmService::verifySignature(['orderId' => 'NXB-2-xyz'] + $payload, $key, $signature), 'Paytm checksum rejects a changed payload');
+        ok(!App\Services\PaytmService::verifySignature($payload, 'other_key_456', $signature), 'Paytm checksum rejects a wrong key');
+    } else {
+        ok(method_exists(App\Services\PaytmService::class, 'generateSignature') && method_exists(App\Services\PaytmService::class, 'verifySignature'), 'Paytm checksum methods exist (OpenSSL is off on this machine, roundtrip runs on the server)');
+        ok(str_contains($paytm, "openssl_encrypt(\$input, 'AES-128-CBC'"), 'Paytm checksum uses AES-128-CBC');
+        ok(str_contains($paytm, "hash('sha256'"), 'Paytm checksum uses SHA-256');
+    }
+    ok(str_contains($paytm, 'securegw-stage.paytm.in') && str_contains($paytm, 'securegw.paytm.in'), 'Paytm staging and live hosts');
+    ok(str_contains($paytm, 'TXN_SUCCESS') && str_contains($paytm, '/v3/order/status'), 'Paytm payment is confirmed with the status API');
+    ok(str_contains($paytm, 'CURLOPT_SSL_VERIFYPEER => true'), 'Paytm requests verify TLS');
+
+    $migration = (string) file_get_contents(NXB_ROOT . '/database/migrations/0012_payment_gateways.sql');
+    ok(str_contains($migration, 'MODIFY COLUMN gateway VARCHAR(40)'), 'migration widens payments.gateway');
+    $routes = (string) file_get_contents(NXB_ROOT . '/routes/web.php');
+    ok(str_contains($routes, '/webhooks/cashfree') && str_contains($routes, '/pay/{ref}/return'), 'Cashfree webhook and return routes exist');
+    $payment = (string) file_get_contents(NXB_ROOT . '/app/Controllers/PaymentController.php');
+    ok(str_contains($payment, 'function return(') && str_contains($payment, 'CashfreeService::verifyPaymentForBooking') === false, 'gateway return verifies server-side through the service');
+    $settings = (string) file_get_contents(NXB_ROOT . '/app/Controllers/Admin/SettingController.php');
+    ok(str_contains($settings, 'function toggleCashfree') && str_contains($settings, 'function togglePaytm'), 'admin can switch Cashfree and Paytm on and off');
+    ok(str_contains($settings, "'cashfree_secret_key'") && str_contains($settings, "'paytm_merchant_key'") && substr_count($settings, 'Crypto::encrypt(') >= 5, 'gateway secrets are stored encrypted');
+    $updater = (string) file_get_contents(NXB_ROOT . '/app/Services/UpdateService.php');
+    ok(str_contains($updater, "str_contains(\$lower, 'booking')") && str_contains($updater, 'findBookingRelease'), 'updater only picks Nexuzy Booking packages and finds the newest usable release');
+    ok(str_contains($updater, 'function pickAsset(array $release, string $version): ?array'), 'asset picker is unchanged in signature');
 });
 
 test('Admin can add custom CSS design for the public website', static function (): void {

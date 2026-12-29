@@ -20,6 +20,7 @@ use App\Services\BookingService;
 use App\Services\DocumentService;
 use App\Services\LoyaltyService;
 use App\Services\MailService;
+use App\Services\PaymentService;
 use App\Services\PricingService;
 use App\Services\RazorpayService;
 use App\Support\BookingStatus;
@@ -75,7 +76,7 @@ final class BookingController extends Controller
         // taking full/advance payments while the hotel system is offline and
         // the PMS confirms (or the payment is refunded) once it reconnects.
         $sellable = $availability['known'] && $availability['available'] >= $rooms && !empty($occupancy['fits']);
-        $methods = BookingService::availableMethods($sellable, RazorpayService::enabled());
+        $methods = BookingService::availableMethods($sellable, PaymentService::onlineEnabled());
         $availabilityMode = !$availability['known']
             ? 'none'
             : (($pmsOnline && !$availability['stale']) ? 'live' : 'cached');
@@ -112,7 +113,7 @@ final class BookingController extends Controller
             'sellable' => $sellable,
             'pmsOnline' => $pmsOnline,
             'availabilityMode' => $availabilityMode,
-            'razorpayEnabled' => RazorpayService::enabled(),
+            'razorpayEnabled' => PaymentService::onlineEnabled(),
             'publicOffers' => $publicOffers,
             'bodyClass' => 'page-checkout',
         ]);
@@ -194,7 +195,7 @@ final class BookingController extends Controller
         $token = $this->bookingToken($booking);
         $redirect = '/booking/' . $booking['request_reference'] . '?t=' . urlencode($token);
 
-        if (in_array($booking['booking_method'], ['full', 'advance'], true) && RazorpayService::enabled()) {
+        if (in_array($booking['booking_method'], ['full', 'advance'], true) && PaymentService::onlineEnabled()) {
             return Response::redirect('/pay/' . $booking['request_reference'] . '?t=' . urlencode($token));
         }
 
@@ -231,7 +232,7 @@ final class BookingController extends Controller
             'token' => $accessToken,
             'canCancel' => $this->cancellable($booking),
             'documents' => $this->documentTypes($booking),
-            'razorpayEnabled' => RazorpayService::enabled(),
+            'razorpayEnabled' => PaymentService::onlineEnabled(),
             'bodyClass' => 'page-booking',
         ]);
     }

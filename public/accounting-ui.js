@@ -682,20 +682,26 @@ async function renderGstReports() {
     cards.appendChild(gstCard('Net payable', accMoney(summary.net_payable), Number(summary.net_payable) > 0 ? 'text-amber-400' : 'text-emerald-400'));
     cards.appendChild(gstCard('Invoices', summary.invoice_count));
     host.appendChild(cards);
-    if (Number(summary.without_gst_invoice_count || 0) > 0) {
+    const notInGst = Number(summary.not_in_gst_invoice_count ?? summary.without_gst_invoice_count ?? 0);
+    if (notInGst > 0) {
+      const notInGstValue = summary.not_in_gst_turnover ?? summary.without_gst_turnover ?? 0;
       host.appendChild(gstNode('div', 'mb-3 text-xs text-slate-300',
-        `Without GST bills: ${Number(summary.without_gst_invoice_count)} bill(s), ${accMoney(summary.without_gst_turnover || 0)}. They stay in general accounting and are not in GST tax totals.`));
+        `Not in GST returns: ${notInGst} bill(s), ${accMoney(notInGstValue)} (Without GST bills and 0% GST sales). They stay in general accounting only.`));
     }
 
     const actions = gstNode('div', 'flex flex-wrap gap-2 mb-4');
     const btn1 = gstNode('button', 'px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold', 'Download GSTR-1 working paper');
     btn1.type = 'button';
     btn1.addEventListener('click', () => accDownload(`/gst/gstr1-export?${accDates()}`, 'GSTR1-working-paper.csv'));
-    const btn2 = gstNode('button', 'px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold', 'Download GSTR-3B working paper');
+    const btn2 = gstNode('button', 'px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold', 'Download GSTR-2B working paper');
     btn2.type = 'button';
-    btn2.addEventListener('click', () => accDownload(`/gst/gstr3b-export?${accDates()}`, 'GSTR3B-working-paper.csv'));
+    btn2.addEventListener('click', () => accDownload(`/gst/gstr2b-export?${accDates()}`, 'GSTR2B-working-paper.csv'));
+    const btn3 = gstNode('button', 'px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold', 'Download GSTR-3B working paper');
+    btn3.type = 'button';
+    btn3.addEventListener('click', () => accDownload(`/gst/gstr3b-export?${accDates()}`, 'GSTR3B-working-paper.csv'));
     actions.appendChild(btn1);
     actions.appendChild(btn2);
+    actions.appendChild(btn3);
     host.appendChild(actions);
 
     host.appendChild(gstNode('h4', 'mb-2 text-sm font-bold text-white', 'Tax by rate'));
@@ -707,7 +713,7 @@ async function renderGstReports() {
       'No sales tax for these dates'
     ));
 
-    host.appendChild(gstNode('h4', 'mt-5 mb-2 text-sm font-bold text-white', 'Purchase register (input tax)'));
+    host.appendChild(gstNode('h4', 'mt-5 mb-2 text-sm font-bold text-white', 'GSTR-2B input tax credit (purchases with GST)'));
     host.appendChild(gstTable(
       [{ label: 'Date' }, { label: 'Supplier' }, { label: 'Description' }, { label: 'Taxable', right: true }, { label: 'Tax', right: true }],
       (purchases.purchases || []).map(row => [

@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.4.6] — 2026-12-29
+
+### Fixed — website updates no longer fail on retry
+
+- **The updater picks the correct package.** Only a `Nexuzy-Booking-*-cpanel.zip` asset is ever selected. PMS packages and source zips from a mixed release list are ignored.
+- **Releases still uploading are skipped.** The check and download look through the release list for the newest published release that actually carries a Booking package, instead of failing on the newest release while its assets are still uploading.
+- **Fresh download metadata.** Download reads GitHub fresh instead of a cached answer, so a package that finished uploading a few seconds ago is found at once. The normal check cache is longer, to avoid the unauthenticated GitHub rate limit after repeated clicks.
+- **Clear messages.** If no Booking package is published yet, the update screen says so and tells you to wait for the assets and try again.
+
+### Added — Cashfree and Paytm payment gateways
+
+- **Cashfree** (sandbox and live) with server-created orders, hosted checkout, server-side order status and amount check, and an HMAC-SHA256 verified webhook at `/webhooks/cashfree`.
+- **Paytm** (staging and live) with checksum-signed transaction init, Paytm JS Checkout, server-side Transaction Status API check, and callback checksum verification.
+- **Gateway choice at checkout.** Guests pick any gateway the hotel has switched on. Cashfree and Paytm secrets are stored encrypted and never sent to the browser.
+- **Admin switches.** Settings → Payments has separate Razorpay, Cashfree and Paytm on/off switches, mode (test/live), keys and webhook URL. A key/mode mismatch (for example live keys in test mode) is flagged.
+- **Migration `0012_payment_gateways.sql`** widens `payments.gateway` to text so Cashfree and Paytm rows can be saved. Reconciliation and the payment cron cover all three gateways.
+
+### Improved — website UI and support
+
+- Payment page has a gateway picker, test-mode notice and trust points.
+- Support chat has quick-question chips (check-in, rooms and prices, cancellation, payment help) and the support bot understands Cashfree and Paytm questions.
+
+### Notes
+
+- Booking website version is 1.4.6.
+
 ## [1.4.5] — 2026-12-28
 
 ### Room QR reviews on the website, clean public review cards

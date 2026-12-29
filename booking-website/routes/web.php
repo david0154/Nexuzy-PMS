@@ -35,7 +35,10 @@ return static function (Router $router): void {
     $router->get('/pay/{ref}', [PaymentController::class, 'show']);
     $router->post('/pay/{ref}/order', [PaymentController::class, 'order'], ['csrf']);
     $router->post('/pay/{ref}/verify', [PaymentController::class, 'verify'], ['csrf']);
+    $router->get('/pay/{ref}/return', [PaymentController::class, 'return']);
+    $router->post('/pay/{ref}/return', [PaymentController::class, 'return']);
     $router->post('/webhooks/razorpay', [WebhookController::class, 'razorpay']);
+    $router->post('/webhooks/cashfree', [WebhookController::class, 'cashfree']);
 
     // Authentication
     $router->get('/login', [AuthController::class, 'loginForm'], ['guest']);

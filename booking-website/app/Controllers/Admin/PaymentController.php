@@ -14,7 +14,6 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Models\Booking;
 use App\Services\PaymentService;
-use App\Services\RazorpayService;
 use App\Services\RefundService;
 use App\Support\ValidationException;
 
@@ -145,13 +144,13 @@ final class PaymentController extends Controller
 
     public function reconcile(Request $request): Response
     {
-        if (!RazorpayService::enabled()) {
-            Session::flash('error', 'Razorpay is not configured.');
+        if (!PaymentService::onlineEnabled()) {
+            Session::flash('error', 'No online payment gateway is enabled.');
             return Response::redirect('/admin/payments');
         }
         $count = PaymentService::reconcile();
         Logger::activity('payments.reconciled', 'payment', null, ['count' => $count]);
-        Session::flash('success', $count > 0 ? $count . ' payment(s) reconciled with Razorpay.' : 'No pending payments needed reconciliation.');
+        Session::flash('success', $count > 0 ? $count . ' payment(s) reconciled with the payment gateway.' : 'No pending payments needed reconciliation.');
         return Response::redirect('/admin/payments');
     }
 }

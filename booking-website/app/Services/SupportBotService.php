@@ -122,7 +122,7 @@ final class SupportBotService
         $map = [
             'status' => '/\b(my booking|booking status|track|booking number|booking id|reference|reservation status)\b/u',
             'cancel' => '/\b(cancel|cancellation|refund|money back)\b/u',
-            'payment' => '/\b(payment|pay|advance|deposit|upi|card|razorpay|online payment|bill|invoice)\b/u',
+            'payment' => '/\b(payment|pay|advance|deposit|upi|card|razorpay|cashfree|paytm|gateway|online payment|bill|invoice)\b/u',
             'checkin' => '/\b(check[\s-]?in|arrival|arrive|early check)\b/u',
             'checkout' => '/\b(check[\s-]?out|departure|late check)\b/u',
             'location' => '/\b(address|location|where|how to reach|directions?|map|nearby|distance|parking)\b/u',

@@ -95,14 +95,13 @@ jobs:
   package:
     name: Build cPanel package
     needs: validate
-    # A PMS release uses a PMS tag (for example v1.3.2). It must never relabel
-    # this website with that version. Website releases use booking-v* or the
-    # matching v1.2.* tag; workflow_dispatch builds on demand.
+    # A PMS release uses a plain v* tag (for example v1.4.5) and must never
+    # relabel this website with that version. Website releases use booking-v*
+    # tags; workflow_dispatch builds on demand.
     if: >
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'release' &&
-        (startsWith(github.event.release.tag_name, 'booking-v') ||
-         startsWith(github.event.release.tag_name, 'v1.2.')))
+        startsWith(github.event.release.tag_name, 'booking-v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -168,7 +167,7 @@ jobs:
       # A release is only useful when its assets are verifiable: the updater
       # refuses any package that has no SHA256SUMS entry.
       - name: Attach assets to the GitHub release
-        if: github.event_name == 'release' && (startsWith(github.event.release.tag_name, 'booking-v') || startsWith(github.event.release.tag_name, 'v1.2.'))
+        if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'booking-v')
         uses: softprops/action-gh-release@v2
         with:
           files: |

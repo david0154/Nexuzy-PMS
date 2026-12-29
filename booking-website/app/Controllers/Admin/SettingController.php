@@ -15,11 +15,13 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Core\Settings;
 use App\Services\AiService;
+use App\Services\CashfreeService;
 use App\Services\GoogleReviewsService;
 use App\Services\GoogleService;
 use App\Services\HtmlSanitizer;
 use App\Services\MailService;
 use App\Services\PmsService;
+use App\Services\PaytmService;
 use App\Services\PolicyService;
 use App\Services\RazorpayService;
 use App\Services\Scheduler;
@@ -218,11 +220,18 @@ final class SettingController extends Controller
     public function payments(Request $request): Response
     {
         Settings::setMany([
-            // The on/off switch is its own action; this form carries the current
-            // state in a hidden field, so a settings save never changes it.
+            // The on/off switches are their own actions; this form carries the
+            // current state in hidden fields, so a settings save never changes it.
             'razorpay_enabled' => $request->boolean('razorpay_enabled') ? '1' : '0',
             'razorpay_mode' => (string) $request->input('razorpay_mode', 'test') === 'live' ? 'live' : 'test',
             'razorpay_key_id' => trim((string) $request->input('razorpay_key_id', '')),
+            'cashfree_enabled' => $request->boolean('cashfree_enabled') ? '1' : '0',
+            'cashfree_mode' => (string) $request->input('cashfree_mode', 'test') === 'live' ? 'live' : 'test',
+            'cashfree_client_id' => trim((string) $request->input('cashfree_client_id', '')),
+            'paytm_enabled' => $request->boolean('paytm_enabled') ? '1' : '0',
+            'paytm_mode' => (string) $request->input('paytm_mode', 'test') === 'live' ? 'live' : 'test',
+            'paytm_merchant_id' => trim((string) $request->input('paytm_merchant_id', '')),
+            'paytm_website' => mb_substr(trim((string) $request->input('paytm_website', '')), 0, 60),
             'currency_code' => strtoupper(substr(trim((string) $request->input('currency_code', 'INR')), 0, 3)),
             'currency_symbol' => mb_substr(trim((string) $request->input('currency_symbol', '₹')), 0, 6),
         ]);
@@ -239,12 +248,67 @@ final class SettingController extends Controller
         if ($webhook !== '') {
             Settings::set('razorpay_webhook_secret', Crypto::encrypt($webhook));
         }
+        $cashfreeSecret = trim((string) $request->input('cashfree_secret_key', ''));
+        if ($cashfreeSecret !== '') {
+            if (strlen($cashfreeSecret) < 8) {
+                Session::flash('error', 'The Cashfree secret key looks too short.');
+                return Response::redirect('/admin/settings');
+            }
+            Settings::set('cashfree_secret_key', Crypto::encrypt($cashfreeSecret));
+        }
+        $paytmKey = trim((string) $request->input('paytm_merchant_key', ''));
+        if ($paytmKey !== '') {
+            if (strlen($paytmKey) < 8) {
+                Session::flash('error', 'The Paytm merchant key looks too short.');
+                return Response::redirect('/admin/settings');
+            }
+            Settings::set('paytm_merchant_key', Crypto::encrypt($paytmKey));
+        }
         Logger::activity('settings.payments', 'settings');
         Session::flash('success', 'Payment settings saved.');
-        foreach (RazorpayService::configProblems() as $problem) {
+        foreach (array_merge(RazorpayService::configProblems(), CashfreeService::configProblems(), PaytmService::configProblems()) as $problem) {
             Session::flash('error', $problem);
         }
         return Response::redirect('/admin/settings');
+    }
+
+    /**
+     * One-press on/off switch for Cashfree. It changes nothing else, so the
+     * hotel can stop taking Cashfree payments without re-entering keys.
+     */
+    public function toggleCashfree(Request $request): Response
+    {
+        $enable = (string) $request->input('enable', '0') === '1';
+        if ($enable && (CashfreeService::clientId() === '' || !CashfreeService::secretKeyIsStored())) {
+            Settings::set('cashfree_enabled', '0');
+            Session::flash('error', 'Add the Cashfree Client ID and secret key below first, then switch Cashfree on.');
+            return Response::redirect('/admin/settings#payments');
+        }
+        Settings::set('cashfree_enabled', $enable ? '1' : '0');
+        Logger::activity('settings.cashfree_toggle', 'settings', null, ['enabled' => $enable]);
+        Session::flash('success', $enable
+            ? 'Cashfree is ON — guests can pay online with Cashfree on the payment page.'
+            : 'Cashfree is OFF — other enabled gateways and pay at the hotel keep working.');
+        return Response::redirect('/admin/settings#payments');
+    }
+
+    /**
+     * One-press on/off switch for Paytm.
+     */
+    public function togglePaytm(Request $request): Response
+    {
+        $enable = (string) $request->input('enable', '0') === '1';
+        if ($enable && (PaytmService::merchantId() === '' || !PaytmService::merchantKeyIsStored())) {
+            Settings::set('paytm_enabled', '0');
+            Session::flash('error', 'Add the Paytm Merchant ID and merchant key below first, then switch Paytm on.');
+            return Response::redirect('/admin/settings#payments');
+        }
+        Settings::set('paytm_enabled', $enable ? '1' : '0');
+        Logger::activity('settings.paytm_toggle', 'settings', null, ['enabled' => $enable]);
+        Session::flash('success', $enable
+            ? 'Paytm is ON — guests can pay online with Paytm on the payment page.'
+            : 'Paytm is OFF — other enabled gateways and pay at the hotel keep working.');
+        return Response::redirect('/admin/settings#payments');
     }
 
     public function razorpay(Request $request): Response

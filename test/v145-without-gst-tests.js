@@ -204,20 +204,135 @@ async function main() {
     const gstSummary = await request('GET', `/api/v1/gst/summary?from=${today}&to=${today}`);
     assert.strictEqual(gstSummary.status, 200, JSON.stringify(gstSummary.body));
     assert.strictEqual(Number(gstSummary.body.output.total_tax || 0), 0, 'GST summary keeps Without GST tax at zero');
+    assert.strictEqual(Number(gstSummary.body.output.taxable_value || 0), 0, 'GST summary does not add Without GST turnover to taxable value');
     assert.strictEqual(Number(gstSummary.body.without_gst_invoice_count || 0), 1, 'GST summary counts the Without GST bill separately');
     assert.ok(Math.abs(Number(gstSummary.body.without_gst_turnover || 0) - noDue) < 0.02, 'GST summary shows the Without GST turnover separately');
+
+    const gstr1Zero = await request('GET', `/api/v1/gst/gstr1-export?from=${today}&to=${today}`);
+    assert.strictEqual(gstr1Zero.status, 200);
+    const gstr1ZeroText = String(gstr1Zero.raw || gstr1Zero.body || '');
+    assert.ok(!gstr1ZeroText.includes(inv.invoice_number), 'GSTR-1 must not list a Without GST bill');
+    assert.ok(!gstr1ZeroText.includes('Without GST'), 'GSTR-1 must not show Without GST bill rows');
+    const gstr3bZero = await request('GET', `/api/v1/gst/gstr3b-export?from=${today}&to=${today}`);
+    assert.strictEqual(gstr3bZero.status, 200);
+    const gstr3bZeroText = String(gstr3bZero.raw || gstr3bZero.body || '');
+    assert.ok(!gstr3bZeroText.includes('Non-GST turnover'), 'GSTR-3B must not add a Without GST row');
+    assert.ok(/3\.1\(a\) Outward taxable supplies[^\n]*,0\.00,0\.00,0\.00,0\.00,0\.00,0\.00/.test(gstr3bZeroText), 'Without GST bill is not in GSTR-3B taxable supplies or tax payable');
+
+    // Mixed bill test: room has GST, restaurant line has 0% GST. Also add a
+    // 0% GST restaurant bill, a GST restaurant bill and purchase GST cases.
+    const stamp = Date.now();
+    const prop = await db.get('SELECT id FROM properties LIMIT 1');
+    const menuRow = await db.get('SELECT id FROM menu_items LIMIT 1');
+    const mixedInvNumber = `INV-MIX-${stamp}`;
+    const zeroInvNumber = `INV-ZERO-${stamp}`;
+    const noGstRestBill = `RB-NOGST-${stamp}`;
+    const gstRestBill = `RB-GST-${stamp}`;
+    const noGstExpenseRef = `NOGST-REF-${stamp}`;
+    const gstExpenseRef = `GST-REF-${stamp}`;
+    await db.run(
+      `INSERT INTO invoices (id, invoice_number, property_id, invoice_date, subtotal, cgst_amount, sgst_amount,
+        igst_amount, total_tax, grand_total, paid_amount, balance_due, invoice_type, status, document_type,
+        place_of_supply, billing_mode, tax_breakdown)
+       VALUES (?, ?, ?, ?, 1500, 60, 60, 0, 120, 1620, 0, 1620, 'tax_invoice', 'issued', 'tax_invoice', 'Karnataka', 'with_gst', ?)`,
+      [`mix-${stamp}`, mixedInvNumber, prop.id, today,
+        JSON.stringify([
+          { tax_rate: 12, taxable_value: 1000, tax_amount: 120, cgst: 60, sgst: 60 },
+          { tax_rate: 0, taxable_value: 500, tax_amount: 0, cgst: 0, sgst: 0 }
+        ])]
+    );
+    await db.run(
+      `INSERT INTO invoices (id, invoice_number, property_id, invoice_date, subtotal, cgst_amount, sgst_amount,
+        igst_amount, total_tax, grand_total, paid_amount, balance_due, invoice_type, status, document_type,
+        place_of_supply, billing_mode, tax_breakdown)
+       VALUES (?, ?, ?, ?, 800, 0, 0, 0, 0, 800, 0, 800, 'tax_invoice', 'issued', 'tax_invoice', 'Karnataka', 'with_gst', ?)`,
+      [`zero-${stamp}`, zeroInvNumber, prop.id, today,
+        JSON.stringify([{ tax_rate: 0, taxable_value: 800, tax_amount: 0, cgst: 0, sgst: 0 }])]
+    );
+    await db.run(
+      `INSERT INTO restaurant_orders (id, order_number, property_id, order_type, status, subtotal, tax_amount,
+        total_amount, settlement_method, settled_at, bill_number, payment_status, guest_name)
+       VALUES (?, ?, ?, 'dine_in', 'settled', 600, 0, 600, 'cash', ?, ?, 'paid', 'No GST Diner')`,
+      [`rn-${stamp}`, `REST-NOGST-${stamp}`, prop.id, `${today} 12:00:00`, noGstRestBill]
+    );
+    await db.run(
+      `INSERT INTO order_items (id, order_id, menu_item_id, item_name, quantity, unit_price, tax_rate, tax_amount,
+        total_amount, status)
+       VALUES (?, ?, ?, 'Meal', 1, 600, 0, 0, 600, 'served')`,
+      [`rni-${stamp}`, `rn-${stamp}`, menuRow.id]
+    );
+    await db.run(
+      `INSERT INTO restaurant_orders (id, order_number, property_id, order_type, status, subtotal, tax_amount,
+        total_amount, settlement_method, settled_at, bill_number, payment_status, guest_name)
+       VALUES (?, ?, ?, 'dine_in', 'settled', 1000, 50, 1050, 'cash', ?, ?, 'paid', 'GST Diner')`,
+      [`rg-${stamp}`, `REST-GST-${stamp}`, prop.id, `${today} 12:30:00`, gstRestBill]
+    );
+    await db.run(
+      `INSERT INTO order_items (id, order_id, menu_item_id, item_name, quantity, unit_price, tax_rate, tax_amount,
+        total_amount, status)
+       VALUES (?, ?, ?, 'Meal', 1, 1000, 5, 50, 1050, 'served')`,
+      [`rgi-${stamp}`, `rg-${stamp}`, menuRow.id]
+    );
+    await db.run(
+      `INSERT INTO hotel_expenses (id, property_id, expense_date, category, vendor, description, amount, tax_amount,
+        payment_mode, reference, status)
+       VALUES (?, ?, ?, 'Supplies', 'NoGstVendor', 'No GST purchase', 700, 0, 'cash', ?, 'posted')`,
+      [`exp-nogst-${stamp}`, prop.id, today, noGstExpenseRef]
+    );
+    await db.run(
+      `INSERT INTO hotel_expenses (id, property_id, expense_date, category, vendor, description, amount, tax_amount,
+        payment_mode, reference, status)
+       VALUES (?, ?, ?, 'Supplies', 'GstVendor', 'GST purchase', 1000, 180, 'cash', ?, 'posted')`,
+      [`exp-gst-${stamp}`, prop.id, today, gstExpenseRef]
+    );
+
+    const gstSummaryAfter = await request('GET', `/api/v1/gst/summary?from=${today}&to=${today}`);
+    assert.strictEqual(gstSummaryAfter.status, 200, JSON.stringify(gstSummaryAfter.body));
+    assert.strictEqual(Number(gstSummaryAfter.body.output.taxable_value || 0), 2000, 'GST summary taxable value includes only GST lines');
+    assert.strictEqual(Number(gstSummaryAfter.body.output.total_tax || 0), 170, 'GST summary output tax includes GST room and GST restaurant only');
+    assert.strictEqual(Number(gstSummaryAfter.body.output.cgst || 0), 85);
+    assert.strictEqual(Number(gstSummaryAfter.body.output.sgst || 0), 85);
+    assert.strictEqual(Number(gstSummaryAfter.body.invoice_count || 0), 2);
+    assert.strictEqual(Number(gstSummaryAfter.body.without_gst_invoice_count || 0), 1);
+    assert.strictEqual(Number(gstSummaryAfter.body.zero_gst_invoice_count || 0), 2, 'Zero GST invoice and 0% restaurant bill are excluded');
+    assert.ok(Math.abs(Number(gstSummaryAfter.body.zero_gst_turnover || 0) - 1400) < 0.02);
+    assert.strictEqual(Number(gstSummaryAfter.body.input.total_tax || 0), 180, 'Input tax includes only GST purchases');
+    assert.strictEqual(Number(gstSummaryAfter.body.input.taxable_value || 0), 1000, 'Input taxable value excludes 0% purchases');
 
     const gstr1 = await request('GET', `/api/v1/gst/gstr1-export?from=${today}&to=${today}`);
     assert.strictEqual(gstr1.status, 200);
     const gstr1Text = String(gstr1.raw || gstr1.body || '');
-    assert.ok(gstr1Text.includes(inv.invoice_number), 'GSTR-1 working paper lists the Without GST bill');
-    assert.ok(gstr1Text.includes('Without GST'), 'GSTR-1 working paper marks the Without GST bill type');
+    assert.ok(gstr1Text.includes('Section,GSTIN/UIN,Receiver Name,Invoice Number,Invoice Date,Invoice Value,Place of Supply,Reverse Charge,Invoice Type,Rate,Taxable Value,Cess,CGST,SGST,IGST'), 'GSTR-1 uses clean GST return columns');
+    assert.ok(!gstr1Text.includes(inv.invoice_number), 'GSTR-1 excludes the Without GST bill');
+    assert.ok(!gstr1Text.includes(zeroInvNumber), 'GSTR-1 excludes a 0% GST bill');
+    assert.ok(!gstr1Text.includes(noGstRestBill), 'GSTR-1 excludes restaurant sale with GST disabled');
+    assert.ok(gstr1Text.includes(mixedInvNumber), 'GSTR-1 includes the GST part of a mixed bill');
+    const mixedRow = gstr1Text.split(/\r?\n/).find(line => line.includes(mixedInvNumber));
+    assert.ok(mixedRow && mixedRow.includes(',1120.00,') && mixedRow.includes(',1000.00,0.00,60.00,60.00,0.00'), `Mixed bill row keeps only GST line: ${mixedRow}`);
+    assert.ok(!mixedRow.includes('1500.00') && !mixedRow.includes('500.00'), '0% restaurant line is not added to GSTR-1');
+    assert.ok(gstr1Text.includes(gstRestBill), 'GSTR-1 includes direct restaurant bill when restaurant GST is enabled');
+    const restRow = gstr1Text.split(/\r?\n/).find(line => line.includes(gstRestBill));
+    assert.ok(restRow && restRow.includes(',1050.00,') && restRow.includes(',1000.00,0.00,25.00,25.00,0.00'), `Restaurant GST row: ${restRow}`);
+
     const gstr3b = await request('GET', `/api/v1/gst/gstr3b-export?from=${today}&to=${today}`);
     assert.strictEqual(gstr3b.status, 200);
     const gstr3bText = String(gstr3b.raw || gstr3b.body || '');
-    assert.ok(gstr3bText.includes('Non-GST turnover'), 'GSTR-3B lists Without GST bills separately from taxable supplies');
-    assert.ok(/3\.1 Outward taxable supplies,0\.00,0\.00,0\.00,0\.00,0\.00/.test(gstr3bText), 'Without GST bill is not in GSTR-3B taxable supplies or tax payable');
-    pass('Without GST bill posts to accounting with no GST, appears in working papers separately, and adds no GST to GSTR totals');
+    assert.ok(!gstr3bText.includes('Non-GST turnover'), 'GSTR-3B has no non-GST turnover row');
+    assert.ok(gstr3bText.includes('"3.1(a) Outward taxable supplies (other than zero rated, nil rated and exempted)",2000.00,85.00,85.00,0.00,0.00,170.00'), `GSTR-3B 3.1(a) includes only GST supplies: ${gstr3bText}`);
+    assert.ok(gstr3bText.includes('3.1(e) Non-GST outward supplies,0.00,0.00,0.00,0.00,0.00,0.00'), 'GSTR-3B does not add no-GST sales');
+    assert.ok(gstr3bText.includes('4A(5) Eligible input tax credit - All other ITC,1000.00,90.00,90.00,0.00,0.00,180.00'), 'GSTR-3B includes only GST purchase input tax');
+    assert.ok(gstr3bText.includes('5 Net tax payable,,-5.00,-5.00,0.00,0.00,-10.00'), 'GSTR-3B net tax payable is output tax minus eligible input tax');
+    assert.ok(!gstr3bText.includes(inv.invoice_number) && !gstr3bText.includes(noGstRestBill), 'GSTR-3B does not list no-GST bills');
+
+    const gstr2b = await request('GET', `/api/v1/gst/gstr2b-export?from=${today}&to=${today}`);
+    assert.strictEqual(gstr2b.status, 200);
+    const gstr2bText = String(gstr2b.raw || gstr2b.body || '');
+    assert.ok(gstr2bText.includes('Supplier Invoice / Reference'), 'GSTR-2B has clean GST input columns');
+    assert.ok(gstr2bText.includes('GstVendor') && gstr2bText.includes(gstExpenseRef), 'GSTR-2B includes purchase with GST');
+    assert.ok(gstr2bText.includes('1000.00,0.00,90.00,90.00,0.00,180.00,Yes'), 'GSTR-2B shows correct input tax split');
+    assert.ok(!gstr2bText.includes('NoGstVendor') && !gstr2bText.includes(noGstExpenseRef), 'GSTR-2B excludes 0% GST purchase');
+    pass('Without GST bill posts to accounting with no GST, stays out of GSTR-1, GSTR-2B and GSTR-3B');
+    pass('0% GST restaurant sales and 0% purchase stay out of GSTR-1, GSTR-2B and GSTR-3B; GST sales and purchases are included');
     pass('Individual checkout with Without GST stores a bill with no GST, CGST or SGST');
 
     // 3. Group room checkout preview and whole group checkout without GST.

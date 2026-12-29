@@ -3,11 +3,22 @@
  * @var array<string, mixed> $booking
  * @var float $amountDue
  * @var array<string, mixed> $razorpay
+ * @var array<string, mixed> $cashfree
+ * @var array<string, mixed> $paytm
+ * @var array<int, string> $gateways
  * @var bool $razorpayEnabled
  * @var string $token
  * @var string $csrf
  */
 $reference = $booking['request_reference'];
+$gatewayLabels = ['razorpay' => 'Razorpay', 'cashfree' => 'Cashfree', 'paytm' => 'Paytm'];
+$testGateways = [];
+foreach ($gateways as $g) {
+    $cfg = $g === 'razorpay' ? $razorpay : ($g === 'cashfree' ? $cashfree : $paytm);
+    if (!empty($cfg['test_mode'])) {
+        $testGateways[] = $gatewayLabels[$g] ?? ucfirst($g);
+    }
+}
 ?>
 <section class="page-head">
     <div class="container">
@@ -40,18 +51,40 @@ $reference = $booking['request_reference'];
             <div class="alert alert--success">Nothing is due on this booking. Thank you!</div>
             <a class="btn btn--primary" href="<?= e(url('booking/' . $reference) . '?t=' . urlencode($token)) ?>">Back to booking</a>
         <?php else: ?>
+            <fieldset class="gateway-picker">
+                <legend>Choose a payment method</legend>
+                <div class="gateway-picker__grid">
+                    <?php foreach ($gateways as $i => $gateway): ?>
+                        <label class="gateway-choice">
+                            <input type="radio" name="gateway-choice" value="<?= e($gateway) ?>" <?= $i === 0 ? 'checked' : '' ?>>
+                            <span class="gateway-choice__body">
+                                <strong><?= e($gatewayLabels[$gateway] ?? ucfirst($gateway)) ?></strong>
+                                <small>UPI, cards, net banking &amp; wallets</small>
+                            </span>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+            </fieldset>
+            <div class="alert alert--info gateway-note" data-gateway-note hidden></div>
             <button class="btn btn--primary btn--lg btn--full" type="button"
                 data-pay
+                data-amount-label="<?= e(money($amountDue)) ?>"
                 data-csrf="<?= e($csrf) ?>"
                 data-token="<?= e($token) ?>"
                 data-order-url="<?= e(url('pay/' . $reference . '/order')) ?>"
-                data-verify-url="<?= e(url('pay/' . $reference . '/verify')) ?>">
+                data-verify-url="<?= e(url('pay/' . $reference . '/verify')) ?>"
+                data-gateway-config="<?= e(json_encode(['razorpay' => $razorpay, 'cashfree' => $cashfree, 'paytm' => $paytm])) ?>">
                 Pay <?= e(money($amountDue)) ?> securely
             </button>
             <div class="alert alert--info" data-pay-status hidden style="margin-top:1rem"></div>
             <p class="muted" style="font-size:.8rem;margin-top:1rem">
-                Payments are processed by Razorpay<?= !empty($razorpay['test_mode']) && ($razorpay['key_mode'] ?? 'test') === 'test' ? ' in test mode' : '' ?>.
-                UPI, cards, net banking and wallets are supported. Card details never reach our servers.
+                Payments are processed securely by <?= e(implode(', ', array_map(static fn (string $g): string => $gatewayLabels[$g] ?? ucfirst($g), $gateways))) ?><?= $testGateways ? ' (' . e(implode(', ', $testGateways)) . ' in test mode)' : '' ?>.
+                Card details never reach our servers.
+            </p>
+            <p class="muted payment-trust" style="font-size:.78rem;margin-top:.4rem">
+                <span>🔒 Server-side verification</span>
+                <span>✓ No card data stored</span>
+                <span>↩ Refund to source if room unavailable</span>
             </p>
         <?php endif; ?>
     </div>
