@@ -583,7 +583,8 @@ async function accDownload(path, filename) {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(url);
+    // Keep the blob alive briefly so the browser does not cancel the file.
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
   } catch (err) {
     alert(err.message);
   }
@@ -681,6 +682,10 @@ async function renderGstReports() {
     cards.appendChild(gstCard('Net payable', accMoney(summary.net_payable), Number(summary.net_payable) > 0 ? 'text-amber-400' : 'text-emerald-400'));
     cards.appendChild(gstCard('Invoices', summary.invoice_count));
     host.appendChild(cards);
+    if (Number(summary.without_gst_invoice_count || 0) > 0) {
+      host.appendChild(gstNode('div', 'mb-3 text-xs text-slate-300',
+        `Without GST bills: ${Number(summary.without_gst_invoice_count)} bill(s), ${accMoney(summary.without_gst_turnover || 0)}. They stay in general accounting and are not in GST tax totals.`));
+    }
 
     const actions = gstNode('div', 'flex flex-wrap gap-2 mb-4');
     const btn1 = gstNode('button', 'px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold', 'Download GSTR-1 working paper');

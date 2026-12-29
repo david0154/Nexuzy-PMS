@@ -12,6 +12,13 @@ function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
 }
 
+// A folio with the Without GST settlement row has no GST taxable supply.
+// Reports keep its room and service revenue, but they never count its
+// original tax rows as collected GST.
+const WITHOUT_GST_FOLIO_SQL = `EXISTS (SELECT 1 FROM folio_entries adj
+  WHERE adj.folio_id = fe.folio_id AND adj.is_transferred = 0
+    AND (adj.department = 'gst_adjustment' OR adj.reference_type = 'without_gst'))`;
+
 // GET /api/v1/reports/dashboard
 // Management figures are not available to kitchen, waiter, housekeeping,
 // maintenance or store logins.
@@ -123,14 +130,14 @@ router.get('/dashboard', authenticateToken, requireRoles(...REPORT_ROLES), async
 router.get('/revenue', authenticateToken, requireRoles(...REPORT_ROLES), async (req, res) => {
   try {
     const revByDept = await db.all(
-      `SELECT department, 
+      `SELECT fe.department, 
               COUNT(*) as transaction_count,
-              SUM(quantity * unit_price) as net_amount,
-              SUM(tax_amount) as tax_amount,
-              SUM(total_amount) as gross_amount
+              SUM(fe.quantity * fe.unit_price) as net_amount,
+              SUM(CASE WHEN ${WITHOUT_GST_FOLIO_SQL} THEN 0 ELSE fe.tax_amount END) as tax_amount,
+              SUM(CASE WHEN ${WITHOUT_GST_FOLIO_SQL} THEN fe.quantity * fe.unit_price ELSE fe.total_amount END) as gross_amount
        FROM folio_entries fe
        JOIN folios f ON fe.folio_id = f.id
-       WHERE fe.is_transferred = 0 AND f.property_id = ?
+       WHERE fe.is_transferred = 0 AND fe.department != 'gst_adjustment' AND f.property_id = ?
          AND NOT EXISTS (SELECT 1 FROM stays s JOIN reservations r ON r.id = s.reservation_id
                           WHERE s.id = f.stay_id AND r.status = 'cancelled')
        GROUP BY fe.department
@@ -171,8 +178,8 @@ router.get('/room-mix', authenticateToken, requireRoles(...REPORT_ROLES), async 
       `SELECT CASE WHEN lower(COALESCE(r.ac_type, 'ac')) = 'non_ac' THEN 'non_ac' ELSE 'ac' END AS ac_type,
               COUNT(DISTINCT s.id) AS stays,
               COALESCE(SUM(fe.quantity * fe.unit_price), 0) AS net_amount,
-              COALESCE(SUM(fe.tax_amount), 0) AS tax_amount,
-              COALESCE(SUM(fe.total_amount), 0) AS gross_amount
+              COALESCE(SUM(CASE WHEN ${WITHOUT_GST_FOLIO_SQL} THEN 0 ELSE fe.tax_amount END), 0) AS tax_amount,
+              COALESCE(SUM(CASE WHEN ${WITHOUT_GST_FOLIO_SQL} THEN fe.quantity * fe.unit_price ELSE fe.total_amount END), 0) AS gross_amount
        FROM folio_entries fe
        JOIN folios f ON fe.folio_id = f.id
        JOIN stays s ON f.stay_id = s.id
@@ -274,6 +281,7 @@ router.get('/tax-ledger', authenticateToken, requireRoles(...REPORT_ROLES), asyn
                       cgst_amount, sgst_amount, igst_amount, total_tax, grand_total
                FROM invoices
                WHERE property_id = ? AND invoice_type = 'tax_invoice' AND status != 'cancelled'
+                 AND COALESCE(billing_mode, 'with_gst') != 'without_gst'
                  AND date(invoice_date) BETWEEN date(?) AND date(?)`;
     if (invoiceNumber) {
       sql += ' AND invoice_number LIKE ?';
@@ -334,13 +342,13 @@ router.get('/profit-loss', authenticateToken, requireRoles(...REPORT_ROLES), asy
     const to = validDate(req.query.to) ? req.query.to : today;
 
     const folioByDepartment = await db.all(
-      `SELECT department, COUNT(*) AS transaction_count,
-              COALESCE(SUM(quantity * unit_price), 0) AS net_amount,
-              COALESCE(SUM(tax_amount), 0) AS tax_amount,
-              COALESCE(SUM(total_amount), 0) AS gross_amount
+      `SELECT fe.department, COUNT(*) AS transaction_count,
+              COALESCE(SUM(fe.quantity * fe.unit_price), 0) AS net_amount,
+              COALESCE(SUM(CASE WHEN ${WITHOUT_GST_FOLIO_SQL} THEN 0 ELSE fe.tax_amount END), 0) AS tax_amount,
+              COALESCE(SUM(CASE WHEN ${WITHOUT_GST_FOLIO_SQL} THEN fe.quantity * fe.unit_price ELSE fe.total_amount END), 0) AS gross_amount
        FROM folio_entries fe
        JOIN folios f ON fe.folio_id = f.id
-       WHERE fe.is_transferred = 0 AND f.property_id = ? AND date(fe.date) BETWEEN date(?) AND date(?)
+       WHERE fe.is_transferred = 0 AND fe.department != 'gst_adjustment' AND f.property_id = ? AND date(fe.date) BETWEEN date(?) AND date(?)
          AND NOT EXISTS (SELECT 1 FROM stays s JOIN reservations r ON r.id = s.reservation_id
                           WHERE s.id = f.stay_id AND r.status = 'cancelled')
        GROUP BY fe.department
@@ -377,7 +385,7 @@ router.get('/profit-loss', authenticateToken, requireRoles(...REPORT_ROLES), asy
          SELECT substr(fe.date, 1, 7) AS month, fe.quantity * fe.unit_price AS revenue, 0 AS expense
          FROM folio_entries fe
          JOIN folios f ON fe.folio_id = f.id
-         WHERE fe.is_transferred = 0 AND f.property_id = ? AND date(fe.date) BETWEEN date(?) AND date(?)
+         WHERE fe.is_transferred = 0 AND fe.department != 'gst_adjustment' AND f.property_id = ? AND date(fe.date) BETWEEN date(?) AND date(?)
          UNION ALL
          SELECT substr(COALESCE(settled_at, created_at), 1, 7), subtotal, 0
          FROM restaurant_orders
@@ -472,6 +480,7 @@ router.get('/tax', authenticateToken, requireRoles(...REPORT_ROLES), async (req,
        FROM folio_entries fe
        JOIN folios f ON fe.folio_id = f.id
        WHERE fe.tax_rate > 0 AND fe.is_transferred = 0 AND f.property_id = ?
+         AND NOT (${WITHOUT_GST_FOLIO_SQL})
          AND date(fe.date) >= date(?) AND date(fe.date) <= date(?)
        GROUP BY fe.tax_rate
        ORDER BY fe.tax_rate`,
@@ -550,8 +559,8 @@ router.get('/performance', authenticateToken, requireRoles(...REPORT_ROLES), asy
 
     const roomRevenue = await db.get(
       `SELECT COALESCE(SUM(fe.quantity * fe.unit_price), 0) AS net,
-              COALESCE(SUM(fe.tax_amount), 0) AS tax,
-              COALESCE(SUM(fe.total_amount), 0) AS gross
+              COALESCE(SUM(CASE WHEN ${WITHOUT_GST_FOLIO_SQL} THEN 0 ELSE fe.tax_amount END), 0) AS tax,
+              COALESCE(SUM(CASE WHEN ${WITHOUT_GST_FOLIO_SQL} THEN fe.quantity * fe.unit_price ELSE fe.total_amount END), 0) AS gross
        FROM folio_entries fe
        JOIN folios f ON fe.folio_id = f.id
        WHERE f.property_id = ? AND fe.department = 'room_rent'

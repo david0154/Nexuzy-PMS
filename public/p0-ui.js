@@ -629,7 +629,7 @@ async function openCheckoutPreview(stayId, checkoutDate, resetDate = false, bill
     const mode = (billingMode || (prior && prior.billingMode) || 'with_gst') === 'without_gst' ? 'without_gst' : 'with_gst';
     const params = new URLSearchParams();
     if (date) params.set('checkout_date', date);
-    params.set('billing_mode', mode);
+    params.set('gst_mode', mode);
     const res = await api(`/stays/${stayId}/checkout-preview?${params.toString()}`);
     checkoutPreviewState = {
       ...(prior || {}), stayId, checkoutDate: date || null,

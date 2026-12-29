@@ -2056,7 +2056,7 @@ async function openGroupRoomCheckout(groupId, roomReservationId, billingMode = '
   try {
     const mode = billingMode === 'without_gst' ? 'without_gst' : 'with_gst';
     const [data, detail] = await Promise.all([
-      api(`/groups/${groupId}/rooms/${roomReservationId}/checkout-preview?billing_mode=${mode}`),
+      api(`/groups/${groupId}/rooms/${roomReservationId}/checkout-preview?gst_mode=${mode}`),
       api(`/groups/${groupId}`)
     ]);
     data.checkoutDestinations = (detail.rooms || []).filter(room => room.id !== roomReservationId && room.status === 'checked_in');
@@ -2198,7 +2198,7 @@ function renderGroupRoomCheckout(data) {
       </div>
 
       <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
-        <button type="button" onclick="downloadAuthorizedFile('/groups/${groupRoomCheckoutState.groupId}/checkout-pdf?billing_mode=${groupRoomCheckoutState.billingMode || 'with_gst'}', 'group-checkout-preview.pdf')" class="btn-secondary text-xs">Preview PDF</button>
+        <button type="button" onclick="downloadAuthorizedFile('/groups/${groupRoomCheckoutState.groupId}/checkout-pdf?gst_mode=${groupRoomCheckoutState.billingMode || 'with_gst'}', 'group-checkout-preview.pdf')" class="btn-secondary text-xs">Preview PDF</button>
         <button type="button" onclick="whatsappGroupCheckoutBill('${groupRoomCheckoutState.groupId}', 'preview')" class="btn-secondary text-xs">WhatsApp Bill</button>
         <button type="button" onclick="closeGroupRoomCheckout()" class="btn-secondary text-xs">Close</button>
         <button type="button" onclick="submitGroupRoomCheckout(false)" class="btn-primary text-xs" id="grp-chk-submit-pay">Collect &amp; Checkout</button>
@@ -2676,7 +2676,7 @@ function groupCheckoutSettleAmounts(totals) {
 async function loadGroupCheckoutPreview(groupId, billingMode = 'with_gst') {
   const mode = billingMode === 'without_gst' ? 'without_gst' : 'with_gst';
   const [previewRes, detail] = await Promise.all([
-    api(`/groups/${groupId}/settlement-preview?billing_mode=${mode}`),
+    api(`/groups/${groupId}/settlement-preview?gst_mode=${mode}`),
     api(`/groups/${groupId}`)
   ]);
   const settlement = previewRes.settlement || previewRes;
@@ -2858,7 +2858,7 @@ function renderGroupCheckoutModal() {
 
       <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
         <button type="button" onclick="closeGroupCheckoutModal()" class="btn-secondary text-xs">Close</button>
-        <button type="button" onclick="downloadAuthorizedFile('/groups/${state.groupId}/checkout-pdf?billing_mode=${billingMode}', 'group-checkout-${escapeHtml(group.group_booking_number || state.groupId)}.pdf')" class="btn-secondary text-xs">Preview PDF</button>
+        <button type="button" onclick="downloadAuthorizedFile('/groups/${state.groupId}/checkout-pdf?gst_mode=${billingMode}', 'group-checkout-${escapeHtml(group.group_booking_number || state.groupId)}.pdf')" class="btn-secondary text-xs">Preview PDF</button>
         <button type="button" onclick="whatsappGroupCheckoutBill('${state.groupId}', '${escapeHtml(group.group_booking_number || state.groupId)}', '${billingMode}')" class="btn-secondary text-xs">WhatsApp Bill</button>
       </div>
     </div>`;
@@ -3007,7 +3007,7 @@ function offerGroupCheckoutDone(groupId, done, lines) {
 
 async function whatsappGroupCheckoutBill(groupId, fallbackName, billingMode = null) {
   try {
-    const modeQuery = billingMode === 'without_gst' ? '?billing_mode=without_gst' : '';
+    const modeQuery = billingMode === 'without_gst' ? '?gst_mode=without_gst' : '';
     const share = await api(`/groups/${groupId}/checkout-whatsapp${modeQuery}`);
     const kind = share.preview ? 'preview bill' : 'checkout bill';
     if (!confirm(`Send this group ${kind} to ${share.phone} on WhatsApp?\n\n${share.preview ? 'The preview PDF' : 'The PDF'} downloads first — attach it in the WhatsApp chat that opens.`)) return;

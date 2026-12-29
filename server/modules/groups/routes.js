@@ -1287,7 +1287,7 @@ router.get('/:id/rooms/:roomReservationId/checkout-preview', authenticateToken, 
     }
     const preview = await buildCheckoutPreview(db, room.stay_id, req.user.property_id, {
       checkout_date: req.query.checkout_date || null,
-      billing_mode: req.query.billing_mode || 'with_gst'
+      billing_mode: req.query.gst_mode || 'with_gst'
     });
     if (!preview) return res.status(404).json({ success: false, error: 'Stay not found for this room' });
     res.json({
@@ -2107,7 +2107,7 @@ router.post('/:id/transfers/:transferId/reverse', authenticateToken, requireRole
 router.get('/:id/settlement-preview', authenticateToken, requireRoles(...GROUP_ROLES), async (req, res) => {
   try {
     const statement = await groupBilling.buildGroupSettlement(db, req.params.id, req.user.property_id, {
-      billing_mode: req.query.billing_mode || 'with_gst'
+      billing_mode: req.query.gst_mode || 'with_gst'
     });
     res.json({ success: true, settlement: statement, ...statement });
   } catch (err) {
@@ -2555,7 +2555,7 @@ async function sendGroupSettlementPdf(req, res) {
       [req.params.id, req.user.property_id]
     );
     if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
-    const billingOptions = { billing_mode: req.query.billing_mode || 'with_gst' };
+    const billingOptions = { billing_mode: req.query.gst_mode || 'with_gst' };
     let result;
     if (group.status === 'completed') {
       // Issued settlement: keep one document number and print the final figures.
@@ -2623,7 +2623,7 @@ router.get('/:id/checkout-whatsapp', authenticateToken, requireRoles(...GROUP_RO
     );
     if (!group) return res.status(404).json({ success: false, error: 'Group reservation not found' });
 
-    const billingOptions = { billing_mode: req.query.billing_mode || 'with_gst' };
+    const billingOptions = { billing_mode: req.query.gst_mode || 'with_gst' };
     let statement;
     let documentNumber = null;
     let preview = false;

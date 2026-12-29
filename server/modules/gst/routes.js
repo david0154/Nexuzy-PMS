@@ -61,7 +61,7 @@ async function salesRows(propertyId, from, to) {
   return db.all(
     `SELECT i.id, i.invoice_number, i.invoice_date, i.subtotal, i.cgst_amount, i.sgst_amount,
             i.igst_amount, i.total_tax, i.grand_total, i.place_of_supply, i.tax_breakdown,
-            i.invoice_type, i.document_type, i.paid_amount, i.balance_due,
+            i.invoice_type, i.document_type, i.billing_mode, i.paid_amount, i.balance_due,
             COALESCE(g.first_name || ' ' || COALESCE(g.last_name, ''), g.company_name, 'Guest') AS guest_name,
             g.company_name, g.gstin AS guest_gstin, g.address AS guest_address,
             g.city AS guest_city, g.state AS guest_state,
@@ -83,6 +83,13 @@ function taxableOf(invoice) {
   return money(total - Number(invoice.total_tax || 0));
 }
 
+// A Without GST bill is a valid guest bill and stays in general accounting,
+// but it is not a GST tax invoice. GST returns show it separately and never
+// count it in taxable supplies or GST payable.
+function isWithoutGst(invoice) {
+  return String((invoice && invoice.billing_mode) || '').toLowerCase() === 'without_gst';
+}
+
 router.get('/summary', authenticateToken, requireRoles(...GST_ROLES), async (req, res) => {
   try {
     const { from, to } = range(req);
@@ -95,7 +102,11 @@ router.get('/summary', authenticateToken, requireRoles(...GST_ROLES), async (req
       [id, from, to]
     );
 
-    const output = sales.reduce((acc, row) => ({
+    const gstSales = sales.filter(row => !isWithoutGst(row));
+    const withoutGstSales = sales.filter(isWithoutGst);
+    const withoutGstTurnover = money(withoutGstSales.reduce((sum, row) => sum + Number(row.grand_total || 0), 0));
+
+    const output = gstSales.reduce((acc, row) => ({
       taxable_value: money(acc.taxable_value + taxableOf(row)),
       cgst: money(acc.cgst + Number(row.cgst_amount || 0)),
       sgst: money(acc.sgst + Number(row.sgst_amount || 0)),
@@ -125,9 +136,11 @@ router.get('/summary', authenticateToken, requireRoles(...GST_ROLES), async (req
       output,
       input,
       net_payable: money(output.total_tax - input.total_tax),
-      invoice_count: sales.length,
+      invoice_count: gstSales.length,
       expense_count: purchases.length,
-      note: 'Working paper for review. This report does not file a GST return.'
+      without_gst_invoice_count: withoutGstSales.length,
+      without_gst_turnover: withoutGstTurnover,
+      note: 'Working paper for review. This report does not file a GST return. Without GST bills stay in general accounting but are excluded from GST tax totals.'
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -196,7 +209,7 @@ router.get('/purchase-register', authenticateToken, requireRoles(...GST_ROLES), 
 router.get('/hsn-summary', authenticateToken, requireRoles(...GST_ROLES), async (req, res) => {
   try {
     const { from, to } = range(req);
-    const sales = await salesRows(req.user.property_id, from, to);
+    const sales = (await salesRows(req.user.property_id, from, to)).filter(row => !isWithoutGst(row));
     const byRate = new Map();
     for (const invoice of sales) {
       let breakdown = [];
@@ -218,7 +231,7 @@ router.get('/hsn-summary', authenticateToken, requireRoles(...GST_ROLES), async 
     const rows = [...byRate.values()]
       .sort((a, b) => a.tax_rate - b.tax_rate)
       .map(row => ({ sac: '9963', ...row }));
-    res.json({ success: true, from, to, rows, note: 'SAC 9963 covers hotel and restaurant service. Review before filing.' });
+    res.json({ success: true, from, to, rows, note: 'SAC 9963 covers hotel and restaurant service. Without GST bills are not part of GST tax totals. Review before filing.' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -237,15 +250,17 @@ router.get('/gstr1-export', authenticateToken, requireRoles(...GST_ROLES), async
         breakdown = [{ tax_rate: 0, taxable_value: taxableOf(invoice), tax_amount: Number(invoice.total_tax || 0) }];
       }
       const isIgst = Number(invoice.igst_amount || 0) > 0;
+      const withoutGst = isWithoutGst(invoice);
       for (const line of breakdown) {
-        const rate = Number(line.tax_rate || 0);
-        const tax = money(line.tax_amount || 0);
+        const rate = withoutGst ? 0 : Number(line.tax_rate || 0);
+        const tax = withoutGst ? 0 : money(line.tax_amount || 0);
         const cgst = isIgst ? 0 : money(tax / 2);
         const sgst = isIgst ? 0 : money(tax - cgst);
         exportRows.push([
           invoice.invoice_number,
           exportDate(invoice.invoice_date),
-          invoice.document_type || invoice.invoice_type || 'tax_invoice',
+          withoutGst ? 'without_gst_bill' : (invoice.document_type || invoice.invoice_type || 'tax_invoice'),
+          withoutGst ? 'Without GST' : 'With GST',
           invoice.guest_gstin ? 'B2B' : 'B2C',
           invoice.guest_name,
           invoice.company_name || '',
@@ -272,7 +287,7 @@ router.get('/gstr1-export', authenticateToken, requireRoles(...GST_ROLES), async
     }
 
     const csv = toCsv(
-      ['Invoice number', 'Invoice date', 'Document type', 'Supply type', 'Guest', 'Company',
+      ['Invoice number', 'Invoice date', 'Document type', 'Bill type', 'Supply type', 'Guest', 'Company',
         'Guest GSTIN', 'Guest address', 'Guest city', 'Guest state', 'Place of supply', 'HSN/SAC',
         'Tax rate %', 'Taxable value', 'CGST rate %', 'CGST', 'SGST rate %', 'SGST',
         'IGST rate %', 'IGST', 'Total tax', 'Invoice total', 'Paid', 'Balance due'],
@@ -295,10 +310,13 @@ router.get('/gstr3b-export', authenticateToken, requireRoles(...GST_ROLES), asyn
          AND date(expense_date) BETWEEN date(?) AND date(?)`,
       [id, from, to]
     );
-    const outTaxable = money(sales.reduce((sum, row) => sum + taxableOf(row), 0));
-    const outCgst = money(sales.reduce((sum, row) => sum + Number(row.cgst_amount || 0), 0));
-    const outSgst = money(sales.reduce((sum, row) => sum + Number(row.sgst_amount || 0), 0));
-    const outIgst = money(sales.reduce((sum, row) => sum + Number(row.igst_amount || 0), 0));
+    const gstSales = sales.filter(row => !isWithoutGst(row));
+    const withoutGstSales = sales.filter(isWithoutGst);
+    const nonGstTurnover = money(withoutGstSales.reduce((sum, row) => sum + taxableOf(row), 0));
+    const outTaxable = money(gstSales.reduce((sum, row) => sum + taxableOf(row), 0));
+    const outCgst = money(gstSales.reduce((sum, row) => sum + Number(row.cgst_amount || 0), 0));
+    const outSgst = money(gstSales.reduce((sum, row) => sum + Number(row.sgst_amount || 0), 0));
+    const outIgst = money(gstSales.reduce((sum, row) => sum + Number(row.igst_amount || 0), 0));
     const inTaxable = money(purchases.reduce((sum, row) => sum + Number(row.amount || 0), 0));
     const inTax = money(purchases.reduce((sum, row) => sum + Number(row.tax_amount || 0), 0));
     const inCgst = money(inTax / 2);
@@ -307,6 +325,7 @@ router.get('/gstr3b-export', authenticateToken, requireRoles(...GST_ROLES), asyn
       ['Section', 'Taxable value', 'CGST', 'SGST', 'IGST', 'Total tax'],
       [
         ['3.1 Outward taxable supplies', outTaxable.toFixed(2), outCgst.toFixed(2), outSgst.toFixed(2), outIgst.toFixed(2), money(outCgst + outSgst + outIgst).toFixed(2)],
+        ['Non-GST turnover - Without GST bills (not in GST payable)', nonGstTurnover.toFixed(2), '0.00', '0.00', '0.00', '0.00'],
         ['4 Eligible input tax credit', inTaxable.toFixed(2), inCgst.toFixed(2), inSgst.toFixed(2), '0.00', inTax.toFixed(2)],
         ['5 Net tax payable', '', money(outCgst - inCgst).toFixed(2), money(outSgst - inSgst).toFixed(2), outIgst.toFixed(2), money(outCgst + outSgst + outIgst - inTax).toFixed(2)]
       ]

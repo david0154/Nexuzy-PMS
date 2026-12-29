@@ -1101,7 +1101,7 @@ router.get('/:id/checkout-preview', authenticateToken, requireRoles(...CHECKOUT_
   try {
     const preview = await buildCheckoutPreview(db, req.params.id, req.user.property_id, {
       checkout_date: req.query.checkout_date || null,
-      billing_mode: req.query.billing_mode || 'with_gst'
+      billing_mode: req.query.gst_mode || 'with_gst'
     });
     if (!preview) return res.status(404).json({ success: false, error: 'Stay not found for this property' });
     res.json({ success: true, preview });

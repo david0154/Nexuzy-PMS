@@ -93,6 +93,20 @@ async function main() {
     assert.strictEqual(login.status, 200, JSON.stringify(login.body));
     token = login.body.token;
 
+    const fs = require('fs');
+    const stayRoutesSource = fs.readFileSync(path.join(__dirname, '..', 'server', 'modules', 'stays', 'routes.js'), 'utf8');
+    const groupRoutesSource = fs.readFileSync(path.join(__dirname, '..', 'server', 'modules', 'groups', 'routes.js'), 'utf8');
+    assert.ok(!/req\.query\.billing_mode/.test(stayRoutesSource + groupRoutesSource), 'GET routes must not read billing mode from the query string');
+    pass('GET preview routes use the non-sensitive gst_mode parameter');
+
+    const today = day(0);
+    const taxBeforeRes = await request('GET', `/api/v1/reports/tax?from=${today}&to=${today}`);
+    assert.strictEqual(taxBeforeRes.status, 200, JSON.stringify(taxBeforeRes.body));
+    const taxBefore = Number(((taxBeforeRes.body.gst_breakdown || [])[0] || {}).total_gst || 0);
+    const accBeforeRes = await request('GET', `/api/v1/accounting/dashboard?from=${today}&to=${today}`);
+    assert.strictEqual(accBeforeRes.status, 200, JSON.stringify(accBeforeRes.body));
+    const revenueBefore = Number(accBeforeRes.body.revenue || 0);
+
     // 1. Setting default is enabled, toggle off and on works.
     let settings = await request('GET', '/api/v1/properties/current');
     assert.strictEqual(settings.status, 200, JSON.stringify(settings.body));
@@ -119,7 +133,7 @@ async function main() {
     const withTax = Number(pvDefault.body.preview.totals.total_tax);
     const withDue = money(pvDefault.body.preview.totals.balance_due);
 
-    const pvNo = await request('GET', `/api/v1/stays/${stayId}/checkout-preview?billing_mode=without_gst`);
+    const pvNo = await request('GET', `/api/v1/stays/${stayId}/checkout-preview?gst_mode=without_gst`);
     assert.strictEqual(pvNo.status, 200, JSON.stringify(pvNo.body));
     assert.strictEqual(pvNo.body.preview.billing_mode, 'without_gst');
     assert.strictEqual(Number(pvNo.body.preview.totals.total_tax), 0, 'Without GST preview has zero tax');
@@ -130,7 +144,7 @@ async function main() {
 
     // Disabled setting blocks a manual Without GST request and preview stays With GST.
     await setWithoutGst(false);
-    const pvDisabled = await request('GET', `/api/v1/stays/${stayId}/checkout-preview?billing_mode=without_gst`);
+    const pvDisabled = await request('GET', `/api/v1/stays/${stayId}/checkout-preview?gst_mode=without_gst`);
     assert.strictEqual(pvDisabled.status, 200, JSON.stringify(pvDisabled.body));
     assert.strictEqual(pvDisabled.body.preview.billing_mode, 'with_gst', 'Disabled setting ignores Without GST preview');
     assert.strictEqual(pvDisabled.body.preview.without_gst_enabled, false);
@@ -164,6 +178,46 @@ async function main() {
     assert.strictEqual(money(storedInv.grand_total), noDue);
     const checkoutStay = await db.get('SELECT status FROM stays WHERE id = ?', [stayId]);
     assert.strictEqual(checkoutStay.status, 'checked_out');
+
+    const invoiceJournal = await db.get(
+      "SELECT id FROM journal_entries WHERE source_type = 'invoice' AND reference = ?", [inv.invoice_number]
+    );
+    assert.ok(invoiceJournal, 'Without GST invoice must post to accounting');
+    const journalLines = await db.all(
+      `SELECT a.account_code, jl.debit, jl.credit FROM journal_lines jl
+       JOIN chart_of_accounts a ON a.id = jl.account_id WHERE jl.journal_entry_id = ?`,
+      [invoiceJournal.id]
+    );
+    assert.ok(journalLines.length >= 2, 'Without GST invoice journal has debit and credit lines');
+    assert.ok(journalLines.every(line => Number(line.debit || 0) === 0 || Number(line.debit || 0) > 0), 'Journal lines are readable');
+    assert.ok(!journalLines.some(line => ['2200', '2201', '2202'].includes(line.account_code) && Number(line.credit || 0) > 0), 'Without GST journal has no output GST line');
+    assert.ok(journalLines.some(line => line.account_code === '4000' && Math.abs(Number(line.credit || 0) - noDue) < 0.02), 'Room revenue is posted at the Without GST amount');
+
+    const accAfterRes = await request('GET', `/api/v1/accounting/dashboard?from=${today}&to=${today}`);
+    assert.strictEqual(accAfterRes.status, 200, JSON.stringify(accAfterRes.body));
+    assert.ok(Math.abs((Number(accAfterRes.body.revenue || 0) - revenueBefore) - noDue) < 0.02, 'Without GST bill revenue appears in accounting');
+    const taxAfterRes = await request('GET', `/api/v1/reports/tax?from=${today}&to=${today}`);
+    assert.strictEqual(taxAfterRes.status, 200, JSON.stringify(taxAfterRes.body));
+    const taxAfter = Number(((taxAfterRes.body.gst_breakdown || [])[0] || {}).total_gst || 0);
+    assert.ok(Math.abs(taxAfter - taxBefore) < 0.02, 'Without GST bill does not add GST to the GST report');
+
+    const gstSummary = await request('GET', `/api/v1/gst/summary?from=${today}&to=${today}`);
+    assert.strictEqual(gstSummary.status, 200, JSON.stringify(gstSummary.body));
+    assert.strictEqual(Number(gstSummary.body.output.total_tax || 0), 0, 'GST summary keeps Without GST tax at zero');
+    assert.strictEqual(Number(gstSummary.body.without_gst_invoice_count || 0), 1, 'GST summary counts the Without GST bill separately');
+    assert.ok(Math.abs(Number(gstSummary.body.without_gst_turnover || 0) - noDue) < 0.02, 'GST summary shows the Without GST turnover separately');
+
+    const gstr1 = await request('GET', `/api/v1/gst/gstr1-export?from=${today}&to=${today}`);
+    assert.strictEqual(gstr1.status, 200);
+    const gstr1Text = String(gstr1.raw || gstr1.body || '');
+    assert.ok(gstr1Text.includes(inv.invoice_number), 'GSTR-1 working paper lists the Without GST bill');
+    assert.ok(gstr1Text.includes('Without GST'), 'GSTR-1 working paper marks the Without GST bill type');
+    const gstr3b = await request('GET', `/api/v1/gst/gstr3b-export?from=${today}&to=${today}`);
+    assert.strictEqual(gstr3b.status, 200);
+    const gstr3bText = String(gstr3b.raw || gstr3b.body || '');
+    assert.ok(gstr3bText.includes('Non-GST turnover'), 'GSTR-3B lists Without GST bills separately from taxable supplies');
+    assert.ok(/3\.1 Outward taxable supplies,0\.00,0\.00,0\.00,0\.00,0\.00/.test(gstr3bText), 'Without GST bill is not in GSTR-3B taxable supplies or tax payable');
+    pass('Without GST bill posts to accounting with no GST, appears in working papers separately, and adds no GST to GSTR totals');
     pass('Individual checkout with Without GST stores a bill with no GST, CGST or SGST');
 
     // 3. Group room checkout preview and whole group checkout without GST.
@@ -183,7 +237,7 @@ async function main() {
     assert.strictEqual(stWith.billing_mode || (stWith.totals && stWith.totals.billing_mode), 'with_gst');
     const withCharges = money((groupPreviewWith.body.totals || stWith.totals).total_charges);
 
-    const groupPreviewNo = await request('GET', `/api/v1/groups/${groupId}/settlement-preview?billing_mode=without_gst`);
+    const groupPreviewNo = await request('GET', `/api/v1/groups/${groupId}/settlement-preview?gst_mode=without_gst`);
     assert.strictEqual(groupPreviewNo.status, 200, JSON.stringify(groupPreviewNo.body));
     const stNo = groupPreviewNo.body.settlement || groupPreviewNo.body;
     assert.strictEqual(stNo.billing_mode || (stNo.totals && stNo.totals.billing_mode), 'without_gst');
@@ -192,7 +246,7 @@ async function main() {
     assert.ok(noCharges < withCharges, `Without GST group charges ${noCharges} are lower than With GST ${withCharges}`);
     assert.strictEqual(noCharges, 5000, 'Group Without GST total equals room rent net');
 
-    const roomPreviewNo = await request('GET', `/api/v1/groups/${groupId}/rooms/${detail.body.rooms[0].id}/checkout-preview?billing_mode=without_gst`);
+    const roomPreviewNo = await request('GET', `/api/v1/groups/${groupId}/rooms/${detail.body.rooms[0].id}/checkout-preview?gst_mode=without_gst`);
     assert.strictEqual(roomPreviewNo.status, 200, JSON.stringify(roomPreviewNo.body));
     assert.strictEqual(roomPreviewNo.body.preview.billing_mode, 'without_gst');
     assert.strictEqual(Number(roomPreviewNo.body.preview.totals.total_tax), 0, 'Group room Without GST preview has zero tax');

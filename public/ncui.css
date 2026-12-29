@@ -948,14 +948,42 @@ body {
 }
 .ncui-main .truncate { overflow: hidden; text-overflow: ellipsis; }
 
-/* Long overlay popups (group, room, checkout, history) fit every screen. */
-.fixed.inset-0 > div {
+/* Long overlay popups (group, room, checkout, history) fit every screen.
+   :where keeps each dialog's own max-w-* width intact; only dialogs without a
+   max-height class get the shared scroll cap. */
+:where(.fixed.inset-0) > div {
   max-width: min(100%, 64rem);
-  max-height: calc(100vh - 1.25rem);
-  overflow-y: auto;
   box-sizing: border-box;
 }
-.fixed.inset-0 { box-sizing: border-box; max-width: 100vw; }
+.fixed.inset-0 > div:not([class*='max-h-']) {
+  max-height: calc(100vh - 1.25rem);
+  overflow-y: auto;
+}
+.fixed.inset-0 {
+  box-sizing: border-box;
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+#login-modal {
+  padding: 12px;
+  overflow-y: auto;
+  align-items: center !important;
+}
+#login-modal > div {
+  width: 100%;
+  margin: 0;
+  max-height: calc(100vh - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+}
+#modal-setup-wizard {
+  align-items: flex-start !important;
+  overflow-y: auto;
+}
+#modal-setup-wizard > div {
+  margin-top: 0;
+  margin-bottom: 0;
+}
 .nxc-bell {
   max-width: min(26rem, calc(100vw - 1rem));
 }
@@ -1011,6 +1039,20 @@ body {
     max-height: calc(100vh - 1rem);
     padding: 12px !important;
     border-radius: 14px !important;
+  }
+  #login-modal {
+    align-items: center !important;
+    padding: 8px !important;
+  }
+  #login-modal > div {
+    max-height: calc(100vh - 1rem);
+    max-height: calc(100dvh - 1rem);
+    padding: 18px !important;
+    border-radius: 18px !important;
+  }
+  #modal-setup-wizard > div {
+    max-height: calc(100vh - 1rem);
+    max-height: calc(100dvh - 1rem);
   }
   .modal-box { width: calc(100vw - 1rem) !important; padding: 14px !important; }
   .nxc-bell { width: calc(100vw - 1rem); max-width: calc(100vw - 1rem); }
