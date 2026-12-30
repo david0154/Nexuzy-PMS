@@ -278,6 +278,10 @@ p { margin: 0 0 1rem; }
 .room-card__head h3 { margin: 0; font-size: 1.25rem; }
 .room-card__price { font-size: .8rem; color: var(--muted); text-align: right; margin: 0; white-space: nowrap; }
 .room-card__price strong { display: block; font-family: var(--font-body); font-size: 1.1rem; color: var(--ink); }
+.room-card__price--split { white-space: normal; }
+.room-card__price-item { display: block; }
+.room-card__price-item + .room-card__price-item { margin-top: .25rem; }
+.room-card__price--split .room-card__price-item strong { display: inline; margin: 0 .25rem; font-size: 1rem; }
 .room-card__desc { color: var(--ink-soft); font-size: .92rem; margin: 0; }
 .room-card__meta { display: flex; flex-wrap: wrap; gap: .8rem; list-style: none; padding: 0; margin: 0; font-size: .8rem; color: var(--muted); }
 .room-card__meta li::before { content: "· "; }
@@ -436,7 +440,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--teal); outline: 
 .auth-card h1 { font-size: 2rem; }
 .auth-divider { display: flex; align-items: center; gap: .8rem; color: var(--muted); font-size: .78rem; margin: 1.3rem 0; }
 .auth-divider::before, .auth-divider::after { content: ""; height: 1px; background: var(--line); flex: 1; }
-.btn--google { width: 100%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.btn--google { width: 100%; gap: .7rem; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); font-size: .98rem; font-weight: 600; padding: .95rem 1.25rem; margin-bottom: .2rem; box-shadow: var(--shadow-sm); }
+.btn--google:hover { border-color: var(--teal); color: var(--ink); background: var(--surface-2); transform: translateY(-1px); }
+.google-icon { width: 22px; height: 22px; flex: none; display: block; }
 .auth-alt { font-size: .88rem; color: var(--muted); margin-top: 1.2rem; text-align: center; }
 .auth-alt a { color: var(--teal); font-weight: 600; }
 

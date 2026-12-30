@@ -55,7 +55,18 @@ final class UpdateService
 
     public static function isMaintenance(): bool
     {
-        return is_file(self::maintenanceFile());
+        $file = self::maintenanceFile();
+        if (!is_file($file)) {
+            return false;
+        }
+        // A lock older than 15 minutes with no install holding the update lock
+        // is abandoned (a host can kill a long request). Treat it as inactive
+        // so the administrator can open the site and the updates screen.
+        $age = time() - (int) @filemtime($file);
+        if ($age > 900 && !self::isLocked()) {
+            return false;
+        }
+        return true;
     }
 
     private static function jobFile(): string
@@ -77,6 +88,7 @@ final class UpdateService
      */
     public static function status(): array
     {
+        self::reconcileStaleRunning();
         $installed = Version::current();
         $commit = Version::commit();
         $channel = self::channel();
@@ -156,6 +168,7 @@ final class UpdateService
     public static function history(int $limit = 50): array
     {
         self::ensureHistoryTable();
+        self::reconcileStaleRunning();
         try {
             return DB::fetchAll(
                 'SELECT * FROM update_history ORDER BY id DESC LIMIT ' . max(1, min(200, $limit))
@@ -163,6 +176,33 @@ final class UpdateService
         } catch (\Throwable $e) {
             Logger::warning('Update history could not be read: ' . $e->getMessage());
             return [];
+        }
+    }
+
+    /**
+     * Closes update history rows that were left at "running" when the host
+     * killed an install request before PHP could finish or roll back. Without
+     * this the administrator kept seeing a stuck "Running" row after every
+     * retry. Only stale rows are touched when no install holds the lock.
+     */
+    public static function reconcileStaleRunning(): int
+    {
+        if (self::isLocked()) {
+            return 0;
+        }
+        self::ensureHistoryTable();
+        try {
+            return DB::run(
+                "UPDATE update_history
+                 SET status = 'failed',
+                     failure_reason = COALESCE(NULLIF(failure_reason, ''), 'The server stopped the update request before it finished.'),
+                     completed_at = COALESCE(completed_at, UTC_TIMESTAMP()),
+                     maintenance_active = 0
+                 WHERE status = 'running' AND started_at < DATE_SUB(NOW(), INTERVAL 10 MINUTE)"
+            )->rowCount();
+        } catch (\Throwable $e) {
+            Logger::warning('Stale update history could not be closed: ' . $e->getMessage());
+            return 0;
         }
     }
 
@@ -560,6 +600,19 @@ final class UpdateService
         }
 
         $historyId = self::startHistory($job, $userId, $email);
+        // A previous attempt killed by the host can still say "running". Close
+        // it now so the history never shows two live attempts.
+        try {
+            DB::run(
+                "UPDATE update_history SET status = 'failed',
+                 failure_reason = COALESCE(NULLIF(failure_reason, ''), 'Replaced by a newer update attempt.'),
+                 completed_at = COALESCE(completed_at, UTC_TIMESTAMP())
+                 WHERE status = 'running' AND id <> ?",
+                [$historyId]
+            );
+        } catch (\Throwable $e) {
+            Logger::warning('Older running update rows could not be closed: ' . $e->getMessage());
+        }
         $migrationsApplied = [];
         $state = [
             'backup_dir' => null,
@@ -573,7 +626,7 @@ final class UpdateService
 
         // Armed only for the long part: a fatal error here must be recorded and
         // must not leave the site in maintenance mode.
-        self::beginInstallGuard($userId);
+        self::beginInstallGuard($userId, $historyId);
 
         try {
             // 1. Backup: database snapshot only when the package has new
@@ -772,9 +825,9 @@ final class UpdateService
      * this the administrator only saw "Something went wrong", maintenance mode
      * stayed on and the update history kept saying "running".
      */
-    private static function beginInstallGuard(int $userId): void
+    private static function beginInstallGuard(int $userId, int $historyId = 0): void
     {
-        $GLOBALS['nxb_update_guard'] = ['user' => $userId, 'done' => false];
+        $GLOBALS['nxb_update_guard'] = ['user' => $userId, 'history' => $historyId, 'done' => false];
         register_shutdown_function(static function (): void {
             $guard = $GLOBALS['nxb_update_guard'] ?? null;
             if (!is_array($guard) || !empty($guard['done'])) {
@@ -787,10 +840,23 @@ final class UpdateService
             } else {
                 $reason = 'The server stopped the install request before it finished. The host may limit how long one request may run.';
             }
+            $historyId = (int) ($guard['history'] ?? 0);
             try {
-                Logger::error('Update install was interrupted: ' . $reason, ['user' => $guard['user'] ?? 0]);
+                Logger::error('Update install was interrupted: ' . $reason, ['user' => $guard['user'] ?? 0, 'history' => $historyId]);
             } catch (\Throwable $e) {
                 // Logging is best effort in a dying request.
+            }
+            if ($historyId > 0) {
+                try {
+                    DB::update('update_history', [
+                        'status' => 'failed',
+                        'failure_reason' => mb_substr($reason, 0, 490),
+                        'completed_at' => gmdate('Y-m-d H:i:s'),
+                        'maintenance_active' => 0,
+                    ], 'id = ?', [$historyId]);
+                } catch (\Throwable $e) {
+                    // The database connection may already be gone.
+                }
             }
             try {
                 Settings::setMany([
@@ -1384,7 +1450,7 @@ final class UpdateService
             if (!is_dir($targetDir) && !@mkdir($targetDir, 0755, true) && !is_dir($targetDir)) {
                 return ['ok' => false, 'error' => 'The file backup could not be written: ' . $relative];
             }
-            if (!@copy($source, $target)) {
+            if (!@link($source, $target) && !@copy($source, $target)) {
                 return ['ok' => false, 'error' => 'The file backup could not be written: ' . $relative];
             }
             $index[] = $relative;
@@ -1422,6 +1488,11 @@ final class UpdateService
                 return ['ok' => false, 'error' => 'Unable to create the folder for: ' . $relative];
             }
             $existed = is_file($target);
+            // Identical files are left alone: a retry after a partial change
+            // then finishes quickly instead of rewriting the whole package.
+            if ($existed && @filesize($target) === @filesize($source) && @hash_file('sha256', $target) === @hash_file('sha256', $source)) {
+                continue;
+            }
             $tmp = $target . '.nxb-new';
             if (!@copy($source, $tmp)) {
                 @unlink($tmp);
@@ -1429,8 +1500,10 @@ final class UpdateService
             }
             @chmod($tmp, 0644);
             if (!@rename($tmp, $target)) {
-                // Some shared hosts refuse to replace an open file; fall back.
-                if (!@copy($tmp, $target)) {
+                // Some shared hosts refuse to replace an open file; remove the
+                // old entry first so a hard-linked backup keeps its old bytes.
+                @unlink($target);
+                if (!@rename($tmp, $target) && !@copy($tmp, $target)) {
                     @unlink($tmp);
                     return ['ok' => false, 'error' => 'Unable to replace: ' . $relative];
                 }

@@ -32,12 +32,23 @@ final class HomeController extends Controller
                ))
              ORDER BY rt.is_featured DESC, rt.sort_order ASC, rt.base_rate ASC LIMIT 6'
         );
+        $homePriceMode = (string) Settings::get('home_price_mode', 'both');
+        if (!in_array($homePriceMode, ['both', 'ac', 'non_ac'], true)) {
+            $homePriceMode = 'both';
+        }
         $rooms = [];
         foreach ($roomTypes as $roomType) {
+            $adults = max(1, (int) ($roomType['adult_capacity'] ?? 2));
             $roomType['media'] = AvailabilityService::media((int) $roomType['id']);
             $roomType['amenity_list'] = AvailabilityService::amenities($roomType);
             $roomType['from_price'] = PricingService::fromPrice($roomType);
-            $roomType['quote'] = PricingService::quote($roomType, $checkIn, $checkOut, 1, max(1, (int) ($roomType['adult_capacity'] ?? 2)), 0);
+            $acInfo = AvailabilityService::acInfo($roomType);
+            $acQuotes = [];
+            foreach (($acInfo['options'] ?: ['ac']) as $option) {
+                $acQuotes[$option] = PricingService::quote($roomType, $checkIn, $checkOut, 1, $adults, 0, null, $option);
+            }
+            $roomType['ac_quotes'] = $acQuotes;
+            $roomType['quote'] = $acQuotes[$acInfo['options'][0] ?? 'ac'] ?? PricingService::quote($roomType, $checkIn, $checkOut, 1, $adults, 0);
             $roomType['availability'] = AvailabilityService::forRoomType((int) $roomType['id'], $checkIn, $checkOut);
             $roomType['accent'] = AvailabilityService::accent((int) $roomType['id']);
             $rooms[] = $roomType;
@@ -119,6 +130,7 @@ final class HomeController extends Controller
             'canonical' => url('/'),
             'checkIn' => $checkIn,
             'checkOut' => $checkOut,
+            'homePriceMode' => $homePriceMode,
             'rooms' => $rooms,
             'gallery' => $gallery,
             'amenities' => $amenities,

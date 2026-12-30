@@ -156,8 +156,8 @@ final class SettingController extends Controller
             App::forgetHotel();
         }
         // Website theme shown to every visitor until they pick one themselves.
-        $themeStyle = (string) $request->input('theme_style', 'house');
-        if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass', 'v2'], true)) {
+        $themeStyle = (string) $request->input('theme_style', 'luxe');
+        if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass', 'v2', 'luxe'], true)) {
             $themeStyle = 'house';
         }
         $brandingSettings = ['theme_style' => $themeStyle];
@@ -668,11 +668,16 @@ final class SettingController extends Controller
 
     public function website(Request $request): Response
     {
+        $homePriceMode = (string) $request->input('home_price_mode', 'both');
+        if (!in_array($homePriceMode, ['both', 'ac', 'non_ac'], true)) {
+            $homePriceMode = 'both';
+        }
         Settings::setMany([
             'show_room_numbers' => $request->boolean('show_room_numbers') ? '1' : '0',
             'show_reviews_home' => $request->boolean('show_reviews_home') ? '1' : '0',
+            'home_price_mode' => $homePriceMode,
         ]);
-        Logger::activity('settings.website', 'settings', null, ['show_room_numbers' => $request->boolean('show_room_numbers')]);
+        Logger::activity('settings.website', 'settings', null, ['show_room_numbers' => $request->boolean('show_room_numbers'), 'home_price_mode' => $homePriceMode]);
         Session::flash('success', 'Website display settings saved.');
         return Response::redirect('/admin/settings#website');
     }

@@ -112,7 +112,7 @@ final class PaymentController extends Controller
         }
         try {
             RefundService::create($booking, $amount, $reason, 'staff', (string) (Auth::id() ?? ''));
-            Session::flash('success', 'Refund recorded. Online payments are refunded automatically through Razorpay; cash/UPI refunds need to be paid out and marked processed.');
+            Session::flash('success', 'Refund recorded. Online payments are refunded automatically through the gateway that took the payment (Razorpay, Cashfree or Paytm); cash/UPI refunds need to be paid out and marked processed.');
         } catch (\Throwable $e) {
             Logger::error('Refund failed: ' . $e->getMessage());
             Session::flash('error', $e->getMessage());

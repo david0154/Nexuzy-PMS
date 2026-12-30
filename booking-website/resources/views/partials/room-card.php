@@ -7,8 +7,10 @@
  * @var int|null $children
  * @var int|null $roomCount
  * @var string|null $acPreference
+ * @var string|null $homePriceMode
  */
 $acPreference = $acPreference ?? '';
+$homePriceMode = $homePriceMode ?? '';
 $query = array_filter([
     'check_in' => $checkIn ?? null,
     'check_out' => $checkOut ?? null,
@@ -34,6 +36,47 @@ if (!empty($room['amenities'])) {
     $roomAmenities = is_array($decoded) ? array_slice($decoded, 0, 3) : [];
 }
 $ac = room_ac($room);
+$acQuotes = is_array($room['ac_quotes'] ?? null) ? $room['ac_quotes'] : [];
+$priceMode = '';
+if (in_array($homePriceMode, ['both', 'ac', 'non_ac'], true)) {
+    $priceMode = $homePriceMode;
+} elseif (in_array($acPreference, ['ac', 'non_ac'], true)) {
+    $priceMode = $acPreference;
+}
+$priceFor = static function (?array $cardQuote) use ($room): array {
+    $nightlyRate = (float) ($room['from_price'] ?? 0);
+    if (is_array($cardQuote) && (float) ($cardQuote['average_rate'] ?? 0) > 0) {
+        $nightlyRate = (float) $cardQuote['average_rate'];
+    }
+    if ($nightlyRate <= 0) {
+        $nightlyRate = (float) ($room['base_rate'] ?? 0);
+    }
+    $originalNightly = (float) ($cardQuote['original_average_rate'] ?? $nightlyRate);
+    $dateAdjusted = is_array($cardQuote) && !empty($cardQuote['has_adjustment']) && abs($nightlyRate - $originalNightly) >= 0.005;
+    return [$nightlyRate, $dateAdjusted];
+};
+$priceItems = [];
+if ($priceMode === 'both') {
+    foreach (['ac', 'non_ac'] as $option) {
+        if (isset($acQuotes[$option]) && is_array($acQuotes[$option])) {
+            [$rate, $adjusted] = $priceFor($acQuotes[$option]);
+            $priceItems[] = ['label' => ac_option_label($option), 'rate' => $rate, 'adjusted' => $adjusted];
+        }
+    }
+    if (count($priceItems) < 2) {
+        $priceItems = [];
+    }
+} elseif (in_array($priceMode, ['ac', 'non_ac'], true) && isset($acQuotes[$priceMode]) && is_array($acQuotes[$priceMode])) {
+    [$rate, $adjusted] = $priceFor($acQuotes[$priceMode]);
+    $priceItems[] = ['label' => ac_option_label($priceMode), 'rate' => $rate, 'adjusted' => $adjusted];
+}
+if (!$priceItems) {
+    $fallbackQuote = in_array($acPreference, ['ac', 'non_ac'], true) && isset($acQuotes[$acPreference])
+        ? $acQuotes[$acPreference]
+        : ($room['quote'] ?? null);
+    [$rate, $adjusted] = $priceFor(is_array($fallbackQuote) ? $fallbackQuote : null);
+    $priceItems[] = ['label' => '', 'rate' => $rate, 'adjusted' => $adjusted];
+}
 ?>
 <article class="room-card">
     <a class="room-card__media" href="<?= e($href) ?>">
@@ -53,29 +96,15 @@ $ac = room_ac($room);
             <?php
             // Use the website quote for the searched dates (PMS snapshot plus
             // website-only date adjustments). Fall back to the category base rate.
-            $cardQuote = in_array($acPreference, ['ac', 'non_ac'], true) && isset($room['ac_quotes'][$acPreference])
-                ? $room['ac_quotes'][$acPreference]
-                : ($room['quote'] ?? null);
-            $nightlyRate = (float) ($room['from_price'] ?? 0);
-            if (is_array($cardQuote) && (float) ($cardQuote['average_rate'] ?? 0) > 0) {
-                $nightlyRate = (float) $cardQuote['average_rate'];
-            }
-            if ($nightlyRate <= 0) {
-                $nightlyRate = (float) ($room['base_rate'] ?? 0);
-            }
-            $originalNightly = (float) ($cardQuote['original_average_rate'] ?? $nightlyRate);
-            $dateAdjusted = is_array($cardQuote) && !empty($cardQuote['has_adjustment']) && abs($nightlyRate - $originalNightly) >= 0.005;
             ?>
-            <p class="room-card__price">
-                <?php if ($dateAdjusted): ?>
-                    <span class="muted">Price for your dates</span>
-                    <strong><?= e(money($nightlyRate)) ?></strong>
-                    <span class="muted">/ night</span>
-                <?php else: ?>
-                    <span class="muted">from</span>
-                    <strong><?= e(money($nightlyRate)) ?></strong>
-                    <span class="muted">/ night</span>
-                <?php endif; ?>
+            <p class="room-card__price<?= count($priceItems) > 1 ? ' room-card__price--split' : '' ?>">
+                <?php foreach ($priceItems as $item): ?>
+                    <span class="room-card__price-item">
+                        <?php if ($item['label'] !== ''): ?><span class="muted"><?= e($item['label']) ?><?= $item['adjusted'] ? '' : ' from' ?></span><?php elseif (!$item['adjusted']): ?><span class="muted">from</span><?php else: ?><span class="muted">Price for your dates</span><?php endif; ?>
+                        <strong><?= e(money($item['rate'])) ?></strong>
+                        <span class="muted">/ night</span>
+                    </span>
+                <?php endforeach; ?>
             </p>
         </div>
         <p class="room-card__desc"><?= e($room['short_description'] ?? '') ?></p>

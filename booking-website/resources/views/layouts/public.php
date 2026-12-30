@@ -40,10 +40,10 @@ $logoIsCustom = !empty($hotel['logo_path']);
 $themeDefault = (string) setting('theme_default', 'light');
 // Website theme chosen by the hotel under Admin → Settings → Branding. Every
 // visitor gets this look and only an administrator can change it.
-$themeStyle = (string) setting('theme_style', 'house');
+$themeStyle = (string) setting('theme_style', 'luxe');
 // The hotel saves one theme for the whole website. Guests and staff see it;
 // only an administrator can change it, in Admin → Settings → Branding.
-if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass', 'v2'], true)) {
+if (!in_array($themeStyle, ['house', 'classic', 'flat', 'professional', '3d', 'glass', 'v2', 'luxe'], true)) {
     $themeStyle = 'house';
 }
 $gaId = trim((string) setting('google_analytics_id', ''));
@@ -183,6 +183,10 @@ try {
     <?php if ($themeStyle === 'v2'): ?>
     <link rel="stylesheet" href="<?= e(asset('css/theme-v2.css')) ?>">
     <?php endif; ?>
+    <?php if ($themeStyle === 'luxe'): ?>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&display=swap">
+    <link rel="stylesheet" href="<?= e(asset('css/theme-luxe.css')) ?>">
+    <?php endif; ?>
     <?php $customCss = \App\Controllers\Admin\SettingController::cleanCustomCss((string) setting('custom_css', '')); ?>
     <?php if ($customCss !== ''): ?>
     <style id="nxb-custom-css"><?= $customCss ?></style>
@@ -198,9 +202,9 @@ try {
 <header class="site-header" data-header>
     <div class="container site-header__inner">
         <a class="brand" href="<?= e(url('/')) ?>" aria-label="<?= e($hotel['name'] ?? '') ?> home">
-            <?php if ($logo !== ''): ?>
+            <?php if ($logo !== '' && ($logoIsCustom || $themeStyle !== 'luxe')): ?>
                 <img src="<?= e($logoIsCustom ? media_url($logo) : url($logo)) ?>" alt="<?= e($hotel['name'] ?? 'Hotel') ?> logo" class="brand__logo">
-            <?php else: ?>
+            <?php elseif ($themeStyle !== 'luxe'): ?>
                 <span class="brand__mark" aria-hidden="true">N</span>
             <?php endif; ?>
             <span class="brand__text">
@@ -364,6 +368,9 @@ try {
 <?php endif; ?>
 
 <script src="<?= e(asset('js/site.js')) ?>" defer></script>
+<?php if ($themeStyle === 'luxe'): ?>
+<script src="<?= e(asset('js/theme-luxe.js')) ?>" defer></script>
+<?php endif; ?>
 <?php if ($gaId !== ''): ?>
 <script async src="https://www.googletagmanager.com/gtag/js?id=<?= e($gaId) ?>"></script>
 <script>

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Core\Config;
-use App\Core\Crypto;
 use App\Core\DB;
 use App\Core\Logger;
 use App\Core\Settings;
@@ -13,8 +12,10 @@ use App\Core\Settings;
 /**
  * Website-owned backups: MySQL dump, uploads and configuration.
  *
- * Archives are gzip-compressed, optionally AES-256 encrypted and always carry a
- * SHA-256 checksum. Nothing is uploaded to a Nexuzy-operated service.
+ * Archives are gzip-compressed, encrypted with AES-256 when OpenSSL is
+ * available, and always carry a SHA-256 checksum. The dump and compression are
+ * streamed through temporary files so a large database never has to fit in PHP
+ * memory (shared hosts often allow only 128M).
  */
 final class BackupService
 {
@@ -22,29 +23,36 @@ final class BackupService
     {
         $dir = NXB_STORAGE . '/backups';
         if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
+            @mkdir($dir, 0755, true);
         }
         return $dir;
     }
 
     /**
-     * @return array{ok: bool, file?: string, size?: int, sha256?: string, error?: string}
+     * @return array{ok: bool, file?: string, size?: int, sha256?: string, remote?: array<string, mixed>, error?: string}
      */
     public static function backupDatabase(): array
     {
         $logId = DB::insert('backup_logs', ['backup_type' => 'database', 'status' => 'running']);
-        $tmp = self::directory() . '/db-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3)) . '.sql';
+        $stamp = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
+        $tmpSql = self::directory() . '/db-' . $stamp . '.sql.tmp';
+        $tmpGz = self::directory() . '/db-' . $stamp . '.sql.gz.tmp';
         try {
-            $sql = self::dumpSql();
-            if (file_put_contents($tmp, $sql) === false) {
-                throw new \RuntimeException('Unable to write the temporary dump file.');
+            $dump = self::dumpSqlToFile($tmpSql);
+            if (empty($dump['ok'])) {
+                throw new \RuntimeException((string) ($dump['error'] ?? 'The database dump failed.'));
             }
-            $plain = (string) gzencode((string) file_get_contents($tmp), 6);
-            unlink($tmp);
+            self::gzipFile($tmpSql, $tmpGz);
+            @unlink($tmpSql);
 
-            $encrypted = self::shouldEncrypt() ? self::encryptPayload($plain) : $plain;
-            $file = self::directory() . '/db-' . gmdate('Ymd-His') . '.sql.gz' . ($encrypted !== $plain ? '.enc' : '');
-            file_put_contents($file, $encrypted);
+            $encrypted = self::shouldEncrypt();
+            $file = self::directory() . '/db-' . $stamp . '.sql.gz' . ($encrypted ? '.enc' : '');
+            if ($encrypted) {
+                self::encryptFile($tmpGz, $file);
+                @unlink($tmpGz);
+            } elseif (!@rename($tmpGz, $file)) {
+                throw new \RuntimeException('Unable to write the backup file.');
+            }
             $sha = hash_file('sha256', $file) ?: '';
             file_put_contents($file . '.sha256', $sha . '  ' . basename($file) . "\n");
 
@@ -59,9 +67,20 @@ final class BackupService
             self::prune();
             Logger::activity('backup.database', 'backup', $logId, ['file' => basename($file)]);
 
-            return ['ok' => true, 'file' => basename($file), 'size' => filesize($file) ?: 0, 'sha256' => $sha];
+            $result = [
+                'ok' => true,
+                'file' => basename($file),
+                'size' => filesize($file) ?: 0,
+                'sha256' => $sha,
+            ];
+            $remote = RemoteBackupService::autoUpload((string) $result['file']);
+            if ($remote !== null) {
+                $result['remote'] = $remote;
+            }
+            return $result;
         } catch (\Throwable $e) {
-            @unlink($tmp);
+            @unlink($tmpSql);
+            @unlink($tmpGz);
             DB::update('backup_logs', ['status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 500)], 'id = ?', [$logId]);
             Logger::error('Database backup failed: ' . $e->getMessage());
             return ['ok' => false, 'error' => $e->getMessage()];
@@ -76,21 +95,28 @@ final class BackupService
      * encryption key, and a backup must never store the key next to the data it
      * protects. Re-enter the configuration when restoring to a new server.
      *
-     * @return array{ok: bool, file?: string, size?: int, sha256?: string, error?: string}
+     * @return array{ok: bool, file?: string, size?: int, sha256?: string, remote?: array<string, mixed>, error?: string}
      */
     public static function backupFiles(): array
     {
         $logId = DB::insert('backup_logs', ['backup_type' => 'full', 'status' => 'running']);
-        $zipPath = self::directory() . '/full-' . gmdate('Ymd-His') . '.zip';
+        $stamp = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
+        $tmpSql = self::directory() . '/full-' . $stamp . '.sql.tmp';
+        $zipPath = self::directory() . '/full-' . $stamp . '.zip';
+        $tmpZip = $zipPath . '.tmp';
         try {
             if (!class_exists('ZipArchive')) {
                 throw new \RuntimeException('The PHP zip extension is required for file backups.');
             }
+            $dump = self::dumpSqlToFile($tmpSql);
+            if (empty($dump['ok'])) {
+                throw new \RuntimeException((string) ($dump['error'] ?? 'The database dump failed.'));
+            }
             $zip = new \ZipArchive();
-            if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            if ($zip->open($tmpZip, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
                 throw new \RuntimeException('Unable to create the backup archive.');
             }
-            $zip->addFromString('database.sql', self::dumpSql());
+            $zip->addFile($tmpSql, 'database.sql');
             self::addDirectoryToZip($zip, NXB_PUBLIC . '/uploads', 'uploads');
             $zip->addFromString('manifest.json', (string) json_encode([
                 'product' => 'Nexuzy Booking',
@@ -99,13 +125,14 @@ final class BackupService
                 'hotel' => Settings::get('hotel_name', ''),
             ], JSON_PRETTY_PRINT));
             $zip->close();
+            @unlink($tmpSql);
 
-            $bytes = (string) file_get_contents($zipPath);
             if (self::shouldEncrypt()) {
-                $encFile = $zipPath . '.enc';
-                file_put_contents($encFile, self::encryptPayload($bytes));
-                unlink($zipPath);
-                $zipPath = $encFile;
+                self::encryptFile($tmpZip, $zipPath . '.enc');
+                @unlink($tmpZip);
+                $zipPath .= '.enc';
+            } elseif (!@rename($tmpZip, $zipPath)) {
+                throw new \RuntimeException('Unable to write the backup archive.');
             }
             $sha = hash_file('sha256', $zipPath) ?: '';
             file_put_contents($zipPath . '.sha256', $sha . '  ' . basename($zipPath) . "\n");
@@ -121,9 +148,23 @@ final class BackupService
             self::prune();
             Logger::activity('backup.full', 'backup', $logId, ['file' => basename($zipPath)]);
 
-            return ['ok' => true, 'file' => basename($zipPath), 'size' => filesize($zipPath) ?: 0, 'sha256' => $sha];
+            $result = [
+                'ok' => true,
+                'file' => basename($zipPath),
+                'size' => filesize($zipPath) ?: 0,
+                'sha256' => $sha,
+            ];
+            $remote = RemoteBackupService::autoUpload((string) $result['file']);
+            if ($remote !== null) {
+                $result['remote'] = $remote;
+            }
+            return $result;
         } catch (\Throwable $e) {
-            @unlink($zipPath);
+            @unlink($tmpSql);
+            @unlink($tmpZip);
+            if (is_file($zipPath) && str_ends_with($zipPath, '.enc')) {
+                @unlink($zipPath);
+            }
             DB::update('backup_logs', ['status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 500)], 'id = ?', [$logId]);
             Logger::error('Full backup failed: ' . $e->getMessage());
             return ['ok' => false, 'error' => $e->getMessage()];
@@ -131,8 +172,9 @@ final class BackupService
     }
 
     /**
-     * Streams a database snapshot straight to disk. Used before an update so a
-     * large active website does not have to hold the full dump in memory.
+     * Streams a database snapshot straight to disk, row by row, using an
+     * unbuffered MySQL query. This is fast on large tables and keeps memory use
+     * flat, so backups and update snapshots finish inside shared-host limits.
      *
      * @return array{ok: bool, bytes?: int, error?: string}
      */
@@ -142,84 +184,55 @@ final class BackupService
         if ($handle === false) {
             return ['ok' => false, 'error' => 'The database snapshot file could not be opened.'];
         }
+        $pdo = DB::pdo();
+        $bufferedAttr = defined('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') ? constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') : null;
+        $previousBuffered = true;
         try {
-            $pdo = DB::pdo();
-            $tables = DB::fetchAll('SHOW TABLES');
             $header = "-- Nexuzy Booking SQL dump\n-- Generated " . gmdate('c') . "\n\n";
             $header .= "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\nSET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\n";
             if (fwrite($handle, $header) === false) {
                 return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
             }
-            foreach ($tables as $row) {
+
+            $tables = [];
+            foreach (DB::fetchAll('SHOW TABLES') as $row) {
                 $table = (string) array_values($row)[0];
                 if ($table === 'migrations') {
                     continue;
                 }
+                $tables[] = $table;
+            }
+            $creates = [];
+            foreach ($tables as $table) {
                 $create = DB::fetch('SHOW CREATE TABLE `' . str_replace('`', '', $table) . '`');
-                if (!$create) {
+                if ($create) {
+                    $creates[$table] = (string) $create['Create Table'];
+                }
+            }
+
+            // Fetch rows unbuffered so MySQL sends them as they are read instead
+            // of holding the whole result in PHP memory.
+            if ($bufferedAttr !== null) {
+                try {
+                    $previousBuffered = (bool) $pdo->getAttribute($bufferedAttr);
+                    $pdo->setAttribute($bufferedAttr, false);
+                } catch (\Throwable $e) {
+                    $bufferedAttr = null;
+                }
+            }
+
+            foreach ($tables as $table) {
+                if (!isset($creates[$table])) {
                     continue;
                 }
-                $chunk = "\n-- Table `$table`\nDROP TABLE IF EXISTS `$table`;\n" . $create['Create Table'] . ";\n";
+                $safe = str_replace('`', '', $table);
+                $chunk = "\n-- Table `$safe`\nDROP TABLE IF EXISTS `$safe`;\n" . $creates[$table] . ";\n";
                 if (fwrite($handle, $chunk) === false) {
                     return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
                 }
-                $offset = 0;
-                $batch = 200;
-                do {
-                    $rows = DB::fetchAll('SELECT * FROM `' . str_replace('`', '', $table) . '` LIMIT ' . $batch . ' OFFSET ' . $offset);
-                    $chunk = '';
-                    foreach ($rows as $data) {
-                        $columns = array_map(static fn ($c) => '`' . $c . '`', array_keys($data));
-                        $values = array_map(static function ($value) use ($pdo) {
-                            if ($value === null) {
-                                return 'NULL';
-                            }
-                            if (is_int($value) || is_float($value)) {
-                                return (string) $value;
-                            }
-                            return $pdo->quote((string) $value);
-                        }, array_values($data));
-                        $chunk .= "INSERT INTO `$table` (" . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n";
-                    }
-                    if ($chunk !== '' && fwrite($handle, $chunk) === false) {
-                        return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
-                    }
-                    $offset += $batch;
-                } while (count($rows) === $batch);
-            }
-            if (fwrite($handle, "\nSET FOREIGN_KEY_CHECKS=1;\n") === false) {
-                return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
-            }
-            return ['ok' => true, 'bytes' => (int) (filesize($path) ?: 0)];
-        } catch (\Throwable $e) {
-            return ['ok' => false, 'error' => $e->getMessage()];
-        } finally {
-            fclose($handle);
-        }
-    }
-
-    public static function dumpSql(): string
-    {
-        $pdo = DB::pdo();
-        $tables = DB::fetchAll('SHOW TABLES');
-        $sql = "-- Nexuzy Booking SQL dump\n-- Generated " . gmdate('c') . "\n\n";
-        $sql .= "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\nSET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\n";
-
-        foreach ($tables as $row) {
-            $table = (string) array_values($row)[0];
-            if ($table === 'migrations') {
-                continue;
-            }
-            $create = DB::fetch('SHOW CREATE TABLE `' . str_replace('`', '', $table) . '`');
-            if (!$create) {
-                continue;
-            }
-            $sql .= "\n-- Table `$table`\nDROP TABLE IF EXISTS `$table`;\n" . $create['Create Table'] . ";\n";
-            $offset = 0;
-            $batch = 200;
-            do {
-                $rows = DB::fetchAll('SELECT * FROM `' . str_replace('`', '', $table) . '` LIMIT ' . $batch . ' OFFSET ' . $offset);
-                foreach ($rows as $data) {
+                $statement = $pdo->query('SELECT * FROM `' . $safe . '`');
+                $buffer = '';
+                while (($data = $statement->fetch(\PDO::FETCH_ASSOC)) !== false) {
                     $columns = array_map(static fn ($c) => '`' . $c . '`', array_keys($data));
                     $values = array_map(static function ($value) use ($pdo) {
                         if ($value === null) {
@@ -230,13 +243,174 @@ final class BackupService
                         }
                         return $pdo->quote((string) $value);
                     }, array_values($data));
-                    $sql .= "INSERT INTO `$table` (" . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n";
+                    $buffer .= "INSERT INTO `$safe` (" . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n";
+                    if (strlen($buffer) >= 262144) {
+                        if (fwrite($handle, $buffer) === false) {
+                            return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+                        }
+                        $buffer = '';
+                    }
                 }
-                $offset += $batch;
-            } while (count($rows) === $batch);
+                $statement->closeCursor();
+                if ($buffer !== '' && fwrite($handle, $buffer) === false) {
+                    return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+                }
+            }
+            if ($bufferedAttr !== null) {
+                try {
+                    $pdo->setAttribute($bufferedAttr, $previousBuffered);
+                } catch (\Throwable $e) {
+                    // Connection is closing; nothing else reads from it here.
+                }
+            }
+            if (fwrite($handle, "\nSET FOREIGN_KEY_CHECKS=1;\n") === false) {
+                return ['ok' => false, 'error' => 'The database snapshot could not be written.'];
+            }
+            return ['ok' => true, 'bytes' => (int) (filesize($path) ?: 0)];
+        } catch (\Throwable $e) {
+            if ($bufferedAttr !== null) {
+                try {
+                    $pdo->setAttribute($bufferedAttr, true);
+                } catch (\Throwable $ignored) {
+                }
+            }
+            return ['ok' => false, 'error' => $e->getMessage()];
+        } finally {
+            fclose($handle);
         }
-        $sql .= "\nSET FOREIGN_KEY_CHECKS=1;\n";
+    }
+
+    public static function dumpSql(): string
+    {
+        $tmp = self::directory() . '/dump-' . bin2hex(random_bytes(4)) . '.sql';
+        $result = self::dumpSqlToFile($tmp);
+        if (empty($result['ok']) || !is_file($tmp)) {
+            @unlink($tmp);
+            throw new \RuntimeException((string) ($result['error'] ?? 'The database dump failed.'));
+        }
+        $sql = (string) file_get_contents($tmp);
+        @unlink($tmp);
         return $sql;
+    }
+
+    /**
+     * Compresses a file to gzip in chunks. Never loads the whole file in memory.
+     */
+    private static function gzipFile(string $source, string $target): void
+    {
+        if (!function_exists('deflate_init')) {
+            throw new \RuntimeException('The PHP zlib extension is required to compress backups.');
+        }
+        $in = @fopen($source, 'rb');
+        $out = @fopen($target, 'wb');
+        if ($in === false || $out === false) {
+            if (is_resource($in)) {
+                fclose($in);
+            }
+            if (is_resource($out)) {
+                fclose($out);
+            }
+            throw new \RuntimeException('Unable to open files for compression.');
+        }
+        try {
+            $context = deflate_init(ZLIB_ENCODING_GZIP, ['level' => 6]);
+            while (!feof($in)) {
+                $chunk = fread($in, 262144);
+                if ($chunk === false) {
+                    throw new \RuntimeException('Unable to read the dump file.');
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $data = deflate_add($context, $chunk, ZLIB_NO_FLUSH);
+                if ($data !== '' && fwrite($out, $data) === false) {
+                    throw new \RuntimeException('Unable to write the compressed backup.');
+                }
+            }
+            $tail = deflate_add($context, '', ZLIB_FINISH);
+            if ($tail !== '' && fwrite($out, $tail) === false) {
+                throw new \RuntimeException('Unable to write the compressed backup.');
+            }
+        } finally {
+            fclose($in);
+            fclose($out);
+        }
+    }
+
+    /**
+     * Encrypts a file to the NXBENC1 format in chunks (AES-256-CBC, base64),
+     * so a large archive never has to sit in memory as a single string.
+     */
+    private static function encryptFile(string $source, string $target): void
+    {
+        if (!function_exists('openssl_encrypt')) {
+            throw new \RuntimeException('The PHP OpenSSL extension is required to encrypt backups. Ask your host to enable OpenSSL, or clear the backup password.');
+        }
+        $key = self::backupKey();
+        $iv = random_bytes(16);
+        $in = @fopen($source, 'rb');
+        $out = @fopen($target, 'wb');
+        if ($in === false || $out === false) {
+            if (is_resource($in)) {
+                fclose($in);
+            }
+            if (is_resource($out)) {
+                fclose($out);
+            }
+            throw new \RuntimeException('Unable to open files for encryption.');
+        }
+        $carry = '';
+        $base64Carry = '';
+        $writeBase64 = static function (string $raw) use ($out, &$base64Carry): void {
+            if ($raw === '') {
+                return;
+            }
+            $data = $base64Carry . $raw;
+            $usable = strlen($data) - (strlen($data) % 3);
+            if ($usable > 0 && fwrite($out, base64_encode(substr($data, 0, $usable))) === false) {
+                throw new \RuntimeException('Unable to write the encrypted backup.');
+            }
+            $base64Carry = substr($data, $usable);
+        };
+        try {
+            if (fwrite($out, "NXBENC1\n" . base64_encode($iv) . "\n") === false) {
+                throw new \RuntimeException('Unable to write the encrypted backup.');
+            }
+            $pending = '';
+            while (!feof($in)) {
+                $chunk = fread($in, 65536);
+                if ($chunk === false) {
+                    throw new \RuntimeException('Unable to read the backup file.');
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $pending .= $chunk;
+                $blocksLength = strlen($pending) - (strlen($pending) % 16);
+                if ($blocksLength > 0) {
+                    $blocks = substr($pending, 0, $blocksLength);
+                    $pending = substr($pending, $blocksLength);
+                    $cipher = openssl_encrypt($blocks, 'aes-256-cbc', $key, OPENSSL_RAW_DATA | OPENSSL_ZERO_PADDING, $iv);
+                    if ($cipher === false) {
+                        throw new \RuntimeException('AES encryption failed.');
+                    }
+                    $iv = substr($cipher, -16);
+                    $writeBase64($cipher);
+                }
+            }
+            // Final partial block: let OpenSSL add PKCS#7 padding.
+            $final = openssl_encrypt($pending, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv);
+            if ($final === false) {
+                throw new \RuntimeException('AES encryption failed.');
+            }
+            $writeBase64($final);
+            if ($base64Carry !== '' && fwrite($out, base64_encode($base64Carry)) === false) {
+                throw new \RuntimeException('Unable to write the encrypted backup.');
+            }
+        } finally {
+            fclose($in);
+            fclose($out);
+        }
     }
 
     /**
@@ -353,7 +527,7 @@ final class BackupService
         $retention = max(1, Settings::int('backup_retention_days', 14));
         $cutoff = time() - $retention * 86400;
         foreach (glob(self::directory() . '/*') ?: [] as $file) {
-            if (is_file($file) && filemtime($file) < $cutoff) {
+            if (is_file($file) && filemtime($file) < $cutoff && !str_ends_with($file, '.tmp')) {
                 @unlink($file);
             }
         }
@@ -361,20 +535,17 @@ final class BackupService
 
     private static function shouldEncrypt(): bool
     {
+        if (!function_exists('openssl_encrypt')) {
+            return false;
+        }
         return (string) Settings::get('backup_password', '') !== '' || Settings::bool('backup_encrypt', true);
     }
 
-    private static function encryptPayload(string $bytes): string
+    private static function backupKey(): string
     {
         $password = (string) Settings::get('backup_password', '');
         $keyMaterial = $password !== '' ? $password : (string) Config::get('app.key', '');
-        $key = hash('sha256', 'nxb-backup|' . $keyMaterial, true);
-        $iv = random_bytes(16);
-        $cipher = openssl_encrypt($bytes, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv);
-        if ($cipher === false) {
-            throw new \RuntimeException('AES encryption is unavailable on this server.');
-        }
-        return "NXBENC1\n" . base64_encode($iv) . "\n" . base64_encode($cipher);
+        return hash('sha256', 'nxb-backup|' . $keyMaterial, true);
     }
 
     public static function decryptPayload(string $payload): ?string
@@ -388,13 +559,10 @@ final class BackupService
         }
         $iv = base64_decode($parts[1], true);
         $cipher = base64_decode($parts[2], true);
-        if ($iv === false || $cipher === false) {
+        if ($iv === false || $cipher === false || !function_exists('openssl_decrypt')) {
             return null;
         }
-        $password = (string) Settings::get('backup_password', '');
-        $keyMaterial = $password !== '' ? $password : (string) Config::get('app.key', '');
-        $key = hash('sha256', 'nxb-backup|' . $keyMaterial, true);
-        $plain = openssl_decrypt($cipher, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv);
+        $plain = openssl_decrypt($cipher, 'aes-256-cbc', self::backupKey(), OPENSSL_RAW_DATA, $iv);
         return $plain === false ? null : $plain;
     }
 

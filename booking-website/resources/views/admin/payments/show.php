@@ -5,7 +5,10 @@
  * @var array<string, mixed> $payment
  * @var array<int, array<string, mixed>> $refunds
  */
-$gatewayLabel = $payment['gateway'] === 'razorpay' ? 'Razorpay (online)' : ($payment['gateway'] === 'manual' ? 'Recorded directly at the hotel' : ucfirst((string) $payment['gateway']));
+$onlineGateways = ['razorpay' => 'Razorpay', 'cashfree' => 'Cashfree', 'paytm' => 'Paytm'];
+$gatewayKey = (string) $payment['gateway'];
+$gatewayLabel = isset($onlineGateways[$gatewayKey]) ? $onlineGateways[$gatewayKey] . ' (online)' : ($gatewayKey === 'manual' ? 'Recorded directly at the hotel' : ucfirst($gatewayKey));
+$gatewayName = $onlineGateways[$gatewayKey] ?? 'Gateway';
 ?>
 <div class="a-grid a-grid--2">
     <div class="a-card">
@@ -24,10 +27,10 @@ $gatewayLabel = $payment['gateway'] === 'razorpay' ? 'Razorpay (online)' : ($pay
                 <div><dt>Paid at</dt><dd><?= $payment['paid_at'] ? e(dt_local((string) $payment['paid_at'])) : '—' ?></dd></div>
                 <div><dt>Recorded by</dt><dd><?= e((string) ($payment['recorded_by'] ?: 'Gateway callback')) ?></dd></div>
                 <?php if (!empty($payment['razorpay_order_id'])): ?>
-                    <div><dt>Razorpay order</dt><dd class="mono"><?= e((string) $payment['razorpay_order_id']) ?></dd></div>
+                    <div><dt><?= e($gatewayName) ?> order</dt><dd class="mono"><?= e((string) $payment['razorpay_order_id']) ?></dd></div>
                 <?php endif; ?>
                 <?php if (!empty($payment['razorpay_payment_id'])): ?>
-                    <div><dt>Razorpay payment</dt><dd class="mono"><?= e((string) $payment['razorpay_payment_id']) ?></dd></div>
+                    <div><dt><?= e($gatewayName) ?> payment</dt><dd class="mono"><?= e((string) $payment['razorpay_payment_id']) ?></dd></div>
                 <?php endif; ?>
                 <?php if (!empty($payment['transaction_ref'])): ?>
                     <div><dt>Transaction ref</dt><dd class="mono"><?= e((string) $payment['transaction_ref']) ?></dd></div>

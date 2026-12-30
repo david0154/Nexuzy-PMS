@@ -503,6 +503,31 @@ final class DiagnosticsAgent
         }
     }
 
+    /**
+     * Finds a readable CA bundle for HTTPS. Shared hosts and Windows PHP often
+     * have no curl.cainfo / openssl.cafile configured, which makes every HTTPS
+     * request fail with a certificate error while plain HTTP tests still pass.
+     */
+    private static function caBundle(): ?string
+    {
+        $candidates = [
+            trim((string) getenv('NEXUZY_DIAGNOSTICS_CA_BUNDLE')),
+            trim((string) ini_get('curl.cainfo')),
+            trim((string) ini_get('openssl.cafile')),
+            '/etc/ssl/certs/ca-certificates.crt',
+            '/etc/pki/tls/certs/ca-bundle.crt',
+            '/etc/ssl/ca-bundle.pem',
+            '/usr/local/share/certs/ca-root-nss.crt',
+            '/etc/ssl/cert.pem',
+        ];
+        foreach ($candidates as $path) {
+            if ($path !== '' && @is_readable($path)) {
+                return $path;
+            }
+        }
+        return null;
+    }
+
     private static function http(string $method, string $url, string $body, array $headers, int $timeoutMs = 8000): array
     {
         if (!function_exists('curl_init')) {
@@ -525,17 +550,26 @@ final class DiagnosticsAgent
                 CURLOPT_FOLLOWLOCATION => false,
                 CURLOPT_USERAGENT => 'NexuzyBooking/' . self::appVersion(),
             ];
+            $caBundle = self::caBundle();
+            if ($caBundle !== null) {
+                $opts[CURLOPT_CAINFO] = $caBundle;
+            }
             if (strtoupper($method) !== 'GET') {
                 $opts[CURLOPT_POSTFIELDS] = $body;
             }
             curl_setopt_array($ch, $opts);
             $raw = curl_exec($ch);
             $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $errno = curl_errno($ch);
             curl_close($ch);
+            if ($raw === false && $errno !== 0) {
+                // Connection or TLS failure with cURL: try the stream wrapper too.
+                return self::streamHttp($method, $url, $body, $headers, $timeoutMs);
+            }
             $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
             return ['ok' => $status >= 200 && $status < 300, 'status' => $status, 'data' => is_array($data) ? $data : null];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'status' => 0, 'data' => null];
+            return self::streamHttp($method, $url, $body, $headers, $timeoutMs);
         }
     }
 

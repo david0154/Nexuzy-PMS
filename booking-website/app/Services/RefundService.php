@@ -41,21 +41,53 @@ final class RefundService
             BookingService::transition($current, BookingStatus::REFUND_PENDING, $actorType, $actorId, 'Refund requested: ' . $reason);
         }
 
-        // A Razorpay refund can be issued immediately with the original payment
-        // reference; cash/UPI refunds stay pending until staff mark them paid.
-        if ($payment && $payment['gateway'] === 'razorpay' && $payment['razorpay_payment_id'] && RazorpayService::enabled()) {
+        // An online refund can be issued immediately through the gateway that
+        // took the payment (Razorpay, Cashfree or Paytm); cash/UPI refunds stay
+        // pending until staff mark them paid.
+        if ($payment && in_array((string) $payment['gateway'], ['razorpay', 'cashfree', 'paytm'], true)) {
+            $gateway = (string) $payment['gateway'];
             try {
-                $result = RazorpayService::refund((string) $payment['razorpay_payment_id'], $amount, [
-                    'booking' => $booking['booking_number'] ?: $booking['request_reference'],
-                    'reason' => $reason,
-                ]);
+                $gatewayRefundId = null;
+                if ($gateway === 'razorpay') {
+                    if (!RazorpayService::enabled() || empty($payment['razorpay_payment_id'])) {
+                        throw new \RuntimeException('Razorpay is not enabled for automatic refunds.');
+                    }
+                    $result = RazorpayService::refund((string) $payment['razorpay_payment_id'], $amount, [
+                        'booking' => $booking['booking_number'] ?: $booking['request_reference'],
+                        'reason' => $reason,
+                    ]);
+                    $gatewayRefundId = $result['id'] ?? null;
+                } elseif ($gateway === 'cashfree') {
+                    if (!CashfreeService::enabled() || empty($payment['razorpay_order_id'])) {
+                        throw new \RuntimeException('Cashfree is not enabled for automatic refunds.');
+                    }
+                    $result = CashfreeService::refund(
+                        (string) $payment['razorpay_order_id'],
+                        'NXRREF' . $refundId,
+                        $amount,
+                        $reason
+                    );
+                    $gatewayRefundId = $result['cf_refund_id'] ?? ($result['refund_id'] ?? ('NXRREF' . $refundId));
+                } else {
+                    if (!PaytmService::enabled() || empty($payment['razorpay_order_id']) || empty($payment['razorpay_payment_id'])) {
+                        throw new \RuntimeException('Paytm is not enabled for automatic refunds.');
+                    }
+                    $result = PaytmService::refund(
+                        (string) $payment['razorpay_order_id'],
+                        (string) $payment['razorpay_payment_id'],
+                        'NXRREF' . $refundId,
+                        $amount,
+                        $reason
+                    );
+                    $gatewayRefundId = $result['body']['refundId'] ?? ('NXRREF' . $refundId);
+                }
                 DB::run(
                     "UPDATE refunds SET status = 'processed', gateway_refund_id = ?, processed_at = UTC_TIMESTAMP() WHERE id = ?",
-                    [$result['id'] ?? null, $refundId]
+                    [$gatewayRefundId, $refundId]
                 );
             } catch (\Throwable $e) {
                 DB::run("UPDATE refunds SET status = 'failed' WHERE id = ?", [$refundId]);
-                Logger::error('Razorpay refund failed: ' . $e->getMessage(), ['refund' => $refundId]);
+                Logger::error(ucfirst($gateway) . ' refund failed: ' . $e->getMessage(), ['refund' => $refundId]);
             }
         }
 

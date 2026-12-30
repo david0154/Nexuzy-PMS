@@ -196,6 +196,28 @@ final class CashfreeService
     }
 
     /**
+     * Refunds a paid Cashfree order. The refund is accepted by Cashfree and its
+     * reference is stored against the local refund row.
+     *
+     * @return array<string, mixed>
+     */
+    public static function refund(string $orderId, string $refundId, float $amount, string $note = ''): array
+    {
+        if (!self::enabled()) {
+            throw new GatewayException('Cashfree is not enabled.');
+        }
+        $amount = round($amount, 2);
+        if ($amount <= 0) {
+            throw new GatewayException('The refund amount is too small.');
+        }
+        return self::request('POST', '/orders/' . rawurlencode($orderId) . '/refunds', [
+            'refund_id' => mb_substr($refundId, 0, 40),
+            'refund_amount' => $amount,
+            'refund_note' => mb_substr($note, 0, 200),
+        ]);
+    }
+
+    /**
      * Cashfree signs webhooks with the secret key:
      * base64(HMAC-SHA256(timestamp + rawBody, secret)).
      */

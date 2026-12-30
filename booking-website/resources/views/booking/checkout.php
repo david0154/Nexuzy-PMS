@@ -178,7 +178,7 @@ $methodCopy = [
         </div>
         <?php if ($razorpayEnabled): ?>
             <p class="muted" style="font-size:.78rem;margin-top:.8rem">
-                Card details are entered only on Razorpay's secure checkout. We never see or store them.
+                Card details are entered only on the payment gateway's secure checkout. We never see or store them.
             </p>
         <?php endif; ?>
     </form>

@@ -195,8 +195,8 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                 <div class="field">
                     <label for="theme_style">Website theme</label>
                     <select id="theme_style" name="theme_style">
-                        <?php foreach (['house' => 'House style (default)', 'classic' => 'Classic', 'flat' => '2D Flat', 'professional' => 'Professional', '3d' => '3D', 'glass' => 'Glass', 'v2' => 'Nexuzy v2.0'] as $value => $label): ?>
-                            <option value="<?= e($value) ?>" <?= (string) $val('theme_style', 'house') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
+                        <?php foreach (['house' => 'House style (default)', 'classic' => 'Classic', 'flat' => '2D Flat', 'professional' => 'Professional', '3d' => '3D', 'glass' => 'Glass', 'v2' => 'Nexuzy v2.0', 'luxe' => 'Nexuzy Sea'] as $value => $label): ?>
+                            <option value="<?= e($value) ?>" <?= (string) $val('theme_style', 'luxe') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
                         <?php endforeach; ?>
                     </select>
                     <small class="hint">One theme for the whole hotel. Every visitor and staff member sees it, and only an administrator can change it here.</small>
@@ -940,6 +940,15 @@ $grCacheOk = is_array($grCache) && !empty($grCache['ok']);
                     <span class="hint">Guests can always read and write reviews on the <a href="<?= e(url('reviews')) ?>" target="_blank" rel="noopener">public reviews page</a>. New reviews are hidden until approved under Guest reviews.</span>
                 </span>
             </label>
+            <div class="field" style="margin-top:.9rem;max-width:520px">
+                <label for="home_price_mode">Homepage room price</label>
+                <select id="home_price_mode" name="home_price_mode">
+                    <?php foreach (['both' => 'Show AC and Non-AC prices', 'ac' => 'Show AC price only', 'non_ac' => 'Show Non-AC price only'] as $value => $label): ?>
+                        <option value="<?= e($value) ?>" <?= (string) $val('home_price_mode', 'both') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <span class="hint">Choose which room price shows on each homepage room card. Categories without the chosen cooling type fall back to their regular price.</span>
+            </div>
         </div>
         <div class="a-card__foot"><button class="btn btn--primary" type="submit">Save website display</button></div>
     </form>

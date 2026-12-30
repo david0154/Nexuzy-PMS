@@ -48,6 +48,8 @@
                 <select id="gateway" name="gateway">
                     <option value="">All</option>
                     <option value="razorpay" <?= ($filters['gateway'] ?? '') === 'razorpay' ? 'selected' : '' ?>>Razorpay online</option>
+                    <option value="cashfree" <?= ($filters['gateway'] ?? '') === 'cashfree' ? 'selected' : '' ?>>Cashfree online</option>
+                    <option value="paytm" <?= ($filters['gateway'] ?? '') === 'paytm' ? 'selected' : '' ?>>Paytm online</option>
                     <option value="manual" <?= ($filters['gateway'] ?? '') === 'manual' ? 'selected' : '' ?>>Direct at hotel</option>
                 </select>
             </div>
@@ -55,9 +57,9 @@
             <a class="btn btn--ghost" href="<?= e(url('admin/payments')) ?>">Reset</a>
         </form>
         <?php if ($isAdmin): ?>
-            <form method="post" action="<?= e(url('admin/payments/reconcile')) ?>" data-confirm="Check pending Razorpay payments against the gateway now?">
+            <form method="post" action="<?= e(url('admin/payments/reconcile')) ?>" data-confirm="Check pending online payments against the payment gateways now?">
                 <input type="hidden" name="_token" value="<?= e($csrf) ?>">
-                <button class="btn btn--gold btn--sm" type="submit">Reconcile with Razorpay</button>
+                <button class="btn btn--gold btn--sm" type="submit">Reconcile online payments</button>
             </form>
         <?php endif; ?>
     </div>
@@ -82,8 +84,8 @@
                             <td><?= e($payment['guest_name']) ?></td>
                             <td><?= e(dt_local((string) ($payment['paid_at'] ?: $payment['created_at']))) ?></td>
                             <td>
-                                <?php if ($payment['gateway'] === 'razorpay'): ?>
-                                    <span class="badge badge--info">Razorpay</span>
+                                <?php if (in_array($payment['gateway'], ['razorpay', 'cashfree', 'paytm'], true)): ?>
+                                    <span class="badge badge--info"><?= e(ucfirst((string) $payment['gateway'])) ?></span>
                                 <?php elseif ($payment['gateway'] === 'manual'): ?>
                                     <span class="badge badge--teal">Direct</span>
                                 <?php else: ?>

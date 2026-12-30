@@ -197,6 +197,43 @@ final class PaytmService
     }
 
     /**
+     * Requests a refund for a paid Paytm transaction. Refund reference and
+     * amount are signed with the same checksum scheme as every other call.
+     *
+     * @return array<string, mixed>
+     */
+    public static function refund(string $orderId, string $transactionId, string $refundId, float $amount, string $reason = ''): array
+    {
+        if (!self::enabled()) {
+            throw new GatewayException('Paytm is not enabled.');
+        }
+        $amount = round($amount, 2);
+        if ($amount <= 0) {
+            throw new GatewayException('The refund amount is too small.');
+        }
+        $body = [
+            'mid' => self::merchantId(),
+            'txnType' => 'REFUND',
+            'orderId' => $orderId,
+            'txnId' => $transactionId,
+            'refId' => mb_substr($refundId, 0, 50),
+            'refundAmount' => number_format($amount, 2, '.', ''),
+            'comments' => mb_substr($reason, 0, 100),
+        ];
+        $payload = [
+            'body' => $body,
+            'head' => ['signature' => self::generateSignature((string) json_encode($body, JSON_UNESCAPED_SLASHES), self::merchantKey())],
+        ];
+        $response = self::sendJson('POST', self::host() . '/refund/apply', $payload, 'refund');
+        $status = (string) ($response['body']['resultInfo']['resultStatus'] ?? '');
+        if (!in_array($status, ['S', 'TXN_SUCCESS', 'PENDING'], true)) {
+            $message = trim((string) ($response['body']['resultInfo']['resultMsg'] ?? 'Paytm rejected the refund.'));
+            throw new GatewayException($message !== '' ? $message : 'Paytm rejected the refund.');
+        }
+        return $response;
+    }
+
+    /**
      * Verifies a Paytm callback checksum (params include CHECKSUMHASH).
      *
      * @param array<string, mixed> $params

@@ -54,8 +54,8 @@ foreach ($refunds as $refund) {
                             </td>
                             <td><?= e($refund['guest_name']) ?></td>
                             <td>
-                                <?php if (($refund['gateway'] ?? '') === 'razorpay'): ?>
-                                    <span class="badge badge--info">Razorpay</span>
+                                <?php if (in_array(($refund['gateway'] ?? ''), ['razorpay', 'cashfree', 'paytm'], true)): ?>
+                                    <span class="badge badge--info"><?= e(ucfirst((string) $refund['gateway'])) ?></span>
                                 <?php elseif (($refund['gateway'] ?? '') === 'manual'): ?>
                                     <span class="badge badge--teal">Direct</span>
                                 <?php else: ?>

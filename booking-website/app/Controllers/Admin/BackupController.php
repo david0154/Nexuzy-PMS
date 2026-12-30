@@ -11,6 +11,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Services\BackupService;
+use App\Services\RemoteBackupService;
 
 final class BackupController extends Controller
 {
@@ -21,25 +22,72 @@ final class BackupController extends Controller
             'metaDescription' => '',
             'backups' => BackupService::listBackups(100),
             'directory' => BackupService::directory(),
+            'remote' => RemoteBackupService::settingsView(),
+            'providers' => RemoteBackupService::PROVIDERS,
+            'remoteConfigured' => RemoteBackupService::configured(),
+            'remoteMissing' => RemoteBackupService::missingFields(),
+            'remoteLogs' => RemoteBackupService::logs(10),
             'active' => 'backups',
         ]);
     }
 
     public function database(Request $request): Response
     {
+        @set_time_limit(300);
         $result = BackupService::backupDatabase();
-        Session::flash($result['ok'] ? 'success' : 'error', $result['ok']
-            ? 'Database backup created: ' . $result['file'] . ' (' . number_format((float) $result['size'] / 1024, 1) . ' KB)'
-            : 'Backup failed: ' . $result['error']);
+        $message = $result['ok']
+            ? 'Database backup created: ' . ($result['file'] ?? '') . ' (' . number_format((float) ($result['size'] ?? 0) / 1024, 1) . ' KB)'
+            : 'Backup failed: ' . ($result['error'] ?? 'unknown error');
+        if (!empty($result['remote']['message'])) {
+            $message .= ' ' . (string) $result['remote']['message'];
+        }
+        Session::flash($result['ok'] ? 'success' : 'error', $message);
         return Response::redirect('/admin/backups');
     }
 
     public function full(Request $request): Response
     {
+        @ini_set('memory_limit', '512M');
+        @set_time_limit(600);
         $result = BackupService::backupFiles();
-        Session::flash($result['ok'] ? 'success' : 'error', $result['ok']
-            ? 'Full backup created: ' . $result['file']
-            : 'Backup failed: ' . $result['error']);
+        $message = $result['ok']
+            ? 'Full backup created: ' . ($result['file'] ?? '')
+            : 'Backup failed: ' . ($result['error'] ?? 'unknown error');
+        if (!empty($result['remote']['message'])) {
+            $message .= ' ' . (string) $result['remote']['message'];
+        }
+        Session::flash($result['ok'] ? 'success' : 'error', $message);
+        return Response::redirect('/admin/backups');
+    }
+
+    /** Saves the remote backup destination and its credentials. */
+    public function saveRemote(Request $request): Response
+    {
+        $result = RemoteBackupService::save($request->all());
+        Session::flash($result['ok'] ? 'success' : 'error', $result['message']);
+        return Response::redirect('/admin/backups');
+    }
+
+    /** Tests the saved remote backup destination without uploading a backup. */
+    public function testRemote(Request $request): Response
+    {
+        $result = RemoteBackupService::test();
+        Session::flash($result['ok'] ? 'success' : 'error', $result['message']);
+        return Response::redirect('/admin/backups');
+    }
+
+    /** Uploads one existing local backup to the saved remote destination. */
+    public function uploadRemote(Request $request, string $file): Response
+    {
+        $safe = basename($file);
+        $path = BackupService::directory() . '/' . $safe;
+        if (!is_file($path) || !preg_match('/^(db|full)-[A-Za-z0-9\-\.]+$/', $safe)) {
+            Session::flash('error', 'That backup file was not found on this server.');
+            return Response::redirect('/admin/backups');
+        }
+        @set_time_limit(300);
+        $result = RemoteBackupService::uploadExisting($safe);
+        Session::flash($result['ok'] ? 'success' : 'error', $result['message']);
         return Response::redirect('/admin/backups');
     }
 
