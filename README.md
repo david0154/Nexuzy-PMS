@@ -107,7 +107,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 - **Data Ownership:** Local SQLite database with portable backup and restoration.
 - **Easy Deployment:** Installers, scripts and Docker support.
 
-**Current documented release:** Nexuzy PMS 1.4.5
+**Current documented release:** Nexuzy PMS 1.4.6
 
 ---
 
@@ -116,7 +116,7 @@ It supports Windows, Linux and macOS, with Docker deployment also available.
 | Information | Details |
 |---|---|
 | Project Name | Nexuzy PMS |
-| Current Documented Release | 1.4.5 |
+| Current Documented Release | 1.4.6 |
 | Developer | Nexuzy Lab |
 | Lead Developer & Maintainer | David |
 | License | MIT |
@@ -808,6 +808,8 @@ No separate website build step is required.
 | GitHub Repository | [https://github.com/david0154/Nexuzy-PMS](https://github.com/david0154/Nexuzy-PMS) |
 
 The website and the field guide show version 1.4.5.
+
+Nexuzy PMS Cloud is an optional, separately deployable communication project in `cloud/` (not included in the native desktop package). It connects native PMS installations, remote staff and internet Room QR guests through outbound signed HTTPS. It is disabled by default and keeps no permanent hotel database. See `cloud/README.md` and `docs/NEXUZY_PMS_CLOUD_ARCHITECTURE.md`, `docs/NEXUZY_PMS_CLOUD_SECURITY.md`, `docs/CLOUD_COMMUNICATION_PROTOCOL.md`, `docs/CLOUD_STAFF_ACCESS.md`, `docs/CLOUD_ROOM_QR.md` and `docs/CLOUD_DEPLOYMENT.md`.
 
 Central diagnostics deployment guide: `docs/CENTRAL_DIAGNOSTICS.md`
 (public URL `https://central.example.com`).

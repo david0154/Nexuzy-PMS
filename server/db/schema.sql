@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS properties (
     guest_service_enabled INTEGER DEFAULT 1,
     guest_help_enabled INTEGER DEFAULT 1,
     lan_guest_url TEXT,
+    -- Guest Portal branding shown on local and internet Room QR pages.
+    guest_brand_tagline TEXT,
+    guest_brand_primary_color TEXT DEFAULT '#0f766e',
+    guest_brand_accent_color TEXT DEFAULT '#f59e0b',
+    guest_brand_banner_url TEXT,
     wifi_instructions TEXT,
     wifi_name TEXT,
     wifi_password TEXT,

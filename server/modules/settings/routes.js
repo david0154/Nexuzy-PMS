@@ -81,6 +81,7 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
       room_qr_enabled, guest_portal_enabled, guest_order_enabled, guest_bill_enabled,
       guest_service_enabled, guest_help_enabled, review_qr_enabled, lan_guest_url, wifi_instructions,
       wifi_name, wifi_password,
+      guest_brand_tagline, guest_brand_primary_color, guest_brand_accent_color, guest_brand_banner_url,
       reception_contact, emergency_contact,
       room_assignment_mode, booking_edit_enabled, generate_bill_enabled, without_gst_billing_enabled,
       auto_assign_on_booking, auto_assign_on_checkin,
@@ -225,6 +226,28 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         return res.status(400).json({ success: false, error: 'Guest portal address must be the private LAN address of this computer, not localhost/127.0.0.1. Use the detected Wi-Fi address and the port shown in Local Network settings.' });
       }
     }
+    // Guest Portal branding (dual branding: hotel brand plus Nexuzy PMS).
+    for (const [field, label] of [['guest_brand_primary_color', 'Primary brand colour'], ['guest_brand_accent_color', 'Accent brand colour']]) {
+      const value = req.body[field];
+      if (value !== undefined && value !== null && String(value).trim() !== '' && !/^#[0-9a-fA-F]{3,8}$/.test(String(value).trim())) {
+        return res.status(400).json({ success: false, error: `${label} must be a hex colour such as #0f766e.` });
+      }
+    }
+    let normalizedBannerUrl;
+    if (guest_brand_banner_url !== undefined) {
+      const rawBanner = String(guest_brand_banner_url || '').trim();
+      if (!rawBanner) normalizedBannerUrl = '';
+      else if (/^\/uploads\/[A-Za-z0-9._\-/]+$/.test(rawBanner)) normalizedBannerUrl = rawBanner;
+      else {
+        try {
+          const parsedBanner = new URL(rawBanner);
+          if (!['http:', 'https:'].includes(parsedBanner.protocol)) throw new Error('scheme');
+          normalizedBannerUrl = parsedBanner.toString().slice(0, 500);
+        } catch (bannerErr) {
+          return res.status(400).json({ success: false, error: 'Guest portal banner must be an http(s) image address.' });
+        }
+      }
+    }
 
     await db.run(
       `UPDATE properties
@@ -281,6 +304,10 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
            wifi_password = COALESCE(?, wifi_password),
            reception_contact = COALESCE(?, reception_contact),
            emergency_contact = COALESCE(?, emergency_contact),
+           guest_brand_tagline = COALESCE(?, guest_brand_tagline),
+           guest_brand_primary_color = COALESCE(?, guest_brand_primary_color),
+           guest_brand_accent_color = COALESCE(?, guest_brand_accent_color),
+           guest_brand_banner_url = COALESCE(?, guest_brand_banner_url),
            room_assignment_mode = COALESCE(?, room_assignment_mode),
            booking_edit_enabled = COALESCE(?, booking_edit_enabled),
            generate_bill_enabled = COALESCE(?, generate_bill_enabled),
@@ -344,6 +371,10 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         wifi_password,
         reception_contact,
         emergency_contact,
+        guest_brand_tagline === undefined ? null : String(guest_brand_tagline || '').trim().slice(0, 160),
+        guest_brand_primary_color === undefined ? null : (String(guest_brand_primary_color || '').trim() || '#0f766e'),
+        guest_brand_accent_color === undefined ? null : (String(guest_brand_accent_color || '').trim() || '#f59e0b'),
+        normalizedBannerUrl === undefined ? null : normalizedBannerUrl,
         room_assignment_mode === undefined ? null : String(room_assignment_mode),
         booking_edit_enabled === undefined ? null : (booking_edit_enabled ? 1 : 0),
         generate_bill_enabled === undefined ? null : (generate_bill_enabled ? 1 : 0),

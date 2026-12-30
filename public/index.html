@@ -1610,6 +1610,7 @@
           <button type="button" data-settings-filter="system" onclick="showSettingsGroup('system')">System &amp; updates</button>
           <button type="button" data-settings-filter="access" onclick="showSettingsGroup('access')">Staff access</button>
           <button type="button" data-settings-filter="loyalty" onclick="showSettingsGroup('loyalty')">Loyalty</button>
+          <button type="button" data-settings-filter="cloud" onclick="showSettingsGroup('cloud')">Cloud &amp; guest portal</button>
           <button type="button" data-settings-filter="about" onclick="showSettingsGroup('about')">About app</button>
         </nav>
 
@@ -2405,6 +2406,90 @@
               <button type="button" onclick="saveHotelSignature()" class="btn-primary text-xs">Save Signature</button>
               <button type="button" onclick="resetHotelSignature()" class="btn-secondary text-xs">Remove Signature</button>
             </div>
+          </div>
+
+          <!-- 6c-2. Nexuzy PMS Cloud (optional communication infrastructure) -->
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="cloud" id="cloud-settings-card">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center space-x-2">
+                <span class="text-xl"></span>
+                <div>
+                  <h3 class="font-bold text-white text-base">Nexuzy PMS Cloud</h3>
+                  <p class="text-xs text-slate-400">Optional internet connection for remote staff and internet Room QR. Off by default. Local PMS and SQLite keep working without internet.</p>
+                </div>
+              </div>
+              <span id="cloud-status-badge" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-700 bg-slate-800 text-slate-300">Disabled</span>
+            </div>
+            <p class="text-[11px] text-slate-400">Developed by Nexuzy Lab. The hotel computer starts every connection outward. No router port forwarding is needed and no hotel business data is stored permanently in the cloud.</p>
+            <form id="form-cloud-settings" onsubmit="handleSaveCloudSettings(event)" class="space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Cloud API domain</label>
+                  <input type="url" id="cloud-url" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder:text-slate-500" placeholder="https://apipms.nexuzy.in">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Hotel connection ID</label>
+                  <input type="text" id="cloud-connection-id" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono placeholder:text-slate-500" placeholder="nxh_...">
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">One-time enrollment secret</label>
+                  <input type="password" id="cloud-enrollment-secret" autocomplete="off" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono placeholder:text-slate-500" placeholder="Paste the one-time secret from Nexuzy PMS Cloud">
+                  <p class="text-[10px] text-slate-500 mt-1">The secret is shown once in the cloud admin panel. Leave this blank to keep the saved value.</p>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <label class="flex items-center space-x-2 text-xs text-slate-300"><input type="checkbox" id="cloud-enabled" class="rounded bg-slate-800 border-slate-700"><span>Enable cloud connection</span></label>
+                <label class="flex items-center space-x-2 text-xs text-slate-300"><input type="checkbox" id="cloud-remote-staff" class="rounded bg-slate-800 border-slate-700"><span>Remote staff access</span></label>
+                <label class="flex items-center space-x-2 text-xs text-slate-300"><input type="checkbox" id="cloud-internet-qr" class="rounded bg-slate-800 border-slate-700"><span>Internet Room QR</span></label>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="submit" class="btn-secondary text-xs">Save Cloud Settings</button>
+                <button type="button" onclick="cloudAction('connect', this)" class="btn-primary text-xs">Connect</button>
+                <button type="button" onclick="cloudAction('disconnect', this)" class="btn-secondary text-xs">Disconnect</button>
+                <button type="button" onclick="cloudAction('reconnect', this)" class="btn-secondary text-xs">Reconnect</button>
+                <button type="button" onclick="cloudTestConnection()" class="btn-secondary text-xs">Test Connection</button>
+              </div>
+            </form>
+            <div id="cloud-status-detail" class="text-[11px] text-slate-400">Status: checking...</div>
+            <div id="cloud-active-clients" class="text-[11px] text-slate-400"></div>
+          </div>
+
+          <!-- 6c-3. Guest Portal Branding (dual branding: hotel + Nexuzy PMS) -->
+          <div class="nxc-card bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4" data-settings-group="cloud" id="guest-branding-card">
+            <div class="flex items-center space-x-2">
+              <span class="text-xl"></span>
+              <div>
+                <h3 class="font-bold text-white text-base">Guest Portal → Branding</h3>
+                <p class="text-xs text-slate-400">Hotel branding for local and internet Room QR pages. Nexuzy PMS attribution is always shown below the hotel brand.</p>
+              </div>
+            </div>
+            <form id="form-guest-branding" onsubmit="handleSaveGuestBranding(event)" class="space-y-3">
+              <div class="flex items-center gap-4 p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
+                <img id="guest-brand-logo-preview" src="/logo.png" alt="Guest portal logo preview" class="h-16 w-24 object-contain rounded-lg bg-slate-900 border border-slate-700 p-1">
+                <div class="text-[11px] text-slate-400">Upload the hotel logo with the Hotel Logo card above. It appears on the guest portal with the hotel name and colours.</div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="sm:col-span-2">
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Tagline</label>
+                  <input type="text" id="guest-brand-tagline" maxlength="160" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder:text-slate-500" placeholder="e.g. Sea breeze comfort">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Primary colour</label>
+                  <input type="text" id="guest-brand-primary" maxlength="9" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" placeholder="#0f766e">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Accent colour</label>
+                  <input type="text" id="guest-brand-accent" maxlength="9" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" placeholder="#f59e0b">
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Banner image URL (optional)</label>
+                  <input type="url" id="guest-brand-banner" maxlength="500" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder:text-slate-500" placeholder="https://...">
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="submit" class="btn-primary text-xs">Save Guest Branding</button>
+              </div>
+            </form>
           </div>
 
           <!-- 6d. Desktop Shortcut -->
@@ -4127,6 +4212,7 @@
   <script src="admin-ui.js?v=1.4.5-r5"></script>
   <script src="roomqr-ui.js?v=1.4.5-r5"></script>
   <script src="reviewqr-ui.js?v=1.4.5-r5"></script>
+  <script src="cloud-ui.js?v=1.4.6"></script>
   <script src="inventory-ui.js?v=1.4.5-r5"></script>
   <script src="allocation-ui.js?v=1.4.5-r5"></script>
   <script src="accounting-ui.js?v=1.4.5-r5"></script>

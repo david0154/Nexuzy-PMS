@@ -1234,13 +1234,20 @@ router.post('/:id/check-out-selected', authenticateToken, requireRoles(...GROUP_
           [uuidv4(), req.user.property_id, gr.assigned_room_id, `Automatic checkout cleaning for Room ${gr.room_number}`]
         );
 
-        results.push({ room_number: gr.room_number, group_room_id: grId });
+        results.push({ room_number: gr.room_number, group_room_id: grId, stay_id: gr.stay_id });
       }
 
       return results;
     });
 
     const newMasterStatus = await refreshGroupStatus(groupId, req.user.property_id);
+    try {
+      require('../../services/cloud/agent').notifyCheckout(
+        req.user.property_id,
+        checkedOutRooms.map((room) => room.stay_id).filter(Boolean),
+        'group_room_checked_out'
+      ).catch(() => {});
+    } catch (cloudErr) { /* cloud is optional */ }
 
     await logAudit({
       propertyId: req.user.property_id,
@@ -1537,7 +1544,7 @@ async function performGroupRoomCheckout(conn, req) {
         [req.user.id, stay.id]
       );
 
-      return { group, room, preview, payment, refund, invoice, discountAmount, transferred, transferredToRoom, paidNow, balanceDue, refundDue };
+      return { group, room, preview, payment, refund, invoice, discountAmount, transferred, transferredToRoom, paidNow, balanceDue, refundDue, stay_id: stay.id };
 }
 
 // POST /api/v1/groups/:id/rooms/:roomReservationId/checkout
@@ -1550,6 +1557,9 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
     const result = await db.transaction(async (conn) => performGroupRoomCheckout(conn, req));
 
     const newMasterStatus = await refreshGroupStatus(req.params.id, req.user.property_id);
+    try {
+      require('../../services/cloud/agent').notifyCheckout(req.user.property_id, [result.stay_id], 'group_room_checked_out').catch(() => {});
+    } catch (cloudErr) { /* cloud is optional */ }
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
@@ -2456,6 +2466,7 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
           transferred: row.transferred,
           invoice: row.invoice ? { id: row.invoice.id, invoice_number: row.invoice.invoice_number } : null
         })),
+        stay_ids: roomResults.map(row => row.stay_id).filter(Boolean),
         discount_amount: discountTotal,
         discount_percent: discountInput > 0.004 ? 0 : discountPercent,
         billing_mode: requestedBillingMode(req.body.billing_mode),
@@ -2523,6 +2534,11 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
           rooms_checked_out: result.rooms_checked_out.length
         }, req
       });
+    }
+    if (!result.already_completed && Array.isArray(result.stay_ids) && result.stay_ids.length) {
+      try {
+        require('../../services/cloud/agent').notifyCheckout(req.user.property_id, result.stay_ids, 'group_checked_out').catch(() => {});
+      } catch (cloudErr) { /* cloud is optional */ }
     }
     res.json({
       success: true,

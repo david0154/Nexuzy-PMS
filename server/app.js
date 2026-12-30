@@ -41,6 +41,7 @@ const revenueRoutes = require('./modules/revenue/routes');
 const gstRoutes = require('./modules/gst/routes');
 const weatherRoutes = require('./modules/weather/routes');
 const notificationRoutes = require('./modules/notifications/routes');
+const cloudRoutes = require('./modules/cloud/routes');
 const { guestRouter, staffRouter } = require('./modules/guest/routes');
 const { authenticateToken, requireRoles } = require('./middleware/auth');
 
@@ -178,6 +179,8 @@ app.use('/api/v1/revenue', revenueRoutes);
 app.use('/api/v1/gst', gstRoutes);
 app.use('/api/v1/weather', weatherRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
+// Optional Nexuzy PMS Cloud connection settings (admin, local network only).
+app.use('/api/v1/cloud', cloudRoutes);
 app.use('/api/v1/guest-room', guestRouter);
 app.use('/api/v1', staffRouter);
 

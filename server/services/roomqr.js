@@ -10,6 +10,7 @@ const QRCode = require('qrcode');
 const PDFDocument = require('pdfkit');
 const network = require('../modules/network/service');
 const db = require('../config/database');
+const cloudConfig = require('./cloud/config');
 
 const DATA_DIR = process.env.DB_PATH
   ? path.dirname(process.env.DB_PATH)
@@ -56,6 +57,18 @@ function savedPortOf(parsed) {
 async function guestPortalInfo(property, options = {}) {
   const config = await network.getConfig(true);
   const status = await network.status();
+  // Internet Room QR: when the hotel turns this switch on, printed room QR
+  // codes point at the verified cloud guest address (custom domain or
+  // guest.nexuzy.in). Local QR stays the default when the switch is off.
+  const cloudGuestBase = await cloudConfig.getCloudGuestBase(property && property.id).catch(() => null);
+  if (cloudGuestBase) {
+    return {
+      base_url: trimTrailingSlashes(cloudGuestBase),
+      configured: cloudGuestBase,
+      warning: null,
+      cloud: true
+    };
+  }
   // Use the port the guest listener actually owns; a saved setting can differ
   // while a change is applied or when the listener fell back.
   const guestPort = Number(status.guest_port_live)

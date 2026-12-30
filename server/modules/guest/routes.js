@@ -8,6 +8,8 @@
 
 const express = require('express');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
@@ -17,6 +19,8 @@ const { effectiveRestaurantTaxRate, taxConfig } = require('../../services/tax');
 const notifications = require('../../services/notifications');
 const network = require('../network/service');
 const reviewQr = require('../../services/review-qr');
+const cloudConfig = require('../../services/cloud/config');
+const { isTrustedCloudRelay } = require('../../services/cloud/relay-trust');
 
 const guestRouter = express.Router();
 const staffRouter = express.Router();
@@ -77,6 +81,66 @@ function allowResolve(ip) {
   return entry.count <= 60;
 }
 
+// Hotel branding relayed to the guest portal (local and internet Room QR).
+// The hotel's own logo is sent as a small data URL so an internet guest page
+// never needs to reach the hotel's private network for the image.
+function logoDataUrl(logoUrl) {
+  try {
+    const value = String(logoUrl || '');
+    let file = null;
+    if (value.startsWith('/uploads/')) {
+      const dataDir = process.env.DB_PATH ? path.dirname(process.env.DB_PATH) : path.join(__dirname, '..', '..', '..', 'data');
+      file = path.join(dataDir, value.replace(/^\/+/, ''));
+    } else if (value && value !== '/logo.png') {
+      file = path.join(__dirname, '..', '..', '..', 'public', value.replace(/^\/+/, ''));
+    } else {
+      file = path.join(__dirname, '..', '..', '..', 'public', 'logo.png');
+    }
+    if (!file || !fs.existsSync(file)) return null;
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 600 * 1024) return null;
+    const ext = path.extname(file).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.gif' ? 'image/gif' : 'image/jpeg';
+    return `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
+  } catch (err) {
+    return null;
+  }
+}
+
+function brandingFor(property) {
+  const p = property || {};
+  const logoUrl = p.logo_url || p.prop_logo_url || '/logo.png';
+  return {
+    hotel: {
+      name: p.name || p.prop_name || 'Hotel',
+      tagline: p.guest_brand_tagline || '',
+      logo_url: logoUrl,
+      logo_data_url: logoDataUrl(logoUrl),
+      banner_url: p.guest_brand_banner_url || null,
+      primary_color: p.guest_brand_primary_color || '#0f766e',
+      accent_color: p.guest_brand_accent_color || '#f59e0b',
+      phone: p.phone || p.prop_phone || null,
+      reception_contact: p.reception_contact || p.prop_reception_contact || null,
+      emergency_contact: p.emergency_contact || p.prop_emergency_contact || null,
+      currency_symbol: p.currency_symbol || p.prop_currency_symbol || '₹'
+    }
+  };
+}
+
+// The internet Room QR path arrives through the local cloud agent. It is
+// allowed only while the hotel's cloud internet QR switch is on.
+async function guestLanAllowed(req, propertyId) {
+  const lan = await network.getConfig(true).catch(() => null);
+  if (!lan || lan.enabled !== false) return true;
+  if (!isTrustedCloudRelay(req)) return false;
+  try {
+    const cfg = await cloudConfig.getConfig(propertyId);
+    return Boolean(cfg.enabled && cfg.internet_room_qr_enabled);
+  } catch (err) {
+    return false;
+  }
+}
+
 function publicHotel(property) {
   return {
     name: property.name,
@@ -111,9 +175,10 @@ guestRouter.post('/resolve', async (req, res) => {
     }
 
     // The guest portal is part of Local Network sharing. Turning sharing off
-    // closes guest access without touching the hotel's own PMS screens.
+    // closes local guest access without touching the hotel's own PMS screens.
+    // A trusted cloud relay is checked against the hotel's internet QR switch below.
     const lan = await network.getConfig(true).catch(() => null);
-    if (lan && lan.enabled === false) {
+    if (lan && lan.enabled === false && !isTrustedCloudRelay(req)) {
       return res.status(403).json({ success: false, error: 'Guest services are unavailable because local network access is disabled. Please contact reception.' });
     }
 
@@ -134,6 +199,12 @@ guestRouter.post('/resolve', async (req, res) => {
     );
 
     if (!qr) return res.status(404).json({ success: false, error: 'This QR code was not recognised. Please contact reception.' });
+    if (isTrustedCloudRelay(req)) {
+      const cloudCfg = await cloudConfig.getConfig(qr.property_id);
+      if (!cloudCfg.enabled || !cloudCfg.internet_room_qr_enabled) {
+        return res.status(403).json({ success: false, error: 'Internet Room QR is disabled by the hotel administrator.' });
+      }
+    }
     if (Number(qr.room_qr_enabled) !== 1) {
       return res.status(403).json({ success: false, error: 'Room QR is disabled by the hotel administrator. Please contact reception.' });
     }
@@ -206,6 +277,7 @@ guestRouter.post('/resolve', async (req, res) => {
       session_token: token,
       expires_in_hours: SESSION_HOURS,
       hotel: publicHotel(qr),
+      branding: brandingFor(qr),
       room: {
         number: qr.room_number,
         floor: qr.floor,
@@ -215,6 +287,7 @@ guestRouter.post('/resolve', async (req, res) => {
         name: `${stay.first_name || ''} ${stay.last_name || ''}`.trim() || 'Guest'
       },
       stay: {
+        stay_id: stay.id,
         stay_number: stay.stay_number,
         booking_reference: stay.booking_reference,
         check_in_time: stay.check_in_time,
@@ -253,6 +326,8 @@ async function requireGuest(req, res, next) {
               p.reception_contact AS prop_reception_contact,
               p.emergency_contact AS prop_emergency_contact,
               p.phone AS prop_phone,
+              p.guest_brand_tagline, p.guest_brand_primary_color,
+              p.guest_brand_accent_color, p.guest_brand_banner_url,
               p.guest_portal_enabled, p.guest_order_enabled, p.guest_bill_enabled,
               p.guest_service_enabled, p.guest_help_enabled,
               p.restaurant_tax_enabled, p.default_restaurant_tax_rate,
@@ -290,8 +365,7 @@ async function requireGuest(req, res, next) {
     if (Number(session.room_qr_enabled) !== 1) {
       return res.status(403).json({ success: false, error: 'Room QR is disabled by the hotel administrator. Please contact reception.' });
     }
-    const lanConfig = await network.getConfig().catch(() => null);
-    if (lanConfig && lanConfig.enabled === false) {
+    if (!(await guestLanAllowed(req, session.property_id))) {
       return res.status(403).json({ success: false, error: 'Guest services are unavailable because local network access is disabled. Please contact reception.' });
     }
 
@@ -313,6 +387,10 @@ async function requireGuest(req, res, next) {
       reception_contact: session.prop_reception_contact,
       emergency_contact: session.prop_emergency_contact,
       phone: session.prop_phone,
+      guest_brand_tagline: session.guest_brand_tagline,
+      guest_brand_primary_color: session.guest_brand_primary_color,
+      guest_brand_accent_color: session.guest_brand_accent_color,
+      guest_brand_banner_url: session.guest_brand_banner_url,
       guest_portal_enabled: session.guest_portal_enabled,
       guest_order_enabled: session.guest_order_enabled,
       guest_bill_enabled: session.guest_bill_enabled,
@@ -357,6 +435,15 @@ async function requireGuest(req, res, next) {
 }
 
 guestRouter.use(requireGuest);
+
+// GET /api/v1/guest-room/branding — hotel branding for the guest portal.
+guestRouter.get('/branding', async (req, res) => {
+  try {
+    res.json({ success: true, ...brandingFor(req.guestProperty) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 
 // GET /api/v1/guest-room/menu
 guestRouter.get('/menu', async (req, res) => {

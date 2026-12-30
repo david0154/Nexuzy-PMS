@@ -43,6 +43,10 @@ const COLUMNS = {
     ['guest_service_enabled', 'INTEGER DEFAULT 1'],
     ['guest_help_enabled', 'INTEGER DEFAULT 1'],
     ['lan_guest_url', 'TEXT'],
+    ['guest_brand_tagline', 'TEXT'],
+    ['guest_brand_primary_color', "TEXT DEFAULT '#0f766e'"],
+    ['guest_brand_accent_color', "TEXT DEFAULT '#f59e0b'"],
+    ['guest_brand_banner_url', 'TEXT'],
     ['wifi_instructions', 'TEXT'],
     ['wifi_name', 'TEXT'],
     ['wifi_password', 'TEXT'],
@@ -821,6 +825,14 @@ async function applyMigrations() {
   await ensureAccountingSchema(db);
   await ensureLoyaltySchema(db);
   await ensureGroupCheckoutSchema(db);
+  // Nexuzy PMS Cloud is optional and disabled by default. Its tables hold only
+  // this hotel's connection settings and a short retry queue, never hotel
+  // business records.
+  try {
+    await require('../services/cloud/config').ensureSchema();
+  } catch (err) {
+    console.warn(`Cloud connection schema could not be ensured: ${err.message}`);
+  }
   const accountsCreated = await ensureAllProperties(db);
   if (accountsCreated) console.log(`✓ Default chart of accounts ready for existing properties`);
 

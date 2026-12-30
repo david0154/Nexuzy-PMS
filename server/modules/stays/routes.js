@@ -1511,6 +1511,12 @@ router.post('/:id/check-out', authenticateToken, requireRoles(...CHECKOUT_ROLES)
       req
     });
 
+    // Checkout also ends any internet Room QR session through Nexuzy PMS Cloud.
+    // Local sessions are already revoked above; the cloud push is retried offline.
+    try {
+      require('../../services/cloud/agent').notifyCheckout(req.user.property_id, [id], 'checked_out').catch(() => {});
+    } catch (cloudErr) { /* cloud is optional */ }
+
     res.json({
       success: true,
       message: `Room ${stay.room_number} checked out successfully. Housekeeping notified.`,
@@ -1758,6 +1764,10 @@ router.post('/:id/checkout-payment', authenticateToken, requireRoles(...CHECKOUT
       },
       req
     });
+
+    try {
+      require('../../services/cloud/agent').notifyCheckout(req.user.property_id, [result.stay.id], 'checked_out').catch(() => {});
+    } catch (cloudErr) { /* cloud is optional */ }
 
     res.json({
       success: true,

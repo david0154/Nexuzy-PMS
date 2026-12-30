@@ -340,6 +340,15 @@ async function bootstrap() {
       console.warn(`Diagnostics agent did not start: ${err.message}`);
     }
 
+    // 4c. Optional Nexuzy PMS Cloud outbound agent. It is inert until the
+    //     hotel enables cloud in Settings → Nexuzy PMS Cloud.
+    try {
+      const cloudAgent = require('./services/cloud/agent');
+      cloudAgent.start({}).catch((err) => console.warn(`Nexuzy PMS Cloud agent did not start: ${err.message}`));
+    } catch (err) {
+      console.warn(`Nexuzy PMS Cloud agent did not start: ${err.message}`);
+    }
+
     // 5. Update checks. The screen shows "update available" as soon as GitHub
     //    has a newer release; an update nobody installed for 14 days is then
     //    installed automatically when GitHub can be reached. No failure here
@@ -356,6 +365,7 @@ async function bootstrap() {
         // The listeners are owned by the network/guest-service modules; closing
         // the DB after them ensures in-flight writes finish first.
         clearInterval(lanFollowTimer);
+        try { require('./services/cloud/agent').stop(); } catch (cloudErr) { /* optional */ }
         await dnsServer.stop();
         await guestService.stop();
         await network.stop();

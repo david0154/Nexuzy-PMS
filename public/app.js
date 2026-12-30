@@ -5782,7 +5782,8 @@ async function loadSettingsData() {
       ['staff', typeof loadStaffUsers === 'function' ? loadStaffUsers : null],
       ['about', typeof loadAboutApp === 'function' ? loadAboutApp : null],
       ['website', typeof loadWebsiteIntegration === 'function' ? loadWebsiteIntegration : null],
-      ['loyalty', typeof loadLoyaltySettings === 'function' ? loadLoyaltySettings : null]
+      ['loyalty', typeof loadLoyaltySettings === 'function' ? loadLoyaltySettings : null],
+      ['cloud', typeof loadCloudSettings === 'function' ? loadCloudSettings : null]
     ];
     await Promise.all(jobs.map(async ([name, fn]) => {
       if (!fn) return;

@@ -4,6 +4,23 @@ All notable changes to Nexuzy PMS are recorded here. The project follows
 [Semantic Versioning](https://semver.org/). Release tags use `v<version>` and
 must match `package.json`.
 
+## [1.4.6] — 2026-12-30
+
+### Nexuzy PMS Cloud — optional communication infrastructure
+
+- **Separate cloud project.** New `cloud/` folder is an independent Next.js project named **Nexuzy PMS Cloud**, with its own package, TypeScript config, Vercel config, environment example and deployment guide. Developed by Nexuzy Lab. It does not replace the native PMS, Express backend or SQLite database.
+- **Cloud administration.** Secure Nexuzy Lab admin panel at `/admin` with password login, mandatory TOTP MFA, roles, session expiry and logout, rate limits, reauthentication for sensitive actions, change audit history, hotel connection creation/approval/suspension/revocation, one-time enrolment secrets, device issue/rotation/revocation, connection health and active remote client list.
+- **Outbound native connection.** New native client (`server/services/cloud/`) connects only outward over signed HTTPS (HMAC-SHA256 with timestamp, single-use nonce and body hash). No router port forwarding. Cloud is **disabled by default**; local PMS, LAN and local Room QR work normally without it.
+- **Settings → Nexuzy PMS Cloud.** New settings card shows cloud API domain, hotel connection ID, one-time enrolment secret, device status, connection status, last heartbeat, active remote clients and Test / Connect / Disconnect / Reconnect controls. Independent switches for cloud connection, remote staff access and Internet Room QR. Secrets are encrypted at rest and never returned by the API.
+- **Remote staff access.** Cloud remote staff portal (`/staff`) signs in with the hotel's own PMS account. Every request is relayed to the native PMS over loopback, so existing authentication and role permissions still apply. Settings, backup, system, network and other admin areas are blocked on both cloud and native sides.
+- **Live notifications.** Native notifications (guest requests, bookings, guest QR orders) push signed events to cloud. Remote staff browsers receive browser notifications, an inbox/live list and a sound alert. Unread count and event timestamps are kept. Events expire after 7 days.
+- **Internet Room QR.** When enabled, room QR codes use the verified cloud guest address (custom domain or `guest.nexuzy.in`). The cloud guest page offers hotel info, menu ordering, orders, service requests, bill view and stay review. Stay-bound sessions and native stay checks remain in force. Works even when local LAN sharing is off, and still follows its own switch.
+- **Checkout invalidation and old-token rejection.** Single checkout, combined checkout payment, staggered group checkout, group room checkout and whole group checkout revoke local guest sessions and send a signed checkout invalidation to cloud. Cloud returns an expired-session state to old guest browsers. A new check-in creates a new stay identity; old tokens never authorize the new guest. Historical orders stay with the old stay. Offline invalidations wait in a local retry queue.
+- **Dual branding.** Settings → Cloud & guest portal → **Guest Portal → Branding** sets hotel tagline, primary/accent colour and optional banner. The hotel logo and branding are relayed to the guest page, which always shows Nexuzy PMS attribution (Powered by Nexuzy PMS · Developed by Nexuzy Lab). Branding is per hotel; no permanent cloud branding storage.
+- **Custom domains.** Cloud admin domain manager supports guest and staff custom domains, DNS record generation (CNAME + verification TXT), DNS verification, optional Vercel domain registration, activation, revoke and health check. Hostname routing is bound to one hotel; cross-hotel host access is refused.
+- **Temporary cloud storage only.** No permanent cloud hotel database. Relay requests/responses, staff sessions, guest bindings and live events have explicit expiry. Native PMS stays the source of truth.
+- **Tests.** Added cloud protocol/security tests (`cd cloud && npm test`) and native-to-cloud integration tests (`node test/cloud-tests.js`). Native version is 1.4.6.
+
 ## [1.4.5] — 2026-12-28
 
 ### With GST / Without GST checkout

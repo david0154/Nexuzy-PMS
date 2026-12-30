@@ -56,6 +56,21 @@ async function create(propertyId, {
         metadata ? JSON.stringify(metadata) : null
       ]
     );
+    // Optional Nexuzy PMS Cloud: relay the alert to remote staff when that
+    // switch is on. This never blocks or fails the local notification.
+    try {
+      const cloudAgent = require('./cloud/agent');
+      Promise.resolve(cloudAgent.publishNotification(propertyId, {
+        id,
+        type: String(type),
+        title: String(title),
+        message: message ? String(message) : '',
+        severity: SEVERITIES.includes(severity) ? severity : 'info',
+        entityType: entityType || null,
+        entityId: entityId || null,
+        link: link || null
+      })).catch(() => {});
+    } catch (cloudErr) { /* cloud is optional */ }
     return id;
   } catch (err) {
     // An inbox row is an alert, never part of the financial transaction.
