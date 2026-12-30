@@ -46,9 +46,10 @@ tmp/
 *.db-wal
 *.db-journal
 
-# Central diagnostics dashboard is a separate repository and must never be
-# pushed with the PMS or booking website code.
+# Central diagnostics dashboard and Nexuzy PMS Cloud are separate repositories
+# and must never be pushed with the PMS or booking website code.
 /central-diagnostics/
+/cloud/
 
 # OS and editor files
 .DS_Store

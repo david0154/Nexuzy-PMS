@@ -477,6 +477,9 @@ final class PaymentService
             if ($resolvedMethod !== 'other' && in_array($current, ['cash', 'other', ''], true)) {
                 DB::run('UPDATE payments SET method = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [$resolvedMethod, $existing['id']]);
             }
+            // Keep the booking totals in step with an already recorded PMS
+            // advance, so guest pages and documents never show a stale balance.
+            BookingService::recalculatePayments($bookingId);
             return;
         }
         $booking = Booking::find($bookingId);

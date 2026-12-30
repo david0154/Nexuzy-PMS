@@ -227,17 +227,20 @@ $waLink = $waNumber !== '' ? 'https://wa.me/' . $waNumber . '?text=' . $waText :
                 <li class="total"><span>Total</span><span><?= e(money($booking['total_amount'])) ?></span></li>
                 <li><span>Paid</span><span><?= e(money($booking['paid_amount'])) ?></span></li>
                 <?php if ($refundedTotal > 0): ?><li><span>Refunded</span><span>− <?= e(money($refundedTotal)) ?></span></li><?php endif; ?>
-                <?php if ($razorpayEnabled): ?>
-                    <li><span>Balance</span><span><?= e(money($booking['balance_amount'])) ?></span></li>
-                <?php else: ?>
+                <li><span>Balance due</span><span><?= e(money($balance)) ?></span></li>
+                <?php if (!$razorpayEnabled): ?>
                     <li><span>Online payment required</span><span><?= e(money(0)) ?></span></li>
-                    <li><span>Amount payable at hotel</span><span><?= e(money($booking['total_amount'])) ?></span></li>
                 <?php endif; ?>
             </ul>
             <?php if (!$razorpayEnabled && !$isConfirmed): ?>
                 <div class="alert alert--info" role="status">
                     <strong>Reserve Now, Pay at the Hotel</strong><br>
                     No online payment is required. This is a reservation request until the hotel confirms room availability. The full booking amount is payable at the hotel according to the hotel's confirmation and payment policy.
+                </div>
+            <?php elseif (!$razorpayEnabled && $balance > 0.009): ?>
+                <div class="alert alert--info" role="status">
+                    <strong>Balance payable at the hotel</strong><br>
+                    Your advance payment is recorded above. Please pay the remaining balance of <?= e(money($balance)) ?> at the hotel.
                 </div>
             <?php endif; ?>
 

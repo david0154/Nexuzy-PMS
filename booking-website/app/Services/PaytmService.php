@@ -68,6 +68,28 @@ final class PaytmService
             : 'https://securegw.paytm.in';
     }
 
+    /**
+     * Configuration mistakes that would make checkout fail or use the wrong
+     * Paytm environment. Empty when there is no clear mismatch.
+     *
+     * @return array<int, string>
+     */
+    public static function configProblems(): array
+    {
+        if (self::merchantId() === '') {
+            return [];
+        }
+        $selected = self::testMode() ? 'test' : 'live';
+        $website = strtoupper(self::websiteName());
+        if ($selected === 'live' && $website === 'WEBSTAGING') {
+            return ['Paytm website name is WEBSTAGING while the site is set to Live mode: real payments will be refused. Use DEFAULT or your live website name, or switch the mode to Test.'];
+        }
+        if ($selected === 'test' && $website === 'DEFAULT') {
+            return ['Paytm website name is DEFAULT while the site is set to Test mode. Use WEBSTAGING for staging, or switch the mode to Live.'];
+        }
+        return [];
+    }
+
     /** @return array<string, mixed> */
     public static function publicConfig(): array
     {

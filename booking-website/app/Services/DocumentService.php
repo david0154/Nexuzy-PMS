@@ -469,10 +469,46 @@ final class DocumentService
                 $rows[] = ['Gateway refund ID', (string) $refund['gateway_refund_id'], false];
             }
         } else {
-            $rows[] = ['Paid to date', money((float) $booking['paid_amount']), false];
-            $rows[] = [(BookingStatus::isConfirmed((string) $booking['status']) ? 'Balance due' : 'Balance after payment'), money((float) $booking['balance_amount']), true];
+            [$paid, $balance] = self::paymentTotals($booking);
+            $rows[] = ['Paid to date', money($paid), false];
+            $rows[] = [(BookingStatus::isConfirmed((string) $booking['status']) ? 'Balance due' : 'Balance after payment'), money($balance), true];
         }
         return $rows;
+    }
+
+    /**
+     * Paid and balance totals for booking documents. The payment ledger is the
+     * source of truth, so a hotel-recorded advance always reduces the balance
+     * due even if the booking row was saved before the payment sync arrived.
+     *
+     * @return array{0: float, 1: float}
+     */
+    private static function paymentTotals(array $booking): array
+    {
+        $total = (float) ($booking['total_amount'] ?? 0);
+        $paid = (float) ($booking['paid_amount'] ?? 0);
+        $balance = isset($booking['balance_amount'])
+            ? (float) $booking['balance_amount']
+            : max(0, round($total - $paid, 2));
+        try {
+            $bookingId = (int) ($booking['id'] ?? 0);
+            if ($bookingId > 0) {
+                $ledgerPaid = 0.0;
+                foreach (Booking::payments($bookingId) as $payment) {
+                    if (($payment['status'] ?? '') === 'paid') {
+                        $ledgerPaid += (float) ($payment['amount'] ?? 0);
+                    }
+                }
+                $ledgerPaid = round($ledgerPaid, 2);
+                if ($ledgerPaid > 0.009 || $paid <= 0.009) {
+                    $paid = $ledgerPaid;
+                    $balance = max(0, round($total - $paid, 2));
+                }
+            }
+        } catch (\Throwable $e) {
+            // Documents must still render from the booking row if the ledger is unavailable.
+        }
+        return [round($paid, 2), round(max(0, $balance), 2)];
     }
 
     private static function statusColor(string $status): array

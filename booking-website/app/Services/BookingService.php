@@ -530,8 +530,8 @@ final class BookingService
     public static function confirmFromPms(int $bookingId, array $payload): array
     {
         $bookingBefore = Booking::find($bookingId);
+        $reportedPaid = round((float) ($payload['advance_received'] ?? $payload['paid_amount'] ?? 0), 2);
         if ($bookingBefore) {
-            $reportedPaid = round((float) ($payload['advance_received'] ?? $payload['paid_amount'] ?? 0), 2);
             $missingPaid = round($reportedPaid - (float) $bookingBefore['paid_amount'], 2);
             if ($missingPaid > 0.009) {
                 PaymentService::recordPmsPayment($bookingId, [
@@ -548,7 +548,7 @@ final class BookingService
                 ]);
             }
         }
-        $booking = DB::transaction(function () use ($bookingId, $payload) {
+        $booking = DB::transaction(function () use ($bookingId, $payload, $reportedPaid) {
             $booking = DB::fetch('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [$bookingId]);
             if (!$booking) {
                 throw new \RuntimeException('Booking not found for PMS confirmation.');

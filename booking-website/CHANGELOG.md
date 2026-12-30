@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.4.7] — 2026-12-30
+
+### Fixed — Admin settings screen error
+
+- **Admin → Settings opens again.** The settings page called a Paytm gateway check that did not exist, so the whole settings screen returned the “Something went wrong” page after the v1.4.6 update. The missing Paytm mode check is added, and the payments save action uses it safely.
+
+### Fixed — advance paid at the hotel now shows on guest pages and PDF voucher
+
+- **Guest booking page shows the advance and the real balance due.** When online payment is off and the hotel records the advance or confirms the booking, the guest page now shows the recorded Paid amount, the correct Balance due and a note that the balance is payable at the hotel. It no longer shows the full booking total as the amount payable.
+- **Confirmed voucher and invoice PDF use the payment ledger.** Paid-to-date and balance-due totals are recalculated from all paid payment rows, including hotel-recorded UPI/Cash advances, so the PDF always matches the admin Payments panel. Admin pages and email content keep their existing layout.
+- **Repeat PMS payment sync refreshes booking totals.** An already recorded PMS advance updates the booking paid/balance values instead of leaving a stale balance.
+
+### Security — Nexuzy Sea theme script
+
+- **Removed unsafe HTML insertion.** `theme-luxe.js` builds icons, social links, quick-contact buttons and sea decorations with DOM APIs instead of `innerHTML` / `insertAdjacentHTML`, closing the CodeQL “DOM text reinterpreted as HTML” alerts.
+
+### Notes
+
+- Booking website version is 1.4.7.
+
 ## [1.4.6] — 2026-12-29
 
 ### Fixed — Nexuzy Sea check availability dropdown text

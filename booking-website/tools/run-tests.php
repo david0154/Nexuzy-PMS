@@ -658,7 +658,8 @@ test('Disabled Razorpay checkout is reserve-only and shows the full hotel amount
     ok(!str_contains($checkout, 'Advance option</span>') || str_contains($checkout, 'if ($razorpayEnabled)'), 'advance row is conditional');
     ok(str_contains($checkout, 'No advance payment is required through this website'), 'checkout explains reserve payment');
     ok(str_contains($show, '$canPay = $razorpayEnabled &&'), 'confirmation page hides online payment when disabled');
-    ok(str_contains($show, 'Amount payable at hotel'), 'confirmation page shows the full hotel amount');
+    ok(str_contains($show, 'Balance due</span><span><?= e(money($balance)) ?>'), 'confirmation page shows the real balance due, not just the booking total');
+    ok(str_contains($show, 'Balance payable at the hotel') && str_contains($show, 'Reserve Now, Pay at the Hotel'), 'confirmation page explains the balance payable at the hotel');
 });
 
 test('Checkout UI switches between reserve-only and online payment', static function (): void {
@@ -725,8 +726,27 @@ test('Confirmation page shows hotel payment only when Razorpay is disabled', sta
     $disabled = App\Core\View::capture('booking/show', $data);
     ok(!str_contains($disabled, '/pay/NXB-REQ-TEST') && !str_contains($disabled, 'Pay ₹3,675.00 now'), 'disabled confirmation page has no online pay button');
     ok(str_contains($disabled, 'Online payment required</span><span>₹0.00'), 'confirmation page says no online payment is required');
-    ok(str_contains($disabled, 'Amount payable at hotel</span><span>₹3,675.00'), 'confirmation page shows the full hotel amount');
+    ok(str_contains($disabled, 'Balance due</span><span>₹3,675.00'), 'pending reserve shows the full balance due');
+    ok(str_contains($disabled, 'Reserve Now, Pay at the Hotel'), 'pending reserve explains pay at hotel');
     ok(str_contains($disabled, 'NOT confirmed yet'), 'pending request is not described as confirmed');
+
+    $partlyPaid = array_merge($booking, [
+        'status' => App\Support\BookingStatus::PARTIALLY_PAID,
+        'booking_number' => 'NXB-2026-000001',
+        'paid_amount' => 1250.0,
+        'balance_amount' => 2910.0,
+    ]);
+    $paidHtml = App\Core\View::capture('booking/show', array_merge($data, [
+        'booking' => $partlyPaid, 'payments' => [[
+            'paid_at' => '2026-12-30 06:26:00', 'created_at' => '2026-12-30 06:26:00', 'method' => 'upi',
+            'gateway' => 'manual', 'razorpay_payment_id' => null, 'transaction_ref' => 'NXE-30122026-001',
+            'status' => 'paid', 'amount' => 1250.0,
+        ]], 'documents' => ['voucher' => 'Booking voucher'],
+    ]));
+    ok(str_contains($paidHtml, 'Paid</span><span>₹1,250.00'), 'confirmed page shows the recorded advance');
+    ok(str_contains($paidHtml, 'Balance due</span><span>₹2,910.00'), 'confirmed page shows the reduced balance due');
+    ok(str_contains($paidHtml, 'Your advance payment is recorded above'), 'confirmed page explains the remaining hotel balance');
+    ok(!str_contains($paidHtml, 'Balance due</span><span>₹4,160.00'), 'confirmed page does not repeat the full total as balance due');
 
     $confirmed = array_merge($booking, [
         'status' => App\Support\BookingStatus::CONFIRMED,
@@ -1106,6 +1126,71 @@ test('Guest login hides staff link and shows Google sign-in first with the Googl
     ok(str_contains($css, '.btn--google') && str_contains($css, '.google-icon'), 'Google button has prominent layout styles');
     $admin = (string) file_get_contents(NXB_ROOT . '/resources/views/admin/login.php');
     ok(str_contains($admin, 'admin/login') && str_contains($admin, 'Staff access'), 'admin login remains the separate staff entry at /admin');
+});
+
+test('Admin settings opens and every payment gateway check exists', static function (): void {
+    foreach ([App\Services\RazorpayService::class, App\Services\CashfreeService::class, App\Services\PaytmService::class] as $service) {
+        ok(method_exists($service, 'configProblems'), $service . ' must provide configProblems() for the settings screen');
+    }
+    $controller = (string) file_get_contents(NXB_ROOT . '/app/Controllers/Admin/SettingController.php');
+    $view = (string) file_get_contents(NXB_ROOT . '/resources/views/admin/settings/index.php');
+    ok(str_contains($controller, 'PaytmService::configProblems()') && str_contains($view, 'PaytmService::configProblems()'), 'settings page and save action use the Paytm config check');
+    same([], App\Services\PaytmService::configProblems(), 'Paytm config check is safe when no Paytm key is saved');
+    $hotel = array_fill_keys([
+        'name', 'legal_name', 'tagline', 'description', 'address_line1', 'address_line2', 'city', 'state',
+        'pincode', 'country', 'phone', 'alternate_phone', 'email', 'website', 'gstin', 'checkin_time',
+        'checkout_time', 'whatsapp_number', 'facebook_url', 'instagram_url', 'twitter_url', 'map_embed',
+        'latitude', 'longitude', 'logo_path', 'favicon_path', 'hero_image',
+    ], '');
+    $hotel['name'] = 'Test Hotel';
+    $hotel['checkin_time'] = '14:00';
+    $hotel['checkout_time'] = '11:00';
+    $settings = [];
+    $pms = ['label' => 'Not connected', 'online' => false, 'connected' => false, 'last_sync' => null, 'last_error' => null];
+    $connection = null;
+    $connections = [];
+    $apiBaseUrl = 'https://hotel.example';
+    $detectedBaseUrl = 'https://hotel.example';
+    $policyPages = [];
+    $googleReviewsCache = null;
+    $mailSummary = ['queued' => 0, 'failed' => 0, 'sent' => 0];
+    $mailFailure = null;
+    $smtpStatus = ['configured' => false, 'missing' => [], 'host' => '', 'from' => ''];
+    $scheduler = ['last_run' => null, 'last_attempt' => null, 'last_result' => [], 'last_error' => null, 'enabled' => true];
+    $csrf = 'test-token';
+    $isAdmin = true;
+    ob_start();
+    try {
+        require NXB_ROOT . '/resources/views/admin/settings/index.php';
+        $html = (string) ob_get_clean();
+    } catch (Throwable $e) {
+        ob_end_clean();
+        throw $e;
+    }
+    ok(str_contains($html, 'Payments &amp; gateways'), 'admin settings screen renders the payments section without a fatal error');
+    ok(str_contains($html, 'name="home_price_mode"'), 'admin settings screen renders the homepage price setting');
+});
+
+test('Guest booking page and voucher PDF show recorded advance and correct balance', static function (): void {
+    $show = (string) file_get_contents(NXB_ROOT . '/resources/views/booking/show.php');
+    ok(str_contains($show, '<span>Balance due</span><span><?= e(money($balance)) ?>'), 'guest booking page shows balance due from the booking balance');
+    ok(!str_contains($show, "Amount payable at hotel</span><span><?= e(money(\$booking['total_amount'])) ?>"), 'guest booking page no longer shows the full total as payable after an advance');
+    ok(str_contains($show, 'Your advance payment is recorded above'), 'guest booking page explains the remaining hotel balance');
+    $docs = (string) file_get_contents(NXB_ROOT . '/app/Services/DocumentService.php');
+    ok(str_contains($docs, 'self::paymentTotals($booking)'), 'voucher and invoice PDFs use the payment ledger totals');
+    ok(str_contains($docs, "Booking::payments(\$bookingId)") && str_contains($docs, "=== 'paid'"), 'PDF payment totals sum only paid ledger rows');
+    ok(str_contains($docs, 'Balance due') && str_contains($docs, "money(\$paid)"), 'PDF prints paid to date and balance due');
+    $payment = (string) file_get_contents(NXB_ROOT . '/app/Services/PaymentService.php');
+    ok(str_contains($payment, 'BookingService::recalculatePayments($bookingId);'), 'an existing PMS payment sync also refreshes booking totals');
+    $bookingService = (string) file_get_contents(NXB_ROOT . '/app/Services/BookingService.php');
+    ok(str_contains($bookingService, 'function () use ($bookingId, $payload, $reportedPaid)'), 'PMS confirmation passes the advance amount into its transaction');
+});
+
+test('Nexuzy Sea script avoids unsafe HTML insertion', static function (): void {
+    $js = (string) file_get_contents(NXB_ROOT . '/public/assets/js/theme-luxe.js');
+    ok(!preg_match('/\.innerHTML\s*=|insertAdjacentHTML\s*\(/', $js), 'theme-luxe.js has no innerHTML or insertAdjacentHTML sinks');
+    ok(str_contains($js, 'createElementNS') && str_contains($js, 'DOMParser'), 'theme icons and decorations are built with DOM APIs');
+    ok(str_contains($js, 'replaceChildren') && str_contains($js, 'prefers-reduced-motion') && str_contains($js, 'icons/sprite.svg'), 'theme keeps its icons, accessibility and reduced-motion behaviour');
 });
 
 echo "Nexuzy Booking test suite\n";
