@@ -20,6 +20,7 @@ must match `package.json`.
 - **Custom domains.** Cloud admin domain manager supports guest and staff custom domains, DNS record generation (CNAME + verification TXT), DNS verification, optional Vercel domain registration, activation, revoke and health check. Hostname routing is bound to one hotel; cross-hotel host access is refused.
 - **Temporary cloud storage only.** No permanent cloud hotel database. Relay requests/responses, staff sessions, guest bindings and live events have explicit expiry. Native PMS stays the source of truth.
 - **Tests.** Added cloud protocol/security tests (`cd cloud && npm test`) and native-to-cloud integration tests (`node test/cloud-tests.js`). Native version is 1.4.6.
+- **Cloud relay hardening.** The native cloud agent checks that the local relay base is a loopback address, allows only supported `/api/v1/` paths and methods, and sends relayed requests through a fixed loopback host and path. This closes the CodeQL server-side request forgery alert in `server/services/cloud/agent.js`. The cloud integration test now skips cloud project file checks when the separate `cloud/` repository is not present in the checkout.
 
 ## [1.4.5] — 2026-12-28
 

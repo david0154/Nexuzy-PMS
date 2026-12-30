@@ -172,12 +172,19 @@ async function main() {
   assert.ok(indexHtml.includes('cloud-ui.js'), 'cloud settings UI script is loaded');
   assert.ok(indexHtml.includes('cloud-settings-card') && indexHtml.includes('guest-branding-card'), 'cloud and guest branding cards exist');
   assert.ok(cloudUi.includes("api('/cloud'"), 'cloud UI talks to the cloud settings API');
-  const vercel = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'cloud', 'vercel.json'), 'utf8'));
-  assert.equal(vercel.framework, 'nextjs', 'cloud has its own Vercel configuration');
-  const cloudPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'cloud', 'package.json'), 'utf8'));
-  assert.equal(cloudPkg.name, 'nexuzy-pms-cloud', 'cloud is a separate project');
-  assert.ok(fs.existsSync(path.join(__dirname, '..', 'cloud', 'app', 'api', 'pms', 'enroll', 'route.ts')), 'cloud enrolment API exists');
-  pass('cloud project, Vercel configuration and native cloud settings UI are wired');
+  const cloudProjectDir = path.join(__dirname, '..', 'cloud');
+  if (fs.existsSync(cloudProjectDir)) {
+    const vercel = JSON.parse(fs.readFileSync(path.join(cloudProjectDir, 'vercel.json'), 'utf8'));
+    assert.equal(vercel.framework, 'nextjs', 'cloud has its own Vercel configuration');
+    const cloudPkg = JSON.parse(fs.readFileSync(path.join(cloudProjectDir, 'package.json'), 'utf8'));
+    assert.equal(cloudPkg.name, 'nexuzy-pms-cloud', 'cloud is a separate project');
+    assert.ok(fs.existsSync(path.join(cloudProjectDir, 'app', 'api', 'pms', 'enroll', 'route.ts')), 'cloud enrolment API exists');
+    pass('cloud project, Vercel configuration and native cloud settings UI are wired');
+  } else {
+    pass('native cloud settings UI is wired; cloud project file checks skipped (separate cloud repository not present)');
+  }
+  const rejectedRelay = await cloudAgent.executeRelayRequest({ id: 'ssrf-check', path: '//evil.example/api/v1/rooms', method: 'GET' });
+  assert.strictEqual(rejectedRelay.status, 400, 'relay refuses paths that do not stay on the local PMS API');
 
   await runSeed({ force: true });
   server = app.listen(0);

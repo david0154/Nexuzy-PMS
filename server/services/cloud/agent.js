@@ -6,6 +6,8 @@
 // No router port forwarding or public exposure of the PMS is needed.
 
 const os = require('os');
+const http = require('http');
+const https = require('https');
 const crypto = require('crypto');
 const pkg = require('../../../package.json');
 const db = require('../../config/database');
@@ -126,12 +128,68 @@ function relayPathAllowed(rawPath, method) {
   return RELAY_ALLOWED_PREFIXES.some((prefix) => lower === prefix || lower.startsWith(`${prefix}/`));
 }
 
+const LOCAL_RELAY_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+const RELAY_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
+
+function parseLocalRelayBase() {
+  const base = new URL(localBase());
+  const hostname = base.hostname.replace(/^\[|\]$/g, '');
+  if (!['http:', 'https:'].includes(base.protocol) || !LOCAL_RELAY_HOSTS.has(hostname) || base.username || base.password) {
+    throw new Error('Local relay base must be a loopback HTTP address.');
+  }
+  if (base.pathname && base.pathname !== '/') {
+    throw new Error('Local relay base must not include a path.');
+  }
+  return { base, hostname };
+}
+
+function localRelayRequest(method, path, headers, body, timeoutMs = 15000) {
+  const { base, hostname } = parseLocalRelayBase();
+  const target = new URL(path, base.origin);
+  if (target.origin !== base.origin || target.protocol !== base.protocol) {
+    return Promise.reject(new Error('Relay target is outside the local PMS.'));
+  }
+  const safePath = `${target.pathname}${target.search}`;
+  if (!safePath.startsWith('/api/v1/')) {
+    return Promise.reject(new Error('Relay target is outside the local PMS API.'));
+  }
+  return new Promise((resolve, reject) => {
+    const client = base.protocol === 'https:' ? https : http;
+    const req = client.request({
+      protocol: base.protocol,
+      hostname,
+      port: base.port || undefined,
+      path: safePath,
+      method,
+      headers,
+      timeout: timeoutMs
+    }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { text += chunk; });
+      res.on('end', () => resolve({
+        status: res.statusCode || 502,
+        text,
+        contentType: String(res.headers['content-type'] || 'application/json')
+      }));
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('Local PMS relay timed out.')));
+    req.on('error', reject);
+    if (body !== undefined && !['GET', 'HEAD'].includes(method)) req.write(body);
+    req.end();
+  });
+}
+
 async function executeRelayRequest(relayRequest) {
   const path = String((relayRequest && relayRequest.path) || '');
-  if (!path.startsWith('/api/v1/') || path.includes('..') || path.includes('\\')) {
+  if (!path.startsWith('/api/v1/') || path.includes('..') || path.includes('\\') || /[\u0000-\u001f\u007f]/.test(path)) {
     return { request_id: relayRequest.id, status: 400, body: { success: false, error: 'Invalid relay path' }, headers: { 'content-type': 'application/json' } };
   }
   const method = String(relayRequest.method || 'GET').toUpperCase();
+  if (!RELAY_METHODS.has(method)) {
+    return { request_id: relayRequest.id, status: 400, body: { success: false, error: 'Invalid relay method' }, headers: { 'content-type': 'application/json' } };
+  }
   if (!relayPathAllowed(path, method)) {
     return { request_id: relayRequest.id, status: 403, body: { success: false, error: 'This area is not available through remote access.' }, headers: { 'content-type': 'application/json' } };
   }
@@ -146,20 +204,15 @@ async function executeRelayRequest(relayRequest) {
   const body = relayRequest.body === undefined || relayRequest.body === null ? undefined : JSON.stringify(relayRequest.body);
   if (body !== undefined && !headers['content-type']) headers['content-type'] = 'application/json';
   try {
-    const response = await fetch(`${localBase()}${path}`, {
-      method,
-      headers,
-      body: ['GET', 'HEAD'].includes(method) ? undefined : body,
-      signal: AbortSignal.timeout(15000)
-    });
-    const text = await response.text();
+    const response = await localRelayRequest(method, path, headers, body);
+    const text = response.text;
     let parsed = text;
     try { parsed = text ? JSON.parse(text) : null; } catch (err) { parsed = text; }
     return {
       request_id: relayRequest.id,
       status: response.status,
       body: parsed,
-      headers: { 'content-type': response.headers.get('content-type') || 'application/json' }
+      headers: { 'content-type': response.contentType || 'application/json' }
     };
   } catch (err) {
     return {
