@@ -321,6 +321,7 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
   const subtotal = invoice.subtotal !== undefined ? invoice.subtotal : 0;
   const tax = invoice.total_tax !== undefined ? invoice.total_tax : (Number(invoice.cgst || 0) + Number(invoice.sgst || 0));
   const withoutGst = invoice.billing_mode === 'without_gst';
+  const includingGst = invoice.billing_mode === 'including_gst';
   const grand = invoice.grand_total !== undefined ? invoice.grand_total : invoice.total_amount;
   const paid = invoice.paid_amount;
   const balance = invoice.balance_due !== undefined ? invoice.balance_due : (Number(grand) - Number(paid || 0));
@@ -351,7 +352,7 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     totalLine('Taxable Value', invoice.taxable_value !== undefined ? invoice.taxable_value : subtotal);
     // CGST/SGST for an intra-state supply, IGST for an inter-state one. A bill
     // with only one of them prints only the taxes that apply.
-    if (invoice.is_tax_invoice) {
+    if (invoice.is_tax_invoice || includingGst) {
       if (Number(invoice.igst || 0) > 0) {
         totalLine('IGST', invoice.igst || 0);
       } else {
@@ -383,13 +384,17 @@ function buildInvoiceDocument(doc, invoice, signatory = null, billNote = '', bil
     }
   }
 
-  if (invoice.is_tax_invoice && !withoutGst) {
-    doc.fillColor('#64748b').font('Helvetica').fontSize(6.5)
-      .text('Reverse charge: No  |  Computer-generated tax invoice', totalsX, y + 2, { width: totalsWidth });
-    y += 14;
-  } else if (withoutGst) {
+  if (withoutGst) {
     doc.fillColor('#64748b').font('Helvetica-Oblique').fontSize(6.5)
       .text('Without GST bill. No GST is charged on this bill.', totalsX, y + 2, { width: totalsWidth });
+    y += 14;
+  } else if (includingGst) {
+    doc.fillColor('#64748b').font('Helvetica-Oblique').fontSize(6.5)
+      .text('Room rent is inclusive of GST. GST shown is included in the room rent and not added on top. Reverse charge: No.', totalsX, y + 2, { width: totalsWidth });
+    y += 22;
+  } else if (invoice.is_tax_invoice) {
+    doc.fillColor('#64748b').font('Helvetica').fontSize(6.5)
+      .text('Reverse charge: No  |  Computer-generated tax invoice', totalsX, y + 2, { width: totalsWidth });
     y += 14;
   }
 

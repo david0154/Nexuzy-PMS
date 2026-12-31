@@ -51,6 +51,10 @@ const CODE = {
 const DEPARTMENT_REVENUE = {
   room_rent: CODE.ROOM_REVENUE,
   room: CODE.ROOM_REVENUE,
+  // Including GST moves embedded GST out of the payable room rent. Post it
+  // against room revenue so the day book shows the net room tariff, not a
+  // separate department or an inflated gross room sale.
+  gst_inclusive_adjustment: CODE.ROOM_REVENUE,
   restaurant: CODE.RESTAURANT_REVENUE,
   bar: CODE.BAR_REVENUE,
   laundry: CODE.LAUNDRY_REVENUE,

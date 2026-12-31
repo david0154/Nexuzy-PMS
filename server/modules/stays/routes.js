@@ -15,7 +15,8 @@ const {
   postStayRoomNights,
   round2,
   requestedBillingMode,
-  applyWithoutGstAdjustment
+  applyWithoutGstAdjustment,
+  applyIncludingGstAdjustment
 } = require('../../services/billing');
 const {
   postLocalTaxForStay,
@@ -1211,12 +1212,19 @@ router.post('/:id/checkout-preview/confirm', authenticateToken, requireRoles(...
         const folioRow = await conn.get('SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1', [req.params.id]);
         if (folioRow) await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: folioRow.id, input: req.body, userId: req.user.id });
       }
-      if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+      const requestedMode = requestedBillingMode(req.body.billing_mode);
+      if (requestedMode === 'without_gst' || requestedMode === 'including_gst') {
         const folioRow = await conn.get('SELECT id FROM folios WHERE stay_id = ? ORDER BY created_at DESC LIMIT 1', [req.params.id]);
         if (!folioRow) throw new Error('Active folio not found');
-        await applyWithoutGstAdjustment(conn, {
-          propertyId: req.user.property_id, folioId: folioRow.id, stayId: req.params.id, userId: req.user.id
-        });
+        if (requestedMode === 'without_gst') {
+          await applyWithoutGstAdjustment(conn, {
+            propertyId: req.user.property_id, folioId: folioRow.id, stayId: req.params.id, userId: req.user.id
+          });
+        } else {
+          await applyIncludingGstAdjustment(conn, {
+            propertyId: req.user.property_id, folioId: folioRow.id, stayId: req.params.id, userId: req.user.id
+          });
+        }
       }
       const preview = await buildCheckoutPreview(conn, req.params.id, req.user.property_id, {
         checkout_date: checkoutDate,
@@ -1279,8 +1287,13 @@ router.post('/:id/invoice', authenticateToken, requireRoles(...CHECKOUT_ROLES), 
       if (gstin.hasAnyBillingValue(req.body)) {
         await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: stay.folio_id, input: req.body, userId: req.user.id });
       }
-      if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+      const requestedMode = requestedBillingMode(req.body.billing_mode);
+      if (requestedMode === 'without_gst') {
         await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
+        });
+      } else if (requestedMode === 'including_gst') {
+        await applyIncludingGstAdjustment(conn, {
           propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
         });
       }
@@ -1379,8 +1392,13 @@ router.post('/:id/check-out', authenticateToken, requireRoles(...CHECKOUT_ROLES)
       if (gstin.hasAnyBillingValue(req.body)) {
         await gstin.applyCheckoutBilling(conn, { propertyId: req.user.property_id, folioId: stay.folio_id, input: req.body, userId: req.user.id });
       }
-      if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+      const requestedMode = requestedBillingMode(req.body.billing_mode);
+      if (requestedMode === 'without_gst') {
         await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
+        });
+      } else if (requestedMode === 'including_gst') {
+        await applyIncludingGstAdjustment(conn, {
           propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
         });
       }
@@ -1516,6 +1534,7 @@ router.post('/:id/check-out', authenticateToken, requireRoles(...CHECKOUT_ROLES)
     try {
       require('../../services/cloud/agent').notifyCheckout(req.user.property_id, [id], 'checked_out').catch(() => {});
     } catch (cloudErr) { /* cloud is optional */ }
+    try { require('../../services/without-gst-cleanup').notifyCheckout(req.user.property_id); } catch (cleanupErr) { /* cleanup is best effort */ }
 
     res.json({
       success: true,
@@ -1592,8 +1611,13 @@ router.post('/:id/checkout-payment', authenticateToken, requireRoles(...CHECKOUT
         userId: req.user.id,
         nights: billableNights(stay, checkoutDate)
       });
-      if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+      const requestedMode = requestedBillingMode(req.body.billing_mode);
+      if (requestedMode === 'without_gst') {
         await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
+        });
+      } else if (requestedMode === 'including_gst') {
+        await applyIncludingGstAdjustment(conn, {
           propertyId: req.user.property_id, folioId: stay.folio_id, stayId: stay.id, userId: req.user.id
         });
       }
@@ -1768,6 +1792,7 @@ router.post('/:id/checkout-payment', authenticateToken, requireRoles(...CHECKOUT
     try {
       require('../../services/cloud/agent').notifyCheckout(req.user.property_id, [result.stay.id], 'checked_out').catch(() => {});
     } catch (cloudErr) { /* cloud is optional */ }
+    try { require('../../services/without-gst-cleanup').notifyCheckout(req.user.property_id); } catch (cleanupErr) { /* cleanup is best effort */ }
 
     res.json({
       success: true,

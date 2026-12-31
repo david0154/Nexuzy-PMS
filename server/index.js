@@ -162,6 +162,14 @@ async function bootstrap() {
       console.warn(`Background jobs did not start: ${err.message}`);
     }
 
+    // Without GST records auto-delete 20 minutes after checkout when the
+    // property enables it in Settings. The service checks the switch itself.
+    try {
+      require('./services/without-gst-cleanup').start();
+    } catch (err) {
+      console.warn(`Without GST cleanup did not start: ${err.message}`);
+    }
+
     // Keep the saved guest portal address in step with this computer's live
     // private IP and the guest port, so no QR poster is ever printed for a
     // stale address or for the staff port.

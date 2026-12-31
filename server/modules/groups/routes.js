@@ -7,7 +7,7 @@ const { logAudit } = require('../../middleware/audit');
 const {
   allocateAdvanceToFolio, recalcFolio, round2, buildCheckoutPreview,
   confirmCheckoutPreview, createFolioInvoice, postStayRoomNights, recordPayment,
-  requestedBillingMode, applyWithoutGstAdjustment
+  requestedBillingMode, applyWithoutGstAdjustment, applyIncludingGstAdjustment
 } = require('../../services/billing');
 const { nextDocumentNumber, insertDocument } = require('../../services/documents');
 const { findConflicts, releaseStayAllocation } = require('../../services/allocation');
@@ -1350,8 +1350,13 @@ async function performGroupRoomCheckout(conn, req) {
       }
 
       await postStayRoomNights(conn, { stay, userId: req.user.id, checkoutDate });
-      if (requestedBillingMode(body.billing_mode) === 'without_gst') {
+      const roomBillingMode = requestedBillingMode(body.billing_mode);
+      if (roomBillingMode === 'without_gst') {
         await applyWithoutGstAdjustment(conn, {
+          propertyId: req.user.property_id, folioId, stayId: stay.id, userId: req.user.id
+        });
+      } else if (roomBillingMode === 'including_gst') {
+        await applyIncludingGstAdjustment(conn, {
           propertyId: req.user.property_id, folioId, stayId: stay.id, userId: req.user.id
         });
       }
@@ -1560,6 +1565,7 @@ router.post('/:id/rooms/:roomReservationId/checkout', authenticateToken, require
     try {
       require('../../services/cloud/agent').notifyCheckout(req.user.property_id, [result.stay_id], 'group_room_checked_out').catch(() => {});
     } catch (cloudErr) { /* cloud is optional */ }
+    try { require('../../services/without-gst-cleanup').notifyCheckout(req.user.property_id); } catch (cleanupErr) { /* cleanup is best effort */ }
     await logAudit({
       propertyId: req.user.property_id,
       userId: req.user.id,
@@ -2216,11 +2222,19 @@ async function completeGroupCheckoutHandler(req, res) {
       await groupBilling.updateDepositAllocated(conn, group.id);
       const master = await conn.get('SELECT id FROM folios WHERE id = ?', [group.master_folio_id]);
       if (master) await recalcFolio(conn, master.id);
-      if (requestedBillingMode(body.billing_mode) === 'without_gst' && group.master_folio_id) {
-        await applyWithoutGstAdjustment(conn, {
-          propertyId: req.user.property_id, folioId: group.master_folio_id,
-          keyScope: `group:${group.id}`, userId: req.user.id
-        });
+      const masterMode = requestedBillingMode(body.billing_mode);
+      if (group.master_folio_id && (masterMode === 'without_gst' || masterMode === 'including_gst')) {
+        if (masterMode === 'without_gst') {
+          await applyWithoutGstAdjustment(conn, {
+            propertyId: req.user.property_id, folioId: group.master_folio_id,
+            keyScope: `group:${group.id}`, userId: req.user.id
+          });
+        } else {
+          await applyIncludingGstAdjustment(conn, {
+            propertyId: req.user.property_id, folioId: group.master_folio_id,
+            keyScope: `group:${group.id}`, userId: req.user.id
+          });
+        }
         await recalcFolio(conn, group.master_folio_id);
       }
       const statement = await groupBilling.buildGroupSettlement(conn, group.id, req.user.property_id);
@@ -2244,6 +2258,7 @@ async function completeGroupCheckoutHandler(req, res) {
         total_charges: result.statement.totals.total_charges, total_payments: result.statement.totals.total_payments,
         outstanding: result.statement.totals.outstanding }, req
     });
+    try { require('../../services/without-gst-cleanup').notifyCheckout(req.user.property_id); } catch (cleanupErr) { /* cleanup is best effort */ }
     res.json({
       success: true,
       message: `Group checkout completed. Invoice ${result.document_number || ''}.`.trim(),
@@ -2414,8 +2429,15 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
       const master = await conn.get('SELECT id FROM folios WHERE id = ?', [group.master_folio_id]);
       if (master) {
         await recalcFolio(conn, master.id);
-        if (requestedBillingMode(req.body.billing_mode) === 'without_gst') {
+        const masterMode = requestedBillingMode(req.body.billing_mode);
+        if (masterMode === 'without_gst') {
           await applyWithoutGstAdjustment(conn, {
+            propertyId: req.user.property_id, folioId: master.id,
+            keyScope: `group:${group.id}`, userId: req.user.id
+          });
+          await recalcFolio(conn, master.id);
+        } else if (masterMode === 'including_gst') {
+          await applyIncludingGstAdjustment(conn, {
             propertyId: req.user.property_id, folioId: master.id,
             keyScope: `group:${group.id}`, userId: req.user.id
           });
@@ -2540,6 +2562,7 @@ router.post('/:id/checkout', authenticateToken, requireRoles(...GROUP_ROLES), as
         require('../../services/cloud/agent').notifyCheckout(req.user.property_id, result.stay_ids, 'group_checked_out').catch(() => {});
       } catch (cloudErr) { /* cloud is optional */ }
     }
+    try { require('../../services/without-gst-cleanup').notifyCheckout(req.user.property_id); } catch (cleanupErr) { /* cleanup is best effort */ }
     res.json({
       success: true,
       message: result.already_completed
@@ -2615,10 +2638,14 @@ async function sendGroupSettlementPdf(req, res) {
     if (result.preview) {
       payload.document_label = payload.billing_mode === 'without_gst'
         ? 'GROUP CHECKOUT INVOICE PREVIEW (WITHOUT GST)'
-        : 'GROUP CHECKOUT INVOICE PREVIEW';
+        : (payload.billing_mode === 'including_gst'
+          ? 'GROUP CHECKOUT INVOICE PREVIEW (INCLUDING GST)'
+          : 'GROUP CHECKOUT INVOICE PREVIEW');
       payload.disclaimer = payload.billing_mode === 'without_gst'
         ? 'Without GST preview only. No GST is charged. The final group checkout invoice is issued when group checkout is completed.'
-        : 'Preview only. The final group checkout invoice is issued when group checkout is completed.';
+        : (payload.billing_mode === 'including_gst'
+          ? 'Including GST preview only. Room rent is inclusive of GST and GST shown is included, not added on top. The final group checkout invoice is issued when group checkout is completed.'
+          : 'Preview only. The final group checkout invoice is issued when group checkout is completed.');
     }
     await sendInvoicePdf(res, payload, `group-checkout-${result.preview ? 'preview' : 'settlement'}-${result.statement.group.group_booking_number}.pdf`);
   } catch (err) {

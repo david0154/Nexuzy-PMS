@@ -519,7 +519,59 @@ async function streamPosterPdf(res, property, rooms, options = {}) {
   doc.end();
 }
 
+// When Nexuzy PMS Cloud is configured with Internet Room QR, every room needs
+// a permanent token so printed posters and the cloud link work at once. This
+// creates only missing tokens; existing room QRs are never rotated here.
+async function autoConfigureCloudRoomQr(propertyId, options = {}) {
+  const cloudBase = await cloudConfig.getCloudGuestBase(propertyId).catch(() => null);
+  if (!cloudBase) {
+    return { created: 0, cloud: false, portal_base_url: null, rooms: [] };
+  }
+  if (options.forceFeature) {
+    await db.run('UPDATE properties SET room_qr_enabled = 1, guest_portal_enabled = 1 WHERE id = ?', [propertyId]);
+  }
+  const property = await db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
+  if (!property || Number(property.room_qr_enabled) !== 1 || Number(property.guest_portal_enabled) !== 1) {
+    return { created: 0, cloud: true, portal_base_url: trimTrailingSlashes(cloudBase), rooms: [] };
+  }
+  const missing = await db.all(
+    `SELECT r.id AS room_id, r.room_number
+     FROM rooms r
+     LEFT JOIN room_qr_codes q ON q.room_id = r.id AND q.property_id = r.property_id
+     WHERE r.property_id = ? AND q.id IS NULL
+     ORDER BY CAST(r.room_number AS INTEGER) ASC, r.room_number ASC`,
+    [propertyId]
+  );
+  const created = [];
+  const base = trimTrailingSlashes(cloudBase);
+  if (missing.length) {
+    await db.transaction(async (conn) => {
+      for (const room of missing) {
+        const token = newQrToken();
+        await conn.run(
+          `INSERT INTO room_qr_codes (id, property_id, room_id, qr_token, is_active, created_by)
+           VALUES (?, ?, ?, ?, 1, ?)`,
+          [crypto.randomUUID(), propertyId, room.room_id, token, options.userId || null]
+        );
+        created.push({ room_id: room.room_id, room_number: room.room_number, portal_url: guestUrl(base, token, room.room_number) });
+      }
+    });
+    if (created.length) {
+      try {
+        await db.run(
+          `INSERT INTO audit_logs (id, property_id, user_id, action, entity_type, entity_id, details)
+           VALUES (?, ?, ?, 'AUTO_CONFIGURE_CLOUD_ROOM_QR', 'room_qr', ?, ?)`,
+          [crypto.randomUUID(), propertyId, options.userId || null, propertyId,
+            JSON.stringify({ created: created.map(row => row.room_number), portal_base_url: base, source: 'Nexuzy PMS Cloud' })]
+        );
+      } catch (err) { /* audit is best effort */ }
+    }
+  }
+  return { created: created.length, cloud: true, portal_base_url: base, rooms: created };
+}
+
 module.exports = {
+  autoConfigureCloudRoomQr,
   newQrToken,
   guestBaseUrl,
   guestPortalInfo,

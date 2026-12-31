@@ -6,6 +6,16 @@ must match `package.json`.
 
 ## [1.4.6] — 2026-12-30
 
+### Including GST checkout, Without GST auto-delete and cloud auto-setup
+
+- **Including GST checkout option.** Reservation checkout, combined checkout and payment, instant/walk-in checkout, group room checkout and whole group checkout now show a third bill type: **Including GST**. The room price is treated as already including GST; each room rent line splits into net room value plus embedded CGST/SGST and the payable total stays at the room price. Other charges keep normal GST. Bills, group settlement statements and PDFs show the included tax clearly and never add it on top again.
+- **Including GST accounting and GST reports.** The included GST posts to output GST and room revenue posts at the net value. Including GST invoices remain normal GST tax invoices in GST summaries, GSTR-1 and GSTR-3B. They are never treated as Without GST.
+- **Without GST auto-delete setting.** Settings → Tax Configuration has a new **Auto-delete Without GST booking and bill records 20 minutes after checkout** switch. It is off by default. When enabled, each Without GST checkout is retained for 20 minutes and then removed; cleanup also runs again every 20 minutes and at PMS startup. Settings changes apply immediately to old eligible records.
+- **Only Without GST data is removed.** Cleanup deletes the checked-out stay/folio/invoice/payment/refund/journal rows, linked reservation or group room data, whole completed groups, settlement documents and snapshots, and unreferenced guest profiles. With GST and Including GST bills, stays, groups and records are never deleted. The hotel profile, rooms and master data stay. A short audit row is written without guest name, phone or email.
+- **Cloud auto-configuration.** Turning cloud on or connecting it now automatically enables remote staff access and Internet Room QR, turns on the Room QR and Guest Portal feature flags, and generates missing permanent room QR tokens when the cloud guest address is known. Manual switches can still be turned off after connecting and are respected.
+- **Cloud Room QR poster and diagnostics.** Room QR generation, regeneration, posters and diagnostics work through the verified Nexuzy PMS Cloud guest address even when Local Network is off. Diagnostics reports cloud link detection and cloud route checks instead of marking LAN off as a failure.
+- **Tests and version.** Added `test/v146-including-cleanup-tests.js` covering Including GST individual/group checkout, embedded GST accounting and GST summary, the auto-delete setting and 20-minute retention, full group cleanup, protection of With GST/Including GST data, and cloud auto-config with LAN-off poster printing. PMS version remains 1.4.6.
+
 ### Nexuzy PMS Cloud — optional communication infrastructure
 
 - **Separate cloud project.** New `cloud/` folder is an independent Next.js project named **Nexuzy PMS Cloud**, with its own package, TypeScript config, Vercel config, environment example and deployment guide. Developed by Nexuzy Lab. It does not replace the native PMS, Express backend or SQLite database.

@@ -97,6 +97,10 @@ async function heartbeatOnce(propertyId) {
       guest_base_url: result.guest_base_url || config.guest_base_url || null,
       active_clients: Array.isArray(result.active_clients) ? result.active_clients : []
     });
+    // A connected cloud hotel gets missing room QR tokens automatically, so
+    // room posters can be printed without a manual Generate All step. Existing
+    // tokens and manually disabled room QR settings are respected.
+    await autoConfigureCloudFeatures(propertyId, { force: false });
     return result;
   } catch (err) {
     await markCloudError(propertyId, err);
@@ -332,6 +336,30 @@ function startRuntime(propertyId) {
   runtime.set(propertyId, entry);
 }
 
+// Turn on the PMS features that cloud remote staff and internet room QR need:
+// local room QR + guest portal flags and missing room QR tokens. Called with
+// force=true only when cloud is newly connected, so a later manual turn-off is
+// never overridden by a heartbeat.
+async function autoConfigureCloudFeatures(propertyId, options = {}) {
+  try {
+    if (options.force) {
+      await db.run('UPDATE properties SET room_qr_enabled = 1, guest_portal_enabled = 1 WHERE id = ?', [propertyId]);
+    }
+    const roomqr = require('../roomqr');
+    const result = await roomqr.autoConfigureCloudRoomQr(propertyId, {
+      forceFeature: Boolean(options.force),
+      userId: options.userId || null
+    });
+    if (result && result.created > 0) {
+      console.log(`  Cloud auto-config: ${result.created} room QR code(s) generated for property ${propertyId}`);
+    }
+    return result || { created: 0 };
+  } catch (err) {
+    console.warn(`Cloud auto-config skipped: ${err.message}`);
+    return { created: 0, error: err.message };
+  }
+}
+
 async function connect(propertyId) {
   const config = await configStore.getConfig(propertyId);
   if (!config.connection_id) throw new Error('Enter the hotel connection ID from Nexuzy PMS Cloud.');
@@ -367,6 +395,8 @@ async function connect(propertyId) {
     }
     await configStore.saveConfig(propertyId, {
       enabled: 1,
+      remote_staff_enabled: 1,
+      internet_room_qr_enabled: 1,
       device_id: parsed.device_id,
       device_secret: parsed.device_secret,
       enrollment_secret: '',
@@ -376,10 +406,18 @@ async function connect(propertyId) {
       enrolled_at: new Date().toISOString()
     });
   } else {
-    await configStore.saveConfig(propertyId, { enabled: 1, status: 'connected', last_error: null });
+    await configStore.saveConfig(propertyId, {
+      enabled: 1, remote_staff_enabled: 1, internet_room_qr_enabled: 1,
+      status: 'connected', last_error: null
+    });
   }
+  // Cloud is configured: remote staff and internet Room QR switches plus the
+  // room QR/guest portal feature flags turn on automatically. Staff can turn
+  // either cloud switch off later without it being forced back on.
+  await autoConfigureCloudFeatures(propertyId, { force: true });
   startRuntime(propertyId);
   await heartbeatOnce(propertyId);
+  await autoConfigureCloudFeatures(propertyId, { force: false });
   return configStore.publicConfig(await configStore.getConfig(propertyId));
 }
 
@@ -392,9 +430,17 @@ async function disconnect(propertyId) {
 async function reconnect(propertyId) {
   const config = await configStore.getConfig(propertyId);
   if (!config.device_id || !config._device_secret) throw new Error('Connect this PMS first.');
-  await configStore.saveConfig(propertyId, { enabled: 1, status: 'connected', last_error: null });
+  const recoverSwitches = !config.enabled;
+  const updates = { enabled: 1, status: 'connected', last_error: null };
+  if (recoverSwitches) {
+    updates.remote_staff_enabled = 1;
+    updates.internet_room_qr_enabled = 1;
+  }
+  await configStore.saveConfig(propertyId, updates);
+  await autoConfigureCloudFeatures(propertyId, { force: recoverSwitches });
   startRuntime(propertyId);
   await heartbeatOnce(propertyId);
+  await autoConfigureCloudFeatures(propertyId, { force: false });
   return configStore.publicConfig(await configStore.getConfig(propertyId));
 }
 
@@ -478,7 +524,10 @@ async function start(options = {}) {
   try {
     const configs = await configStore.listEnabledConfigs();
     for (const config of configs) {
-      if (config.device_id && config._device_secret) startRuntime(config.property_id);
+      if (config.device_id && config._device_secret) {
+        startRuntime(config.property_id);
+        await autoConfigureCloudFeatures(config.property_id, { force: false });
+      }
     }
   } catch (err) {
     console.warn(`Nexuzy PMS Cloud agent did not start: ${err.message}`);
@@ -502,5 +551,6 @@ module.exports = {
   flushOutbox,
   startRuntime,
   stopRuntime,
+  autoConfigureCloudFeatures,
   isStarted: () => started
 };

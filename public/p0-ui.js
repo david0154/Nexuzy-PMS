@@ -626,7 +626,8 @@ async function openCheckoutPreview(stayId, checkoutDate, resetDate = false, bill
       ? checkoutPreviewState
       : null;
     const date = checkoutDate !== undefined ? checkoutDate : (prior ? prior.checkoutDate : null);
-    const mode = (billingMode || (prior && prior.billingMode) || 'with_gst') === 'without_gst' ? 'without_gst' : 'with_gst';
+    const rawMode = billingMode || (prior && prior.billingMode) || 'with_gst';
+    const mode = rawMode === 'without_gst' ? 'without_gst' : (rawMode === 'including_gst' ? 'including_gst' : 'with_gst');
     const params = new URLSearchParams();
     if (date) params.set('checkout_date', date);
     params.set('gst_mode', mode);
@@ -674,8 +675,9 @@ function checkoutBillingPayload() {
 function renderCheckoutPreview(preview) {
   const t = preview.totals;
   const withoutGstEnabled = preview.without_gst_enabled !== false && !(preview.property && preview.property.without_gst_billing_enabled === false);
-  const billingMode = preview.billing_mode === 'without_gst' ? 'without_gst' : 'with_gst';
+  const billingMode = preview.billing_mode === 'without_gst' ? 'without_gst' : (preview.billing_mode === 'including_gst' ? 'including_gst' : 'with_gst');
   const withoutGst = billingMode === 'without_gst';
+  const includingGst = billingMode === 'including_gst';
   const guest = (preview.stay && preview.stay.guest) || {};
   const billingGuest = { gstin: guest.gstin || '', name: guest.company || guest.name || '', address: guest.address || '', city: guest.city || '', state: guest.state || '', email: guest.email || '' };
   const container = document.getElementById('checkout-preview-content');
@@ -699,16 +701,18 @@ function renderCheckoutPreview(preview) {
       </div>
     </div>
 
-    ${withoutGstEnabled ? `<div class="mt-3 p-3 bg-slate-800/50 border border-slate-700 rounded-lg space-y-2">
+    <div class="mt-3 p-3 bg-slate-800/50 border border-slate-700 rounded-lg space-y-2">
       <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-300">Bill type</div>
       <div class="flex flex-wrap gap-3 text-[11px] text-slate-200">
-        <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="checkout-billing-mode" value="with_gst" ${!withoutGst ? 'checked' : ''} onchange="changeCheckoutBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
-        <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="checkout-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeCheckoutBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="checkout-billing-mode" value="with_gst" ${billingMode === 'with_gst' ? 'checked' : ''} onchange="changeCheckoutBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="checkout-billing-mode" value="including_gst" ${includingGst ? 'checked' : ''} onchange="changeCheckoutBillingMode('including_gst')" class="accent-indigo-500"> <span><b>Including GST</b> (room price already includes GST)</span></label>
+        ${withoutGstEnabled ? `<label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="checkout-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeCheckoutBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>` : ''}
       </div>
-      <p class="text-[10px] text-slate-500">With GST is selected by default on every checkout. Choose Without GST only when the hotel wants a bill with no GST.</p>
-    </div>` : ''}
+      <p class="text-[10px] text-slate-500">With GST is selected by default on every checkout. Including GST treats the room price as GST-inclusive and shows the included CGST/SGST without adding it on top. Choose Without GST only when the hotel wants a bill with no GST.</p>
+    </div>
 
     ${withoutGst ? `<div class="mt-3 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-[11px] text-amber-200"><b>Without GST bill selected.</b> No GST, CGST or SGST is added. The payable amount is the net room rent and other charges only.</div>` : ''}
+    ${includingGst ? `<div class="mt-3 p-2.5 bg-indigo-500/10 border border-indigo-500/30 rounded-lg text-[11px] text-indigo-200"><b>Including GST bill selected.</b> The room price already includes GST. CGST and SGST are shown as included in the room price and are not added on top of the bill.</div>` : ''}
 
     <div class="mt-3 p-3 bg-slate-800/50 border border-slate-700 rounded-lg flex flex-wrap items-end gap-2">
       <div class="min-w-[200px] flex-1">
@@ -814,7 +818,7 @@ function renderCheckoutPreview(preview) {
     </div>
 
     <div class="mt-3 p-3 bg-slate-900/60 border border-slate-700 rounded-lg text-[10px] text-slate-400">
-      <div class="font-bold uppercase tracking-wider text-slate-300 mb-1">${withoutGst ? 'Without GST bill' : 'GST compliance'}</div>
+      <div class="font-bold uppercase tracking-wider text-slate-300 mb-1">${withoutGst ? 'Without GST bill' : (includingGst ? 'Including GST bill' : 'GST compliance')}</div>
       ${withoutGst ? `<div class="text-amber-200">This bill is issued without GST. No GST, CGST or SGST is added. Local tax (if enabled) is a separate non-GST levy.</div>` : `
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-1">
         <div>Hotel GSTIN: <span class="font-mono text-white">${preview.property && preview.property.gstin ? preview.property.gstin : 'Not configured'}</span></div>
@@ -914,7 +918,9 @@ async function collectAndCheckout(method) {
   const payable = preview.totals.rounding_preview && preview.totals.rounding_preview.enabled
     ? preview.totals.rounding_preview.rounded_payable
     : preview.totals.balance_due;
-  const billType = preview.billing_mode === 'without_gst' ? 'a WITHOUT GST bill' : 'a GST tax invoice';
+  const billType = preview.billing_mode === 'without_gst'
+    ? 'a WITHOUT GST bill'
+    : (preview.billing_mode === 'including_gst' ? 'an INCLUDING GST tax invoice' : 'a GST tax invoice');
   if (!confirm(`Collect ${money(payable)} by ${method.toUpperCase()} for Room ${preview.stay.room_number} and complete checkout? This issues ${billType} and revokes the guest session.`)) return;
 
   checkoutPreviewState.idempotencyKey = checkoutPreviewState.idempotencyKey ||

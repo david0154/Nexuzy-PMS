@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS properties (
     booking_edit_enabled INTEGER DEFAULT 0, -- admin/GM can edit dates, room, rate and guest name
     generate_bill_enabled INTEGER DEFAULT 1, -- Generate Bill without checkout button and route
     without_gst_billing_enabled INTEGER DEFAULT 1, -- show With GST / Without GST choice at reservation and group checkout
+    without_gst_auto_delete_enabled INTEGER DEFAULT 0, -- auto-delete Without GST records 20 minutes after checkout
     auto_assign_on_booking INTEGER DEFAULT 0,
     auto_assign_on_checkin INTEGER DEFAULT 1,
     require_inspected_for_checkin INTEGER DEFAULT 1,

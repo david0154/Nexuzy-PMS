@@ -5,7 +5,8 @@
 const { v4: uuidv4 } = require('uuid');
 const {
   round2, recalcFolio, allocateAdvanceToFolio, recordPayment,
-  buildCheckoutPreview
+  buildCheckoutPreview, requestedBillingMode, entriesForBillingMode,
+  hasWithoutGstAdjustment, hasIncludingGstAdjustment, includedTaxOn
 } = require('./billing');
 const { nextDocumentNumber, insertDocument } = require('./documents');
 const accounting = require('./accounting');
@@ -612,10 +613,19 @@ function addEntryToBreakdown(bd, entry) {
   return bd;
 }
 
-async function folioSummary(conn, folio) {
+async function folioSummary(conn, folio, options = {}) {
   if (!folio) return null;
   const recalc = await recalcFolio(conn, folio.id);
-  const entries = await conn.all('SELECT * FROM folio_entries WHERE folio_id = ? ORDER BY date ASC, created_at ASC', [folio.id]);
+  const rawEntries = await conn.all('SELECT * FROM folio_entries WHERE folio_id = ? ORDER BY date ASC, created_at ASC', [folio.id]);
+  const existingWithout = hasWithoutGstAdjustment(rawEntries);
+  const existingIncluding = hasIncludingGstAdjustment(rawEntries);
+  let mode = 'with_gst';
+  if (existingWithout) mode = 'without_gst';
+  else if (existingIncluding) mode = 'including_gst';
+  else if (options.billing_mode === 'without_gst' || options.billing_mode === 'including_gst') mode = options.billing_mode;
+  // Preview entries follow the chosen bill type; posted adjustment rows are
+  // replaced by the same transformation so preview, invoice and ledger agree.
+  const entries = mode === 'with_gst' ? rawEntries : entriesForBillingMode(rawEntries, mode);
   const breakdown = emptyBreakdown();
   for (const entry of entries) addEntryToBreakdown(breakdown, entry);
   const payments = await conn.all(
@@ -635,7 +645,9 @@ async function folioSummary(conn, folio) {
      ORDER BY created_at ASC`,
     [folio.id, folio.id]
   ).catch(() => []);
+  const totalCharges = round2(entries.reduce((sum, entry) => sum + Number(entry.total_amount || 0), 0));
   const totalPayments = round2(payments.reduce((sum, p) => sum + Number(p.amount || 0), 0) - refunds.reduce((sum, r) => sum + Number(r.amount || 0), 0));
+  const balance = round2(totalCharges - totalPayments);
   const advancePayments = round2(payments.filter(p => p.payment_type === 'advance_deposit').reduce((sum, p) => sum + Number(p.amount || 0), 0));
   const transfersIn = round2(transferRows.filter(t => t.destination_folio_id === folio.id).reduce((sum, t) => sum + Number(t.amount || 0), 0));
   const transfersOut = round2(transferRows.filter(t => t.source_folio_id === folio.id).reduce((sum, t) => sum + Number(t.amount || 0), 0));
@@ -644,17 +656,19 @@ async function folioSummary(conn, folio) {
     folio_number: folio.folio_number,
     status: folio.status,
     invoice_id: folio.invoice_id || null,
-    total_charges: recalc.totalCharges,
+    total_charges: totalCharges,
     total_payments: totalPayments,
     advance_payments: advancePayments,
     refunds: round2(refunds.reduce((sum, r) => sum + Number(r.amount || 0), 0)),
-    balance: recalc.balance,
-    outstanding: recalc.balance > 0.004 ? recalc.balance : 0,
-    refund_due: recalc.balance < -0.004 ? Math.abs(recalc.balance) : 0,
+    balance,
+    outstanding: balance > 0.004 ? balance : 0,
+    refund_due: balance < -0.004 ? Math.abs(balance) : 0,
     transfers_in: transfersIn,
     transfers_out: transfersOut,
     breakdown,
-    without_gst: entries.some(entry => entry.department === 'gst_adjustment' || entry.reference_type === 'without_gst'),
+    without_gst: mode === 'without_gst',
+    including_gst: mode === 'including_gst',
+    billing_mode: mode,
     payments,
     refunds
   };
@@ -663,10 +677,13 @@ async function folioSummary(conn, folio) {
 async function buildGroupSettlement(conn, groupId, propertyId, options = {}) {
   const group = await getGroup(conn, groupId, propertyId);
   const property = await conn.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
-  const withoutGstRequested = ['without_gst', 'without-gst', 'nogst', 'no_gst']
-    .includes(String(options.billing_mode || '').trim().toLowerCase());
-  const withoutGstPreview = withoutGstRequested && Number((property && property.without_gst_billing_enabled) ?? 1) !== 0;
-  let hasWithoutGst = withoutGstPreview;
+  const requestedMode = requestedBillingMode(options.billing_mode);
+  const previewMode = requestedMode === 'without_gst' && Number((property && property.without_gst_billing_enabled) ?? 1) === 0
+    ? 'with_gst'
+    : requestedMode;
+  let hasWithoutGst = previewMode === 'without_gst';
+  let hasIncludingGst = previewMode === 'including_gst';
+  const summaryOptions = { billing_mode: previewMode };
   const rooms = await conn.all(
     `SELECT gr.*, rt.name AS room_type_name, rt.tax_rate AS room_tax_rate, r.room_number
      FROM group_room_reservations gr
@@ -677,8 +694,9 @@ async function buildGroupSettlement(conn, groupId, propertyId, options = {}) {
     [groupId]
   );
   const masterFolio = await getMasterFolio(conn, group, propertyId);
-  const master = masterFolio ? await folioSummary(conn, masterFolio) : null;
+  const master = masterFolio ? await folioSummary(conn, masterFolio, summaryOptions) : null;
   if (master && master.without_gst) hasWithoutGst = true;
+  if (master && master.including_gst) hasIncludingGst = true;
   const allocationSummary = await getAdvanceSummary(conn, groupId, propertyId);
   const allocMap = new Map(allocationSummary.rooms.map(r => [r.room_slot_id, r.advance_allocated]));
   const transfers = await conn.all(
@@ -738,17 +756,9 @@ async function buildGroupSettlement(conn, groupId, propertyId, options = {}) {
       )
       : null;
     if (folio) {
-      const fs = await folioSummary(conn, folio);
+      const fs = await folioSummary(conn, folio, summaryOptions);
       if (fs.without_gst) hasWithoutGst = true;
-      if (withoutGstPreview && !fs.without_gst && fs.breakdown.tax > 0.004) {
-        const tax = fs.breakdown.tax;
-        fs.total_charges = round2(fs.total_charges - tax);
-        fs.balance = round2(fs.balance - tax);
-        fs.outstanding = fs.balance > 0.004 ? fs.balance : 0;
-        fs.refund_due = fs.balance < -0.004 ? Math.abs(fs.balance) : 0;
-        fs.breakdown.tax = 0;
-        fs.breakdown.other = round2(fs.breakdown.other - tax);
-      }
+      if (fs.including_gst) hasIncludingGst = true;
       const invoice = folio.invoice_id
         ? await conn.get('SELECT id, invoice_number FROM invoices WHERE id = ?', [folio.invoice_id])
         : await conn.get("SELECT id, invoice_number FROM invoices WHERE folio_id = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 1", [folio.id]);
@@ -786,9 +796,12 @@ async function buildGroupSettlement(conn, groupId, propertyId, options = {}) {
       roomsAdvances = round2(roomsAdvances + fs.advance_payments);
     } else {
       const estimate = await roomChargeEstimate(conn, room);
-      if (withoutGstPreview && estimate.tax > 0.004) {
-        estimate.gross = round2(estimate.gross - estimate.tax);
+      if (previewMode === 'without_gst') {
+        estimate.gross = estimate.base;
         estimate.tax = 0;
+      } else if (previewMode === 'including_gst') {
+        estimate.tax = includedTaxOn(estimate.base, Number(room.room_tax_rate) || 0);
+        estimate.gross = estimate.base;
       }
       baseRow.charges = estimate.gross;
       baseRow.total_charges = estimate.gross;
@@ -809,15 +822,6 @@ async function buildGroupSettlement(conn, groupId, propertyId, options = {}) {
   let masterRefunds = 0;
   let masterMethods = {};
   if (master) {
-    if (withoutGstPreview && !master.without_gst && master.breakdown.tax > 0.004) {
-      const tax = master.breakdown.tax;
-      master.total_charges = round2(master.total_charges - tax);
-      master.balance = round2(master.balance - tax);
-      master.outstanding = master.balance > 0.004 ? master.balance : 0;
-      master.refund_due = master.balance < -0.004 ? Math.abs(master.balance) : 0;
-      master.breakdown.tax = 0;
-      master.breakdown.other = round2(master.breakdown.other - tax);
-    }
     masterCharges = master.total_charges;
     masterPayments = master.total_payments;
     masterBalance = master.balance;
@@ -917,9 +921,9 @@ async function buildGroupSettlement(conn, groupId, propertyId, options = {}) {
     })),
     advance_allocation: allocationSummary,
     payments: paymentRows,
-    billing_mode: hasWithoutGst ? 'without_gst' : 'with_gst',
+    billing_mode: hasWithoutGst ? 'without_gst' : (hasIncludingGst ? 'including_gst' : 'with_gst'),
     totals: {
-      billing_mode: hasWithoutGst ? 'without_gst' : 'with_gst',
+      billing_mode: hasWithoutGst ? 'without_gst' : (hasIncludingGst ? 'including_gst' : 'with_gst'),
       total_charges: totalCharges,
       room_charges: roomsCharges,
       master_charges: masterCharges,
@@ -986,6 +990,8 @@ function buildSettlementPayload(statement, documentNumber) {
   const group = statement.group || {};
   const withoutGst = statement.billing_mode === 'without_gst'
     || (statement.totals && statement.totals.billing_mode === 'without_gst');
+  const includingGst = !withoutGst && (statement.billing_mode === 'including_gst'
+    || (statement.totals && statement.totals.billing_mode === 'including_gst'));
   const customer = group.billing || {};
   const property = statement.property || {};
   const items = [];
@@ -1045,12 +1051,16 @@ function buildSettlementPayload(statement, documentNumber) {
     invoice_number: documentNumber,
     booking_reference: group.group_booking_number,
     date: today(),
-    document_label: withoutGst ? 'GROUP CHECKOUT INVOICE (WITHOUT GST)' : 'GROUP CHECKOUT INVOICE',
+    document_label: withoutGst
+      ? 'GROUP CHECKOUT INVOICE (WITHOUT GST)'
+      : (includingGst ? 'GROUP CHECKOUT INVOICE (INCLUDING GST)' : 'GROUP CHECKOUT INVOICE'),
     is_tax_invoice: false,
-    billing_mode: withoutGst ? 'without_gst' : 'with_gst',
+    billing_mode: withoutGst ? 'without_gst' : (includingGst ? 'including_gst' : 'with_gst'),
     disclaimer: withoutGst
       ? 'Consolidated Without GST group checkout invoice. No GST is charged on this invoice.'
-      : 'Consolidated group checkout invoice. Individual room GST tax invoices are issued separately.',
+      : (includingGst
+        ? 'Consolidated Including GST group checkout invoice. Room rent is inclusive of GST; GST shown is included in the room rent and is not added on top.'
+        : 'Consolidated group checkout invoice. Individual room GST tax invoices are issued separately.'),
     property,
     customer: {
       name: customer.name || group.group_name,

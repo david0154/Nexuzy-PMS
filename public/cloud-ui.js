@@ -140,6 +140,19 @@ async function handleSaveGuestBranding(event) {
   }
 }
 
+// Configuring cloud turns on remote staff access and Internet Room QR by
+// default. Reflect that in the form right away; staff can still uncheck them
+// after the connection is saved.
+document.addEventListener('change', (event) => {
+  if (!event.target || event.target.id !== 'cloud-enabled') return;
+  if (event.target.checked) {
+    cloudSetChecked('cloud-remote-staff', true);
+    cloudSetChecked('cloud-internet-qr', true);
+    const detail = document.getElementById('cloud-status-detail');
+    if (detail) detail.textContent = 'Remote staff access and Internet Room QR turn on automatically when cloud is configured. You can switch either off later.';
+  }
+});
+
 // Keep the guest branding logo preview in step with the hotel logo upload.
 document.addEventListener('change', (event) => {
   if (!event.target || event.target.id !== 'hotel-logo-input') return;

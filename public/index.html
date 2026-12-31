@@ -2848,6 +2848,13 @@
                 </label>
                 <p class="text-[10px] text-slate-500">On by default. At reservation checkout and group checkout staff still see <b>With GST</b> selected by default. A staff member can manually choose <b>Without GST</b> to issue a bill with no GST, CGST or SGST. Turn this off to hide the Without GST option and block it on the server.</p>
               </div>
+              <div class="p-3 bg-slate-800/40 border border-slate-700 rounded-xl space-y-2">
+                <label class="flex items-start gap-2 text-xs font-bold text-white">
+                  <input type="checkbox" id="tax-without-gst-auto-delete-enabled" class="mt-0.5 accent-indigo-500">
+                  <span>Auto-delete Without GST booking and bill records 20 minutes after checkout</span>
+                </label>
+                <p class="text-[10px] text-slate-500">Off by default. When enabled, every Without GST record — reservation, instant/walk-in stay, group booking, group room, bill, invoice, payment and linked ledger entry — is removed 20 minutes after its Without GST checkout, and cleanup runs again every 20 minutes. With GST and Including GST records are never deleted. The hotel name, phone and email stay, but the guest name and phone are also masked in the cleanup log.</p>
+              </div>
               <div>
                 <h4 class="text-xs font-bold text-white mb-2">Room QR &amp; Guest Services</h4>
                 <div class="grid grid-cols-2 md:grid-cols-3 gap-2 text-xs text-slate-300">

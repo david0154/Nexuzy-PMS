@@ -265,14 +265,74 @@ function isWithoutGstEntry(entry) {
   return Boolean(entry) && (entry.department === 'gst_adjustment' || entry.reference_type === 'without_gst');
 }
 
+// Including GST billing: room rent is treated as a GST-inclusive tariff. An
+// adjustment row moves the embedded GST out of the payable room rent while
+// keeping it visible in the tax breakup, so room price + included GST equals
+// the room price on the bill (GST is not added on top).
+function isIncludingGstEntry(entry) {
+  return Boolean(entry) && (entry.department === 'gst_inclusive_adjustment' || entry.reference_type === 'including_gst');
+}
+
+function isGstAdjustmentEntry(entry) {
+  return isWithoutGstEntry(entry) || isIncludingGstEntry(entry);
+}
+
 function hasWithoutGstAdjustment(entries) {
   return (entries || []).some(isWithoutGstEntry);
+}
+
+function hasIncludingGstAdjustment(entries) {
+  return (entries || []).some(isIncludingGstEntry);
 }
 
 function requestedBillingMode(value) {
   if (value === true || value === 1 || value === '1') return 'without_gst';
   const mode = String(value || '').trim().toLowerCase();
-  return ['without_gst', 'without-gst', 'nogst', 'no_gst'].includes(mode) ? 'without_gst' : 'with_gst';
+  if (['without_gst', 'without-gst', 'nogst', 'no_gst'].includes(mode)) return 'without_gst';
+  if (['including_gst', 'including-gst', 'inclusive', 'gst_inclusive', 'gst-inclusive', 'including'].includes(mode)) return 'including_gst';
+  return 'with_gst';
+}
+
+function includedTaxOn(net, rate) {
+  const amount = Number(net) || 0;
+  const percent = Number(rate) || 0;
+  if (!(percent > 0)) return 0;
+  return round2(amount * (percent / (100 + percent)));
+}
+
+// Converts a room-rent entry to an inclusive-GST line: the tariff (quantity ×
+// unit_price) is the final amount, split into taxable value plus embedded GST.
+function inclusiveRoomEntry(entry) {
+  if (!entry || entry.department !== 'room_rent') return entry;
+  const quantity = Number(entry.quantity) || 0;
+  const tariff = round2(quantity * (Number(entry.unit_price) || 0));
+  const rate = Number(entry.tax_rate) || 0;
+  const tax = includedTaxOn(tariff, rate);
+  const taxable = round2(tariff - tax);
+  return {
+    ...entry,
+    unit_price: quantity ? taxable / quantity : taxable,
+    tax_amount: tax,
+    total_amount: tariff
+  };
+}
+
+// Preview/bill entries for a hypothetical or already-applied billing mode.
+// Adjustment rows are hidden; the original charges are transformed instead.
+function entriesForBillingMode(entries, mode) {
+  const source = (entries || []).filter(entry => !isGstAdjustmentEntry(entry));
+  if (mode === 'without_gst') {
+    return source.map(entry => ({
+      ...entry,
+      tax_rate: 0,
+      tax_amount: 0,
+      total_amount: round2(Number(entry.quantity || 0) * Number(entry.unit_price || 0))
+    }));
+  }
+  if (mode === 'including_gst') {
+    return source.map(entry => inclusiveRoomEntry(entry));
+  }
+  return source;
 }
 
 // Applies the Without GST choice to a live folio. The original charge rows are
@@ -293,6 +353,11 @@ async function applyWithoutGstAdjustment(conn, {
     throw error;
   }
   const entries = await conn.all('SELECT * FROM folio_entries WHERE folio_id = ?', [folioId]);
+  if (hasIncludingGstAdjustment(entries)) {
+    const error = new Error('This bill is already set to Including GST. Cancel the checkout and start again to change the bill type.');
+    error.statusCode = 400;
+    throw error;
+  }
   const chargedTax = round2(entries
     .filter(entry => !isWithoutGstEntry(entry))
     .reduce((sum, entry) => sum + Number(entry.tax_amount || 0), 0));
@@ -319,6 +384,77 @@ async function applyWithoutGstAdjustment(conn, {
   );
   await recalcFolio(conn, folioId);
   return { applied: true, mode: 'without_gst', removed_tax: Math.abs(delta) };
+}
+
+// Applies Including GST to room rent on a live folio. The original room charge
+// rows stay untouched; one or more adjustment rows move the embedded GST out
+// of the payable total while keeping it in the tax breakup. Idempotent for
+// retries and recalculates if a room charge is added later.
+async function applyIncludingGstAdjustment(conn, {
+  propertyId,
+  folioId,
+  stayId = null,
+  keyScope = null,
+  userId = null
+}) {
+  const entries = await conn.all('SELECT * FROM folio_entries WHERE folio_id = ?', [folioId]);
+  if (hasWithoutGstAdjustment(entries)) {
+    const error = new Error('This bill is already set to Without GST. Cancel the checkout and start again to change the bill type.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const targets = new Map();
+  for (const entry of entries) {
+    if (entry.department !== 'room_rent' || isGstAdjustmentEntry(entry)) continue;
+    const rate = Number(entry.tax_rate) || 0;
+    if (!(rate > 0)) continue;
+    const net = round2((Number(entry.quantity) || 0) * (Number(entry.unit_price) || 0));
+    if (Math.abs(net) < 0.005) continue;
+    const included = includedTaxOn(net, rate);
+    const originalTax = round2(entry.tax_amount);
+    const current = targets.get(rate) || { rate, base: 0, tax: 0, total: 0 };
+    current.base = round2(current.base - included);
+    current.tax = round2(current.tax + (included - originalTax));
+    current.total = round2(current.total - originalTax);
+    targets.set(rate, current);
+  }
+  const existing = new Map();
+  for (const entry of entries) {
+    if (!isIncludingGstEntry(entry)) continue;
+    const rate = Number(entry.tax_rate) || 0;
+    const current = existing.get(rate) || { base: 0, tax: 0, total: 0 };
+    current.base = round2(current.base + (Number(entry.quantity) || 0) * (Number(entry.unit_price) || 0));
+    current.tax = round2(current.tax + Number(entry.tax_amount || 0));
+    current.total = round2(current.total + Number(entry.total_amount || 0));
+    existing.set(rate, current);
+  }
+  const scope = keyScope || stayId || folioId;
+  let appliedAny = false;
+  let includedTotal = 0;
+  for (const [rate, target] of targets) {
+    const already = existing.get(rate) || { base: 0, tax: 0, total: 0 };
+    const baseDelta = round2(target.base - already.base);
+    const taxDelta = round2(target.tax - already.tax);
+    const totalDelta = round2(target.total - already.total);
+    includedTotal = round2(includedTotal + Math.abs(target.base));
+    if (Math.abs(baseDelta) <= 0.004 && Math.abs(taxDelta) <= 0.004 && Math.abs(totalDelta) <= 0.004) continue;
+    const key = `including-gst:${scope}:${rate}:${Math.round(baseDelta * 100)}:${Math.round(taxDelta * 100)}:${Math.round(totalDelta * 100)}`;
+    const duplicate = await conn.get(
+      'SELECT id FROM folio_entries WHERE folio_id = ? AND idempotency_key = ?',
+      [folioId, key]
+    );
+    if (duplicate) continue;
+    await conn.run(
+      `INSERT INTO folio_entries
+       (id, folio_id, date, department, description, quantity, unit_price, tax_rate, tax_amount,
+        total_amount, reference_id, reference_type, created_by, idempotency_key)
+       VALUES (?, ?, date('now'), 'gst_inclusive_adjustment', 'Including GST bill - GST included in room rent', 1, ?, ?, ?, ?, ?, 'including_gst', ?, ?)`,
+      [uuidv4(), folioId, baseDelta, rate, taxDelta, totalDelta, stayId || scope, userId, key]
+    );
+    appliedAny = true;
+  }
+  if (appliedAny) await recalcFolio(conn, folioId);
+  return { applied: appliedAny, mode: 'including_gst', included_tax: includedTotal };
 }
 
 function saleDiscountTotal(entries) {
@@ -489,22 +625,22 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
     });
   }
 
-  // Without GST choice: an existing adjustment on the ledger fixes the mode.
-  // An earlier preview can also ask for a hypothetical Without GST estimate;
-  // the request is honoured only while the hotel option is enabled.
+  // Bill type: an existing adjustment on the ledger fixes the mode. An
+  // earlier preview can also ask for a hypothetical Without GST or Including
+  // GST estimate; Without GST is honoured only while the hotel option is on.
   const withoutGstEnabled = Number(stay.without_gst_billing_enabled ?? 1) !== 0;
   const existingWithoutGst = hasWithoutGstAdjustment(postedEntries);
-  const withoutGst = existingWithoutGst
-    || (withoutGstEnabled && requestedBillingMode(options.billing_mode) === 'without_gst');
-  if (withoutGst) {
-    entries = entries
-      .filter(entry => !isWithoutGstEntry(entry))
-      .map(entry => ({
-        ...entry,
-        tax_rate: 0,
-        tax_amount: 0,
-        total_amount: round2(Number(entry.quantity || 0) * Number(entry.unit_price || 0))
-      }));
+  const existingIncludingGst = hasIncludingGstAdjustment(postedEntries);
+  const requestedMode = requestedBillingMode(options.billing_mode);
+  let billingMode = 'with_gst';
+  if (existingWithoutGst) billingMode = 'without_gst';
+  else if (existingIncludingGst) billingMode = 'including_gst';
+  else if (requestedMode === 'without_gst' && withoutGstEnabled) billingMode = 'without_gst';
+  else if (requestedMode === 'including_gst') billingMode = 'including_gst';
+  const withoutGst = billingMode === 'without_gst';
+  const includingGst = billingMode === 'including_gst';
+  if (billingMode !== 'with_gst') {
+    entries = entriesForBillingMode(entries, billingMode);
   }
 
   // Food names for each posted order, shown under the order in the bill preview.
@@ -602,9 +738,10 @@ async function buildCheckoutPreview(conn, stayId, propertyId = null, options = {
     entries,
     payments,
     refunds,
-    billing_mode: withoutGst ? 'without_gst' : 'with_gst',
+    billing_mode: billingMode,
     without_gst_enabled: withoutGstEnabled,
     without_gst_applied: existingWithoutGst || withoutGst,
+    including_gst_applied: existingIncludingGst || includingGst,
     tax_breakdown: withoutGst ? [] : taxBreakdown(entries),
     restaurant: {
       posted_to_room: postedRestaurant.map(o => ({
@@ -670,12 +807,13 @@ function checkoutBillPayload(preview) {
   const stay = preview.stay || {};
   const guest = stay.guest || {};
   const withoutGst = preview.billing_mode === 'without_gst';
+  const includingGst = preview.billing_mode === 'including_gst';
   const tax = withoutGst ? 0 : round2(totals.total_tax);
   const cgst = round2(tax / 2);
   const sgst = round2(tax - cgst);
   const localTax = round2(totals.local_tax);
   const previewEntries = preview.entries || [];
-  const items = previewEntries.filter(entry => !isSaleDiscountEntry(entry)).map((entry, index) => ({
+  const items = previewEntries.filter(entry => !isSaleDiscountEntry(entry) && !isGstAdjustmentEntry(entry)).map((entry, index) => ({
     id: entry.id || `checkout-line-${index + 1}`,
     date: entry.date || null,
     department: entry.department,
@@ -691,12 +829,14 @@ function checkoutBillPayload(preview) {
   return {
     invoice_number: (preview.folio && preview.folio.folio_number) || stay.stay_number || 'CHECKOUT',
     date: dateOnly(stay.actual_check_out_time) || dateOnly(stay.expected_check_out) || new Date().toISOString().slice(0, 10),
-    document_label: withoutGst ? 'CHECKOUT BILL (WITHOUT GST)' : 'CHECKOUT BILL',
-    is_tax_invoice: false,
-    billing_mode: withoutGst ? 'without_gst' : 'with_gst',
+    document_label: withoutGst ? 'CHECKOUT BILL (WITHOUT GST)' : (includingGst ? 'CHECKOUT BILL (INCLUDING GST)' : 'CHECKOUT BILL'),
+    is_tax_invoice: includingGst,
+    billing_mode: preview.billing_mode || 'with_gst',
     disclaimer: withoutGst
       ? 'Without GST bill. No GST is charged on this bill.'
-      : 'Complete bill for the stay. The GST tax invoice is issued by the hotel billing desk.',
+      : (includingGst
+        ? 'Room rent is inclusive of GST. GST shown is included in the room rent and is not added on top of the bill.'
+        : 'Complete bill for the stay. The GST tax invoice is issued by the hotel billing desk.'),
     property: preview.property || null,
     customer: {
       name: guest.name || 'Guest',
@@ -800,12 +940,13 @@ async function restaurantOrderDetails(conn, folioId) {
 // on the guest bill.
 async function displayInvoiceItems(conn, entries) {
   const withoutGst = hasWithoutGstAdjustment(entries);
+  const includingGst = !withoutGst && hasIncludingGstAdjustment(entries);
   const result = [];
   for (const entry of entries) {
     // Discounts print once in the bill summary, not as an item line.
     if (isSaleDiscountEntry(entry)) continue;
-    // The Without GST settlement row is not a sale line.
-    if (isWithoutGstEntry(entry)) continue;
+    // GST adjustment settlement rows are not sale lines.
+    if (isGstAdjustmentEntry(entry)) continue;
     if (entry.reference_type === 'restaurant_order' && entry.reference_id) {
       const items = await conn.all(
         `SELECT item_name, quantity, unit_price, total_amount
@@ -840,6 +981,9 @@ async function displayInvoiceItems(conn, entries) {
       tax_amount: 0,
       total_amount: round2(Number(item.quantity || 0) * Number(item.unit_price || 0))
     }));
+  }
+  if (includingGst) {
+    return result.map(item => inclusiveRoomEntry(item));
   }
   return result;
 }
@@ -910,9 +1054,14 @@ async function getInvoiceResponse(conn, invoiceId) {
     state: context ? context.guest_state : null
   };
   let effectiveWithoutGst = invoice.billing_mode === 'without_gst';
+  let effectiveIncludingGst = String(invoice.billing_mode || '').toLowerCase() === 'including_gst';
   if (!effectiveWithoutGst) {
-    try { effectiveWithoutGst = hasWithoutGstAdjustment(entries); } catch (err) { effectiveWithoutGst = false; }
+    try {
+      if (hasWithoutGstAdjustment(entries)) effectiveWithoutGst = true;
+      else if (hasIncludingGstAdjustment(entries)) effectiveIncludingGst = true;
+    } catch (err) { /* keep the stored invoice mode */ }
   }
+  const effectiveMode = effectiveWithoutGst ? 'without_gst' : (effectiveIncludingGst ? 'including_gst' : 'with_gst');
   return {
     ...invoice,
     amendment_number: latestAmendment ? latestAmendment.amendment_number : null,
@@ -923,8 +1072,11 @@ async function getInvoiceResponse(conn, invoiceId) {
     room_number: context ? context.room_number : null,
     date: invoice.invoice_date,
     document_type: invoice.document_type || 'tax_invoice',
-    billing_mode: effectiveWithoutGst ? 'without_gst' : 'with_gst',
-    document_label: effectiveWithoutGst ? 'CHECKOUT BILL (WITHOUT GST)' : undefined,
+    billing_mode: effectiveMode,
+    document_label: effectiveWithoutGst
+      ? 'CHECKOUT BILL (WITHOUT GST)'
+      : (effectiveIncludingGst ? 'TAX INVOICE (INCLUDING GST)' : undefined),
+    disclaimer: effectiveIncludingGst ? 'Room rent is inclusive of GST. GST shown is included in the room rent and is not added on top of the bill.' : undefined,
     is_tax_invoice: !effectiveWithoutGst,
     property: context ? {
       name: context.property_name,
@@ -986,6 +1138,8 @@ async function createFolioInvoice(conn, {
   );
   if (!entries.length) throw new Error('Cannot invoice an empty folio');
   const withoutGst = hasWithoutGstAdjustment(entries);
+  const includingGst = !withoutGst && hasIncludingGstAdjustment(entries);
+  const billingMode = withoutGst ? 'without_gst' : (includingGst ? 'including_gst' : 'with_gst');
 
   const paymentRows = await conn.all(
     `SELECT id, amount, payment_type, payment_method FROM payments
@@ -1088,7 +1242,7 @@ async function createFolioInvoice(conn, {
       invId, invNo, propertyId, folioId, (stay && stay.primary_guest_id) || null, invDate,
       subtotal, cgst, sgst, totalTax, grandTotal, paidAmount, balanceDue,
       snapPos, snapName, snapCompany, snapGstin, snapAddress, snapCity, snapState,
-      snapEmail, snapPhone, JSON.stringify(breakdown), withoutGst ? 'without_gst' : 'with_gst', snapshotId, userId
+      snapEmail, snapPhone, JSON.stringify(breakdown), billingMode, snapshotId, userId
     ]
   );
 
@@ -1111,10 +1265,14 @@ async function createFolioInvoice(conn, {
     is_locked: 1,
     date: invDate,
     document_type: 'tax_invoice',
-    billing_mode: withoutGst ? 'without_gst' : 'with_gst',
-    document_label: withoutGst ? 'CHECKOUT BILL (WITHOUT GST)' : 'TAX INVOICE',
+    billing_mode: billingMode,
+    document_label: withoutGst
+      ? 'CHECKOUT BILL (WITHOUT GST)'
+      : (includingGst ? 'TAX INVOICE (INCLUDING GST)' : 'TAX INVOICE'),
     is_tax_invoice: !withoutGst,
-    disclaimer: withoutGst ? 'Without GST bill. No GST is charged on this bill.' : undefined,
+    disclaimer: withoutGst
+      ? 'Without GST bill. No GST is charged on this bill.'
+      : (includingGst ? 'Room rent is inclusive of GST. GST shown is included in the room rent and is not added on top of the bill.' : undefined),
     property: stay ? {
       name: stay.property_name,
       address: stay.property_address,
@@ -1404,7 +1562,14 @@ module.exports = {
   taxBreakdown,
   requestedBillingMode,
   hasWithoutGstAdjustment,
+  hasIncludingGstAdjustment,
+  isWithoutGstEntry,
+  isIncludingGstEntry,
+  isGstAdjustmentEntry,
+  entriesForBillingMode,
+  includedTaxOn,
   applyWithoutGstAdjustment,
+  applyIncludingGstAdjustment,
   buildCheckoutPreview,
   checkoutBillPayload,
   confirmCheckoutPreview,

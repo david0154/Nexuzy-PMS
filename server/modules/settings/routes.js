@@ -84,6 +84,7 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
       guest_brand_tagline, guest_brand_primary_color, guest_brand_accent_color, guest_brand_banner_url,
       reception_contact, emergency_contact,
       room_assignment_mode, booking_edit_enabled, generate_bill_enabled, without_gst_billing_enabled,
+      without_gst_auto_delete_enabled,
       auto_assign_on_booking, auto_assign_on_checkin,
       require_inspected_for_checkin,
       advance_bill_show_room, group_advance_bill_show_room, default_ac_preference,
@@ -312,6 +313,7 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
            booking_edit_enabled = COALESCE(?, booking_edit_enabled),
            generate_bill_enabled = COALESCE(?, generate_bill_enabled),
            without_gst_billing_enabled = COALESCE(?, without_gst_billing_enabled),
+           without_gst_auto_delete_enabled = COALESCE(?, without_gst_auto_delete_enabled),
            auto_assign_on_booking = COALESCE(?, auto_assign_on_booking),
            auto_assign_on_checkin = COALESCE(?, auto_assign_on_checkin),
            require_inspected_for_checkin = COALESCE(?, require_inspected_for_checkin),
@@ -379,6 +381,7 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         booking_edit_enabled === undefined ? null : (booking_edit_enabled ? 1 : 0),
         generate_bill_enabled === undefined ? null : (generate_bill_enabled ? 1 : 0),
         without_gst_billing_enabled === undefined ? null : (without_gst_billing_enabled ? 1 : 0),
+        without_gst_auto_delete_enabled === undefined ? null : (without_gst_auto_delete_enabled ? 1 : 0),
         auto_assign_on_booking === undefined ? null : (auto_assign_on_booking ? 1 : 0),
         auto_assign_on_checkin === undefined ? null : (auto_assign_on_checkin ? 1 : 0),
         require_inspected_for_checkin === undefined ? null : (require_inspected_for_checkin ? 1 : 0),
@@ -446,6 +449,11 @@ router.patch('/property', authenticateToken, requireRoles('admin'), async (req, 
         const wi = await require('../../services/website-sync').getConfig(prop.id);
         updated.review_qr_enabled = !(wi && wi.review_qr_enabled !== undefined && wi.review_qr_enabled !== null && Number(wi.review_qr_enabled) === 0);
       } catch (err) { updated.review_qr_enabled = true; }
+    }
+    if (updated && Number(updated.without_gst_auto_delete_enabled || 0) === 1) {
+      try {
+        require('../../services/without-gst-cleanup').runForProperty(prop.id).catch(() => null);
+      } catch (cleanupErr) { /* cleanup runs again on the periodic sweep */ }
     }
     res.json({ success: true, message: 'Hotel settings updated successfully', property: updated });
   } catch (err) {

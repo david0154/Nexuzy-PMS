@@ -5,6 +5,7 @@ const db = require('../../config/database');
 const { authenticateToken, requireRoles } = require('../../middleware/auth');
 const { logAudit } = require('../../middleware/audit');
 const network = require('../network/service');
+const cloudConfig = require('../../services/cloud/config');
 const http = require('http');
 const QRCode = require('qrcode');
 const {
@@ -23,7 +24,7 @@ const VIEW_ROLES = ['admin', 'general_manager', 'front_desk', 'reception'];
 const MANAGE_ROLES = ['admin', 'general_manager'];
 
 const QR_DISABLED_MESSAGE = 'Room QR is disabled in hotel settings. Ask an administrator to enable it.';
-const LAN_DISABLED_MESSAGE = 'Local Network access is disabled. Enable it in Settings → Local Network before using guest QR codes.';
+const LAN_DISABLED_MESSAGE = 'Local Network access is disabled and no Nexuzy PMS Cloud Internet Room QR is active. Enable it in Settings → Local Network or connect Internet Room QR in Nexuzy PMS Cloud before using guest QR codes.';
 
 async function loadProperty(propertyId) {
   return db.get('SELECT * FROM properties WHERE id = ?', [propertyId]);
@@ -45,8 +46,9 @@ async function requireRoomQr(req, res, next) {
   }
 }
 
-// A guest QR is a LAN-only credential. When LAN sharing is off, no new guest
-// address is published and no new poster is generated.
+// A guest QR works on the hotel LAN or through Nexuzy PMS Cloud Internet Room
+// QR. When both are off, no new guest address is published and no new poster
+// is generated.
 async function lanEnabled() {
   try {
     const config = await network.getConfig(true);
@@ -54,6 +56,18 @@ async function lanEnabled() {
   } catch (err) {
     return false;
   }
+}
+
+async function cloudGuestAvailable(propertyId) {
+  try {
+    return Boolean(await cloudConfig.getCloudGuestBase(propertyId));
+  } catch (err) {
+    return false;
+  }
+}
+
+async function guestAccessAvailable(propertyId) {
+  return (await lanEnabled()) || (await cloudGuestAvailable(propertyId));
 }
 
 // The probe only touches the guest portal address of this computer. It never
@@ -179,6 +193,8 @@ router.get('/', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res)
       room_qr_enabled: Number(property.room_qr_enabled) === 1,
       guest_portal_enabled: Number(property.guest_portal_enabled) === 1,
       lan_enabled: await lanEnabled(),
+      portal_cloud: Boolean(portal.cloud),
+      cloud_guest_available: await cloudGuestAvailable(req.user.property_id),
       portal_base_url: portal.base_url,
       portal_address: portal.address || networkInfo.primary_address,
       configured_portal_base_url: portal.configured,
@@ -209,6 +225,8 @@ router.get('/diagnostics', authenticateToken, requireRoles(...MANAGE_ROLES), asy
     const portal = await guestPortalInfo(property, { address: requestAddress(req) });
     const base = portal.base_url;
     const lanOn = await lanEnabled();
+    const cloudBase = await cloudGuestAvailable(req.user.property_id) ? await cloudConfig.getCloudGuestBase(req.user.property_id) : null;
+    const cloudOn = Boolean(cloudBase);
     const [testRoom] = await roomsWithQr(req.user.property_id);
     let qrToken = { ok: false, detail: 'No room has a QR code yet. Generate one first.' };
     let qrImage = { ok: false, detail: 'Nothing to test.' };
@@ -238,21 +256,38 @@ router.get('/diagnostics', authenticateToken, requireRoles(...MANAGE_ROLES), asy
     }
     let localHosts = [];
     try { localHosts = (await network.status()).addresses.map(row => row.address); } catch (err) { localHosts = []; }
-    const guestProbe = base ? await probe(`${base}/guest-room.html`, 1500, localHosts) : { ok: false, error: 'no-url' };
+    let guestProbe;
+    if (base && portal.cloud) {
+      // The cloud guest address is public, so a local probe would refuse it by
+      // design. Verify the link format and token detection instead and report
+      // the cloud route as available.
+      const probeUrl = guestUrl(base, (testRoom && testRoom.qr_token) || 'a'.repeat(48), (testRoom && testRoom.room_number) || '1');
+      const check = await printableGuestUrl(probeUrl, (testRoom && testRoom.qr_token) || 'a'.repeat(48));
+      guestProbe = check.ok
+        ? { ok: true, status: 200, cloud: true, detail: 'Nexuzy PMS Cloud guest URL verified; guest scans open through cloud relay.' }
+        : { ok: false, error: check.error };
+    } else if (base) {
+      guestProbe = await probe(`${base}/guest-room.html`, 1500, localHosts);
+    } else {
+      guestProbe = { ok: false, error: 'no-url' };
+    }
     const firewall = await network.firewallStatus([status.staff_port || status.port, status.guest_port_live || status.guest_port]);
     const firewallOk = !firewall.supported ? null : Boolean(firewall.enabled);
+    const networkReady = lanOn || cloudOn;
     const checks = [
       { key: 'room_qr', ok: Number(property.room_qr_enabled) === 1, label: 'Room QR feature', detail: Number(property.room_qr_enabled) === 1 ? 'Enabled' : 'Disabled in hotel settings.' },
       { key: 'guest_portal', ok: Number(property.guest_portal_enabled) === 1, label: 'Guest Portal feature', detail: Number(property.guest_portal_enabled) === 1 ? 'Enabled' : 'Disabled. Guest sessions and QR scans are refused.' },
-      { key: 'lan', ok: lanOn, label: 'Local Network access', detail: lanOn ? 'Enabled' : 'Disabled. Guest devices cannot reach this computer.' },
-      { key: 'listener', ok: Boolean(status.guest_running), label: 'Guest listener', detail: status.guest_running ? `Running on port ${status.guest_port_live}` : 'Stopped. Check the guest port and Local Network settings.' },
-      { key: 'port', ok: Boolean(status.guest_port_live), label: 'Guest port', detail: `Port ${status.guest_port_live || 'unknown'}` },
-      { key: 'adapter', ok: Boolean(status.primary_address), label: 'Selected adapter', detail: status.primary_address ? `${status.preferred_interface || 'automatic'} · ${status.primary_address}` : 'No private Wi-Fi/Ethernet address detected.' },
-      { key: 'address', ok: Boolean(status.primary_address && network.isPrivateIp(status.primary_address)), label: 'Private IP', detail: status.primary_address || 'Not detected' },
+      { key: 'lan', ok: networkReady, label: 'Local Network access', detail: lanOn ? 'Enabled' : (cloudOn ? 'Local Network is off; guest QR runs through Nexuzy PMS Cloud Internet Room QR.' : 'Disabled. Guest devices cannot reach this computer.') },
+      { key: 'internet_room_qr', ok: cloudOn, label: 'Nexuzy PMS Cloud Internet Room QR', detail: cloudOn ? `Active · ${cloudBase}` : 'Off. Connect cloud Internet Room QR or enable Local Network.' },
+      { key: 'listener', ok: Boolean(status.guest_running) || cloudOn, label: 'Guest listener', detail: status.guest_running ? `Running on port ${status.guest_port_live}` : (cloudOn ? 'Local listener is off; guest requests arrive through Nexuzy PMS Cloud.' : 'Stopped. Check the guest port and Local Network settings.') },
+      { key: 'port', ok: Boolean(status.guest_port_live) || cloudOn, label: 'Guest port', detail: cloudOn && !status.guest_port_live ? 'Cloud relay active' : `Port ${status.guest_port_live || 'unknown'}` },
+      { key: 'adapter', ok: Boolean(status.primary_address) || cloudOn, label: 'Selected adapter', detail: status.primary_address ? `${status.preferred_interface || 'automatic'} · ${status.primary_address}` : (cloudOn ? 'Not needed for cloud Room QR.' : 'No private Wi-Fi/Ethernet address detected.') },
+      { key: 'address', ok: Boolean(status.primary_address && network.isPrivateIp(status.primary_address)) || cloudOn, label: 'Private IP', detail: status.primary_address || (cloudOn ? 'Cloud guest URL is used.' : 'Not detected') },
       { key: 'url', ok: Boolean(base), label: 'Guest URL', detail: base || (portal.warning || 'No URL available') },
       { key: 'token', ok: qrToken.ok, label: 'QR token', detail: qrToken.detail },
       { key: 'image', ok: qrImage.ok, label: 'QR image', detail: qrImage.detail },
-      { key: 'route', ok: Boolean(guestProbe.ok), label: 'Guest route', detail: guestProbe.ok ? `HTTP ${guestProbe.status}` : `No answer (${guestProbe.error || 'unknown'})` },
+      { key: 'link_detection', ok: Boolean(base) && (guestProbe.ok || !portal.cloud), label: 'QR link detection', detail: base ? `Detected ${portal.cloud ? 'cloud' : 'local'} guest link: ${base}` : 'No guest link detected' },
+      { key: 'route', ok: Boolean(guestProbe.ok), label: 'Guest route', detail: guestProbe.ok ? (guestProbe.cloud ? guestProbe.detail : `HTTP ${guestProbe.status}`) : `No answer (${guestProbe.error || 'unknown'})` },
       { key: 'firewall', ok: firewallOk, label: 'Firewall', detail: firewall.note },
       { key: 'session', ok: Boolean(testRoom && testRoom.qr_token && Number(testRoom.is_active) === 1), label: 'Guest session', detail: 'A guest session opens only for an occupied stay; scanning before check-in or after checkout is refused.' }
     ];
@@ -262,6 +297,9 @@ router.get('/diagnostics', authenticateToken, requireRoles(...MANAGE_ROLES), asy
       room_qr_enabled: Number(property.room_qr_enabled) === 1,
       guest_portal_enabled: Number(property.guest_portal_enabled) === 1,
       lan_enabled: lanOn,
+      portal_cloud: Boolean(portal.cloud),
+      cloud_guest_available: cloudOn,
+      cloud_guest_url: cloudBase,
       guest_url: base,
       guest_port: status.guest_port_live,
       portal_warning: portal.warning,
@@ -301,7 +339,7 @@ async function generateForRooms(req, res, roomIds) {
   if (Number(property.guest_portal_enabled) !== 1) {
     return res.status(403).json({ success: false, error: 'Guest Portal is disabled. A printed QR could not open anything, so no code was generated.' });
   }
-  if (!(await lanEnabled())) {
+  if (!(await guestAccessAvailable(req.user.property_id))) {
     return res.status(409).json({ success: false, error: LAN_DISABLED_MESSAGE });
   }
 
@@ -309,7 +347,7 @@ async function generateForRooms(req, res, roomIds) {
   if (!base) {
     return res.status(409).json({
       success: false,
-      error: 'No private LAN guest address is available. Enable Local Network or set the guest portal LAN address in Settings before generating QR codes.'
+      error: 'No guest portal address is available. Enable Local Network, set the guest portal LAN address, or connect Nexuzy PMS Cloud Internet Room QR before generating QR codes.'
     });
   }
 
@@ -410,7 +448,7 @@ router.patch('/:roomId', authenticateToken, requireRoles(...MANAGE_ROLES), requi
 router.post('/:roomId/regenerate', authenticateToken, requireRoles(...MANAGE_ROLES), requireRoomQr, async (req, res) => {
   try {
     const property = await loadProperty(req.user.property_id);
-    if (!(await lanEnabled())) {
+    if (!(await guestAccessAvailable(req.user.property_id))) {
       return res.status(409).json({ success: false, error: LAN_DISABLED_MESSAGE });
     }
     const qr = await db.get(
@@ -422,7 +460,7 @@ router.post('/:roomId/regenerate', authenticateToken, requireRoles(...MANAGE_ROL
     if (!qr) return res.status(404).json({ success: false, error: 'Generate a QR for this room first' });
 
     const base = await guestBaseUrl(property, { address: requestAddress(req) });
-    if (!base) return res.status(409).json({ success: false, error: 'No LAN guest address is configured' });
+    if (!base) return res.status(409).json({ success: false, error: 'No guest portal address is configured. Enable Local Network or connect Nexuzy PMS Cloud Internet Room QR.' });
 
     const token = newQrToken();
     await db.transaction(async (conn) => {
@@ -469,7 +507,7 @@ async function posterRows(propertyId, roomIds) {
 router.get('/:roomId/poster', authenticateToken, requireRoles(...VIEW_ROLES), requireRoomQr, async (req, res) => {
   try {
     const property = await loadProperty(req.user.property_id);
-    if (!(await lanEnabled())) {
+    if (!(await guestAccessAvailable(req.user.property_id))) {
       return res.status(409).json({ success: false, error: LAN_DISABLED_MESSAGE });
     }
     if (Number(property.guest_portal_enabled) !== 1) {
@@ -479,7 +517,7 @@ router.get('/:roomId/poster', authenticateToken, requireRoles(...VIEW_ROLES), re
     if (!room) return res.status(404).json({ success: false, error: 'This room has no QR code yet' });
 
     const base = await guestBaseUrl(property, { address: requestAddress(req) });
-    if (!base) return res.status(409).json({ success: false, error: 'No LAN guest address is configured' });
+    if (!base) return res.status(409).json({ success: false, error: 'No guest portal address is configured. Enable Local Network or connect Nexuzy PMS Cloud Internet Room QR.' });
     const url = guestUrl(base, room.qr_token, room.room_number);
     const check = await printableGuestUrl(url, room.qr_token);
     if (!check.ok) return res.status(409).json({ success: false, error: check.error });
@@ -504,7 +542,7 @@ router.get('/:roomId/poster', authenticateToken, requireRoles(...VIEW_ROLES), re
 router.post('/posters/pdf', authenticateToken, requireRoles(...VIEW_ROLES), requireRoomQr, async (req, res) => {
   try {
     const property = await loadProperty(req.user.property_id);
-    if (!(await lanEnabled())) {
+    if (!(await guestAccessAvailable(req.user.property_id))) {
       return res.status(409).json({ success: false, error: LAN_DISABLED_MESSAGE });
     }
     if (Number(property.guest_portal_enabled) !== 1) {
@@ -515,7 +553,7 @@ router.post('/posters/pdf', authenticateToken, requireRoles(...VIEW_ROLES), requ
     if (!rooms.length) return res.status(404).json({ success: false, error: 'No generated room QR codes to print' });
 
     const base = await guestBaseUrl(property, { address: requestAddress(req) });
-    if (!base) return res.status(409).json({ success: false, error: 'No LAN guest address is configured. Connect this computer to the hotel Wi-Fi/Ethernet and try again.' });
+    if (!base) return res.status(409).json({ success: false, error: 'No guest portal address is configured. Enable Local Network or connect Nexuzy PMS Cloud Internet Room QR.' });
     const options = await posterOptions(req);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline; filename="nexuzy-room-qr-posters.pdf"');

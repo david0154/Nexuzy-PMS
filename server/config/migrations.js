@@ -60,6 +60,9 @@ const COLUMNS = {
     // With GST / Without GST choice at reservation and group checkout. On by
     // default; With GST is still the default choice on every checkout.
     ['without_gst_billing_enabled', 'INTEGER DEFAULT 1'],
+    // Auto-delete Without GST booking and bill records 20 minutes after
+    // checkout. Off by default so hotels opt in from Settings.
+    ['without_gst_auto_delete_enabled', 'INTEGER DEFAULT 0'],
     ['default_ac_preference', "TEXT DEFAULT 'ac'"],
     ['auto_assign_on_booking', 'INTEGER DEFAULT 0'],
     ['auto_assign_on_checkin', 'INTEGER DEFAULT 1'],

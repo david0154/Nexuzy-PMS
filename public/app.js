@@ -2054,7 +2054,7 @@ function closeGroupRoomCheckout() {
 /** Full bill for one checked-in group room, with discount, payment and transfer. */
 async function openGroupRoomCheckout(groupId, roomReservationId, billingMode = 'with_gst') {
   try {
-    const mode = billingMode === 'without_gst' ? 'without_gst' : 'with_gst';
+    const mode = billingMode === 'without_gst' ? 'without_gst' : (billingMode === 'including_gst' ? 'including_gst' : 'with_gst');
     const [data, detail] = await Promise.all([
       api(`/groups/${groupId}/rooms/${roomReservationId}/checkout-preview?gst_mode=${mode}`),
       api(`/groups/${groupId}`)
@@ -2086,8 +2086,9 @@ function renderGroupRoomCheckout(data) {
   const t = preview.totals;
   const room = data.group_room || {};
   const withoutGstEnabled = preview.without_gst_enabled !== false;
-  const billingMode = preview.billing_mode === 'without_gst' ? 'without_gst' : 'with_gst';
+  const billingMode = preview.billing_mode === 'without_gst' ? 'without_gst' : (preview.billing_mode === 'including_gst' ? 'including_gst' : 'with_gst');
   const withoutGst = billingMode === 'without_gst';
+  const includingGst = billingMode === 'including_gst';
   const old = document.getElementById('group-room-checkout-overlay');
   if (old) old.remove();
   const fmt = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -2124,15 +2125,17 @@ function renderGroupRoomCheckout(data) {
         </div>
       </div>
 
-      ${withoutGstEnabled ? `<div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
         <div class="text-[10px] font-bold uppercase text-indigo-300">Bill type</div>
         <div class="flex flex-wrap gap-3 text-[11px] text-slate-200">
-          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-room-billing-mode" value="with_gst" ${!withoutGst ? 'checked' : ''} onchange="changeGroupRoomBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
-          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-room-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeGroupRoomBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>
+          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-room-billing-mode" value="with_gst" ${billingMode === 'with_gst' ? 'checked' : ''} onchange="changeGroupRoomBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
+          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-room-billing-mode" value="including_gst" ${includingGst ? 'checked' : ''} onchange="changeGroupRoomBillingMode('including_gst')" class="accent-indigo-500"> <span><b>Including GST</b> (room price already includes GST)</span></label>
+          ${withoutGstEnabled ? `<label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-room-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeGroupRoomBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>` : ''}
         </div>
-        <p class="text-[10px] text-slate-500">With GST is selected by default. Choose Without GST only when the hotel wants a bill with no GST.</p>
-      </div>` : ''}
+        <p class="text-[10px] text-slate-500">With GST is selected by default. Including GST shows GST as included in the room price, not added on top. Choose Without GST only when the hotel wants a bill with no GST.</p>
+      </div>
       ${withoutGst ? '<div class="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200"><b>Without GST bill selected.</b> No GST is added to this room bill.</div>' : ''}
+      ${includingGst ? '<div class="p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200"><b>Including GST bill selected.</b> The room price already includes GST. CGST/SGST are shown as included and not added on top.</div>' : ''}
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl">
@@ -2674,7 +2677,7 @@ function groupCheckoutSettleAmounts(totals) {
 }
 
 async function loadGroupCheckoutPreview(groupId, billingMode = 'with_gst') {
-  const mode = billingMode === 'without_gst' ? 'without_gst' : 'with_gst';
+  const mode = billingMode === 'without_gst' ? 'without_gst' : (billingMode === 'including_gst' ? 'including_gst' : 'with_gst');
   const [previewRes, detail] = await Promise.all([
     api(`/groups/${groupId}/settlement-preview?gst_mode=${mode}`),
     api(`/groups/${groupId}`)
@@ -2721,7 +2724,7 @@ async function changeGroupCheckoutBillingMode(mode) {
     discountReason: val('grp-co-discount-reason'),
     gstin: val('grp-co-gstin')
   };
-  const nextMode = mode === 'without_gst' ? 'without_gst' : 'with_gst';
+  const nextMode = mode === 'without_gst' ? 'without_gst' : (mode === 'including_gst' ? 'including_gst' : 'with_gst');
   try {
     const data = await loadGroupCheckoutPreview(state.groupId, nextMode);
     state.group = data.group || state.group;
@@ -2745,8 +2748,11 @@ function renderGroupCheckoutModal() {
   const amounts = state.amounts || groupCheckoutSettleAmounts(t);
   const settlementRooms = new Map((settlement.rooms || []).map(row => [row.room_slot_id, row]));
   const withoutGstEnabled = Number((state.group && state.group.without_gst_billing_enabled) ?? (typeof currentProperty !== 'undefined' && currentProperty && currentProperty.without_gst_billing_enabled !== undefined ? currentProperty.without_gst_billing_enabled : 1)) !== 0;
-  const billingMode = ((settlement && settlement.billing_mode) === 'without_gst' || state.billingMode === 'without_gst') ? 'without_gst' : 'with_gst';
+  const billingMode = ((settlement && settlement.billing_mode) === 'without_gst' || state.billingMode === 'without_gst')
+    ? 'without_gst'
+    : (((settlement && settlement.billing_mode) === 'including_gst' || state.billingMode === 'including_gst') ? 'including_gst' : 'with_gst');
   const withoutGst = billingMode === 'without_gst';
+  const includingGst = billingMode === 'including_gst';
   const draft = state.draft || {};
   const fmt = value => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const checkedIn = rooms.filter(r => r.status === 'checked_in');
@@ -2773,18 +2779,20 @@ function renderGroupCheckoutModal() {
         </div>
       </div>
 
-      ${withoutGstEnabled ? `<div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
+      <div class="p-3 bg-slate-800/50 border border-slate-700 rounded-xl space-y-2">
         <div class="text-[10px] font-bold uppercase text-indigo-300">Bill type</div>
         <div class="flex flex-wrap gap-3 text-[11px] text-slate-200">
-          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-co-billing-mode" value="with_gst" ${!withoutGst ? 'checked' : ''} onchange="changeGroupCheckoutBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
-          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-co-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeGroupCheckoutBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>
+          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-co-billing-mode" value="with_gst" ${billingMode === 'with_gst' ? 'checked' : ''} onchange="changeGroupCheckoutBillingMode('with_gst')" class="accent-indigo-500"> <span><b>With GST</b> (default)</span></label>
+          <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-co-billing-mode" value="including_gst" ${includingGst ? 'checked' : ''} onchange="changeGroupCheckoutBillingMode('including_gst')" class="accent-indigo-500"> <span><b>Including GST</b> (room price already includes GST)</span></label>
+          ${withoutGstEnabled ? `<label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="grp-co-billing-mode" value="without_gst" ${withoutGst ? 'checked' : ''} onchange="changeGroupCheckoutBillingMode('without_gst')" class="accent-indigo-500"> <span><b>Without GST</b> (no GST, CGST or SGST)</span></label>` : ''}
         </div>
-        <p class="text-[10px] text-slate-500">With GST is selected by default. Choose Without GST only when the hotel wants a group bill with no GST.</p>
-      </div>` : ''}
+        <p class="text-[10px] text-slate-500">With GST is selected by default. Including GST shows GST as included in the room price, not added on top. Choose Without GST only when the hotel wants a group bill with no GST.</p>
+      </div>
       ${withoutGst ? '<div class="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200"><b>Without GST bill selected.</b> No GST is added to the room bills or the group checkout invoice.</div>' : ''}
+      ${includingGst ? '<div class="p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200"><b>Including GST bill selected.</b> Room prices already include GST. Each room bill and the group checkout invoice show GST as included and not added on top.</div>' : ''}
 
       <div class="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-[11px] text-indigo-200 space-y-1">
-        ${checkedIn.length ? `<div>${checkedIn.length} checked-in room(s) will be checked out together now. Any unpaid room balance moves to the group master folio. Each room gets its own ${withoutGst ? 'bill without GST' : 'tax invoice'}.</div>` : ''}
+        ${checkedIn.length ? `<div>${checkedIn.length} checked-in room(s) will be checked out together now. Any unpaid room balance moves to the group master folio. Each room gets its own ${withoutGst ? 'bill without GST' : (includingGst ? 'Including GST tax invoice' : 'tax invoice')}.</div>` : ''}
         ${checkedOut.length ? `<div>${checkedOut.length} room(s) are already checked out.</div>` : ''}
         ${reserved.length ? `<div>${reserved.length} reserved room(s) not checked in will be released. Their estimate (${fmt(amounts.reservedEstimate)}) is not charged.</div>` : ''}
         <div>One consolidated group checkout invoice is created at the end.</div>
@@ -2885,7 +2893,7 @@ async function runGroupCheckoutFlow(quickMethod) {
   const discountPercentRaw = Math.max(0, Math.min(100, Number((document.getElementById('grp-co-discount-percent') || {}).value) || 0));
   const discountPercent = discountAmount > 0 ? 0 : discountPercentRaw;
   const discountReason = ((document.getElementById('grp-co-discount-reason') || {}).value || '').trim();
-  const billingMode = state.billingMode === 'without_gst' ? 'without_gst' : 'with_gst';
+  const billingMode = state.billingMode === 'without_gst' ? 'without_gst' : (state.billingMode === 'including_gst' ? 'including_gst' : 'with_gst');
   let preview;
   try {
     preview = await loadGroupCheckoutPreview(groupId, billingMode);
@@ -2919,10 +2927,12 @@ async function runGroupCheckoutFlow(quickMethod) {
     if (refund > 0.004) lines.push(`Record refund of ₹${refund.toFixed(2)} by ${methodLabel}.`);
   }
   lines.push(`Payment / refund method: ${methodLabel}.`);
-  lines.push(`Bill type: ${billingMode === 'without_gst' ? 'WITHOUT GST (no GST, CGST or SGST)' : 'With GST (default)'}.`);
+  lines.push(`Bill type: ${billingMode === 'without_gst' ? 'WITHOUT GST (no GST, CGST or SGST)' : (billingMode === 'including_gst' ? 'INCLUDING GST (room price includes GST)' : 'With GST (default)')}.`);
   lines.push(billingMode === 'without_gst'
     ? 'Individual room bills without GST and one consolidated group checkout bill without GST will be created.'
-    : 'Individual room tax invoices and one consolidated group checkout invoice will be created.');
+    : (billingMode === 'including_gst'
+      ? 'Individual room invoices and one consolidated group checkout invoice with GST included in the room price will be created.'
+      : 'Individual room tax invoices and one consolidated group checkout invoice will be created.'));
   if (!confirm(lines.join('\n'))) return;
 
   const keyBase = state.idempotencyKey;
@@ -3007,7 +3017,9 @@ function offerGroupCheckoutDone(groupId, done, lines) {
 
 async function whatsappGroupCheckoutBill(groupId, fallbackName, billingMode = null) {
   try {
-    const modeQuery = billingMode === 'without_gst' ? '?gst_mode=without_gst' : '';
+    const modeQuery = billingMode === 'without_gst'
+      ? '?gst_mode=without_gst'
+      : (billingMode === 'including_gst' ? '?gst_mode=including_gst' : '');
     const share = await api(`/groups/${groupId}/checkout-whatsapp${modeQuery}`);
     const kind = share.preview ? 'preview bill' : 'checkout bill';
     if (!confirm(`Send this group ${kind} to ${share.phone} on WhatsApp?\n\n${share.preview ? 'The preview PDF' : 'The PDF'} downloads first — attach it in the WhatsApp chat that opens.`)) return;
