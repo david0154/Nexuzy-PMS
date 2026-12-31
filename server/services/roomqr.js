@@ -613,5 +613,6 @@ module.exports = {
   qrPngBuffer,
   streamPosterPdf,
   posterNetworkBases,
-  resolveLogoPath
+  resolveLogoPath,
+  logoDataUrl
 };
