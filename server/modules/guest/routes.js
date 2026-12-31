@@ -86,23 +86,38 @@ function allowResolve(ip) {
 // never needs to reach the hotel's private network for the image.
 function logoDataUrl(logoUrl) {
   try {
-    const value = String(logoUrl || '');
-    let file = null;
-    if (value.startsWith('/uploads/')) {
-      const dataDir = process.env.DB_PATH ? path.dirname(process.env.DB_PATH) : path.join(__dirname, '..', '..', '..', 'data');
-      file = path.join(dataDir, value.replace(/^\/+/, ''));
-    } else if (value && value !== '/logo.png') {
-      file = path.join(__dirname, '..', '..', '..', 'public', value.replace(/^\/+/, ''));
-    } else {
-      file = path.join(__dirname, '..', '..', '..', 'public', 'logo.png');
+    const value = String(logoUrl || '').trim();
+    if (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(value)) {
+      return value.length <= 850000 ? value : null;
     }
-    if (!file || !fs.existsSync(file)) return null;
+    if (!value || /^https?:\/\//i.test(value)) return null;
+    const relative = value.replace(/^[\\/]+/, '').replace(/\\/g, '/');
+    if (relative.split('/').some((part) => part === '..')) return null;
+    const root = path.join(__dirname, '..', '..', '..');
+    const dataDir = process.env.DB_PATH
+      ? path.dirname(process.env.DB_PATH)
+      : path.join(root, 'data');
+    const candidates = [
+      path.join(dataDir, relative),
+      path.join(root, relative),
+      path.join(root, 'public', relative),
+      path.join(dataDir, 'uploads', path.basename(relative)),
+      path.join(root, 'public', 'uploads', path.basename(relative))
+    ];
+    const file = candidates.find((candidate) => {
+      try { return fs.existsSync(candidate) && fs.statSync(candidate).isFile(); } catch { return false; }
+    });
+    if (!file) return null;
     const stat = fs.statSync(file);
-    if (!stat.isFile() || stat.size > 600 * 1024) return null;
+    if (stat.size <= 0 || stat.size > 600 * 1024) return null;
     const ext = path.extname(file).toLowerCase();
-    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.gif' ? 'image/gif' : 'image/jpeg';
-    return `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
-  } catch (err) {
+    const mime = ext === '.png' ? 'image/png'
+      : ext === '.webp' ? 'image/webp'
+      : ext === '.gif' ? 'image/gif'
+      : ext === '.svg' ? 'image/svg+xml'
+      : 'image/jpeg';
+    return \`data:\${mime};base64,\${fs.readFileSync(file).toString('base64')}\`;
+  } catch {
     return null;
   }
 }
