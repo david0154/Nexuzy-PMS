@@ -241,13 +241,30 @@ function guestUrl(baseUrl, token, roomNumber) {
 }
 
 function resolveLogoPath(logoUrl) {
-  const value = String(logoUrl || '');
-  if (value.startsWith('/uploads/')) {
-    const candidate = path.join(DATA_DIR, value.replace(/^\/+/, ''));
-    return fs.existsSync(candidate) ? candidate : null;
+  const value = String(logoUrl || '').trim();
+  // PDFKit accepts a Buffer, allowing data-URL property logos to be printed.
+  const dataMatch = value.match(/^data:image\/(png|jpe?g|webp);base64,([a-z0-9+/=]+)$/i);
+  if (dataMatch) {
+    try { return Buffer.from(dataMatch[2], 'base64'); } catch (err) { return null; }
   }
-  const pub = path.join(__dirname, '..', '..', 'public', value.replace(/^\/+/, '') || 'logo.png');
-  return fs.existsSync(pub) ? pub : null;
+  if (!value || /^https?:\/\//i.test(value)) return null;
+  const relative = value.replace(/^[\\/]+/, '').replace(/\\/g, '/');
+  if (relative.split('/').some(part => part === '..')) return null;
+  const root = path.join(__dirname, '..', '..');
+  const candidates = [
+    path.join(DATA_DIR, relative),
+    path.join(root, relative),
+    path.join(root, 'public', relative),
+    path.join(DATA_DIR, 'uploads', path.basename(relative)),
+    path.join(root, 'public', 'uploads', path.basename(relative))
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+    } catch (err) { /* try the next supported location */ }
+  }
+  const fallback = path.join(root, 'public', 'logo.png');
+  return fs.existsSync(fallback) ? fallback : null;
 }
 
 // A QR that a guest phone cannot open must never reach a poster. A guest URL
