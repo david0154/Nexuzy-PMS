@@ -17,7 +17,7 @@ const {
   qrPngBuffer,
   streamPosterPdf,
   posterNetworkBases,
-  resolveLogoPath
+  logoDataUrl
 } = require('../../services/roomqr');
 
 const VIEW_ROLES = ['admin', 'general_manager', 'front_desk', 'reception'];
@@ -190,6 +190,7 @@ router.get('/', authenticateToken, requireRoles(...VIEW_ROLES), async (req, res)
     const networkInfo = await portalAddresses();
     res.json({
       success: true,
+      hotel: { name: property.name || 'Hotel', logo_data_url: logoDataUrl(property.logo_url) },
       room_qr_enabled: Number(property.room_qr_enabled) === 1,
       guest_portal_enabled: Number(property.guest_portal_enabled) === 1,
       lan_enabled: await lanEnabled(),
