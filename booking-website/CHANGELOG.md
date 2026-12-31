@@ -19,8 +19,15 @@
 
 - **One font request.** The Sea theme Jost font is now in the same Google Fonts request as the base fonts, removing a second render-blocking request.
 - **No third-party animation scripts.** The theme no longer downloads or runs GSAP, ScrollTrigger, Lenis or Three.js/WebGL from a CDN.
-- **Lighter mobile decorations.** Sea animals, bubbles and reef items are reduced on small screens, with decorative animations stopped on mobile and SVG nodes reused from a cache.
+- **Lighter mobile decorations.** Sea animals, bubbles and reef items are reduced on small screens, and SVG nodes are reused from a cache. The sea animation stays visible on mobile with a smaller boat, swimmer, bubbles, reef and waves instead of stopping completely.
 - **Booking website version is 1.4.8.**
+
+### Fixed — Nexuzy Sea identity, logo and tagline clarity
+
+- **Sea animation kept and clearly visible.** The Sea theme keeps its lightweight inline SVG/CSS sea life with no external animation libraries. Added a soft sun glow and water shimmer in the hero, and enabled the sea wave, boat, swimmer, bubbles and reef motion on mobile.
+- **Transparent logo stays readable.** The hotel logo in the Sea header and footer now sits on a deep sea-blue and gold sea-glass backplate with padding, so transparent logos remain clear on dark hero photos, light pages and the dark footer.
+- **Clearer hero tagline.** The hero now shows a plain-language tagline with a short direct-booking benefits row (best direct rate, no booking fee, secure booking), plus clearer defaults in the installer and admin settings.
+- **Clearer intro heading.** The homepage introduction now says “A comfortable stay in …” instead of the unclear “A calm base for your time in …”.
 
 ## [1.4.7] — 2026-12-30
 

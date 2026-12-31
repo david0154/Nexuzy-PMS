@@ -18,7 +18,10 @@ const {
 
 const RETENTION_MINUTES = 20;
 const RETENTION_MS = RETENTION_MINUTES * 60 * 1000;
-const CHECK_INTERVAL_MS = RETENTION_MINUTES * 60 * 1000;
+// Sweep every minute so a timer lost to a server restart still removes the
+// record close to checkout + 20 minutes instead of waiting for another
+// 20-minute sweep tick.
+const CHECK_INTERVAL_MS = 60 * 1000;
 const propertyTimers = new Set();
 let intervalTimer = null;
 let started = false;
@@ -508,6 +511,15 @@ async function runForProperty(propertyId, options = {}) {
        VALUES (?, ?, NULL, 'WITHOUT_GST_AUTO_CLEANUP', 'property', ?, ?)`,
       [uuidv4(), propertyId, propertyId, details]
     ).catch(() => null);
+    // Tell open screens (Reservations, Folios, GST Reports) that the retained
+    // records are now gone, so they do not keep showing stale rows.
+    try {
+      require('../realtime').publish({
+        propertyId,
+        entity: 'without_gst_cleanup',
+        action: 'DELETE'
+      });
+    } catch (err) { /* live refresh is best effort */ }
   }
   return summary;
 }
@@ -655,6 +667,7 @@ module.exports = {
   runCleanup,
   runAll,
   runForProperty,
+  isStayWithoutGst,
   notifyCheckout,
   start,
   stop,

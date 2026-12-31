@@ -14,13 +14,25 @@ $heroImage = media_url($hotel['hero_image'] ?? null, 'img/hero.jpg');
 $lobbyImage = media_url((string) setting('lobby_image', ''), 'img/lobby.jpg');
 $restaurantImage = media_url((string) setting('restaurant_image', ''), 'img/restaurant.jpg');
 $googleReviews = $googleReviews ?? null;
+$heroTagline = trim((string) ($hotel['tagline'] ?? ''));
+if ($heroTagline === '') {
+    $heroTagline = trim((string) ($hotel['description'] ?? ''));
+}
+if ($heroTagline === '') {
+    $heroTagline = 'A calm, comfortable stay in ' . (($hotel['city'] ?? '') ?: 'the city') . ' — book direct with us for the best available rate.';
+}
 ?>
 <section class="hero" style="--hero-image:url('<?= e($heroImage) ?>')">
     <div class="hero__overlay"></div>
     <div class="container hero__content">
-        <p class="eyebrow"><?= e($hotel['city'] ?? '') ?><?= !empty($hotel['city']) ? ' · ' : '' ?>Direct booking, best rate</p>
+        <p class="eyebrow"><?= e($hotel['city'] ?? '') ?><?= !empty($hotel['city']) ? ' · ' : '' ?>Book direct · Best rate</p>
         <h1><?= e($hotel['name']) ?></h1>
-        <p class="hero__lead"><?= e($hotel['tagline'] ?? ($hotel['description'] ?? '')) ?></p>
+        <p class="hero__lead"><?= e($heroTagline) ?></p>
+        <ul class="hero__perks" aria-label="Direct booking benefits">
+            <li>Best direct rate</li>
+            <li>No booking fee</li>
+            <li>Secure booking</li>
+        </ul>
         <div class="hero__actions">
             <a class="btn btn--primary btn--lg" href="<?= e(url('rooms')) ?>">Explore rooms</a>
             <a class="btn btn--ghost-light btn--lg" href="#rooms">Check availability</a>
@@ -35,7 +47,7 @@ $googleReviews = $googleReviews ?? null;
     <div class="container split">
         <div>
             <p class="eyebrow">Welcome</p>
-            <h2>A calm base for your time in <?= e($hotel['city'] ?? 'the city') ?></h2>
+            <h2>A comfortable stay in <?= e($hotel['city'] ?? 'the city') ?></h2>
             <div class="prose">
                 <?= $hotel['description'] ? nl2br(e($hotel['description'])) : '<p>Book directly with us for the best available rate, flexible policies and a room ready when you arrive.</p>' ?>
             </div>

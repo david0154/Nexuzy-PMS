@@ -3287,6 +3287,7 @@ async function loadReservationsData() {
           </span>
           <div class="text-[10px] text-slate-500 mt-1">${paymentLabel}</div>
           ${r.final_invoice_number ? `<div class="text-[10px] text-emerald-300 mt-1 font-mono">${r.final_invoice_number}</div>` : ''}
+          ${r.without_gst_auto_delete && r.auto_delete_at ? `<div class="text-[10px] text-amber-300 mt-1" title="Without GST records stay for 20 minutes after checkout">Without GST · auto-delete at ${escapeHtml(formatNexuzyDateTime(r.auto_delete_at, { year: undefined, month: undefined, day: undefined, second: undefined }))}</div>` : ''}
         </td>
         <td class="px-4 py-3 text-center space-x-1 whitespace-nowrap">
           ${canEditBookings() && !['checked_in', 'checked_out', 'cancelled', 'no_show'].includes(r.status)
@@ -4492,7 +4493,10 @@ function folioOptionLabel(folio) {
   const guest = folio.guest_name || folio.group_name || 'Guest';
   const reference = folio.booking_reference || folio.stay_number || '';
   const suffix = folio.status === 'closed' ? ' · closed' : (folio.status === 'settled' ? ' · settled' : '');
-  return `${where}: ${guest} (${folio.folio_number})${reference ? ` · ${reference}` : ''}${suffix}`;
+  const retention = folio.without_gst_auto_delete && folio.auto_delete_at
+    ? ` · Without GST, auto-delete ${formatNexuzyDateTime(folio.auto_delete_at, { year: undefined, month: undefined, day: undefined, second: undefined })}`
+    : '';
+  return `${where}: ${guest} (${folio.folio_number})${reference ? ` · ${reference}` : ''}${suffix}${retention}`;
 }
 
 function folioSearchTerms(folio) {
@@ -4634,6 +4638,7 @@ function renderFolioDetails(folio, entries, payments, refunds = [], invoice = nu
             ? `Checked out: <span class="text-slate-300">${String(folio.actual_check_out_time).slice(0, 16)}</span>`
             : (folio.expected_check_out ? `Expected check-out: <span class="text-slate-300">${folio.expected_check_out}</span>` : '')}
         </p>
+        ${folio.without_gst_auto_delete && folio.auto_delete_at ? `<p class="mt-2 text-[11px] font-semibold text-amber-300">Without GST record is kept for 20 minutes after checkout and auto-deletes at ${escapeHtml(formatNexuzyDateTime(folio.auto_delete_at, { year: undefined, month: undefined, day: undefined, second: undefined }))}.</p>` : ''}
       </div>
 
       <div class="flex flex-wrap items-center gap-2">

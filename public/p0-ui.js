@@ -906,6 +906,20 @@ async function generateCheckoutInvoice() {
   }
 }
 
+function showRetainedReservationAfterCheckout() {
+  // A checked-out Without GST booking stays in Reservations for 20 minutes.
+  // Leave the Checked In filter so the just-checked-out row does not look
+  // like it vanished immediately while GST and Folio still show it.
+  if (typeof reservationSourceTab !== 'undefined' && reservationSourceTab !== 'all' && typeof setReservationSourceTab === 'function') {
+    setReservationSourceTab('all');
+  }
+  if (typeof setReservationStatusTab === 'function') {
+    setReservationStatusTab('all');
+  } else if (typeof loadReservationsData === 'function') {
+    loadReservationsData();
+  }
+}
+
 async function collectAndCheckout(method) {
   if (!checkoutPreviewState) return;
   const preview = checkoutPreviewState.preview;
@@ -943,7 +957,7 @@ async function collectAndCheckout(method) {
     checkoutPreviewState = null;
     loadFrontDeskData();
     loadDashboardData();
-    loadReservationsData();
+    showRetainedReservationAfterCheckout();
   } catch (err) {
     alert(err.message);
   }
@@ -979,7 +993,7 @@ async function completeCheckout() {
     checkoutPreviewState = null;
     loadFrontDeskData();
     loadDashboardData();
-    loadReservationsData();
+    showRetainedReservationAfterCheckout();
   } catch (err) {
     alert(err.message);
   }

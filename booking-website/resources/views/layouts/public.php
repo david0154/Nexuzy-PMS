@@ -205,13 +205,13 @@ try {
     <div class="container site-header__inner">
         <a class="brand" href="<?= e(url('/')) ?>" aria-label="<?= e($hotel['name'] ?? '') ?> home">
             <?php if ($logo !== '' && ($logoIsCustom || $themeStyle !== 'luxe')): ?>
-                <img src="<?= e($logoIsCustom ? media_url($logo) : url($logo)) ?>" alt="<?= e($hotel['name'] ?? 'Hotel') ?> logo" class="brand__logo">
+                <img src="<?= e($logoIsCustom ? media_url($logo) : url($logo)) ?>" alt="<?= e($hotel['name'] ?? 'Hotel') ?> logo" class="brand__logo" width="48" height="48">
             <?php elseif ($themeStyle !== 'luxe'): ?>
                 <span class="brand__mark" aria-hidden="true">N</span>
             <?php endif; ?>
             <span class="brand__text">
                 <span class="brand__name"><?= e($hotel['name'] ?? 'Nexuzy Booking') ?></span>
-                <span class="brand__tag"><?= e($hotel['tagline'] ?? 'Book direct') ?></span>
+                <span class="brand__tag"><?= e($hotel['tagline'] ?? 'Book direct · Best rate') ?></span>
             </span>
         </a>
 
@@ -266,6 +266,9 @@ try {
 <footer class="site-footer">
     <div class="container site-footer__grid">
         <div class="site-footer__brand">
+            <?php if ($logo !== '' && ($logoIsCustom || $themeStyle !== 'luxe')): ?>
+                <img src="<?= e($logoIsCustom ? media_url($logo) : url($logo)) ?>" alt="" class="brand__logo" width="60" height="60" loading="lazy" aria-hidden="true">
+            <?php endif; ?>
             <span class="brand__name"><?= e($hotel['name'] ?? '') ?></span>
             <p><?= e($hotel['tagline'] ?? '') ?></p>
             <?php $address = trim(implode(', ', array_filter([$hotel['address_line1'] ?? '', $hotel['address_line2'] ?? '', $hotel['city'] ?? '', $hotel['state'] ?? '', $hotel['pincode'] ?? '']))); ?>

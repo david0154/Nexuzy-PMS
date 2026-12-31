@@ -1,12 +1,14 @@
 # Nexuzy PMS Cloud — Deployment Guide
 
-Nexuzy PMS v1.4.6 · Cloud v1.1.0 · Developed by Nexuzy Lab
+Nexuzy PMS v1.4.6 · Cloud v1.1.1 · Developed by Nexuzy Lab
 
 Cloud is optional and disabled by default. The native PMS works offline without it.
 
 ## 1. Easy local or server setup
 
-Normal setup needs **Node.js 20.6 or newer** only. No Redis, Upstash, TOTP env secret or `.env` file is needed.
+Normal setup on a computer, VPS or single Render service with a persistent disk needs **Node.js 20.9 or newer** only. No Redis, Upstash, TOTP env secret or `.env` file is needed.
+
+**Cloud stores no hotel business data.** Rooms, bookings, guests, bills, menus, staff and settings stay in the hotel PMS SQLite database. Cloud only relays live requests and keeps minimum control data (admin account, connection pairing, device credentials, sessions, audit and short-lived relay requests) with expiry.
 
 ### Windows
 
@@ -29,18 +31,28 @@ Open `http://127.0.0.1:3000/admin`:
 
 You can change 2FA later from **Security & 2FA** in the admin panel.
 
-Cloud saves local state in `cloud/.cloud-data/`:
+Cloud saves its small control state in `cloud/.cloud-data/`:
 
-- `store.json` — admin account and cloud state
+- `store.json` — admin account, connection pairing and short-lived relay/session state (no hotel business records)
 - `pepper` — automatic signing key
 
 Keep this folder private and back it up. Do not delete it.
 
 Remote staff do not need cloud accounts. They sign in at `/staff` with their own Nexuzy PMS username and password. Permissions still come from the hotel PMS.
 
-## 2. Deploy on Vercel (optional)
+The PMS connects outward to cloud; cloud never connects into the hotel network and never copies the hotel database. In PMS → **Settings → Nexuzy PMS Cloud**, **Enable cloud connection**, **Remote staff access** and **Internet Room QR** are independent switches. Turn on only what the hotel needs.
 
-Vercel serverless does not keep local files between instances, so a Vercel deployment needs shared storage and a shared signing key. Normal computer/VPS setup does not.
+## 2. Deploy on Render or Vercel (optional)
+
+### Render
+
+Use `cloud/render.yaml` as a Blueprint. It creates one web service with a persistent disk at `/var/data`, sets `CLOUD_DATA_DIR=/var/data` and checks `/api/health`. This single-service setup needs no Redis, Upstash or signing secret.
+
+Render free web services have a temporary filesystem. Use a paid persistent disk from the Blueprint, or add Upstash/Vercel KV and `CLOUD_SIGNING_PEPPER`.
+
+### Vercel
+
+Vercel serverless does not keep local files between instances, so a Vercel deployment needs shared storage for cloud control data and a shared signing key. Normal computer/VPS/Render-disk setup does not. Hotel data still stays in the hotel PMS database.
 
 1. Push this repository to GitHub.
 2. In Vercel, **Add New Project** and import the repository.
@@ -74,9 +86,9 @@ Follow the DNS values Vercel returns. Do not point these domains at the desktop 
 
 ## 4. Health check
 
-Open `https://<cloud-host>/api/health`. A healthy response shows `product: "Nexuzy PMS Cloud"`, `version: "1.1.0"`, `developer: "Nexuzy Lab"` and `storage: "ok"`.
+Open `https://<cloud-host>/api/health`. A healthy response shows `product: "Nexuzy PMS Cloud"`, `version: "1.1.1"`, `developer: "Nexuzy Lab"`, `storage: "ok"`, `storage_persistent: true` and `hotel_data_stored: false`.
 
-If storage is not `ok` on Vercel, check the Upstash/KV variables. On a normal single server, cloud uses the built-in `.cloud-data` folder automatically.
+The health response also shows `storage_mode`, `storage_persistent` and `hotel_data_stored: false`. On Vercel, `storage_mode` must be `upstash` and `storage_persistent` must be `true`. If status is `degraded`, check the Upstash/KV variables and `CLOUD_SIGNING_PEPPER` before creating the admin account. On a normal single server or Render service with a persistent disk, cloud uses the built-in `.cloud-data` folder automatically.
 
 ## 5. Connect a hotel
 

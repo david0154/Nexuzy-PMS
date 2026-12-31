@@ -24,7 +24,7 @@ final class App
         }
         self::$hotel = $row ?: [
             'name' => (string) Config::get('app.name', 'Nexuzy Booking'),
-            'tagline' => 'A comfortable stay, thoughtfully hosted.',
+            'tagline' => 'A calm, comfortable stay — book direct with us.',
             'city' => '',
             'phone' => '',
             'email' => '',

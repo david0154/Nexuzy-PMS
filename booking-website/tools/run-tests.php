@@ -1084,6 +1084,11 @@ test('Nexuzy Sea theme is selectable, loaded conditionally and responsive', stat
     ok(str_contains($css, '.search-form option{color:#fff;background:#062a3f}') && !str_contains($css, '.search-form option{color:#000}'), 'sea search form no longer uses invisible black option text');
     ok(str_contains($css, '@media'), 'luxe stylesheet has responsive rules');
     ok(str_contains($css, 'room-card__price--split'), 'luxe theme styles the AC and Non-AC price rows');
+    ok(str_contains($css, '[data-ui-theme="luxe"] .brand__logo{width:48px;height:48px') && str_contains($css, '[data-ui-theme="luxe"] .site-footer__brand .brand__logo'), 'sea theme gives transparent logos a visible backplate in header and footer');
+    ok(str_contains($css, 'lx-shimmer') && str_contains($css, 'lx-glow'), 'sea hero has lightweight sun glow and water shimmer');
+    ok(!str_contains($css, '.lx-swimmer,.lx-reef,.lx-bubble,.lx-swimmer i,.lx-jelly svg,.lx-reef svg{animation:none}') && str_contains($css, '.lx-boat{bottom:34px;width:50px;animation-duration:58s}'), 'sea life animation stays visible on mobile');
+    $homeView = (string) file_get_contents(NXB_ROOT . '/resources/views/home/index.php');
+    ok(str_contains($homeView, 'hero__perks') && str_contains($homeView, 'No booking fee') && str_contains($homeView, 'heroTagline'), 'home hero shows a clear tagline with direct booking benefits');
     $js = (string) file_get_contents(NXB_ROOT . '/public/assets/js/theme-luxe.js');
     ok(str_contains($js, 'prefers-reduced-motion') && str_contains($js, 'icons/sprite.svg'), 'luxe script respects reduced motion and uses the local icon sprite');
 });

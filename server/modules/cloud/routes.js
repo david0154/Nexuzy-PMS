@@ -34,26 +34,22 @@ router.patch('/', authenticateToken, requireRoles('admin'), async (req, res) => 
     if (body.internet_room_qr_enabled !== undefined) updates.internet_room_qr_enabled = Boolean(body.internet_room_qr_enabled);
     const before = await configStore.getConfig(req.user.property_id);
     const enablingCloud = updates.enabled === true && !before.enabled;
-    if (enablingCloud) {
-      // Configuring cloud turns on remote staff access and Internet Room QR by
-      // default. Once connected, each switch can still be turned off manually.
-      updates.remote_staff_enabled = true;
-      updates.internet_room_qr_enabled = true;
-    }
+    // Each switch belongs to the hotel owner. Enabling cloud never turns on
+    // remote staff access or Internet Room QR by itself.
     await configStore.saveConfig(req.user.property_id, updates);
+    const after = await configStore.getConfig(req.user.property_id);
     if (updates.enabled === false) {
       await agent.disconnect(req.user.property_id);
     } else {
-      if (enablingCloud) {
+      // Turning Internet Room QR on explicitly is the only time its dependent
+      // Room QR/Guest Portal features and missing room tokens are prepared.
+      if (after.enabled && after.internet_room_qr_enabled && (updates.internet_room_qr_enabled === true || enablingCloud)) {
         await agent.autoConfigureCloudFeatures(req.user.property_id, { force: true, userId: req.user.id });
       }
       // Fresh switches must apply at once to an already connected hotel.
-      const after = await configStore.getConfig(req.user.property_id);
       if (after.enabled && after.device_id && after._device_secret) {
         agent.startRuntime(req.user.property_id);
         agent.heartbeatOnce(req.user.property_id).catch(() => {});
-      } else if (enablingCloud) {
-        await agent.autoConfigureCloudFeatures(req.user.property_id, { force: true, userId: req.user.id });
       }
     }
     await logAudit({
@@ -66,7 +62,7 @@ router.patch('/', authenticateToken, requireRoles('admin'), async (req, res) => 
         enabled: updates.enabled,
         remote_staff_enabled: updates.remote_staff_enabled,
         internet_room_qr_enabled: updates.internet_room_qr_enabled,
-        auto_configured: enablingCloud,
+        auto_configured: Boolean(after.enabled && after.internet_room_qr_enabled && updates.internet_room_qr_enabled === true),
         cloud_url: updates.cloud_url,
         enrollment_secret_changed: Boolean(updates.enrollment_secret)
       },
@@ -93,7 +89,7 @@ router.post('/connect', authenticateToken, requireRoles('admin'), async (req, re
         device_id: config.device_id || null,
         remote_staff_enabled: config.remote_staff_enabled,
         internet_room_qr_enabled: config.internet_room_qr_enabled,
-        auto_configured: true
+        auto_configured: Boolean(config.internet_room_qr_enabled)
       },
       req
     });

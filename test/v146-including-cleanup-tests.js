@@ -290,6 +290,61 @@ async function main() {
     assert.ok(!String(cleanupAudit.details || '').includes('NoAutoDelete') && !String(cleanupAudit.details || '').includes('90000 77773'), 'Cleanup audit log carries no guest PII');
     pass('Without GST records auto-delete after 20 minutes; With GST and Including GST records are preserved');
 
+    // 4b. An individual reservation checked out Without GST must remain visible
+    // in Reservations, Folios and GST during the 20-minute window, then all go.
+    const retRooms = await freeRooms(day(0), day(1), 1);
+    const retRes = await request('POST', '/api/v1/reservations', {
+      guest_data: { first_name: 'Retained', last_name: 'Reservation', phone: '9000012345' },
+      check_in_date: day(0), check_out_date: day(1), room_type_id: retRooms[0].room_type_id,
+      assigned_room_id: retRooms[0].id, auto_assign: true, adult_count: 1, child_count: 0, rate_per_night: 2000
+    });
+    assert.strictEqual(retRes.status, 200, JSON.stringify(retRes.body));
+    const retResId = retRes.body.reservationId;
+    const retCheckIn = await request('POST', '/api/v1/stays/check-in-reservation', {
+      reservation_id: retResId, auto_assign: true
+    });
+    assert.strictEqual(retCheckIn.status, 200, JSON.stringify(retCheckIn.body));
+    const retStayId = retCheckIn.body.stayId || retCheckIn.body.stay_id;
+    const retCheckout = await request('POST', `/api/v1/stays/${retStayId}/checkout-payment`, {
+      payment_method: 'cash', billing_mode: 'without_gst', refund_acknowledged: true
+    }, token, { 'Idempotency-Key': `v146-retained-${Date.now()}` });
+    assert.strictEqual(retCheckout.status, 200, JSON.stringify(retCheckout.body));
+    assert.strictEqual(retCheckout.body.invoice.billing_mode, 'without_gst');
+    const retFolio = await db.get('SELECT id FROM folios WHERE stay_id = ?', [retStayId]);
+
+    const retainedReservations = await request('GET', '/api/v1/reservations');
+    const retainedRow = (retainedReservations.body.reservations || []).find(r => r.id === retResId);
+    assert.ok(retainedRow, 'Checked-out Without GST reservation is immediately visible in Reservations');
+    assert.strictEqual(retainedRow.status, 'checked_out');
+    assert.strictEqual(retainedRow.without_gst_auto_delete, true, 'Reservation carries retention flag');
+    assert.ok(retainedRow.auto_delete_at, 'Reservation carries auto-delete time for the UI');
+
+    const retainedFolios = await request('GET', '/api/v1/folios');
+    const retainedFolioRow = (retainedFolios.body.folios || []).find(f => f.id === retFolio.id);
+    assert.ok(retainedFolioRow, 'Checked-out Without GST folio is immediately visible in Folios');
+    assert.strictEqual(retainedFolioRow.without_gst_auto_delete, true, 'Folio carries retention flag');
+    assert.ok(retainedFolioRow.auto_delete_at, 'Folio carries auto-delete time for the UI');
+
+    const gstBeforeRetained = await request('GET', `/api/v1/gst/summary?from=${today}&to=${today}`);
+    assert.strictEqual(gstBeforeRetained.status, 200, JSON.stringify(gstBeforeRetained.body));
+    const withoutGstCountBefore = Number(gstBeforeRetained.body.without_gst_invoice_count || 0);
+    assert.ok(withoutGstCountBefore >= 1, 'Without GST bill is visible in GST summary during retention');
+
+    const earlyRetained = await cleanup.runCleanup({ now: Date.now() + 5 * 60 * 1000 });
+    assert.strictEqual(Number(earlyRetained.deleted_reservations || 0), 0, 'Reservation is not cleaned at 5 minutes');
+    const stillThere = await request('GET', '/api/v1/reservations');
+    assert.ok((stillThere.body.reservations || []).some(r => r.id === retResId), 'Reservation stays visible at 5 minutes');
+
+    const afterRetained = await cleanup.runCleanup({ now: Date.now() + 25 * 60 * 1000 });
+    assert.ok(Number(afterRetained.deleted_reservations || 0) >= 1, `Retained reservation is cleaned at 25 minutes: ${JSON.stringify(afterRetained)}`);
+    const goneReservations = await request('GET', '/api/v1/reservations');
+    assert.ok(!(goneReservations.body.reservations || []).some(r => r.id === retResId), 'Reservation is gone from Reservations after cleanup');
+    const goneFolios = await request('GET', '/api/v1/folios');
+    assert.ok(!(goneFolios.body.folios || []).some(f => f.id === retFolio.id), 'Folio is gone from Folios after cleanup');
+    const gstAfterRetained = await request('GET', `/api/v1/gst/summary?from=${today}&to=${today}`);
+    assert.strictEqual(Number(gstAfterRetained.body.without_gst_invoice_count || 0), withoutGstCountBefore - 1, 'Without GST bill is gone from GST summary after cleanup');
+    pass('Without GST reservation stays in Reservations, Folios and GST for 20 minutes, then all are removed together');
+
     // 5. Whole group Without GST cleanup removes the group, room stays, folios, invoices and payments.
     const noGrpRooms = await freeRooms(day(0), day(1), 2);
     const noGroupId = await createGroup(day(0), day(1), noGrpRooms, [2000, 3000]);
@@ -333,21 +388,36 @@ async function main() {
     assert.ok(await db.get('SELECT id FROM group_reservations WHERE id = ?', [inclGroupId]), 'Including GST group still survives after group cleanup');
     pass('Without GST group checkout cleans group, rooms, bills, payments and documents; Including GST group stays');
 
-    // 6. Cloud configuration auto-enables remote staff + Internet Room QR and room QR tokens.
+    // 6. Cloud, remote staff and Internet Room QR are independent owner switches.
+    const propBeforeCloud = await db.get('SELECT room_qr_enabled, guest_portal_enabled FROM properties WHERE id = ?', [prop.id]);
     const cloudOn = await request('PATCH', '/api/v1/cloud', { enabled: true });
     assert.strictEqual(cloudOn.status, 200, JSON.stringify(cloudOn.body));
     const cloudCfg = cloudOn.body.config || cloudOn.body.status || {};
-    assert.strictEqual(cloudCfg.remote_staff_enabled, true, 'Cloud enable auto-turns on remote staff access');
-    assert.strictEqual(cloudCfg.internet_room_qr_enabled, true, 'Cloud enable auto-turns on Internet Room QR');
+    assert.strictEqual(cloudCfg.enabled, true, 'Cloud connection is enabled');
+    assert.strictEqual(cloudCfg.remote_staff_enabled, false, 'Enabling cloud does not auto-turn on remote staff access');
+    assert.strictEqual(cloudCfg.internet_room_qr_enabled, false, 'Enabling cloud does not auto-turn on Internet Room QR');
     const propAfterCloud = await db.get('SELECT room_qr_enabled, guest_portal_enabled FROM properties WHERE id = ?', [prop.id]);
-    assert.strictEqual(Number(propAfterCloud.room_qr_enabled), 1, 'Cloud auto-config turns on Room QR feature');
-    assert.strictEqual(Number(propAfterCloud.guest_portal_enabled), 1, 'Cloud auto-config turns on Guest Portal feature');
+    assert.strictEqual(Number(propAfterCloud.room_qr_enabled), Number(propBeforeCloud.room_qr_enabled), 'Enabling cloud does not change the Room QR feature switch');
+    assert.strictEqual(Number(propAfterCloud.guest_portal_enabled), Number(propBeforeCloud.guest_portal_enabled), 'Enabling cloud does not change the Guest Portal feature switch');
+
+    // Owner can turn on only remote staff, or only Internet Room QR.
+    const staffOnly = await request('PATCH', '/api/v1/cloud', { remote_staff_enabled: true, internet_room_qr_enabled: false });
+    assert.strictEqual(staffOnly.status, 200, JSON.stringify(staffOnly.body));
+    assert.strictEqual((staffOnly.body.config || staffOnly.body.status).remote_staff_enabled, true, 'Remote staff can be enabled by itself');
+    assert.strictEqual((staffOnly.body.config || staffOnly.body.status).internet_room_qr_enabled, false, 'Internet Room QR stays off when only staff is needed');
+    const qrOnly = await request('PATCH', '/api/v1/cloud', { internet_room_qr_enabled: true, remote_staff_enabled: false });
+    assert.strictEqual(qrOnly.status, 200, JSON.stringify(qrOnly.body));
+    assert.strictEqual((qrOnly.body.config || qrOnly.body.status).remote_staff_enabled, false, 'Remote staff stays off when only Internet Room QR is needed');
+    assert.strictEqual((qrOnly.body.config || qrOnly.body.status).internet_room_qr_enabled, true, 'Internet Room QR can be enabled by itself');
+    const propAfterQr = await db.get('SELECT room_qr_enabled, guest_portal_enabled FROM properties WHERE id = ?', [prop.id]);
+    assert.strictEqual(Number(propAfterQr.room_qr_enabled), 1, 'Turning on Internet Room QR prepares the Room QR feature');
+    assert.strictEqual(Number(propAfterQr.guest_portal_enabled), 1, 'Turning on Internet Room QR prepares the Guest Portal feature');
 
     // Manual turn-off after cloud is already enabled must be respected.
     const manualOff = await request('PATCH', '/api/v1/cloud', { internet_room_qr_enabled: false });
     assert.strictEqual(manualOff.status, 200, JSON.stringify(manualOff.body));
     assert.strictEqual((manualOff.body.config || manualOff.body.status).internet_room_qr_enabled, false, 'Manual Internet Room QR off is respected');
-    await request('PATCH', '/api/v1/cloud', { internet_room_qr_enabled: true });
+    await request('PATCH', '/api/v1/cloud', { internet_room_qr_enabled: true, remote_staff_enabled: true });
 
     // Simulate a connected device with the cloud guest base. Auto-config must
     // create missing room QR tokens and the poster must print using cloud URL.
@@ -386,7 +456,7 @@ async function main() {
     const batch = await request('POST', '/api/v1/room-qr/posters/pdf', { room_ids: [roomId] });
     assert.strictEqual(batch.status, 200, `Cloud room QR PDF poster prints with LAN off: ${batch.status}`);
     assert.ok(batch.raw && batch.raw.length > 500, 'Poster PDF has content');
-    pass('Cloud configure auto-enables staff access and room QR, generates tokens and prints cloud poster with LAN off');
+    pass('Cloud switches are independent, Internet Room QR prepares tokens and prints cloud poster with LAN off');
 
     await request('PATCH', '/api/v1/network/config', { enabled: true });
     console.log(`\nAll ${passCount} v1.4.6 Including GST, cleanup and cloud auto-config checks passed.`);

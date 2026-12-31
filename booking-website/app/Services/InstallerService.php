@@ -265,7 +265,7 @@ final class InstallerService
         $hotel = DB::fetch('SELECT id FROM hotels ORDER BY id ASC LIMIT 1');
         $hotelData = [
             'name' => (string) $data['hotel_name'],
-            'tagline' => (string) ($data['tagline'] ?? 'A comfortable stay, thoughtfully hosted.'),
+            'tagline' => (string) ($data['tagline'] ?? 'A calm, comfortable stay — book direct with us.'),
             'description' => (string) ($data['hotel_description'] ?? ''),
             'address_line1' => (string) ($data['hotel_address'] ?? ''),
             'city' => (string) ($data['hotel_city'] ?? ''),

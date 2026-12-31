@@ -55,7 +55,7 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                 </div>
                 <div class="field field--full">
                     <label for="tagline">Tagline</label>
-                    <input type="text" id="tagline" name="tagline" value="<?= e((string) $hotel['tagline']) ?>" maxlength="240" placeholder="A quiet stay in the heart of the city">
+                    <input type="text" id="tagline" name="tagline" value="<?= e((string) $hotel['tagline']) ?>" maxlength="240" placeholder="A calm, comfortable stay in the heart of the city">
                 </div>
                 <div class="field field--full">
                     <label for="description">Description</label>
@@ -830,7 +830,7 @@ $cronToken = (string) ($settings['cron_token'] ?? '');
                 <div class="field field--full">
                     <label for="seo_description">Meta description</label>
                     <textarea id="seo_description" name="seo_description" rows="3" maxlength="400"><?= e((string) $val('seo_description')) ?></textarea>
-                    <span class="hint">Up to 160 characters works best. Leave empty to use the hotel tagline and city automatically.</span>
+                    <span class="hint">Keep it short and clear (up to 120 characters works best), like “A calm, comfortable stay in the heart of the city”. Leave empty to use the hotel description or city automatically.</span>
                 </div>
                 <div class="field field--full">
                     <label for="seo_keywords">SEO keywords</label>

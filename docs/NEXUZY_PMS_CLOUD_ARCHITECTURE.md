@@ -53,7 +53,7 @@ The native PMS starts every connection. No router port forwarding is needed. The
 
 ## Storage policy
 
-Permanent hotel records remain in local SQLite. Cloud keys have explicit expiry:
+Permanent hotel records remain in local SQLite. Cloud never stores guest, booking, room, bill or settings data; it relays requests live through the outbound PMS connection. Cloud's own control state (admin account, hotel connection pairing, device credentials, sessions, audit and short-lived relay items) uses the built-in `.cloud-data/` file on a single server/VPS or Render service with a disk, or Upstash/Vercel KV on serverless/multi-instance deployments. Cloud keys have explicit expiry:
 
 - relay request/response: seconds to a few minutes,
 - clerk/staff sessions: 12 hours (configurable),
@@ -70,4 +70,4 @@ Native Settings → Nexuzy PMS Cloud provides independent switches:
 2. Remote staff access.
 3. Internet Room QR.
 
-Turning one off does not silently turn another off. Local operations, SQLite, LAN access and local Room QR work without cloud configuration.
+Enabling cloud does not change switches 2 or 3. Turning Internet Room QR on prepares only the Room QR/Guest Portal features it uses. Local operations, SQLite, Wi-Fi/Ethernet LAN access and local Room QR work without cloud configuration.

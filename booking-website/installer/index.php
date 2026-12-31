@@ -312,7 +312,7 @@ $currencies = ['INR' => 'INR — Indian Rupee (₹)', 'USD' => 'USD — US Dolla
                         </div>
                         <div class="field">
                             <label for="tagline">Tagline</label>
-                            <input type="text" id="tagline" name="tagline" value="<?= e($values('tagline', 'A comfortable stay, thoughtfully hosted.')) ?>" maxlength="240">
+                            <input type="text" id="tagline" name="tagline" value="<?= e($values('tagline', 'A calm, comfortable stay — book direct with us.')) ?>" maxlength="240">
                         </div>
                         <div class="field full">
                             <label for="hotel_address">Address</label>

@@ -686,7 +686,7 @@ async function renderGstReports() {
     if (notInGst > 0) {
       const notInGstValue = summary.not_in_gst_turnover ?? summary.without_gst_turnover ?? 0;
       host.appendChild(gstNode('div', 'mb-3 text-xs text-slate-300',
-        `Not in GST returns: ${notInGst} bill(s), ${accMoney(notInGstValue)} (Without GST bills and 0% GST sales). They stay in general accounting only.`));
+        `Not in GST returns: ${notInGst} bill(s), ${accMoney(notInGstValue)} (Without GST bills and 0% GST sales). They stay in general accounting only. A Without GST bill stays visible for 20 minutes after checkout when auto-delete is on, then it is removed from Reservations, Folios and GST reports.`));
     }
 
     const actions = gstNode('div', 'flex flex-wrap gap-2 mb-4');

@@ -395,8 +395,6 @@ async function connect(propertyId) {
     }
     await configStore.saveConfig(propertyId, {
       enabled: 1,
-      remote_staff_enabled: 1,
-      internet_room_qr_enabled: 1,
       device_id: parsed.device_id,
       device_secret: parsed.device_secret,
       enrollment_secret: '',
@@ -407,14 +405,15 @@ async function connect(propertyId) {
     });
   } else {
     await configStore.saveConfig(propertyId, {
-      enabled: 1, remote_staff_enabled: 1, internet_room_qr_enabled: 1,
-      status: 'connected', last_error: null
+      enabled: 1, status: 'connected', last_error: null
     });
   }
-  // Cloud is configured: remote staff and internet Room QR switches plus the
-  // room QR/guest portal feature flags turn on automatically. Staff can turn
-  // either cloud switch off later without it being forced back on.
-  await autoConfigureCloudFeatures(propertyId, { force: true });
+  // Keep the owner's remote staff and Internet Room QR choices. Only an
+  // explicitly enabled Internet Room QR switch prepares its room QR features.
+  const connectedConfig = await configStore.getConfig(propertyId);
+  if (connectedConfig.internet_room_qr_enabled) {
+    await autoConfigureCloudFeatures(propertyId, { force: true });
+  }
   startRuntime(propertyId);
   await heartbeatOnce(propertyId);
   await autoConfigureCloudFeatures(propertyId, { force: false });
@@ -430,14 +429,9 @@ async function disconnect(propertyId) {
 async function reconnect(propertyId) {
   const config = await configStore.getConfig(propertyId);
   if (!config.device_id || !config._device_secret) throw new Error('Connect this PMS first.');
-  const recoverSwitches = !config.enabled;
-  const updates = { enabled: 1, status: 'connected', last_error: null };
-  if (recoverSwitches) {
-    updates.remote_staff_enabled = 1;
-    updates.internet_room_qr_enabled = 1;
-  }
-  await configStore.saveConfig(propertyId, updates);
-  await autoConfigureCloudFeatures(propertyId, { force: recoverSwitches });
+  await configStore.saveConfig(propertyId, { enabled: 1, status: 'connected', last_error: null });
+  const connectedConfig = await configStore.getConfig(propertyId);
+  await autoConfigureCloudFeatures(propertyId, { force: Boolean(connectedConfig.internet_room_qr_enabled) });
   startRuntime(propertyId);
   await heartbeatOnce(propertyId);
   await autoConfigureCloudFeatures(propertyId, { force: false });

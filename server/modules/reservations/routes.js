@@ -792,6 +792,35 @@ router.post('/guests', authenticateToken, requireRoles(...BOOKING_ROLES), async 
 // ---------------------------------------------------------------
 // Reservations list / detail
 // ---------------------------------------------------------------
+// Adds the Without GST 20-minute retention deadline to checked-out bookings so
+// the Reservations screen can show that the record is still retained and when
+// it will be auto-deleted. Cleanup itself remains authoritative.
+async function decorateWithoutGstRetention(propertyId, reservations) {
+  if (!reservations.length) return reservations;
+  const property = await db.get(
+    'SELECT without_gst_auto_delete_enabled FROM properties WHERE id = ?',
+    [propertyId]
+  ).catch(() => null);
+  if (!property || Number(property.without_gst_auto_delete_enabled || 0) !== 1) return reservations;
+  let cleanupSvc;
+  try { cleanupSvc = require('../../services/without-gst-cleanup'); } catch (err) { return reservations; }
+  for (const reservation of reservations) {
+    if (reservation.stay_status !== 'checked_out') continue;
+    const stay = await db.get(
+      `SELECT * FROM stays WHERE reservation_id = ? AND property_id = ?
+       ORDER BY check_in_time DESC LIMIT 1`,
+      [reservation.id, propertyId]
+    ).catch(() => null);
+    if (!stay || stay.status !== 'checked_out') continue;
+    if (!(await cleanupSvc.isStayWithoutGst(db, stay.id).catch(() => false))) continue;
+    const outMs = cleanupSvc.parseDbTime(stay.actual_check_out_time);
+    if (outMs === null) continue;
+    reservation.without_gst_auto_delete = true;
+    reservation.auto_delete_at = new Date(outMs + cleanupSvc.RETENTION_MS).toISOString();
+  }
+  return reservations;
+}
+
 router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, res) => {
   try {
     const {
@@ -875,9 +904,11 @@ router.get('/', authenticateToken, requireRoles(...BOOKING_ROLES), async (req, r
        ORDER BY res.check_in_date DESC, res.created_at DESC`,
       params
     );
+    const decorated = reservations.map(decorateOta);
+    await decorateWithoutGstRetention(req.user.property_id, decorated);
     res.json({
       success: true,
-      reservations: reservations.map(decorateOta),
+      reservations: decorated,
       booking_sources: BOOKING_SOURCES
     });
   } catch (err) {
@@ -1039,9 +1070,11 @@ router.get('/:id', authenticateToken, requireRoles(...BOOKING_ROLES), async (req
        ORDER BY created_at DESC LIMIT 50`,
       [req.params.id]
     );
+    const decoratedReservation = decorateOta(ctx.reservation);
+    await decorateWithoutGstRetention(req.user.property_id, [decoratedReservation]);
     res.json({
       success: true,
-      reservation: { ...decorateOta(ctx.reservation), website_integration_name: websiteRow ? websiteRow.integration_name : null },
+      reservation: { ...decoratedReservation, website_integration_name: websiteRow ? websiteRow.integration_name : null },
       ota_settlements: otaSettlements,
       payments: ctx.payments,
       refunds: ctx.refunds,

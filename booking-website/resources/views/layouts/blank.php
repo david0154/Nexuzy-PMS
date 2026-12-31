@@ -39,7 +39,7 @@ $logoIsCustom = !empty($hotel['logo_path']);
             <?php endif; ?>
             <span class="brand__text">
                 <span class="brand__name"><?= e($hotel['name'] ?? 'Nexuzy Booking') ?></span>
-                <span class="brand__tag"><?= e($hotel['tagline'] ?? 'Book direct') ?></span>
+                <span class="brand__tag"><?= e($hotel['tagline'] ?? 'Book direct · Best rate') ?></span>
             </span>
         </a>
         <?= $content ?>

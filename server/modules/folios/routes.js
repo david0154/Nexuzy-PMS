@@ -46,6 +46,28 @@ async function loadFolioContext(folioId, propertyId) {
   );
 }
 
+// Marks closed Without GST folios that are still inside the 20-minute
+// retention window so the Folio screen can show the auto-delete time.
+async function decorateWithoutGstRetention(propertyId, folios) {
+  if (!folios.length) return folios;
+  const property = await db.get(
+    'SELECT without_gst_auto_delete_enabled FROM properties WHERE id = ?',
+    [propertyId]
+  ).catch(() => null);
+  if (!property || Number(property.without_gst_auto_delete_enabled || 0) !== 1) return folios;
+  let cleanupSvc;
+  try { cleanupSvc = require('../../services/without-gst-cleanup'); } catch (err) { return folios; }
+  for (const folio of folios) {
+    if (folio.status !== 'closed' || folio.stay_status !== 'checked_out' || !folio.stay_id) continue;
+    if (!(await cleanupSvc.isStayWithoutGst(db, folio.stay_id).catch(() => false))) continue;
+    const outMs = cleanupSvc.parseDbTime(folio.actual_check_out_time);
+    if (outMs === null) continue;
+    folio.without_gst_auto_delete = true;
+    folio.auto_delete_at = new Date(outMs + cleanupSvc.RETENTION_MS).toISOString();
+  }
+  return folios;
+}
+
 // ---------------------------------------------------------------
 // List every folio (open, settled and closed) with a server-side search
 // ---------------------------------------------------------------
@@ -72,7 +94,7 @@ router.get('/', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (req
 
     const folios = await db.all(
       `SELECT f.id, f.folio_number, f.folio_type, f.status, f.total_charges,
-              f.total_payments, f.balance, f.created_at, f.closed_at, f.invoice_id,
+              f.total_payments, f.balance, f.created_at, f.closed_at, f.invoice_id, f.stay_id,
               s.stay_number, s.status AS stay_status, s.check_in_time,
               s.expected_check_out, s.actual_check_out_time,
               r.room_number, res.booking_reference, i.invoice_number,
@@ -92,6 +114,7 @@ router.get('/', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (req
       params
     );
 
+    await decorateWithoutGstRetention(req.user.property_id, folios);
     res.json({ success: true, folios });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -136,6 +159,7 @@ router.get('/:id', authenticateToken, requireRoles(...FOLIO_READ_ROLES), async (
       [req.params.id]
     ).catch(() => null);
 
+    await decorateWithoutGstRetention(req.user.property_id, [folio]);
     res.json({ success: true, folio, entries, payments, refunds, documents, invoice: invoice || null });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
