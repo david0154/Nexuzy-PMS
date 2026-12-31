@@ -267,6 +267,21 @@ function resolveLogoPath(logoUrl) {
   return fs.existsSync(fallback) ? fallback : null;
 }
 
+function logoDataUrl(logoUrl) {
+  try {
+    if (/^data:image\/(png|jpe?g);base64,/i.test(String(logoUrl || ''))) return String(logoUrl);
+    const resolved = resolveLogoPath(logoUrl);
+    if (!resolved) return null;
+    const buffer = Buffer.isBuffer(resolved) ? resolved : fs.readFileSync(resolved);
+    if (!buffer.length || buffer.length > 600 * 1024) return null;
+    const ext = Buffer.isBuffer(resolved) ? '' : path.extname(resolved).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    return 'data:' + mime + ';base64,' + buffer.toString('base64');
+  } catch (err) {
+    return null;
+  }
+}
+
 // A QR that a guest phone cannot open must never reach a poster. A guest URL
 // is only usable when it carries http(s), a host other than this computer's
 // loopback name, and a token.
