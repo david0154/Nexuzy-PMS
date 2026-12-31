@@ -119,7 +119,7 @@ const RELAY_BLOCKED = [
 const RELAY_ALLOWED_EXACT = ['/api/v1/auth/login', '/api/v1/auth/me', '/api/v1/auth/logout', '/api/v1/notifications', '/api/v1/notifications/read-all'];
 const RELAY_ALLOWED_PREFIXES = [
   '/api/v1/rooms', '/api/v1/reservations', '/api/v1/groups', '/api/v1/stays', '/api/v1/folios',
-  '/api/v1/restaurant', '/api/v1/housekeeping', '/api/v1/maintenance', '/api/v1/guest-requests', '/api/v1/guest'
+  '/api/v1/restaurant', '/api/v1/housekeeping', '/api/v1/maintenance', '/api/v1/guest-requests', '/api/v1/guest', '/api/v1/room-qr'
 ];
 
 function relayPathAllowed(rawPath, method) {
