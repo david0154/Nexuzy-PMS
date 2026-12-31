@@ -219,6 +219,8 @@ $googleReviews = $googleReviews ?? null;
             <?php if ($address !== ''): ?><p><?= e($address) ?></p><?php endif; ?>
             <ul class="contact-list">
                 <?php if (!empty($hotel['phone'])): ?><li><span>Phone</span><a href="tel:<?= e(preg_replace('/[^0-9+]/', '', (string) $hotel['phone'])) ?>"><?= e($hotel['phone']) ?></a></li><?php endif; ?>
+                <?php $homeWhatsApp = trim((string) ($hotel['whatsapp_number'] ?? '')); $homeWaNumber = preg_replace('/[^0-9]/', '', $homeWhatsApp); ?>
+                <?php if ($homeWhatsApp !== '' && $homeWaNumber !== ''): ?><li><span>WhatsApp</span><a href="https://wa.me/<?= e($homeWaNumber) ?>" target="_blank" rel="noopener"><?= e($homeWhatsApp) ?></a></li><?php endif; ?>
                 <?php if (!empty($hotel['email'])): ?><li><span>Email</span><a href="mailto:<?= e($hotel['email']) ?>"><?= e($hotel['email']) ?></a></li><?php endif; ?>
                 <li><span>Check-in</span><?= e($hotel['checkin_time'] ?? '14:00') ?> · Check-out <?= e($hotel['checkout_time'] ?? '11:00') ?></li>
             </ul>

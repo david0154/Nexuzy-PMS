@@ -31,13 +31,13 @@ The native PMS starts every connection. No router port forwarding is needed. The
 
 ### Cloud
 
-- `lib/security.ts`: administrator password + mandatory TOTP MFA, sessions, reauthentication, rate limits, audit log.
+- `lib/security.ts`: one browser-created administrator account, sessions, reauthentication, optional TOTP 2FA, rate limits, audit log.
 - `lib/connections.ts`: hotel connections, one-time enrolment secrets, device issue/rotation/revocation, HMAC device authentication.
 - `lib/relay.ts`: short-lived request/response relay queue, live events, guest stay binding, checkout invalidation.
 - `lib/staff.ts`: staff remote sessions bound to one hotel connection and one native PMS token.
 - `lib/domains.ts`: custom domain records, DNS verification, Vercel registration (optional token), activation, host boundary checks.
 - `lib/branding.ts`: fixed Nexuzy platform branding plus hotel branding relayed from the PMS.
-- `lib/store.ts`: time-limited key/value store. Upstash REST / Vercel KV in production; memory for local tests.
+- `lib/store.ts`: time-limited key/value store. Built-in file storage in `.cloud-data/` by default; Upstash REST / Vercel KV optional for Vercel serverless or multiple servers; memory for local tests.
 - `app/api/*`: HTTP route handlers.
 - `app/admin`, `app/staff`, `app/g/[hotel]/[room]`, `app/domain`: user interfaces.
 

@@ -117,7 +117,10 @@ html[data-ui-theme="luxe"][data-theme="dark"]{--bg:#171715;--surface:#201f1c;--s
 [data-ui-theme="luxe"] .contact-list li{display:block}
 [data-ui-theme="luxe"] .contact-list a{display:inline-flex;align-items:center;gap:8px}
 .lx-quick{left:auto;right:24px;bottom:148px}
-html[data-ui-theme="luxe"],[data-ui-theme="luxe"] body{overflow-x:clip}
+html[data-ui-theme="luxe"]{scroll-padding-top:calc(var(--header-h) + 16px)}
+[data-ui-theme="luxe"] #rooms,[data-ui-theme="luxe"] .page-head{scroll-margin-top:calc(var(--header-h) + 16px)}
+[data-ui-theme="luxe"] .search-form__field{min-width:0}
+[data-ui-theme="luxe"] .search-form input,[data-ui-theme="luxe"] .search-form select{min-width:0;max-width:100%}
 /* room listing and room details */
 [data-ui-theme="luxe"] .page-head{background:linear-gradient(#171715a6,#171715d9),var(--lx-cover,linear-gradient(#25453a,#171715)) center/cover;color:#fff;border-bottom:2px solid #c6a15b;text-align:center;padding:clamp(4rem,10vw,8rem) 0}
 [data-ui-theme="luxe"] .page-head :is(h1,p,a,span){color:#fff;margin-inline:auto}
@@ -180,3 +183,4 @@ html[data-ui-theme="luxe"][data-theme="dark"]{--bg:#04141f;--surface:#082230;--s
 @keyframes lx-sway2{50%{rotate:7deg}}
 @keyframes lx-sail{to{translate:calc(100vw + 180px) 0;}}
 @media(prefers-reduced-motion:reduce){.lx-boat{left:8%}.lx-sea *,.lx-beach *{animation:none!important}}
+@media(max-width:640px){.lx-leaf,.lx-gull,.lx-jelly{display:none}.lx-swimmer,.lx-reef,.lx-bubble,.lx-swimmer i,.lx-jelly svg,.lx-reef svg{animation:none}.lx-beach{height:110px}}

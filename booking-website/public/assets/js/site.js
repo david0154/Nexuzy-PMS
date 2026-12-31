@@ -56,16 +56,35 @@
         var checkin = form.querySelector('[data-checkin]');
         var checkout = form.querySelector('[data-checkout]');
         if (!checkin || !checkout) { return; }
+        var addDays = function (iso, days) {
+            var parts = String(iso || '').split('-');
+            if (parts.length !== 3) { return ''; }
+            var date = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+            if (isNaN(date.getTime())) { return ''; }
+            date.setUTCDate(date.getUTCDate() + Number(days || 0));
+            return date.toISOString().slice(0, 10);
+        };
         var sync = function () {
             if (!checkin.value) { return; }
-            var min = new Date(checkin.value);
-            min.setDate(min.getDate() + 1);
-            checkout.min = min.toISOString().slice(0, 10);
+            var nextDay = addDays(checkin.value, 1);
+            if (!nextDay) { return; }
+            checkout.min = nextDay;
             if (!checkout.value || checkout.value <= checkin.value) {
-                checkout.value = checkout.min;
+                checkout.value = nextDay;
             }
         };
         checkin.addEventListener('change', sync);
+        checkin.addEventListener('input', sync);
+        checkout.addEventListener('change', function () {
+            if (checkin.value && checkout.value && checkout.value <= checkin.value) {
+                checkout.value = addDays(checkin.value, 1);
+            }
+        });
+        form.addEventListener('submit', function () {
+            if (checkin.value && (!checkout.value || checkout.value <= checkin.value)) {
+                checkout.value = addDays(checkin.value, 1);
+            }
+        });
         sync();
     });
 

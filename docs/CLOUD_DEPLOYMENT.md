@@ -1,39 +1,66 @@
 # Nexuzy PMS Cloud — Deployment Guide
 
-Nexuzy PMS v1.4.6 · Developed by Nexuzy Lab
+Nexuzy PMS v1.4.6 · Cloud v1.1.0 · Developed by Nexuzy Lab
 
-## 1. Create the independent Vercel project
+Cloud is optional and disabled by default. The native PMS works offline without it.
+
+## 1. Easy local or server setup
+
+Normal setup needs **Node.js 20.6 or newer** only. No Redis, Upstash, TOTP env secret or `.env` file is needed.
+
+### Windows
+
+Open the `cloud` folder and double-click `start-cloud.bat`.
+
+### Mac or Linux
+
+```bash
+cd cloud
+npm run easy
+```
+
+The helper installs packages if needed, builds, starts cloud and opens the admin page.
+
+Open `http://127.0.0.1:3000/admin`:
+
+1. Create the **one** cloud admin account (email and password with at least 10 characters).
+2. Scan the QR code shown on the next screen with Google Authenticator, Microsoft Authenticator or Authy.
+3. Enter the 6-digit code to turn on 2FA.
+
+You can change 2FA later from **Security & 2FA** in the admin panel.
+
+Cloud saves local state in `cloud/.cloud-data/`:
+
+- `store.json` — admin account and cloud state
+- `pepper` — automatic signing key
+
+Keep this folder private and back it up. Do not delete it.
+
+Remote staff do not need cloud accounts. They sign in at `/staff` with their own Nexuzy PMS username and password. Permissions still come from the hotel PMS.
+
+## 2. Deploy on Vercel (optional)
+
+Vercel serverless does not keep local files between instances, so a Vercel deployment needs shared storage and a shared signing key. Normal computer/VPS setup does not.
 
 1. Push this repository to GitHub.
-2. In Vercel, **Add New Project**, import the repository.
-3. Set **Root Directory** to `cloud`.
+2. In Vercel, **Add New Project** and import the repository.
+3. Set **Root Directory** to `cloud` when deploying from the main Nexuzy PMS repository, or the repository root for the standalone cloud repository.
 4. Framework preset: **Next.js**. Build command: `next build`. Install command: `npm install`.
-5. Do not deploy the repository root as the cloud application.
+5. Connect Upstash Redis or Vercel KV to the project. Vercel adds `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` or `KV_REST_API_URL` / `KV_REST_API_TOKEN`.
+6. Add a long random `CLOUD_SIGNING_PEPPER` so all serverless instances use the same key.
+7. Add public addresses when needed:
+
+   - `CLOUD_ADMIN_BASE=https://cloudpms.nexuzy.in`
+   - `CLOUD_API_BASE=https://apipms.nexuzy.in`
+   - `CLOUD_GUEST_BASE=https://guest.nexuzy.in`
+   - `CLOUD_BASE_HOSTS=cloudpms.nexuzy.in,apipms.nexuzy.in,guest.nexuzy.in`
+   - Optional: `VERCEL_TOKEN`, `VERCEL_PROJECT_ID` for automatic custom domain registration
+
+8. Deploy, open `https://<cloud-host>/admin`, create the admin account in the browser and scan the 2FA QR code.
+
+Do not set `CLOUD_ADMIN_EMAIL`, `CLOUD_ADMIN_PASSWORD_HASH` or `CLOUD_ADMIN_TOTP_SECRET` for normal browser setup. They are optional advanced/legacy settings only.
 
 `cloud/vercel.json` sets the framework, build command and function duration.
-
-## 2. Configure environment variables
-
-Copy values from `cloud/.env.example` into the Vercel project settings (Production and Preview).
-
-Required:
-
-- `CLOUD_ADMIN_EMAIL`
-- `CLOUD_ADMIN_PASSWORD_HASH` (generate with `node cloud/scripts/hash-password.mjs "long-password"`)
-- `CLOUD_ADMIN_TOTP_SECRET` (base32 authenticator secret; mandatory MFA)
-- `CLOUD_SIGNING_PEPPER` (long random string)
-- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (or Vercel KV variables) for temporary time-limited storage
-
-Recommended:
-
-- `CLOUD_ADMIN_BASE=https://cloudpms.nexuzy.in`
-- `CLOUD_API_BASE=https://apipms.nexuzy.in`
-- `CLOUD_GUEST_BASE=https://guest.nexuzy.in`
-- `CLOUD_BASE_HOSTS=cloudpms.nexuzy.in,apipms.nexuzy.in,guest.nexuzy.in`
-- `CLOUD_ADMIN_ROLE=owner`
-- `VERCEL_TOKEN` and `VERCEL_PROJECT_ID` for automatic Vercel custom domain registration (optional; without them the admin panel shows manual DNS records)
-
-Optional tuning: `CLOUD_ADMIN_SESSION_HOURS`, `CLOUD_STAFF_SESSION_HOURS`, `VERCEL_CNAME_TARGET`.
 
 ## 3. Attach base domains
 
@@ -47,17 +74,17 @@ Follow the DNS values Vercel returns. Do not point these domains at the desktop 
 
 ## 4. Health check
 
-After deployment open `https://<cloud-host>/api/health`. A healthy response shows `product: "Nexuzy PMS Cloud"`, `developer: "Nexuzy Lab"` and `storage: "ok"`.
+Open `https://<cloud-host>/api/health`. A healthy response shows `product: "Nexuzy PMS Cloud"`, `version: "1.1.0"`, `developer: "Nexuzy Lab"` and `storage: "ok"`.
 
-If storage is not `ok`, check the Upstash/KV variables. Production must use an external store so all serverless instances share relay state.
+If storage is not `ok` on Vercel, check the Upstash/KV variables. On a normal single server, cloud uses the built-in `.cloud-data` folder automatically.
 
 ## 5. Connect a hotel
 
-1. Open `/admin` and sign in with the Nexuzy Lab email, password and authenticator code.
-2. Confirm sensitive actions with password + authenticator code.
-3. **Connections → Create hotel connection**. Copy the one-time enrolment secret.
-4. Approve the connection.
-5. In the hotel PMS: **Settings → Nexuzy PMS Cloud**. Enter Cloud API domain `https://apipms.nexuzy.in`, connection ID, one-time secret. Choose the independent switches. Save, then **Connect**.
+1. Open `/admin` and sign in with your cloud admin email and password. Enter the authenticator code when 2FA is on.
+2. Confirm sensitive actions with your password (and authenticator code when 2FA is on).
+3. **Connections → Create hotel connection**. Give it a clear hotel name and copy the one-time enrollment secret.
+4. Click **Approve**.
+5. In the hotel PMS: **Settings → Nexuzy PMS Cloud**. Enter the Cloud API domain (for example `https://apipms.nexuzy.in`), connection ID and one-time secret. Choose the independent switches. Save, then **Connect**.
 6. Confirm the connection shows online and a recent heartbeat. Active remote staff clients appear after staff sign in.
 
 ## 6. Custom domains
@@ -85,3 +112,5 @@ Native to cloud workflows are tested by `node test/cloud-tests.js`. Cloud protoc
 ## 8. Rollback
 
 Disable cloud in the hotel PMS (Settings → Nexuzy PMS Cloud → Enable cloud connection off) or in Cloud Admin suspend/revoke the connection. Local PMS, LAN and Room QR continue to work. Removing the Vercel project does not delete any hotel business data because hotel data stays in local SQLite.
+
+Full cloud guide: [`cloud/docs/SETUP.md`](../cloud/docs/SETUP.md).

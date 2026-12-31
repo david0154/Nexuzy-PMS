@@ -5,11 +5,12 @@ Nexuzy PMS v1.4.6 · Developed by Nexuzy Lab
 ## Cloud administrator security
 
 - Separate Nexuzy Lab administrator panel at `/admin`.
-- No self-registration endpoint.
-- Passwords stored as scrypt hashes (`CLOUD_ADMIN_PASSWORD_HASH`).
-- Mandatory TOTP MFA (`CLOUD_ADMIN_TOTP_SECRET`). Login issues a short-lived challenge after the password step and a session only after a valid authenticator code.
+- One-time first-run setup creates the single cloud administrator account in the browser. After setup, the setup endpoint refuses new accounts.
+- Passwords stored as scrypt hashes. The signing key and account data are saved in the private `.cloud-data/` folder by default.
+- TOTP 2FA is set up from the admin panel **Security & 2FA** tab by scanning a QR code and entering a 6-digit code. When 2FA is on, login issues a short-lived challenge after the password step and a session only after a valid authenticator code.
+- Optional advanced/legacy env-managed admin configuration (`CLOUD_ADMIN_EMAIL`, `CLOUD_ADMIN_PASSWORD_HASH`, `CLOUD_ADMIN_TOTP_SECRET`) is still supported.
 - Sessions are random tokens stored as hashes; expiry 8 hours by default; logout revokes them.
-- Creating, rotating or revoking connections, devices and domains requires reauthentication (password + authenticator code, valid 5 minutes).
+- Creating, rotating or revoking connections, devices and domains requires reauthentication (password, plus authenticator code when 2FA is on, valid 5 minutes).
 - Login, MFA and reauthentication attempts are rate limited.
 - Roles: `owner`, `operator`, `viewer` through `CLOUD_ADMIN_ROLE`. Sensitive actions are restricted by role.
 - Admin actions write an audit trail (actor, action, target, time).

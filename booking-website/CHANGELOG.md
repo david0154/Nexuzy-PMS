@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.4.8] — 2026-12-31
+
+### Fixed — Nexuzy Sea scroll and check availability
+
+- **Scroll works on desktop, laptop and mobile again.** Removed the external GSAP, ScrollTrigger, Lenis and Three.js downloads that blocked smooth scrolling and slowed the page. The Sea theme now uses fast native browser scrolling and lightweight CSS effects.
+- **Page scroll is no longer clipped.** Removed `overflow-x: clip` from the root and body for the Sea theme. Horizontal decoration is clipped inside each section instead, so the header, form and page wheel/touch scroll work normally.
+- **Check availability works on mobile.** The checkout date now adds one calendar day with UTC date logic. In positive time zones such as India, the old local-date code set checkout minimum to the same day as check-in, so mobile searches could submit invalid dates. The form also repairs an invalid checkout date when a date changes and before submit.
+- **Search fields stay inside the form.** Sea theme search fields use `min-width: 0` and `max-width: 100%`, so the date inputs and Check availability button do not overflow narrow screens.
+
+### Added — WhatsApp number on guest-facing pages
+
+- **Footer shows the hotel WhatsApp number.** When Admin → Settings → Hotel profile has a WhatsApp number, the public site footer shows a clickable WhatsApp number and link.
+- **Home contact section shows WhatsApp.** The homepage Location & contact list now shows WhatsApp next to phone and email.
+- **Quick contact uses WhatsApp.** The floating contact bar finds the visible WhatsApp link, even when the support chat is disabled.
+
+### Improved — faster website rendering
+
+- **One font request.** The Sea theme Jost font is now in the same Google Fonts request as the base fonts, removing a second render-blocking request.
+- **No third-party animation scripts.** The theme no longer downloads or runs GSAP, ScrollTrigger, Lenis or Three.js/WebGL from a CDN.
+- **Lighter mobile decorations.** Sea animals, bubbles and reef items are reduced on small screens, with decorative animations stopped on mobile and SVG nodes reused from a cache.
+- **Booking website version is 1.4.8.**
+
 ## [1.4.7] — 2026-12-30
 
 ### Fixed — Admin settings screen error

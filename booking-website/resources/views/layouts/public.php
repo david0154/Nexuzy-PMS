@@ -23,6 +23,8 @@ try {
     $supportChatEnabled = false;
 }
 $supportWaNumber = preg_replace('/[^0-9]/', '', (string) ($hotel['whatsapp_number'] ?? ($hotel['phone'] ?? '')));
+$hotelWhatsApp = trim((string) ($hotel['whatsapp_number'] ?? ''));
+$hotelWaNumber = preg_replace('/[^0-9]/', '', $hotelWhatsApp);
 $supportPhone = trim((string) ($hotel['phone'] ?? ''));
 $supportEmail = trim((string) ($hotel['email'] ?? ''));
 
@@ -178,13 +180,13 @@ try {
     <?php endif; ?>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@300;400;500;600;700&display=swap">
+    <?php $fontFamilies = 'family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@300;400;500;600;700' . ($themeStyle === 'luxe' ? '&family=Jost:wght@300;400;500;600' : ''); ?>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?<?= e($fontFamilies) ?>&amp;display=swap">
     <link rel="stylesheet" href="<?= e(asset('css/site.css')) ?>">
     <?php if ($themeStyle === 'v2'): ?>
     <link rel="stylesheet" href="<?= e(asset('css/theme-v2.css')) ?>">
     <?php endif; ?>
     <?php if ($themeStyle === 'luxe'): ?>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&display=swap">
     <link rel="stylesheet" href="<?= e(asset('css/theme-luxe.css')) ?>">
     <?php endif; ?>
     <?php $customCss = \App\Controllers\Admin\SettingController::cleanCustomCss((string) setting('custom_css', '')); ?>
@@ -269,6 +271,7 @@ try {
             <?php $address = trim(implode(', ', array_filter([$hotel['address_line1'] ?? '', $hotel['address_line2'] ?? '', $hotel['city'] ?? '', $hotel['state'] ?? '', $hotel['pincode'] ?? '']))); ?>
             <?php if ($address !== ''): ?><p class="muted"><?= e($address) ?></p><?php endif; ?>
             <?php if (!empty($hotel['phone'])): ?><p><a href="tel:<?= e(preg_replace('/[^0-9+]/', '', (string) $hotel['phone'])) ?>"><?= e($hotel['phone']) ?></a></p><?php endif; ?>
+            <?php if ($hotelWhatsApp !== '' && $hotelWaNumber !== ''): ?><p><a href="https://wa.me/<?= e($hotelWaNumber) ?>" target="_blank" rel="noopener">WhatsApp: <?= e($hotelWhatsApp) ?></a></p><?php endif; ?>
             <?php if (!empty($hotel['email'])): ?><p><a href="mailto:<?= e($hotel['email']) ?>"><?= e($hotel['email']) ?></a></p><?php endif; ?>
             <div class="social">
                 <?php foreach (['facebook_url' => 'Facebook', 'instagram_url' => 'Instagram', 'twitter_url' => 'X'] as $key => $label): ?>
